@@ -1204,6 +1204,35 @@ export const css = `
   position: absolute; right: 7px; top: 6px; z-index: 5; width: 20px; height: 20px; display: grid; place-items: center;
   border-radius: calc(5px * var(--mmc-round)); background: rgba(0, 0, 0, .6); color: var(--mmc-accent);
 }
+/* What a shot opens and ends on, at the card's bottom corners. The tag and
+   the pick's number move over for them. */
+.mmc-reel-frame {
+  position: absolute; bottom: 6px; z-index: 6; width: 40px; height: 24px; box-sizing: border-box; overflow: hidden;
+  display: grid; place-items: center; border-radius: calc(4px * var(--mmc-round)); border: 1px solid rgba(255, 255, 255, .5);
+  background: var(--mmc-media-bg); color: var(--mmc-dim); cursor: pointer; box-shadow: 0 1px 4px rgba(0, 0, 0, .5);
+}
+.mmc-reel-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mmc-reel-frame.start { left: calc(7px + var(--lead, 0px)); }
+.mmc-reel-frame.end { right: calc(12px + var(--tail, 0px)); }
+.mmc-reel-frame.empty { border-style: dashed; background: rgba(0, 0, 0, .35); }
+.mmc-reel-frame:hover, .mmc-reel-frame:focus-visible { border-color: #fff; color: #fff; outline: none; }
+.mmc-reel-frame.selected { border-color: var(--mmc-accent); box-shadow: 0 0 0 2px var(--mmc-accent); }
+.mmc-reel-card:has(.mmc-reel-frame.start) .mmc-reel-card-tag { left: calc(53px + var(--lead, 0px)); }
+.mmc-reel-card:has(.mmc-reel-frame.end) .mmc-reel-card-pick { right: calc(58px + var(--tail, 0px)); }
+/* The same, beside a script row's words: static, in their own column. */
+.mmc-reel-row-frames { display: inline-flex; gap: 4px; align-self: center; }
+.mmc-reel-row-frames:empty { display: none; }
+.mmc-reel-row-frames .mmc-reel-frame { position: static; width: 36px; height: 21px; box-shadow: none; border-color: var(--mmc-edge); }
+.mmc-reel-shot:has(.mmc-reel-row-frames) { grid-template-columns: 64px minmax(0, 1fr) auto auto auto; }
+.mmc-reel-frameslot { padding: 0; border: 1px solid var(--mmc-edge); border-radius: calc(7px * var(--mmc-round)); overflow: hidden; background: var(--mmc-media-bg); cursor: pointer; line-height: 0; }
+.mmc-reel-frameslot img { width: 128px; height: 72px; object-fit: cover; display: block; }
+.mmc-reel-frameslot:hover, .mmc-reel-frameslot:focus-visible { border-color: var(--mmc-accent); }
+.mmc-reel-bigpic { display: block; width: 100%; max-height: 240px; object-fit: contain; border-radius: calc(8px * var(--mmc-round)); background: var(--mmc-media-bg); }
+.mmc-reel-made { display: flex; flex-direction: column; gap: 4px; }
+.mmc-reel-made q { font-size: calc(13px * var(--mmc-type)); line-height: 1.45; color: var(--mmc-text); quotes: none; }
+.mmc-reel-variant { padding: 0; border: 1px solid var(--mmc-edge); border-radius: calc(7px * var(--mmc-round)); overflow: hidden; background: none; cursor: pointer; line-height: 0; }
+.mmc-reel-variant img { width: 62px; height: 40px; object-fit: cover; display: block; }
+.mmc-reel-variant.on { border-color: var(--mmc-accent); box-shadow: 0 0 0 2px var(--mmc-accent); cursor: default; }
 .mmc-reel-card-pick {
   position: absolute; right: 7px; bottom: 6px; z-index: 5; min-width: 20px; height: 20px; padding: 0 5px; box-sizing: border-box;
   display: grid; place-items: center; border-radius: var(--mmc-pill-r); font-size: calc(11px * var(--mmc-type)); font-weight: 700;

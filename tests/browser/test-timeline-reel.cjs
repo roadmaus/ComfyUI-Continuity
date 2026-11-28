@@ -475,13 +475,16 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     await page.locator('.mmc-reel-card').first().click();
     const thumbs = page.locator('.mmc-reel-thumb-wrap');
     const removable = await page.locator('.mmc-reel-thumb-wrap .mmc-reel-x').count();
-    for (const alt of ['@img-1', '@ref-2']) {
+    // The start frame is in a slot of its own, not among the pictures.
+    assert.equal(await page.locator('.mmc-reel-frameslot img[alt="@img-1"]').count(), 1);
+    await page.getByRole('button', { name: 'Take off', exact: true }).click();
+    for (const alt of ['@ref-2']) {
       const thumb = thumbs.filter({ has: page.locator(`img[alt="${alt}"]`) });
       await thumb.hover();
       await thumb.locator('.mmc-reel-x').click();
     }
     await page.locator('.mmc-reel-lora .mmc-reel-chip-x').first().click();
-    assert.deepEqual([removable, await piece()], [2, { assets: ['ref-1', 'ref-2', 'ref-3'], cast: ['wader'], own: [],
+    assert.deepEqual([removable, await piece()], [1, { assets: ['ref-1', 'ref-2', 'ref-3'], cast: ['wader'], own: [],
       prompt: 'wader walks. Lit like.', body: 'wader strides, like does.' }]);
     await page.getByRole('button', { name: 'Add someone', exact: true }).click();
     await page.locator('.mmc-pop').getByText('@wader').click();
@@ -631,6 +634,70 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     assert.deepEqual([silent, plays, await page.evaluate(() => tl.segments[1].continue_audio)], [[true, false, false], true, false]);
     await page.locator('.mmc-reel-join').first().click();
     assert.ok(await page.locator('.mmc-reel-seg.voice button').first().isDisabled());
+  });
+
+  await check('A shot shows what it opens and ends on, and a picture opens an inspector of its own', async () => {
+    await reset(['The lighthouse at dusk.', 'She climbs.'], `
+      tl.segments[0].assets = [{ handle: 'img-1', kind: 'image', role: 'first_frame', filename: 'stagehand/a.png [output]',
+        made: { text: 'The lighthouse at dusk, waves below', from: ['@mara'], variants: ['stagehand/a.png [output]', 'stagehand/b.png [output]'] } }];`);
+    await page.evaluate(() => { reel.painter = () => null; reel.render(); });
+    assert.deepEqual(await page.evaluate(() => ({
+      cards: [...document.querySelectorAll('.mmc-reel-card')].map((card) => [...card.querySelectorAll('.mmc-reel-frame')].map((f) => f.className)),
+      rows: [...document.querySelectorAll('.mmc-reel-row-frames')].map((row) => row.children.length),
+    })), { cards: [['mmc-reel-frame start'], []], rows: [1, 0] });
+    await page.locator('.mmc-reel-card .mmc-reel-frame.start').click();
+    assert.deepEqual(await page.evaluate(() => ({
+      head: document.querySelector('.mmc-reel-ihead b').textContent,
+      sub: document.querySelector('.mmc-reel-ihead span').textContent,
+      made: document.querySelector('.mmc-reel-made q').textContent,
+      variants: document.querySelectorAll('.mmc-reel-variant').length,
+      ask: [...document.querySelectorAll('.mmc-reel-inspect-body button')].some((b) => b.textContent === 'Ask Stagehand to change it'),
+    })), { head: '@img-1', sub: 'the frame shot 1 opens on', made: 'The lighthouse at dusk, waves below', variants: 2, ask: false });
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-picture.png') });
+    // The other picture made with it, in its place; then the same picture as the end.
+    await page.locator('.mmc-reel-variant').nth(1).click();
+    await page.locator('.mmc-reel-seg button', { hasText: 'End frame' }).click();
+    assert.deepEqual(await page.evaluate(() => tl.segments[0].assets.map((a) => [a.role, a.filename])),
+      [['last_frame', 'stagehand/b.png [output]']]);
+    // The inspector of the shot has the two slots; the one that continues has
+    // the last frame of the shot before in place of a start.
+    await page.locator('.mmc-reel-card').nth(1).click();
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.mmc-reel-irow')]
+      .filter((row) => ['Opens on', 'Ends on'].includes(row.querySelector('.mmc-reel-ilabel').textContent))
+      .map((row) => row.querySelector('.mmc-reel-icontrol').textContent)),
+      ['the last frame of shot 1, which it continues from', 'Choose a picture']);
+  });
+
+  await check('An empty frame asks Stagehand, and a picture it made goes on the film from its window', async () => {
+    await reset(['The lighthouse at dusk.', 'She climbs.']);
+    await page.evaluate(() => { reel.painter = () => ({ label: 'Krea 2' }); reel.render(); });
+    await page.locator('.mmc-reel-card').nth(1).click();
+    // On the selected card: an end to ask for, and no start, since it continues.
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.mmc-reel-card')[1].querySelectorAll('.mmc-reel-frame')].map((f) => f.className)),
+      ['mmc-reel-frame end empty']);
+    await page.locator('.mmc-reel-card').nth(1).locator('.mmc-reel-frame.end').click();
+    assert.deepEqual(await page.evaluate(() => [reel.handWindow.open, reel.handWindow.box.getValue()]), [true, 'Make an end frame for shot 2: ']);
+    // Two pictures made in the conversation, one call's.
+    await page.evaluate(() => {
+      reel.agent.hand.made = [{ name: 'p1', file: 'stagehand/p1.png [output]', text: 'Gulls over the rock', from: [], batch: 1 },
+        { name: 'p2', file: 'stagehand/p2.png [output]', text: 'Gulls over the rock', from: [], batch: 1 }];
+      reel.handWindow.render();
+    });
+    assert.equal(await page.locator('.mmc-sh-made').count(), 2);
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-shelf.png') });
+    await page.locator('.mmc-reel-card').nth(1).click();
+    await page.locator('.mmc-sh-made').first().click();
+    const offered = await page.evaluate(() => [...document.querySelectorAll('.mmc-pop button')].map((b) => b.textContent));
+    assert.ok(offered.some((text) => text.startsWith('Start frame of shot 2') && text.includes('last frame')), offered.join(' | '));
+    await page.locator('.mmc-pop button', { hasText: 'End frame of shot 2' }).click();
+    assert.deepEqual(await page.evaluate(() => [tl.segments[1].assets.map((a) => [a.role, a.filename, a.made?.variants?.length]),
+      document.querySelector('.mmc-reel-ihead b').textContent]),
+      [[['last_frame', 'stagehand/p1.png [output]', 2]], '@img-1']);
+    // A place that cannot take it says why, and changes nothing.
+    await page.locator('.mmc-sh-made').nth(1).click();
+    await page.locator('.mmc-pop button', { hasText: 'Start frame of shot 2' }).click();
+    assert.deepEqual(await page.evaluate(() => [tl.segments[1].assets.length, document.querySelector('.mmc-reel-plan').textContent.includes('last frame')]), [1, true]);
+    await page.evaluate(() => { reel.refusal = null; reel.agent.hand.made = []; reel.handWindow.toggle(false); reel.painter = () => null; reel.render(); });
   });
 
   if (process.env.SHOT) {

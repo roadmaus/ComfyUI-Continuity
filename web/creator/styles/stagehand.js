@@ -66,6 +66,13 @@ export const css = `
 .mmc-sh-send.stop { background: none; border: 1px solid var(--mmc-dim); color: var(--mmc-strong); font-weight: 600; }
 .mmc-sh-send:disabled { opacity: .45; cursor: default; }
 .mmc-sh-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* The pictures made in the conversation: a row that scrolls sideways. */
+.mmc-sh-shelf { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+.mmc-sh-shelf[hidden] { display: none; }
+.mmc-sh-made { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0; border: 0; background: none; color: var(--mmc-dim); cursor: pointer; font: inherit; font-size: calc(11px * var(--mmc-type)); }
+.mmc-sh-made img { width: 64px; height: 40px; object-fit: cover; border-radius: calc(6px * var(--mmc-round)); border: 1px solid var(--mmc-edge); background: var(--mmc-media-bg); }
+.mmc-sh-made:hover img, .mmc-sh-made:focus-visible img { border-color: var(--mmc-accent); }
+.mmc-sh-made:hover, .mmc-sh-made:focus-visible { color: var(--mmc-text); outline: none; }
 .mmc-sh-chips[hidden], .mmc-sh-note[hidden] { display: none; }
 .mmc-sh-chip { display: flex; align-items: center; gap: 7px; max-width: 100%; padding: 3px 4px; border-radius: calc(8px * var(--mmc-round)); background: var(--mmc-wash); font-size: calc(12px * var(--mmc-type)); }
 .mmc-sh-chip img { width: 34px; height: 24px; border-radius: calc(4px * var(--mmc-round)); object-fit: cover; }

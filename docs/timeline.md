@@ -107,6 +107,19 @@ a shot with a kept take lets the take go, as any change to the shot does,
 unless the take is locked. Each picture is a render on ComfyUI's queue, waited
 for inside the message, so Stop and Cancel stop it.
 
+What a shot opens and ends on is drawn where it acts: small at the bottom
+corners of its card and beside its words in the script, and as two rows of its
+own, **Opens on** and **Ends on**, in the shot's inspector. A shot that
+continues says there that it opens on the last frame of the shot before. Click
+a frame to open it: the picture, and for one Stagehand made, the words it was
+made from and the others made with it, any of which takes its place in one
+click. **Used as** turns it into the end frame or a reference instead. On the
+selected card an empty corner, and **Ask Stagehand for one** in the
+inspector, open Stagehand with the message begun ("Make an end frame for shot
+2: "); you finish it and send it. The pictures made in the conversation sit
+in a row above its message box: click one to put it on the selected shot's
+start, end or references, or on the whole film's, or to look closer.
+
 ![Stagehand in the timeline: the message, one line for each thing it did, and the three shots it wrote in the script and on the reel](img/timeline-stagehand.png)
 
 It builds nothing in 3D here. Ask it for a 3D scene, a blockout or a staged

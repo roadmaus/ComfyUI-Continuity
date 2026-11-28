@@ -1955,6 +1955,38 @@ function serializeRefined(refined) {
   };
 }
 
+/** A handle no file of the piece has now, so a citation cannot mean two files. */
+function freePictureHandle(timeline) {
+  const taken = new Set((timeline.assets ?? []).map((asset) => asset.handle));
+  for (const segment of timeline.segments ?? []) for (const asset of segment.assets ?? []) taken.add(asset.handle);
+  for (let n = 1; ; n += 1) if (!taken.has(`img-${n}`)) return `img-${n}`;
+}
+
+/**
+ * Put a picture on the piece: as the frame shot `index` opens or ends on, as a
+ * reference of that shot, or with `index` null as a reference of the whole
+ * piece. A frame already there is replaced. `made` is how Stagehand made it,
+ * kept beside the file (see `madeRecord`). Throws the sentence a refusal is
+ * said in, and has then changed nothing that matters: callers try it on a
+ * copy first. -> `{asset, replaced}`.
+ */
+export function placePicture(timeline, { index, role }, filename, made = null) {
+  const target = index === null ? timeline : timeline.segments[index];
+  target.assets ??= [];
+  const replaced = role === "reference" ? null : frameAsset(target, role);
+  if (index !== null && role !== "reference") {
+    const why = blockedReason(target, role);
+    if (why) throw new Error(why);
+  }
+  const asset = { handle: freePictureHandle(timeline), kind: "image", role, filename,
+    ...(role === "reference" ? { ref_size: "max" } : {}), ...(made ? { made } : {}) };
+  if (replaced) target.assets = target.assets.filter((entry) => entry !== replaced);
+  target.assets.push(asset);
+  const problem = overflow(target, timeline);
+  if (problem) throw new Error(problem);
+  return { asset, replaced };
+}
+
 /** An asset's `made` record, cleaned, or null. */
 function madeRecord(made) {
   if (!made || typeof made !== "object" || typeof made.text !== "string") return null;

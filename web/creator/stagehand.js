@@ -1529,43 +1529,12 @@ function stillPlace(timeline, args) {
   // placing gives, said before the render rather than after it.
   const draft = S.parseTimeline(S.serializeTimeline(timeline));
   S.syncTimeline(draft);
-  putFile(draft, { index, role }, { file: "(not made yet)", name: "" }, null);
+  S.placePicture(draft, { index, role }, "(not made yet)", null);
   return { index, role, where };
 }
 
-/** A handle no file of the film has now, so a citation cannot mean two files. */
-function freeHandle(draft) {
-  const taken = new Set(attachedPictures(draft).map(({ asset }) => asset.handle));
-  for (const segment of draft.segments) for (const asset of segment.assets ?? []) taken.add(asset.handle);
-  for (const asset of draft.assets ?? []) taken.add(asset.handle);
-  for (let n = 1; ; n += 1) if (!taken.has(`img-${n}`)) return `img-${n}`;
-}
-
-/** Put a picture on the film where `place` says. A frame already there is
- *  replaced, which the answer says. -> the sentence of what was done. */
-function putFile(draft, { index, role }, picture, made) {
-  const target = index === null ? draft : draft.segments[index];
-  target.assets ??= [];
-  let replaced = null;
-  if (role !== "reference") {
-    replaced = S.frameAsset(target, role);
-    if (index !== null) {
-      const why = S.blockedReason(target, role);
-      if (why) throw new Error(why);
-    }
-  }
-  const asset = { handle: freeHandle(draft), kind: "image", role, filename: picture.file,
-    ...(role === "reference" ? { ref_size: "max" } : {}),
-    ...(made ? { made } : {}) };
-  if (replaced) target.assets = target.assets.filter((entry) => entry !== replaced);
-  target.assets.push(asset);
-  const problem = S.overflow(target, draft);
-  if (problem) throw new Error(problem);
-  return { asset, replaced };
-}
-
 /** What a placed picture keeps of how it was made. */
-const madeOf = (made, all) => ({ text: made.text, ...(made.from.length ? { from: made.from } : {}),
+export const madeOf = (made, all) => ({ text: made.text, ...(made.from.length ? { from: made.from } : {}),
   ...(all.length > 1 ? { variants: all.map((item) => item.file) } : {}) });
 
 /** Render `count` pictures and keep each under a name. -> `{made, shown, note}`. */
@@ -1645,7 +1614,7 @@ Returns:
     },
     run: (hand, draft, args, ready) => {
       const [first] = ready.made;
-      const { replaced } = putFile(draft, ready.place, first, madeOf(first, ready.made));
+      const { replaced } = S.placePicture(draft, ready.place, first.file, madeOf(first, ready.made));
       const others = ready.made.slice(1);
       return withPictures([`Made ${names(ready.made)} with ${ready.label} and put ${first.name} as ${ready.place.where}${replaced ? `, in place of @${replaced.handle}` : ""}.`,
         others.length ? `${names(others)} ${others.length === 1 ? "is" : "are"} kept, not on the film.` : "", ready.note].filter(Boolean).join(" "), ready.shown);
@@ -1668,7 +1637,7 @@ Returns:
       const made = madeIn(hand, args.picture);
       const place = stillPlace(draft, args);
       const together = hand.made.filter((item) => item.batch === made.batch);
-      const { replaced } = putFile(draft, place, made, madeOf(made, together));
+      const { replaced } = S.placePicture(draft, place, made.file, madeOf(made, together));
       return `${made.name} is ${place.where} now${replaced ? `, in place of @${replaced.handle}` : ""}.`;
     },
   },

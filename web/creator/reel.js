@@ -1998,6 +1998,8 @@ export class Reel {
       row.body = el("div", { class: "mmc-reel-words" }, [row.box.frame, row.rewritten,
         el("div", { class: "mmc-reel-offers" }, [row.refine, row.useClip])]);
     }
+    // The frames the shot opens and ends on, beside its words.
+    if (!row.clip) row.frames = el("span", { class: "mmc-reel-row-frames" });
     row.gutter = el("span", {
       class: "mmc-reel-gutter mmc-reel-handle",
       title: t("Drag to move it"),
@@ -2017,6 +2019,7 @@ export class Reel {
       ]),
       row.gutter,
       row.body,
+      ...(row.frames ? [row.frames] : []),
       row.tag,
       row.lock,
     ]);
@@ -2045,6 +2048,15 @@ export class Reel {
     const picked = this.sel?.kind === "picks" && head && this.picks.includes(head.card_id);
     row.el.classList.toggle("selected", (this.sel?.kind === "shot" && this.sel.index === index) || Boolean(picked));
     row.el.classList.toggle("merged", index > 0 && S.merged(segment));
+    if (row.frames) {
+      const open = this.sel?.kind === "shot" && this.sel.index === index;
+      const key = ["first_frame", "last_frame"].map((role) => this.frameOf(index, role)?.filename ?? "").join("|")
+        + `|${open}|${S.continues(segment)}|${this.pictureSelected(index)}`;
+      if (row.frames.dataset.key !== key) {
+        row.frames.dataset.key = key;
+        row.frames.replaceChildren(...["first_frame", "last_frame"].map((role) => this.frameMini(index, role, { empty: open })).filter(Boolean));
+      }
+    }
     if (row.clip) {
       row.name.textContent = t("A clip you added: {name}", { name: (segment.filename || "").split("/").pop() });
       if (document.activeElement !== row.note) row.note.value = segment.prompt ?? "";
@@ -2368,6 +2380,16 @@ export class Reel {
         ...(pickAt >= 0 && head === segment ? [el("span", { class: "mmc-reel-card-pick", text: String(pickAt + 1) })] : []),
       ]);
       this.dressCard(card, i, { thumb, width: span(i) });
+      // What the shot opens and ends on, at its corners; on the selected card
+      // an empty corner asks Stagehand for one. Left off a card too narrow to
+      // hold two of them beside its words.
+      if (!S.isClip(segment) && span(i) > 64) {
+        const open = (sel?.kind === "shot" && sel.index === i) && span(i) > 110;
+        for (const role of ["first_frame", "last_frame"]) {
+          const mini = this.frameMini(i, role, { empty: open });
+          if (mini) card.append(mini);
+        }
+      }
       // The right edge sets the length: dragged, it snaps to the family's frame
       // grid and the script's gutter follows. A clip's length is its trim.
       if (!S.isClip(segment)) {
@@ -2728,10 +2750,12 @@ export class Reel {
     if (sel?.kind === "cast" && !(this.timeline.subjects ?? []).some((s) => s.handle === sel.handle)) this.sel = null;
     if (sel?.kind === "ref" && !(this.timeline.assets ?? []).some((a) => a.handle === sel.handle)) this.sel = null;
     if (sel?.kind === "track" && !(this.timeline.sound ?? [])[sel.index]) this.sel = null;
+    if (sel?.kind === "picture" && !this.pictureAt(sel)) this.sel = null;
     this.settlePicks();
     this.renderPlayer();
     const kind = this.sel?.kind;
     const body = kind === "join" ? this.inspectJoin(this.sel.index)
+      : kind === "picture" ? this.inspectPicture(this.sel.index, this.sel.handle)
       : kind === "shot" ? (S.isClip(this.timeline.segments[this.sel.index])
           ? this.inspectClip(this.sel.index) : this.inspectShot(this.sel.index))
       : kind === "cast" ? this.inspectCast(this.sel.handle)
@@ -3212,7 +3236,10 @@ export class Reel {
             },
           }) })] : []),
       ]))] : []),
-      this.irow(t("Pictures"), this.thumbs(pictures, () => this.edit(index), (asset) => {
+      this.irow(t("Opens on"), this.frameSlot(index, "first_frame")),
+      this.irow(t("Ends on"), this.frameSlot(index, "last_frame")),
+      this.irow(t("Pictures"), this.thumbs(pictures.filter((asset) => !(segment.assets ?? []).includes(asset)
+        || !["first_frame", "last_frame"].includes(S.roleOf(asset))), () => this.edit(index), (asset) => {
         const remove = this.removerFor(segment, asset);
         const member = bringer(asset);
         return { remove, from: remove ? null : member ? t("from @{handle}", { handle: member.handle }) : t("from the scene") };
@@ -3258,6 +3285,201 @@ export class Reel {
         disabled: S.addSegmentRefusal(this.timeline, segment.duration_s) ? true : undefined,
         onclick: () => this.duplicate(index) }),
       this.removeButton(index, t("Remove this shot")),
+    ]));
+    return el("div", { class: "mmc-reel-inspect-body" }, rows);
+  }
+
+  // ---- the pictures a shot opens and ends on --------------------------------
+  //
+  // A shot's start and end frames are drawn where they act: at the corners of
+  // its card and beside its words, and as two slots of their own in its
+  // inspector, apart from the references they used to be listed among. A
+  // picture opens an inspector of its own, which is where one Stagehand made
+  // shows the words it was made from and the others made beside it. An empty
+  // slot asks Stagehand for one, with the message written and not sent: a
+  // picture is a render, and the person says what it shows.
+
+  /** A shot's start or end frame, or null. */
+  frameOf(index, role) {
+    const segment = this.timeline.segments[index];
+    return segment && !S.isClip(segment) ? S.frameAsset(segment, role) : null;
+  }
+
+  /** The asset a `{kind: "picture"}` selection names, or null. */
+  pictureAt(sel) {
+    const segment = this.timeline.segments[sel?.index];
+    return segment && !S.isClip(segment) ? (segment.assets ?? []).find((asset) => asset.handle === sel.handle) ?? null : null;
+  }
+
+  /** Which picture of shot `index` is selected, or "". */
+  pictureSelected(index) {
+    return this.sel?.kind === "picture" && this.sel.index === index ? this.sel.handle : "";
+  }
+
+  /** Whether a picture can be asked of Stagehand here: its window is in this
+   *  one, and there is a pre-stage to make it on. */
+  canAsk() {
+    return Boolean(this.handWindow && this.painter?.());
+  }
+
+  /** Stagehand's window, open on a message about a picture for shot `index`. */
+  askFor(index, role) {
+    const n = index + 1;
+    this.handWindow?.ask(role === "first_frame" ? t("Make a start frame for shot {n}: ", { n })
+      : role === "last_frame" ? t("Make an end frame for shot {n}: ", { n })
+      : t("Make a reference picture for shot {n}: ", { n }));
+  }
+
+  /** Where a picture made in Stagehand's conversation can be put from its
+   *  window: the selected shot's start, end or references, and the film's.
+   *  -> `[{label, place, why}]`, `why` the refusal a place would give. */
+  pictureSpots() {
+    const index = this.sel?.kind === "shot" || this.sel?.kind === "picture" ? this.sel.index : null;
+    const segment = index === null ? null : this.timeline.segments[index];
+    const spots = [];
+    if (segment && !S.isClip(segment)) {
+      const n = index + 1;
+      spots.push({ label: t("Start frame of shot {n}", { n }), place: { index, role: "first_frame" } },
+        { label: t("End frame of shot {n}", { n }), place: { index, role: "last_frame" } },
+        { label: t("Reference of shot {n}", { n }), place: { index, role: "reference" } });
+    }
+    spots.push({ label: t("Reference of the whole film"), place: { index: null, role: "reference" } });
+    return spots.map((spot) => ({ ...spot, why: this.locked ? t("Stagehand is working. Stop it to change the film.") : this.cannotPlace(spot.place) }));
+  }
+
+  /** Why a picture cannot go at `place`, tried on a copy, or null. */
+  cannotPlace(place) {
+    const draft = S.parseTimeline(S.serializeTimeline(this.timeline));
+    S.syncTimeline(draft);
+    try {
+      S.placePicture(draft, place, "(a picture)");
+      return null;
+    } catch (exc) {
+      return String(exc.message ?? exc);
+    }
+  }
+
+  /** Put a picture Stagehand made on the film by hand, and open it there. */
+  putPicture(place, filename, made = null) {
+    const why = this.locked ? t("Stagehand is working. Stop it to change the film.") : this.cannotPlace(place);
+    if (why) { this.refuse(why); return why; }
+    const { asset } = S.placePicture(this.timeline, place, filename, made);
+    this.commit();
+    this.select(place.index === null ? { kind: "ref", handle: asset.handle } : { kind: "picture", index: place.index, handle: asset.handle });
+    return null;
+  }
+
+  /** A frame, small: on a card's corner or beside a row's words. An empty one
+   *  only where `empty` asks for it, there is somebody to ask, and the shot
+   *  could have one. A span and not a button: it sits inside the card's. */
+  frameMini(index, role, { empty = false } = {}) {
+    const segment = this.timeline.segments[index];
+    const asset = this.frameOf(index, role);
+    const end = role === "last_frame";
+    const press = (fn) => ({
+      role: "button", tabindex: "0",
+      onpointerdown: (event) => event.stopPropagation(),
+      onclick: (event) => { event.stopPropagation(); fn(); },
+      onkeydown: (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); fn(); } },
+    });
+    if (asset) {
+      const title = end ? t("Ends on @{handle}", { handle: asset.handle }) : t("Opens on @{handle}", { handle: asset.handle });
+      return el("span", {
+        class: `mmc-reel-frame ${end ? "end" : "start"}${this.pictureSelected(index) === asset.handle ? " selected" : ""}`,
+        title, "aria-label": title, ...press(() => this.select({ kind: "picture", index, handle: asset.handle })),
+      }, [el("img", { src: viewUrl(asset.filename, { preview: true }), alt: "", draggable: "false" })]);
+    }
+    if (!empty || (!end && S.continues(segment)) || !this.canAsk()) return null;
+    const title = end ? t("Ask Stagehand for a frame this shot ends on") : t("Ask Stagehand for a frame this shot opens on");
+    return el("span", { class: `mmc-reel-frame ${end ? "end" : "start"} empty`, title, "aria-label": title,
+      ...press(() => this.askFor(index, role)) }, [icon("plus", 11)]);
+  }
+
+  /** A frame's row in the shot's inspector: the picture, or what it would be
+   *  instead, and the ways to one. */
+  frameSlot(index, role) {
+    const segment = this.timeline.segments[index];
+    const asset = this.frameOf(index, role);
+    if (asset) {
+      return el("div", { class: "mmc-reel-inline" }, [
+        el("button", { class: "mmc-reel-frameslot", title: t("@{handle}: open it", { handle: asset.handle }),
+          onclick: () => this.select({ kind: "picture", index, handle: asset.handle }) },
+        [el("img", { src: viewUrl(asset.filename, { preview: true }), alt: `@${asset.handle}` })]),
+        ...(asset.made ? [el("span", { class: "mmc-reel-note", text: t("made by Stagehand") })] : []),
+        el("button", { class: "mmc-reel-link", text: t("Take off"), title: t("Undo brings it back."),
+          onclick: () => this.removerFor(segment, asset)?.() }),
+      ]);
+    }
+    if (role === "first_frame" && S.continues(segment)) {
+      return el("span", { class: "mmc-reel-note", text: t("the last frame of shot {n}, which it continues from",
+        { n: S.continueSource(segment, index) }) });
+    }
+    return el("div", { class: "mmc-reel-inline" }, [
+      ...(this.canAsk() ? [el("button", { class: "mmc-reel-link", text: t("Ask Stagehand for one"), onclick: () => this.askFor(index, role) })] : []),
+      el("button", { class: "mmc-reel-link", text: t("Choose a picture"), onclick: () => this.edit(index) }),
+    ]);
+  }
+
+  /** One picture on a shot: what it is there, how it was made, the others
+   *  made beside it, and what it can be instead. */
+  inspectPicture(index, handle) {
+    const segment = this.timeline.segments[index];
+    const asset = this.pictureAt({ index, handle });
+    const n = index + 1;
+    const role = S.roleOf(asset);
+    const where = role === "first_frame" ? t("the frame shot {n} opens on", { n })
+      : role === "last_frame" ? t("the frame shot {n} ends on", { n })
+      : role === "guide" ? t("the guide of shot {n}", { n }) : t("a reference of shot {n}", { n });
+    const made = asset.made;
+    const picture = asset.kind === "image" || asset.kind === "video";
+    const rows = [
+      this.ihead(`@${handle}`, where),
+      ...(picture ? [el("img", { class: "mmc-reel-bigpic", src: viewUrl(asset.filename, { preview: true }), alt: `@${handle}` })] : []),
+    ];
+    if (made) {
+      rows.push(this.irow(t("Made from"), el("div", { class: "mmc-reel-made" }, [
+        el("q", { text: made.text }),
+        ...(made.from?.length ? [el("span", { class: "mmc-reel-note", text: t("and {list}", { list: made.from.join(", ") }) })] : []),
+      ])));
+    }
+    if (made?.variants?.length > 1) {
+      rows.push(this.irow(t("Others made with it"), el("div", { class: "mmc-reel-thumbs" }, made.variants.map((file, k) => {
+        const on = file === asset.filename;
+        return el("button", {
+          class: `mmc-reel-variant${on ? " on" : ""}`, "aria-pressed": String(on),
+          title: on ? t("In use") : t("Use this one instead"),
+          "aria-label": t("Picture {k} of {all}", { k: k + 1, all: made.variants.length }),
+          onclick: () => {
+            if (on) return;
+            asset.filename = file;
+            // A crop and saved renditions were of the other file.
+            delete asset.crop;
+            S.dropMods(asset);
+            this.commit();
+          },
+        }, [el("img", { src: viewUrl(file, { preview: true }), alt: "" })]);
+      })), t("A different one is a change to the shot, as any other.")));
+    }
+    if (asset.kind === "image" && role !== "guide") {
+      const blocked = (next) => S.reroleBlocked(segment, asset, next, this.timeline);
+      rows.push(this.irow(t("Used as"), this.segmented([
+        ["first_frame", t("Start frame"), null, Boolean(blocked("first_frame"))],
+        ["last_frame", t("End frame"), null, Boolean(blocked("last_frame"))],
+        ["reference", t("Reference"), null, Boolean(blocked("reference"))],
+      ], role, (next) => {
+        const why = blocked(next);
+        if (why) { this.refuse(why); return; }
+        S.rerole(segment, asset, next);
+        this.commit();
+      }), role !== "first_frame" ? blocked("first_frame") : null));
+    }
+    const remove = this.removerFor(segment, asset);
+    rows.push(el("div", { class: "mmc-reel-actions" }, [
+      ...(this.canAsk() && asset.kind === "image" ? [el("button", { class: "mmc-reel-btn", text: t("Ask Stagehand to change it"),
+        onclick: () => this.handWindow.ask(t("Change {where}/@{handle}: ", { where: n, handle })) })] : []),
+      el("button", { class: "mmc-reel-btn quiet", text: t("Shot {n}", { n }), onclick: () => this.select({ kind: "shot", index }) }),
+      ...(remove ? [el("button", { class: "mmc-reel-btn quiet danger", text: t("Take it off"),
+        title: t("Undo brings it back."), onclick: () => { remove(); this.select({ kind: "shot", index }); } })] : []),
     ]));
     return el("div", { class: "mmc-reel-inspect-body" }, rows);
   }

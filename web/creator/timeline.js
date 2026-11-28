@@ -134,7 +134,8 @@ export class Timeline extends Reel {
       "The timeline is open.",
       sel?.kind === "shot" ? `Selected: shot ${sel.index + 1}.`
         : sel?.kind === "join" ? `Selected: the join between shot ${sel.index} and shot ${sel.index + 1}.`
-        : sel?.kind === "cast" || sel?.kind === "ref" ? `Selected: @${sel.handle}.` : "Nothing is selected.",
+        : sel?.kind === "cast" || sel?.kind === "ref" ? `Selected: @${sel.handle}.`
+        : sel?.kind === "picture" ? `Selected: @${sel.handle} on shot ${sel.index + 1}.` : "Nothing is selected.",
       `The frame is ${width} by ${height}. The longest shot this film's model renders is ${rulesFor(S.pieceFamily(this.timeline)).maxSeconds} s.`,
     ].join(" ");
   }

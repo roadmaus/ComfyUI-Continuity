@@ -6,6 +6,19 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**A shot shows what it opens and ends on, and a picture opens an inspector of its own.** A
+start or end frame was one more thumbnail among a shot's references, so a shot that opened on
+a picture looked like every other. Frames are now drawn at the bottom corners of a shot's card
+and beside its words, and the shot's inspector has **Opens on** and **Ends on** rows apart from
+its other pictures, saying where a continuing shot's first frame comes from instead. A frame
+opens an inspector of its own (`{kind: "picture"}`, in the timeline and the bench): the
+picture, the words Stagehand made it from, the other pictures made with it to swap in, what it
+is used as, and the ways to ask Stagehand to change it or take it off. An empty corner on the
+selected card asks Stagehand for a frame with the message begun and not sent, and the pictures
+made in a conversation sit in a row in Stagehand's window, each one click from the selected
+shot or the whole film. Placing one goes through the same rule as Stagehand's own
+(`state.placePicture`), so a start frame on a continuing shot is refused the same way.
+
 **Stagehand makes pictures when it is asked to.** It could build a film and never render
 anything, so a start frame was a trip to the pre-stage and back by hand. It now makes
 pictures on the pre-stage beside the timeline, with that node's model, LoRAs, turbo switch

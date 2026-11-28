@@ -24,8 +24,9 @@ import { markdown } from "./markdown.js";
 import { t } from "./i18n.js";
 import * as S from "./state.js";
 import { syncStagingWords } from "./blockout.js";
-import { Stagehand, refinerRequest, MOST_PICTURES } from "./stagehand.js";
-import { PromptBox } from "./prompt.js";
+import { Stagehand, refinerRequest, MOST_PICTURES, madeOf } from "./stagehand.js";
+import { PromptBox, focusEnd } from "./prompt.js";
+import { openChoicePopover } from "./pills.js";
 import { viewUrl } from "./api.js";
 import { remoteStatus, openSettings as openRefinerSettings } from "./refine.js";
 import { Transcript, failRow, failureOf, againWords, scaled, isPicture, enlarge, PICTURE_EDGE } from "./talk.js";
@@ -400,6 +401,9 @@ export class StagehandWindow {
     this.log = el("div", { class: "mmc-sh-log", role: "log", "aria-label": t("The conversation") });
     this.transcript = new Transcript(this.log);
     this.chips = el("div", { class: "mmc-sh-chips", hidden: true });
+    // The pictures made in this conversation, newest last, each one press
+    // from going on the film.
+    this.shelf = el("div", { class: "mmc-sh-shelf", hidden: true, role: "list", "aria-label": t("Pictures made in this conversation") });
     this.file = el("input", { type: "file", accept: "image/*", multiple: "", hidden: true,
       onchange: () => { this.attach([...this.file.files]); this.file.value = ""; } });
     this.pictureButton = el("button", { class: "mmc-sh-picture", "aria-label": t("Attach a picture"),
@@ -451,6 +455,7 @@ export class StagehandWindow {
       ]),
       this.log,
       el("div", { class: "mmc-sh-composer" }, [
+        this.shelf,
         this.chips,
         el("div", { class: "mmc-sh-row mmc-sh-write" }, [this.pictureButton, this.box.root, this.sendButton, this.file]),
         this.note,
@@ -477,6 +482,49 @@ export class StagehandWindow {
     this.box.root.focus();
     // Whose server it is on is the server's to say, once.
     remoteStatus().then((status) => { this.remote = status; this.renderModel(); }, () => {});
+  }
+
+  /** Open with a message written and not sent: an empty frame's way here.
+   *  The person finishes the sentence, since a picture is a render. A message
+   *  being written already is kept, after it. */
+  ask(words) {
+    this.toggle(true);
+    const kept = this.box.getValue().trim();
+    const text = kept && !kept.startsWith(words.trim()) ? `${words}${kept}` : words;
+    this.box.setValue(text);
+    this.talk.draft = text;
+    focusEnd(this.box.root);
+  }
+
+  /** The pictures made in this conversation. */
+  renderShelf() {
+    const made = this.talk.hand.made ?? [];
+    this.shelf.hidden = !made.length;
+    const key = made.map((item) => item.file).join("|");
+    if (this.shelf.dataset.key === key) return;
+    this.shelf.dataset.key = key;
+    this.shelf.replaceChildren(...made.map((item) => el("button", {
+      class: "mmc-sh-made", role: "listitem", title: t("{name}: put it on the film, or look closer", { name: item.name }),
+      "aria-label": t("{name}: put it on the film, or look closer", { name: item.name }),
+      onclick: (event) => this.offer(event.currentTarget, item),
+    }, [el("img", { src: viewUrl(item.file, { preview: true }), alt: "" }), el("span", { text: item.name })])));
+  }
+
+  /** Where one of the conversation's pictures can go, as a list to pick from. */
+  offer(anchor, item) {
+    const look = { label: t("Look closer"), look: true };
+    const spots = this.bench?.pictureSpots?.() ?? [];
+    openChoicePopover(anchor, {
+      title: t("{name} on the film", { name: item.name }),
+      options: [...spots, look],
+      label: (option) => option.label,
+      sub: (option) => option.why ?? null,
+      onPick: (option) => {
+        if (option.look) { this.enlarge(viewUrl(item.file)); return; }
+        const together = this.talk.hand.made.filter((other) => other.batch === item.batch);
+        this.bench.putPicture(option.place, item.file, madeOf(item, together));
+      },
+    });
   }
 
   openSettings(anchor) {
@@ -529,6 +577,7 @@ export class StagehandWindow {
     const { working } = this.talk;
     this.restartButton.disabled = working || !this.talk.items.length;
     this.renderLog();
+    this.renderShelf();
     // The composer: free unless it is working, and shut only by having no model.
     this.box.root.contentEditable = working || !model ? "false" : "true";
     this.box.root.classList.toggle("off", working || !model);

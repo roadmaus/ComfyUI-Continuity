@@ -2573,11 +2573,13 @@ class Blockout extends Reel {
     if (sel?.kind === "join" && sel.index < 1) this.sel = null;
     if (sel?.kind === "set" && !(this.timeline.sets ?? []).some((set) => set.id === sel.id)) this.sel = null;
     if (sel?.kind === "thing" && !this.selectedThing()) this.sel = null;
+    if (sel?.kind === "picture" && !this.pictureAt(sel)) this.sel = null;
     this.settlePicks();
     this.renderPlayer();
     const kind = this.sel?.kind;
     const segment = kind === "shot" ? this.timeline.segments[this.sel.index] : null;
     const body = kind === "join" ? this.inspectJoin(this.sel.index)
+      : kind === "picture" ? this.inspectPicture(this.sel.index, this.sel.handle)
       : kind === "shot" ? (S.isClip(segment) ? this.inspectClip(this.sel.index) : this.inspectStagedShot(this.sel.index))
       : kind === "cast" ? this.inspectCast(this.sel.handle)
       : kind === "ref" ? this.inspectRef(this.sel.handle)
