@@ -6,6 +6,17 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stagehand sees what is attached.** It was told a shot's text and length and nothing of the
+files on it, so a shot that opened on a picture or followed a clip was one it could not see,
+and it wrote over start frames it had never looked at. The scene now names every file on the
+film and on each shot by what it does there (the start frame, the end frame, a reference
+picture or clip, a guide, a shot that is a finished clip), and a small picture of each goes
+with the first message after it is attached or changed, six a message at most, the rest with
+the next. A clip is read as three frames across what of it plays, its trim if it has one, not
+by the one frame past its leader: the thumb route takes `at=fraction[,start,end]` for that.
+`look_at`, in the timeline and the bench, shows any attachment larger, a clip as four frames,
+or a cast member's pictures. A sound has no picture and is only named.
+
 **A take can be locked, and a shot can be shot by itself.** A kept take was let go by the
 smallest edit to its shot, and by any new take of the shot it continues from, so a comma
 meant a reshoot. The padlock at the end of a shot's line (or Lock take on its side) now keeps

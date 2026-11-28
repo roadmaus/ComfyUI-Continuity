@@ -145,7 +145,7 @@ def _seek_past_the_leader(container, stream):
         pass
 
 
-def _render_thumb(path, out, crop=None, full=False):
+def _render_thumb(path, out, crop=None, full=False, at=None):
     """A thumbnail of a picture or a clip, as its player shows it.
 
     A still goes through PIL with its orientation tag applied — a phone stores
@@ -160,6 +160,12 @@ def _render_thumb(path, out, crop=None, full=False):
     `crop` is a framing (`crop.Crop`) applied to the upright picture — the
     same call `media.load_image` makes, so what the chip shows is what the
     render reads. `full` skips the downscale.
+
+    `at` is where in a clip the frame is taken, `(fraction, start, end)`: that
+    far between `start` and `end` seconds, either of which may be None for the
+    clip's own ends. Stagehand reads a clip by a few frames across it, since
+    the one past the leader says nothing of where the clip goes. A still has
+    one picture and ignores it.
     """
     from . import crop as framing
 
@@ -168,7 +174,7 @@ def _render_thumb(path, out, crop=None, full=False):
             image = ImageOps.exif_transpose(picture)
             image.load()
     except UnidentifiedImageError:
-        image = _clip_still(path)
+        image = _clip_still(path, at)
     image = framing.pil(image, crop)
     if not full:
         image.thumbnail((THUMB_LONG_EDGE, THUMB_LONG_EDGE), Image.LANCZOS)
@@ -177,14 +183,47 @@ def _render_thumb(path, out, crop=None, full=False):
     image.save(out, "WEBP", quality=THUMB_QUALITY, method=4)
 
 
-def _clip_still(path):
+def _seek_to(container, stream, at):
+    """Move to the first frame at or after `at` (see `_render_thumb`), and
+    -> the time in seconds it is in the stream, or None where the clip has no
+    duration to measure a fraction of."""
+    import av
+
+    fraction, start, end = at
+    length = float(container.duration / av.time_base) if container.duration else None
+    start = max(0.0, start or 0.0)
+    end = end if end is not None else length
+    if end is None or end <= start:
+        return None
+    seconds = start + (end - start) * min(1.0, max(0.0, fraction))
+    if length:
+        # The last frame begins a little before the container ends.
+        seconds = min(seconds, max(0.0, length - 0.05))
+    try:
+        container.seek(int(seconds / stream.time_base), stream=stream, backward=True)
+    except Exception:  # noqa: BLE001
+        container.seek(0)
+    return seconds
+
+
+def _clip_still(path, at=None):
     import av
 
     with av.open(path) as container:
         stream = container.streams.video[0]
         stream.thread_type = "AUTO"
-        _seek_past_the_leader(container, stream)
-        frame = next(container.decode(stream), None)
+        wanted = _seek_to(container, stream, at) if at is not None else None
+        if wanted is None:
+            _seek_past_the_leader(container, stream)
+            frame = next(container.decode(stream), None)
+        else:
+            # A seek lands on the keyframe before: decode forward to the moment.
+            # Half a frame early counts, so a moment between two frames takes the nearer.
+            slack = 0.5 / float(stream.average_rate) if stream.average_rate else 0.0
+            frame = None
+            for frame in container.decode(stream):
+                if frame.time is None or frame.time >= wanted - slack:
+                    break
         if frame is None:
             # The seek landed past the last usable keyframe: take it from the top.
             container.seek(0)
@@ -197,7 +236,7 @@ def _clip_still(path):
         return image.rotate(90 * turn, expand=True) if turn else image
 
 
-async def thumbnail(path, crop=None, full=False):
+async def thumbnail(path, crop=None, full=False, at=None):
     """-> path to a webp still of this file, or None if it has no readable picture.
 
     A framed one is cached under its framing — a chip whose crop is redrawn
@@ -208,8 +247,10 @@ async def thumbnail(path, crop=None, full=False):
         kind += "|" + ",".join(str(v) for v in crop.key())
     if full:
         kind += "|full"
+    if at is not None:
+        kind += "|at" + ",".join("" if v is None else f"{v:g}" for v in at)
     return await _produce(path, kind, "webp",
-                          lambda source, out: _render_thumb(source, out, crop, full))
+                          lambda source, out: _render_thumb(source, out, crop, full, at))
 
 
 # ---- waveform ---------------------------------------------------------------

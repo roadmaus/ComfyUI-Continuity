@@ -12,6 +12,14 @@ names them as @handle; their pictures and description go with it. The video
 model sees those pictures, so a text names somebody who has pictures and does
 not say what they look like.
 
+A shot can have files attached: a start frame the shot opens on, an end frame
+it ends on, reference pictures and clips, and a guide whose shapes and motion
+it follows. The film can have references of its own. The scene names each by
+what it does, a small picture of each comes with the message after it is
+attached, and look_at shows any of them closer. A shot that opens or ends on a
+picture is that picture there: its text says what happens from it or towards
+it, and does not describe it otherwise.
+
 Between two shots is a join. Where the picture continues, the next shot starts
 from the last frames of the one before: the same place and people, carrying
 on. Where it cuts, the next shot starts fresh and sees nothing of the one

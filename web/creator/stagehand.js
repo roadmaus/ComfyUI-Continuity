@@ -105,7 +105,7 @@ function shotLines(timeline, segment, index) {
   // A kept take is the shot as it was rendered: changing the shot lets it go.
   const kept = S.takeOn(segment) ? ", has a kept take that a change to the shot releases" : "";
   const worn = segment.loras?.length ? ` On this shot: ${loraList(segment.loras)}.` : "";
-  const out = [`Shot ${index + 1}: ${round(segment.duration_s)} s, ${set ? `on set "${set.name}"` : "not staged yet"}${kept}. Text: ${segment.prompt || "none"}${worn}`];
+  const out = [`Shot ${index + 1}: ${round(segment.duration_s)} s, ${set ? `on set "${set.name}"` : "not staged yet"}${kept}. Text: ${segment.prompt || "none"}${attachedLine(timeline, segment)}${worn}`];
   if (!staging) return out;
   const at = (mark) => `${round(mark.t)} s (${[mark.x, mark.y ?? 0, mark.z].map(round).join(", ")})`;
   if (staging.camera.length) {
@@ -130,6 +130,7 @@ export function sceneText(timeline, setId) {
     timeline.soundscape && `Sound: ${timeline.soundscape}`,
     timeline.music && `Music: ${timeline.music}`,
     timeline.subjects?.length && `Cast: ${timeline.subjects.map((member) => castWords(member, timeline)).join("; ")}`,
+    timeline.assets?.length && `References: ${timeline.assets.map((asset) => referenceWords(timeline, asset)).join(", ")}`,
     timeline.loras?.length && `On the whole film: ${loraList(timeline.loras)}`,
     timeline.sets?.length > 1 && `Sets: ${timeline.sets.map((item) => `"${item.name}"`).join(", ")}`,
     set ? `Set "${set.name}", ${set.objects.length} objects:` : "There is no set yet.",
@@ -156,7 +157,7 @@ function filmShotLine(timeline, segment, index) {
   const sent = !cast.length || !segment.prompt ? "" : named.size ? ` Cast in it: ${cast.filter((member) => named.has(member.handle)).map((member) => `@${member.handle}`).join(", ")}.`
     : " Cast in it: nobody, since the text names no @handle.";
   const worn = segment.loras?.length ? ` On this shot: ${loraList(segment.loras)}.` : "";
-  return `Shot ${index + 1}: ${round(segment.duration_s)} s${join}${set ? `, staged in 3D on set "${set.name}"` : ""}${kept}. Text: ${segment.prompt || "none"}${sent}${worn}`;
+  return `Shot ${index + 1}: ${round(segment.duration_s)} s${join}${set ? `, staged in 3D on set "${set.name}"` : ""}${kept}. Text: ${segment.prompt || "none"}${sent}${attachedLine(timeline, segment)}${worn}`;
 }
 
 /** A cast member as the film's text lists them, with the LoRAs they wear on
@@ -351,6 +352,139 @@ async function smallPicture(asset) {
   return canvas.toDataURL("image/png");
 }
 
+// ---- what is attached ---------------------------------------------------------------
+//
+// Stagehand was told a shot's text and length and nothing of the files on it, so
+// a shot that opens on a picture, or follows a clip, was a shot it could not see:
+// it wrote over a start frame it had never looked at. Each file is now named in
+// the scene by what it does there, a small picture of each goes with the first
+// message after it is attached, and `look_at` looks at any of them closer. A
+// clip is read as a few frames across what of it plays, not by one.
+
+/** How many attached files a message shows, a small picture each. The rest go
+ *  with the next message, and `look_at` shows any of them at once. */
+const MOST_ATTACHED = 6;
+/** Where a clip is read, as fractions of what of it plays: a small strip with
+ *  a message, a grid of four for `look_at`. */
+const CLIP_STRIP = [0.05, 0.5, 0.95];
+const CLIP_GRID = [0.02, 0.35, 0.65, 0.98];
+/** The long edge of each of `look_at`'s pictures, and of a frame in its grid. */
+const CLOSE_EDGE = LOOK_WIDE, CLOSE_FRAME = LOOK_WIDE / 2;
+
+const isPicture = (asset) => asset.kind === "image" || S.isRefMod(asset);
+/** A file with something to look at: not a sound, nor a clip kept for its sound alone. */
+const visible = (asset) => isPicture(asset) || (asset.kind === "video" && !S.soundOnly(asset));
+
+/** An attached file, in words: what it is and what it does on its shot. */
+export function attachedWords(asset) {
+  const role = S.roleOf(asset);
+  const what = isPicture(asset) ? "picture" : asset.kind === "audio" || S.soundOnly(asset) ? "sound" : "clip";
+  const words = role === "first_frame" ? `the start frame, a ${what} the shot opens on`
+    : role === "last_frame" ? `the end frame, a ${what} the shot ends on`
+    : role === "guide" ? `a guide ${what}, whose shapes and motion the shot follows`
+    : asset.kind === "video" && asset.track === "picture" ? "a reference clip, its picture only"
+    : `a reference ${what}`;
+  return asset.enabled === false ? `${words}, switched off` : words;
+}
+
+/** The handles the cast's pictures go by. */
+const castHandles = (timeline) => new Set((timeline.subjects ?? []).flatMap((member) => member.from ?? []));
+
+/** A shot's own files. A piece of one shot keeps its cast's pictures on it
+ *  (`S.castAssets`), and those are the cast's, said there. */
+function shotFiles(timeline, segment) {
+  if (S.isClip(segment)) return [];
+  const cast = timeline.segments.length === 1 ? castHandles(timeline) : new Set();
+  return (segment.assets ?? []).filter((asset) => !cast.has(asset.handle));
+}
+
+/** What is attached to a shot, as the scene says it, or "". */
+function attachedLine(timeline, segment) {
+  const files = shotFiles(timeline, segment);
+  return files.length ? ` Attached: ${files.map((asset) => `@${asset.handle}, ${attachedWords(asset)}`).join("; ")}.` : "";
+}
+
+/** The film's references, which are not on one shot, in words. */
+function referenceWords(timeline, asset) {
+  const member = (timeline.subjects ?? []).find((item) => item.from?.includes(asset.handle));
+  return `@${asset.handle} (${member ? `a ${isPicture(asset) ? "picture" : asset.kind === "video" ? "clip" : "sound"} of @${member.handle}` : attachedWords(asset)})`;
+}
+
+/**
+ * Everything attached that has a picture, in the order the film has it:
+ * `{key, label, file, clip, crop, trim, handle, shot}`. The key changes when
+ * the file, its handle, its role or a clip's trim does, so a changed
+ * attachment is shown again; not when shots are reordered, since the scene
+ * says where each is. The cast's pictures are `castPictures`'s, not in here.
+ */
+export function attachments(timeline) {
+  const cast = castHandles(timeline), out = [];
+  const spot = (asset) => ({ file: asset.filename, clip: !isPicture(asset), crop: S.thumbCrop(asset), trim: asset.trim ?? null });
+  for (const asset of timeline.assets ?? []) {
+    if (cast.has(asset.handle) || !visible(asset)) continue;
+    out.push({ key: `film|${asset.handle}|${asset.filename}|${S.roleOf(asset)}`, label: `@${asset.handle}, a reference of the film`,
+      handle: asset.handle, shot: 0, ...spot(asset) });
+  }
+  timeline.segments.forEach((segment, index) => {
+    if (S.isClip(segment)) {
+      if (!segment.filename) return;
+      out.push({ key: `clip|${segment.filename}|${JSON.stringify(segment.trim ?? null)}`, label: `shot ${index + 1}, the finished clip`,
+        handle: "", shot: index + 1, file: segment.filename, clip: true, crop: segment.crop ?? null, trim: segment.trim ?? null });
+      return;
+    }
+    for (const asset of shotFiles(timeline, segment)) {
+      if (!visible(asset)) continue;
+      out.push({ key: `shot|${asset.handle}|${asset.filename}|${S.roleOf(asset)}`, label: `shot ${index + 1} @${asset.handle}, ${attachedWords(asset)}`,
+        handle: asset.handle, shot: index + 1, ...spot(asset) });
+    }
+  });
+  return out;
+}
+
+/** One picture fetched and redrawn to fit `edge` on its long side, or null
+ *  where the file is gone. */
+async function fetched(url, edge) {
+  let drawn;
+  try {
+    const answer = await fetch(url);
+    if (!answer.ok) return null;
+    drawn = await createImageBitmap(await answer.blob());
+  } catch {
+    return null;
+  }
+  const scale = Math.min(1, edge / Math.max(drawn.width, drawn.height));
+  return { drawn, w: Math.max(1, Math.round(drawn.width * scale)), h: Math.max(1, Math.round(drawn.height * scale)) };
+}
+
+/** Pictures laid out `columns` across with a gap, as one PNG `data:` URL, or
+ *  null where none came. PNG since not every server reads the WebP the thumb
+ *  route serves. */
+function sheet(pictures, columns) {
+  const got = pictures.filter(Boolean);
+  if (!got.length) return null;
+  const across = Math.min(columns, got.length), rows = Math.ceil(got.length / across), gap = got.length > 1 ? 4 : 0;
+  const cellW = Math.max(...got.map((one) => one.w)), cellH = Math.max(...got.map((one) => one.h));
+  const canvas = Object.assign(document.createElement("canvas"), { width: across * cellW + (across - 1) * gap, height: rows * cellH + (rows - 1) * gap });
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#000";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  got.forEach((one, at) => context.drawImage(one.drawn, (at % across) * (cellW + gap), Math.floor(at / across) * (cellH + gap), one.w, one.h));
+  return canvas.toDataURL("image/png");
+}
+
+/** An attachment as a picture: a still as it is framed, a clip as frames
+ *  across its trim, left to right. `close` is `look_at`'s, larger. */
+async function attachedPicture(item, close = false) {
+  if (!item.clip) return sheet([await fetched(viewUrl(item.file, { preview: !close, crop: item.crop }), close ? CLOSE_EDGE : Infinity)], 1);
+  const span = item.trim && item.trim.end > item.trim.start ? { start: item.trim.start, end: item.trim.end } : {};
+  const frames = await Promise.all((close ? CLIP_GRID : CLIP_STRIP).map((fraction) =>
+    fetched(viewUrl(item.file, { preview: !close, crop: item.crop, at: { fraction, ...span } }), close ? CLOSE_FRAME : Infinity)));
+  return sheet(frames, close ? 2 : CLIP_STRIP.length);
+}
+
+/** How a clip's picture is laid out, in words. */
+const clipWords = (close) => (close ? "four frames across it, left to right and then the row below" : "three frames across it, left to right: start, middle, end");
+
 /** The film as the timeline has it: its texts, who and what it cites, and the
  *  shots with their joins. */
 export function filmText(timeline) {
@@ -359,7 +493,7 @@ export function filmText(timeline) {
     timeline.soundscape && `Sound: ${timeline.soundscape}`,
     timeline.music && `Music: ${timeline.music}`,
     timeline.subjects?.length && `Cast: ${timeline.subjects.map((member) => castWords(member, timeline)).join("; ")}`,
-    timeline.assets?.length && `References: ${timeline.assets.map((asset) => `@${asset.handle}`).join(", ")}`,
+    timeline.assets?.length && `References: ${timeline.assets.map((asset) => referenceWords(timeline, asset)).join(", ")}`,
     timeline.loras?.length && `On the whole film: ${loraList(timeline.loras)}`,
     ...(untouched(timeline) ? ["There are no shots yet."]
       : [...timeline.segments.map((segment, index) => filmShotLine(timeline, segment, index)), `The film is ${round(S.timelineSeconds(timeline))} s long.`]),
@@ -1298,7 +1432,55 @@ Returns:
   },
 };
 
-const PLACES = { blockout: { ...TOOLS, ...LORA_TOOLS, ...STYLE_TOOLS }, reel: { ...REEL_TOOLS, ...LORA_TOOLS, ...STYLE_TOOLS } };
+/** What `look_at` was asked for: the attachment, or a cast member's pictures.
+ *  -> `{label, items}`, or a sentence about why there is none. */
+function lookTarget(timeline, args) {
+  const handle = text(args, "handle", "", 64).replace(/^@/, "");
+  const shot = args?.shot === undefined || args?.shot === null ? null : count(args, "shot", 1, timeline.segments.length);
+  if (!handle && shot === null) throw new Error("say what to look at: a handle, a shot, or both");
+  const all = attachments(timeline);
+  if (!handle) {
+    const clip = all.find((item) => item.shot === shot && !item.handle);
+    if (clip) return { label: clip.label, items: [clip] };
+    const there = all.filter((item) => item.shot === shot).map((item) => `@${item.handle}`);
+    throw new Error(there.length ? `name which of shot ${shot}'s files: ${there.join(", ")}` : `shot ${shot} has nothing attached to look at`);
+  }
+  const member = (timeline.subjects ?? []).find((item) => item.handle === handle);
+  if (member && shot === null) {
+    const files = S.castAssets(timeline).filter((asset) => member.from?.includes(asset.handle) && visible(asset)).slice(0, 4);
+    if (!files.length) throw new Error(`@${handle} has no pictures`);
+    return { label: `@${handle}'s pictures`, items: files.map((asset) => ({ file: asset.filename, clip: !isPicture(asset), crop: S.thumbCrop(asset), trim: asset.trim ?? null })) };
+  }
+  const found = all.filter((item) => item.handle === handle && (shot === null || item.shot === shot));
+  if (found.length > 1) throw new Error(`@${handle} is on shots ${found.map((item) => item.shot).join(" and ")}: say which shot`);
+  if (found.length) return { label: found[0].label, items: found };
+  const shotFile = shot !== null && timeline.segments[shot - 1] && (timeline.segments[shot - 1].assets ?? []).find((asset) => asset.handle === handle);
+  if (shotFile && !visible(shotFile)) throw new Error(`@${handle} is a sound, with nothing to look at`);
+  throw new Error(`there is no @${handle}${shot === null ? " attached to the film" : ` on shot ${shot}`}`);
+}
+
+/** Looking at what is attached, the same in both places. */
+const look_at = {
+  doc: `Look closely at a file attached to the film: a shot's start or end frame, a reference picture or clip, a guide, a shot that is a finished clip, or a cast member's pictures. A clip is shown as four frames across what of it plays.
+
+Args:
+    handle (str, optional): Its @handle, or a cast member's handle for their pictures.
+    shot (int, optional): Number of the shot it is on. Alone, it looks at a shot that is a finished clip.
+
+Returns:
+    image: What it is.`,
+  properties: { handle: str, shot: whole },
+  ready: async (hand, args) => {
+    const { label, items } = lookTarget(hand.timeline(), args);
+    const pictures = (await Promise.all(items.map((item) => attachedPicture(item, true)))).filter(Boolean);
+    if (!pictures.length) throw new Error(`the file of ${label} could not be read`);
+    const clip = items.length === 1 && items[0].clip;
+    return { said: `${label}${clip ? `, as ${clipWords(true)}` : ""}${pictures.length > 1 ? `, ${pictures.length} pictures` : ""}.`, pictures };
+  },
+  run: (hand, draft, args, ready) => [{ type: "text", text: ready.said }, ...ready.pictures.map((url) => ({ type: "image_url", image_url: { url } }))],
+};
+
+const PLACES = { blockout: { ...TOOLS, look_at, ...LORA_TOOLS, ...STYLE_TOOLS }, reel: { ...REEL_TOOLS, look_at, ...LORA_TOOLS, ...STYLE_TOOLS } };
 
 export const tools = (place = "blockout") => Object.entries(PLACES[place]).map(([name, { doc, properties = {}, required = [] }]) =>
   ({ type: "function", function: { name, description: doc, parameters: { type: "object", properties, required } } }));
@@ -1397,6 +1579,7 @@ export class Stagehand {
     this.logged = 0;
     this.known = null;      // the scene as the model last knew it
     this.shown = new Map(); // the cast it has seen: handle -> the file it was shown
+    this.seen = new Set();  // the attachments it has seen, by `attachments`' key
     this.setId = null;      // the set it is working on
     this.abort = null;
     this.asking = null;     // the backend and model of the message being worked on
@@ -1455,6 +1638,25 @@ export class Stagehand {
     return out;
   }
 
+  /** The attached files the model has not seen as they are now, a small
+   *  picture each, at most `MOST_ATTACHED` a message. -> `{shown: [{label,
+   *  url, clip}], left}`, `left` counting those kept for the next message.
+   *  Like the cast, once is enough. */
+  async attachedPictures() {
+    const cast = new Set(this.shown.values());
+    const unseen = attachments(this.timeline()).filter((item) => !this.seen.has(item.key) && !cast.has(item.file));
+    const shown = [];
+    let left = 0;
+    for (const item of unseen) {
+      if (shown.length === MOST_ATTACHED) { left += 1; continue; }
+      const url = await attachedPicture(item);
+      // A file that is gone is not asked for again until it changes.
+      this.seen.add(item.key);
+      if (url) shown.push({ label: item.label, url, clip: item.clip });
+    }
+    return { shown, left };
+  }
+
   overview(above = false) {
     const timeline = this.timeline();
     const { objects } = this.setIn(timeline);
@@ -1472,10 +1674,13 @@ export class Stagehand {
     try {
       const attached = pictures.slice(0, MOST_PICTURES);
       const cast = await this.castPictures();
+      const files = await this.attachedPictures();
       const beside = [this.windowState(), scene !== this.known ? scene : "",
-        cast.length && `${attached.length ? "After those pictures, s" : "S"}mall pictures of the cast are attached, in this order: ${cast.map(({ handle }) => `@${handle}`).join(", ")}.`].filter(Boolean);
+        cast.length && `${attached.length ? "After those pictures, s" : "S"}mall pictures of the cast are attached, in this order: ${cast.map(({ handle }) => `@${handle}`).join(", ")}.`,
+        files.shown.length && `${attached.length || cast.length ? "After those, s" : "S"}mall pictures of what is attached to the film are attached, in this order: ${files.shown.map(({ label, clip }) => (clip ? `${label} (${clipWords(false)})` : label)).join("; ")}.`
+          + (files.left ? ` ${files.left} more come with the next message; look_at shows any of them now.` : "")].filter(Boolean);
       const said = [words, ...beside].join("\n\n");
-      attached.push(...cast.map(({ url }) => url));
+      attached.push(...cast.map(({ url }) => url), ...files.shown.map(({ url }) => url));
       // A plain string where nothing is attached: the one shape every server reads.
       this.messages.push({ role: "user", content: !attached.length ? said
         : [...attached.map((url) => ({ type: "image_url", image_url: { url } })), { type: "text", text: said }] });

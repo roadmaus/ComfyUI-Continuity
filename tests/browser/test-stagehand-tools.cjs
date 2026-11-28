@@ -33,10 +33,10 @@ const appStub = `export const app = { graph: { _nodes: [] }, extensionManager: {
 
 const NAMES = ['see_scene', 'add_objects', 'move_object', 'resize_object', 'describe_object', 'copy_object', 'remove_objects',
   'use_set', 'look_overview', 'look_from', 'look_through_camera', 'add_cast', 'write_film_text', 'add_shot', 'change_shot',
-  'remove_shot', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
+  'remove_shot', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk', 'look_at', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
   'find_styles', 'use_style', 'remove_style'];
 const REEL_NAMES = ['see_scene', 'add_cast', 'change_cast', 'write_film_text', 'add_shot', 'change_shot', 'move_shot', 'remove_shot',
-  'set_join', 'open_blockout', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
+  'set_join', 'open_blockout', 'look_at', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
   'find_styles', 'use_style', 'remove_style'];
 
 let browser, requests = 0;
@@ -71,8 +71,15 @@ async function stopped(count) {
         if (fs.existsSync(file)) return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(file) });
       }
       // The thumbnail of a cast member's picture: one grey pixel, counted.
+      // A full picture, which look_at asks core for: the same pixel, counted apart.
+      if (url.pathname === '/view') {
+        if (url.searchParams.get('filename') === 'gone.png') return route.fulfill({ status: 404, body: '' });
+        thumbs.push(`view:${url.searchParams.get('filename')}`);
+        return route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64') });
+      }
       if (url.pathname === '/continuity/thumb') {
-        thumbs.push(url.searchParams.get('filename'));
+        if (url.searchParams.get('filename') === 'gone.png') return route.fulfill({ status: 404, body: '' });
+        thumbs.push(url.searchParams.get('filename') + (url.searchParams.has('at') ? `@${url.searchParams.get('at')}` : ''));
         return route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64') });
       }
       if (url.pathname === '/continuity/stagehand/stop') {
@@ -164,6 +171,7 @@ async function stopped(count) {
     refusedWith(await one('move_object', { id: 1, x: 2 }), 'there is no set yet');
     refusedWith(await one('change_shot', { shot: 1, text: 'x' }), 'there are no shots yet');
     refusedWith(await one('look_through_camera', { shot: 1 }), 'there are no shots yet');
+    refusedWith(await one('look_at', { handle: 'door' }), 'there is no @door attached to the film');
     assert.equal((await say('go', [])).applied, 0);
   });
 
@@ -711,6 +719,58 @@ async function stopped(count) {
     // Seen once, they stay in the conversation and are not sent again.
     await say('And a fourth.', []);
     assert.deepEqual([thumbs.length, typeof sent[1].messages.at(-1).content], [2, 'string']);
+  });
+
+  await check('what is attached is named in the film, shown once a small picture each, and look_at looks closer', async () => {
+    await open({ version: 2, prompt: '', models: {},
+      assets: [{ handle: 'ref-1', kind: 'image', role: 'reference', filename: 'count.png' },
+        { handle: 'ref-9', kind: 'image', role: 'reference', filename: 'street.png' }],
+      subjects: [{ handle: 'count', from: ['ref-1'], takes: 'person' }],
+      segments: [
+        { prompt: '@count waits.', duration_s: 5, loras: [], assets: [
+          { handle: 'img-1', kind: 'image', role: 'first_frame', filename: 'door.png' },
+          { handle: 'vid-1', kind: 'video', role: 'reference', filename: 'walk.mp4', track: 'picture', trim: { start: 1, end: 3 } },
+          { handle: 'aud-1', kind: 'audio', role: 'reference', filename: 'rain.wav' }] },
+        { prompt: 'Rain.', duration_s: 5, loras: [], assets: [{ handle: 'img-1', kind: 'image', role: 'last_frame', filename: 'gone.png' }] },
+        { kind: 'clip', filename: 'finished.mp4', duration_s: 4 }] });
+    await page.evaluate(() => { window.place = 'reel'; });
+    sent.length = 0; thumbs.length = 0;
+    await say('Look at the shots.', []);
+    const content = sent[0].messages[0].content;
+    const words = content.at(-1).text;
+    assert.ok(words.includes('References: @ref-1 (a picture of @count), @ref-9 (a reference picture)'), words);
+    assert.ok(words.includes('Attached: @img-1, the start frame, a picture the shot opens on; @vid-1, a reference clip, its picture only; @aud-1, a reference sound.'), words);
+    assert.ok(words.includes('Attached: @img-1, the end frame, a picture the shot ends on.'), words);
+    // The cast first, then the film's references, then each shot's in order;
+    // the sound has no picture, the gone file none either, a clip three frames.
+    assert.ok(words.endsWith('After those, small pictures of what is attached to the film are attached, in this order: @ref-9, a reference of the film; '
+      + 'shot 1 @img-1, the start frame, a picture the shot opens on; shot 1 @vid-1, a reference clip, its picture only (three frames across it, left to right: start, middle, end); '
+      + 'shot 3, the finished clip (three frames across it, left to right: start, middle, end).'), words);
+    assert.equal(content.filter((part) => part.type === 'image_url').length, 5);
+    assert.deepEqual(thumbs, ['count.png', 'street.png', 'door.png', 'walk.mp4@0.05,1,3', 'walk.mp4@0.5,1,3', 'walk.mp4@0.95,1,3',
+      'finished.mp4@0.05', 'finished.mp4@0.5', 'finished.mp4@0.95']);
+    // Seen once, not sent again; a file that changes is.
+    thumbs.length = 0;
+    await say('Again.', []);
+    assert.deepEqual([thumbs.length, typeof sent[1].messages.at(-1).content], [0, 'string']);
+    await page.evaluate(() => { window.piece().segments[0].assets[0].filename = 'door2.png'; });
+    await say('And now.', []);
+    assert.deepEqual(thumbs, ['door2.png']);
+    // Closer: a picture, a clip as four frames, a cast member's pictures.
+    await page.evaluate(() => { window.place = 'reel'; });
+    thumbs.length = 0;
+    const still = await one('look_at', { handle: '@img-1', shot: 1 });
+    assert.deepEqual([still.text, still.pictures], ['shot 1 @img-1, the start frame, a picture the shot opens on.', 0]);
+    assert.deepEqual(thumbs, ['view:door2.png']);
+    assert.equal((await one('look_at', { handle: 'vid-1' })).text, 'shot 1 @vid-1, a reference clip, its picture only, as four frames across it, left to right and then the row below.');
+    assert.equal(thumbs.filter((name) => name.startsWith('walk.mp4@')).length, 4, thumbs.join(' '));
+    assert.match((await one('look_at', { shot: 3 })).text, /^shot 3, the finished clip, as four frames/);
+    assert.equal((await one('look_at', { handle: 'count' })).text, "@count's pictures.");
+    refusedWith(await one('look_at', { handle: 'img-1' }), '@img-1 is on shots 1 and 2: say which shot');
+    refusedWith(await one('look_at', { shot: 1 }), "name which of shot 1's files: @img-1, @vid-1");
+    refusedWith(await one('look_at', { handle: 'aud-1', shot: 1 }), '@aud-1 is a sound, with nothing to look at');
+    refusedWith(await one('look_at', { handle: 'img-1', shot: 2 }), 'could not be read');
+    refusedWith(await one('look_at', {}), 'say what to look at');
   });
 
   assert.deepEqual(errors, []);

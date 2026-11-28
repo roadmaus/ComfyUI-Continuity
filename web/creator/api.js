@@ -842,7 +842,7 @@ export function cropQuery(crop) {
  * survives into creator_data, so a reloaded workflow has nothing else to go on.
  * `crop` is the asset's framing blob, and a framed picture is served framed.
  */
-export function viewUrl(path, { preview = false, version = null, crop = null } = {}) {
+export function viewUrl(path, { preview = false, version = null, crop = null, at = null } = {}) {
   // A cast look's frame is not in the input folder and never was: it is a file
   // this pack ships, served out of WEB_DIRECTORY. Answered here rather than at
   // each of the dozen call sites, for the reason `media.resolve` answers it on
@@ -856,16 +856,18 @@ export function viewUrl(path, { preview = false, version = null, crop = null } =
   // A framed picture is a preview whatever was asked for: core's /view serves
   // the file as it is on disk, and the framing is not on the disk. The thumb
   // route draws the window the render will read (`preview._render_thumb`).
-  if (isFramed(crop)) return thumbUrl(path, version, cropQuery(crop), { full: !preview });
+  if (isFramed(crop)) return thumbUrl(path, version, cropQuery(crop), { full: !preview, at });
+  // A frame from within a clip (`at`, see `thumbUrl`) is only the thumb route's.
+  if (at) return thumbUrl(path, version, null, { full: !preview, at });
   // A gallery path carries ComfyUI's folder annotation ("clip.mp4 [output]").
   // The servers that take a filename parse it themselves; core's /view takes
   // the folder as a parameter instead, so it is split off here.
   const annotated = /^(.*) \[(input|output|temp)\]$/.exec(String(path));
   const clean = annotated ? annotated[1] : String(path);
-  const at = clean.lastIndexOf("/");
+  const slash = clean.lastIndexOf("/");
   const params = new URLSearchParams({
-    filename: at < 0 ? clean : clean.slice(at + 1),
-    subfolder: at < 0 ? "" : clean.slice(0, at),
+    filename: slash < 0 ? clean : clean.slice(slash + 1),
+    subfolder: slash < 0 ? "" : clean.slice(0, slash),
     type: annotated ? annotated[2] : "input",
   });
   // A preview is this pack's thumb route, not core's `/view?preview=`: core
@@ -966,13 +968,17 @@ export const describeRefMod = (filename, description) =>
  * `version` is the asset's mtime, which is what makes the URL safe to cache
  * forever: re-uploading the file changes the URL rather than staling the image.
  */
-export function thumbUrl(path, version, crop = null, { full = false } = {}) {
+export function thumbUrl(path, version, crop = null, { full = false, at = null } = {}) {
   const params = new URLSearchParams({ filename: path });
   if (version) params.set("v", String(version));
   // The framing, positional — see `crop.cropQuery` and the route's `_query_crop`.
   // `full` keeps the source's size: the subject view clicks on every pixel.
   if (crop) params.set("crop", crop);
   if (full) params.set("full", "1");
+  // A clip's frame that far through it, or through `[start, end]` seconds:
+  // `{fraction, start, end}`, the route's `_query_at`. How Stagehand reads a
+  // clip across its length rather than by the one frame past its leader.
+  if (at) params.set("at", [at.fraction, ...(at.start != null || at.end != null ? [at.start ?? "", at.end ?? ""] : [])].join(","));
   return api.apiURL(`/continuity/thumb?${params}`);
 }
 

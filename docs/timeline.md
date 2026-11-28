@@ -99,7 +99,8 @@ not the bench's, and **Open the timeline** brings you back when it is done.
 
 The conversation is the piece's, so the reel and the bench show the same one,
 and it is told where you are with each message. Everything else is as in the
-bench: the model is the refiner's, a message can carry up to four pictures,
+bench: the model is the refiner's, it sees what is attached to the film and
+its shots, a message can carry up to four pictures,
 `@` lists the cast and the cast library, editing and Shoot wait while it works,
 **Stop** ends it at once, and everything one message did is one Undo. See
 [Stagehand](tools.md#stagehand) for the whole of it.

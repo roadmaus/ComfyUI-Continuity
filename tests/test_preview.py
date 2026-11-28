@@ -114,4 +114,35 @@ check("a clip turned 180 is landscape, corner bottom-right",
 check("an unturned clip is left alone",
       corner(thumb_of(turned_clip("flat.mp4", 0))), ("TL", (64, 32)))
 
+# --- a frame from anywhere in a clip ------------------------------------------
+#
+# Stagehand reads a clip by a few frames across it. A clip that brightens frame
+# by frame says which frame came back.
+
+
+def ramp_clip(name, frames=48):
+    path = os.path.join(SCRATCH, name)
+    with av.open(path, "w") as out:
+        video = out.add_stream("libx264", rate=24)
+        video.width, video.height, video.pix_fmt = 64, 32, "yuv420p"
+        video.options = {"crf": "1", "g": "12"}
+        for k in range(frames):
+            level = int(round(255 * k / (frames - 1)))
+            out.mux(video.encode(av.VideoFrame.from_ndarray(np.full((32, 64, 3), level, np.uint8), format="rgb24")))
+        out.mux(video.encode(None))
+    return path
+
+
+def level_at(path, at):
+    out = os.path.join(SCRATCH, f"ramp-{at}.webp")
+    preview._render_thumb(path, out, at=at)
+    return round(float(np.asarray(Image.open(out).convert("L")).mean()) / 255, 1)
+
+
+ramp = ramp_clip("ramp.mp4")
+check("a clip's frame is taken at the start, the middle and the end",
+      [level_at(ramp, (f, None, None)) for f in (0.0, 0.5, 1.0)], [0.0, 0.5, 1.0])
+check("and within a trim, in seconds",
+      [level_at(ramp, (f, 0.5, 1.5)) for f in (0.0, 1.0)], [0.3, 0.8])
+
 passed("all preview tests passed — stills and clips come out the way their player shows them")

@@ -69,6 +69,7 @@ export function statusOf(name, args = {}) {
     look_overview: () => t("looking at the set"),
     look_from: () => t("looking at the set"),
     look_through_camera: () => t("looking through the camera of shot {n}", shot),
+    look_at: () => t("looking at {what}", { what: lookedAt(args) }),
     add_cast: () => t("adding to the cast"),
     change_cast: () => t("describing @{handle}", { handle: args.handle ?? "" }),
     write_film_text: () => t("writing the scene"),
@@ -92,6 +93,12 @@ export function statusOf(name, args = {}) {
   }[name] ?? (() => t("working")))();
 }
 
+/** What `look_at` was asked to look at, in a few words. */
+function lookedAt(args = {}) {
+  const handle = args.handle ? `@${String(args.handle).replace(/^@/, "")}` : "";
+  return [handle, args.shot != null && t("on shot {n}", { n: args.shot })].filter(Boolean).join(" ") || t("an attachment");
+}
+
 /** What a call did, as one quiet line in the bench's vocabulary. */
 export function lineOf(name, args = {}, content = "", set = "") {
   const shot = { n: args.shot };
@@ -108,6 +115,7 @@ export function lineOf(name, args = {}, content = "", set = "") {
     look_overview: () => (args.above === true ? t("Looked at the set from above") : t("Looked at the whole set")),
     look_from: () => t("Looked at the set from a point"),
     look_through_camera: () => t("Looked through the camera of shot {n}", shot),
+    look_at: () => t("Looked at {what}", { what: lookedAt(args) }),
     add_cast: () => t("Added @{handle} to the cast", { handle: args.handle ?? "" }),
     change_cast: () => t("Described @{handle}", { handle: args.handle ?? "" }),
     move_shot: () => t("Moved shot {n} to {to}", { n: args.shot, to: args.to }),

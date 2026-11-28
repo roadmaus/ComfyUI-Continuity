@@ -194,6 +194,21 @@ def _query_crop(text):
     return framing.parse(raw, "thumb")
 
 
+def _query_at(raw):
+    """`at=fraction[,start,end]` -> `(fraction, start, end)` or None; an
+    empty start or end is the clip's own. Raises ValueError on anything else."""
+    if not raw:
+        return None
+    parts = raw.split(",")
+    if len(parts) not in (1, 3):
+        raise ValueError(raw)
+    fraction = float(parts[0])
+    ends = [float(part) if part else None for part in parts[1:]] or [None, None]
+    if not 0.0 <= fraction <= 1.0 or any(v is not None and not (0.0 <= v < 1e6) for v in ends):
+        raise ValueError(raw)
+    return (fraction, *ends)
+
+
 @PromptServer.instance.routes.get("/continuity/thumb")
 async def asset_thumb(request):
     """A small webp of one clip or picture, the way its player shows it.
@@ -227,7 +242,13 @@ async def asset_thumb(request):
         crop = _query_crop(request.query.get("crop"))
     except framing.CropError as exc:
         return web.json_response({"error": str(exc)}, status=400)
-    thumb = await preview.thumbnail(path, crop=crop, full=request.query.get("full") == "1")
+    # `at=fraction[,start,end]` takes a clip's frame that far through it, or
+    # through its trim in seconds: how Stagehand reads a clip across its length.
+    try:
+        at = _query_at(request.query.get("at"))
+    except ValueError:
+        return web.json_response({"error": "at is fraction[,start,end]"}, status=400)
+    thumb = await preview.thumbnail(path, crop=crop, full=request.query.get("full") == "1", at=at)
     if thumb is None:
         return web.Response(status=404)
     # A caller that stamped the source's mtime into the URL has made it name one

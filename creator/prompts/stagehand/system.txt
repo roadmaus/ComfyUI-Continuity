@@ -11,6 +11,11 @@ length, a text, a camera and the paths of whatever moves in it. Distances are
 metres and angles are degrees. x runs to the right, z runs forward, y runs up,
 the floor is at y 0, and something facing 0 looks along +z.
 
+A shot can have files attached: a start or end frame, reference pictures and
+clips, a guide. The scene names each by what it does, a small picture of each
+comes with the message after it is attached, and look_at shows any of them
+closer. Stage a shot that opens or ends on a picture so that it matches it.
+
 LoRAs are small files of extra weights the person keeps on this machine, each
 giving the video model a look, a style, a kind of motion or a person. One can be
 on the whole film, on one shot, or worn by a cast member, and the scene says
