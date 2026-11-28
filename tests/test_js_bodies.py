@@ -1172,6 +1172,14 @@ try {
     sound: [{ filename: "score.wav", at_s: 0, in_s: 0, out_s: 4 }],
     models: { fl2va: "fl2va.safetensors", clip: "clip.safetensors", vae: "vae.safetensors" },
     turbo: { lora: "turbo.safetensors" },
+    // The blockout's room for this scene, the storyboard's words about it and
+    // the stamp of its last film: this scene's, and gone with it. How the
+    // storyboard holds and how the bench stages are settings, and stay.
+    sets: [{ id: "set-1", name: "Yard", objects: [{ id: 1, kind: "block", x: 0, z: 2, w: 1, h: 1, d: 1 }] }],
+    storyboard: "all",
+    storyboard_carries: "the red door, the dog",
+    staging_say: "own",
+    cut: "a1b2c3",
     segments,
   });
 
@@ -1225,6 +1233,19 @@ try {
   press(loneTool());
   out.clear.loneEmptied = lone.mmcBody.timeline.segments[0].prompt;
   out.clear.loneKept = lone.mmcBody.timeline.models.fl2va;
+
+  // A piece whose only writing is a set staged on the bench still has
+  // something to clear, and the tool says so.
+  const staged = fakeNode("MiniMaxH3Creator", "creator_data", JSON.stringify({
+    version: 2, prompt: "", segments: [{ prompt: "", assets: [], loras: [] }],
+    sets: [{ id: "set-1", name: "Yard", objects: [{ id: 1, kind: "block", x: 0, z: 2, w: 1, h: 1, d: 1 }] }],
+  }));
+  await ext.nodeCreated(staged);
+  const stagedTool = () => all(staged.mmcBody.root, "mmc-tool-danger")[0];
+  out.clear.setOnlyClearable = stagedTool()?.attrs?.disabled === undefined;
+  press(stagedTool());
+  press(stagedTool());
+  out.clear.setOnlyBlob = JSON.parse(staged.mmcBody.read()).sets ?? null;
 } catch (error) {
   out.errors.push(`clear: ${error.message}`);
 }
@@ -3961,6 +3982,14 @@ check("...which casts nobody", (clear.get("blob") or {}).get("subjects"), None)
 check("...and lays no sound", (clear.get("blob") or {}).get("sound"), None)
 check("...which keeps its weights", ((clear.get("blob") or {}).get("models") or {}).get("fl2va"),
       "fl2va.safetensors")
+check("...and leaves no set, no storyboard words and no stamp of the last film",
+      {key: (clear.get("blob") or {}).get(key) for key in ("sets", "storyboard_carries", "cut")},
+      {"sets": None, "storyboard_carries": None, "cut": None})
+check("...but keeps how the storyboard holds and how the bench stages",
+      {key: (clear.get("blob") or {}).get(key) for key in ("storyboard", "staging_say")},
+      {"storyboard": "all", "staging_say": "own"})
+check("a piece with only a set on the bench can be cleared", clear.get("setOnlyClearable"), True)
+check("...and the set goes", clear.get("setOnlyBlob"), None)
 check("an emptied piece has nothing left to clear", clear.get("disabledAfter"), True)
 check("clearing from the lone shot empties it too", clear.get("loneEmptied"), "")
 check("...and keeps the weights there as well", clear.get("loneKept"), "fl2va.safetensors")

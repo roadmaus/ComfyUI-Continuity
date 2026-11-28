@@ -32,7 +32,7 @@ import * as Guide from "./guide.js";
 import { describeRatio, rulesFor } from "./canvas.js";
 import { openStaging } from "./staging.js";
 import { Reel, probeAspectSizes, timelineGeometry, fitText, compiledFor } from "./reel.js";
-import { talkOf, StagehandWindow } from "./stagehandwindow.js";
+import { talkOf, forgetTalk, StagehandWindow } from "./stagehandwindow.js";
 
 export function openTimeline(options) {
   return new Promise((resolve) => {
@@ -1132,7 +1132,10 @@ export class TimelineBody {
       written: S.pieceWritten(this.timeline),
       // Nothing else to do about the hosted editor: the strip is a new array of
       // new cards, and `faceBody` rebuilds off exactly that identity.
-      run: () => { S.clearPiece(this.timeline); this.commit(); },
+      // Stagehand's conversation is about the piece, kept by it and not in
+      // the blob, so it is forgotten here or it would outlive the film it was
+      // about.
+      run: () => { forgetTalk(this.timeline); S.clearPiece(this.timeline); this.commit(); },
     });
   }
 

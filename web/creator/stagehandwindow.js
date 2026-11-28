@@ -41,6 +41,11 @@ export function talkOf(timeline) {
   return TALKS.get(timeline);
 }
 
+/** Forget the conversation about this piece, where there is one. */
+export function forgetTalk(timeline) {
+  TALKS.get(timeline)?.forget();
+}
+
 // ---- what a call is called ------------------------------------------------------
 
 const count = (content, word) => (typeof content === "string" ? content : "").split("\n").filter((line) => line.startsWith(word)).length;
@@ -266,6 +271,16 @@ export class Talk {
     this.hand.stop();
   }
 
+  /** The piece was emptied: what was said was about a film that is gone, and
+   *  the pictures made for it with it. A message being worked on is stopped
+   *  first, so nothing more is written into the empty piece, and the
+   *  conversation is forgotten once it has ended. */
+  forget() {
+    if (!this.working) { this.restart(); return; }
+    this.forgetting = true;
+    this.stop();
+  }
+
   send(words, pictures = []) {
     if (this.working || !refinerRequest().model) return null;
     this.items.push({ kind: "user", text: words, pictures });
@@ -316,6 +331,11 @@ export class Talk {
       this.held = null;
       this.bench?.oneStep(held);
       this.bench?.renderLock();
+      if (this.forgetting) {
+        this.forgetting = false;
+        this.items = [];
+        this.hand = this.fresh();
+      }
       this.changed();
     }
   }

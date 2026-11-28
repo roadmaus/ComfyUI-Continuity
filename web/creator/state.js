@@ -3467,6 +3467,13 @@ export function emptyTimeline() {
  * soundtrack somebody wrote for the one before it. The files are untouched —
  * what is cleared is where they were laid, which is writing like the rest.
  *
+ * The blockout's sets go with the shots staged on them: a set is the room one
+ * scene happens in, and the bench reopening on it is the last scene's room
+ * handed to the next. The storyboard's own words about what carries over are
+ * that film's too, and the stamp of the last finished film describes a piece
+ * that is no longer there. How the bench stages and how the storyboard holds
+ * (`staging_*`, `storyboard`, `storyboard_hold`) are settings, and stay.
+ *
  * The cast goes with the prose that cites it. Left behind, it is a set of
  * subjects no `@handle` in the piece names any more: they draw a shelf, they
  * ride down onto every card as `segment.cast`, and they make the next scene's
@@ -3480,7 +3487,7 @@ export function emptyTimeline() {
  * construction.
  */
 export const CLEARED_KEYS = ["prompt", "soundscape", "music", "refined", "assets", "subjects",
-                             "sound", "segments"];
+                             "sound", "segments", "sets", "storyboard_carries", "cut"];
 
 /** The shot's own writing — everything on a card that is not mirrored down onto
  *  it by `syncCanvas`, which is where the canvas and the pool arrive from. */
@@ -3512,6 +3519,8 @@ export function pieceWritten(timeline) {
   if (timeline.assets?.length) return true;
   if (timeline.subjects?.length) return true;
   if (timeline.sound?.length) return true;
+  // A set staged on the bench is the scene's room, written for this scene.
+  if (timeline.sets?.length) return true;
   const segments = timeline.segments ?? [];
   return segments.length > 1 || (segments.length === 1 && segmentWritten(segments[0]));
 }
@@ -3520,7 +3529,13 @@ export function pieceWritten(timeline) {
  *  in the node mutates it rather than replacing it. */
 export function clearPiece(timeline) {
   const blank = emptyTimeline();
-  for (const key of CLEARED_KEYS) timeline[key] = blank[key];
+  // What a fresh piece has no key for at all (the bench's sets, the
+  // storyboard's own words, the stamp of the last film) goes as a key, so the
+  // blob is the one a fresh piece writes rather than one carrying an empty one.
+  for (const key of CLEARED_KEYS) {
+    if (key in blank) timeline[key] = blank[key];
+    else delete timeline[key];
+  }
 }
 
 /**
@@ -5327,16 +5342,21 @@ export function emptyPreStage() {
  *  The machine — arch, canvas, LoRAs, turbo, the checkpoints — stays, the line
  *  the piece's Clear draws. `ref_lora` names a LoRA in the stack, so it is
  *  machine and stays; with no references it reads nothing. */
-const PRESTAGE_CLEARED_KEYS = ["prompt", "refined", "init", "refs", "subjects"];
+const PRESTAGE_CLEARED_KEYS = ["prompt", "refined", "init", "refs", "subjects", "screens"];
 
 export function preStageWritten(state) {
-  return Boolean((state.prompt || "").trim() || state.refined || state.init || state.refs?.length);
+  return Boolean((state.prompt || "").trim() || state.refined || state.init || state.refs?.length
+    || state.screens?.length);
 }
 
-/** Empty the pre-stage's writing in place — the body holds this object. */
+/** Empty the pre-stage's writing in place — the body holds this object. A
+ *  key a fresh pre-stage has none of (its screens) goes as a key. */
 export function clearPreStage(state) {
   const blank = emptyPreStage();
-  for (const key of PRESTAGE_CLEARED_KEYS) state[key] = blank[key];
+  for (const key of PRESTAGE_CLEARED_KEYS) {
+    if (key in blank) state[key] = blank[key];
+    else delete state[key];
+  }
 }
 
 export function emptyPreStageTurbo() {

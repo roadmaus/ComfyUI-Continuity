@@ -778,6 +778,39 @@ async function stopped(count) {
   });
 
 
+  await check('Clear empties a pre-stage of its screens, and forgets the conversation about a piece, stopping one at work', async () => {
+    const pre = await page.evaluate(() => {
+      const S = window.S;
+      const state = S.parsePreStage(JSON.stringify({ version: 1, prompt: '', screens: [{ device: 'phone', content: { filename: 'ui.png', kind: 'image' } }] }));
+      const written = S.preStageWritten(state);
+      S.clearPreStage(state);
+      return { written, screens: state.screens ?? null, blob: JSON.parse(S.serializePreStage(state)).screens ?? null, after: S.preStageWritten(state) };
+    });
+    assert.deepEqual(pre, { written: true, screens: null, blob: null, after: false });
+
+    const talk = await page.evaluate(async () => {
+      const W = await import('/ext/web/creator/stagehandwindow.js');
+      const piece = window.S.parseTimeline(JSON.stringify({ version: 2, prompt: 'a film', segments: [{ prompt: 'one' }] }));
+      W.forgetTalk(piece);   // nobody has talked about it: nothing to do, and no conversation made
+      const talk = W.talkOf(piece);
+      talk.items.push({ kind: 'say', text: 'about the old film' });
+      talk.hand.made.push({ name: 'p1', file: 'old.png [output]' });
+      W.forgetTalk(piece);
+      const idle = [talk.items.length, talk.hand.made.length];
+      // At work: stopped, and forgotten once the work has ended.
+      talk.items.push({ kind: 'say', text: 'still about the old film' });
+      let stopped = 0, release;
+      talk.hand.stop = () => { stopped += 1; };
+      const ended = talk.run(() => new Promise((resolve) => { release = resolve; }));
+      W.forgetTalk(piece);
+      const during = [stopped, talk.items.length > 0];
+      release();
+      await ended;
+      return { idle, during, after: [talk.items.length, talk.hand.made.length, talk.working] };
+    });
+    assert.deepEqual(talk, { idle: [0, 0], during: [1, true], after: [0, 0, false] });
+  });
+
   await check('a picture asked of the pre-stage is its own blob with the writing taken off and the request put on', async () => {
     const out = await page.evaluate(async () => {
       const P = await import('/ext/web/creator/painter.js');
