@@ -262,7 +262,9 @@ Say what the set should be, who is in it and what the shots are, and it builds
 that in the bench while you watch: objects and ready models on the set, the
 cast, the scene's text, shots, a camera for each, and who walks where. It
 looks at what it built before it says it is done, and the pictures it looked
-at are in the conversation. It never renders: Shoot stays yours.
+at are in the conversation. It never shoots the film: Shoot stays yours. It
+makes a picture on the pre-stage when you ask for one, the same way as
+[in the timeline](timeline.md#stagehand).
 
 The message box is the node's prompt box. `@` lists who is in the piece's cast
 and, under them, the cast library; somebody picked from the library is cast
@@ -282,6 +284,7 @@ invent one.
 | A failure | a server that did not answer, a reply that could not be read or a model still loading is asked again by itself, twice more, and the line that says it is working says so. One that stays failed is said in the server's words with **Try again**, which goes on from what it had done: nothing is typed again and nothing is done twice. A wrong key or a missing model is not asked again unasked. After 60 exchanges on one message it stops, with **Go on** |
 | LoRAs | it sees every LoRA on the film, on a shot and worn by the cast, with its strength and trigger words. It can search the whole LoRA library on this machine by name, title, trigger words and tags, narrowed to a base model or a folder, and read what one LoRA's sidecars say about it. It attaches a LoRA to the film, a shot or a cast member, changes its strength, its trigger words or whether it is on, and takes it off. A LoRA attached anew starts where the [LoRA manager](#lora-manager) last had it, or at the strength its author suggests |
 | Styles | it can search the style library's 941 looks by their words, and put one at the front of the film's text or a shot's, where it takes the place of a style already there, or take one off. Only the words: the library's pictures are never sent |
+| Pictures | only when asked: an image, which goes nowhere in the film, or a start frame, end frame or reference, which it puts there. They are made on the [pre-stage](the-node.md#the-pre-stage) with its own model, LoRAs and settings, one render each on ComfyUI's queue, and named p1, p2 and on so a later message can place one or build on it. A picture put on the film keeps the words it was made from and the pictures made beside it |
 | Undo | everything one message made it do is one step back, and one step forward again |
 | The transcript | what it says is drawn from its markdown: lists, tables, code and links. Under it is one line for each thing it did, which opens to the tool's own answer. A call that was refused is drawn as that, with the reason. **New conversation** forgets what was said and leaves the piece alone |
 

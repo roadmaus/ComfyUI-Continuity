@@ -1955,6 +1955,14 @@ function serializeRefined(refined) {
   };
 }
 
+/** An asset's `made` record, cleaned, or null. */
+function madeRecord(made) {
+  if (!made || typeof made !== "object" || typeof made.text !== "string") return null;
+  const strings = (list) => (Array.isArray(list) ? list.filter((item) => typeof item === "string" && item) : []);
+  const from = strings(made.from), variants = strings(made.variants);
+  return { text: made.text, ...(from.length ? { from } : {}), ...(variants.length > 1 ? { variants } : {}) };
+}
+
 /** Asset entries, stripped to what compile.py reads. Shared by a state's own
  *  list and the timeline's reference pool — same shape, same defaults. */
 function serializeAssets(assets) {
@@ -1995,6 +2003,12 @@ function serializeAssets(assets) {
     // The picture's saved renditions, by latent space (`compile.Asset.mods`).
     // Only where there are any, so a picture nobody saved adds nothing.
     if (asset.mods && Object.keys(asset.mods).length) out.mods = { ...asset.mods };
+    // How a picture Stagehand made for the film was made: its words, what it
+    // was made from, and the pictures made beside it. Nothing renders from it
+    // (`compile._parse_assets` reads only what it knows); it is kept so the
+    // picture can be made again, or swapped for one of the others.
+    const made = madeRecord(asset.made);
+    if (made) out.made = made;
     if (isPlate(asset)) {
       out.panels = asset.panels.map((panel) => ({
         handle: panel.handle, filename: panel.filename,

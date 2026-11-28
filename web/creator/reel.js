@@ -212,7 +212,7 @@ export async function compiledFor(timeline, card, seed) {
 
 export class Reel {
   constructor({ timeline, onCommit, edit = null, io = null, widgets = null, queue = null, stage = null, run = null,
-                queuePart = null, runs = null, dropRun = null, moveRun = null }, resolve) {
+                queuePart = null, runs = null, dropRun = null, moveRun = null, painter = null }, resolve) {
     this.timeline = timeline;
     // The node's stage, for what it says when a render fails. See `failed`.
     this.stage = stage;
@@ -228,6 +228,9 @@ export class Reel {
     // not be sent as asked. With it, this node's prompts on the queue, and
     // taking one off or moving it. All absent where nothing lent them.
     this.queuePart = queuePart;
+    // The pre-stage an agent makes pictures on (`painter.painterOf`), found
+    // when asked, or null where nothing lent one.
+    this.painter = painter ?? (() => null);
     this.runs = runs ?? (() => []);
     this.dropRun = dropRun;
     this.moveRun = moveRun;

@@ -88,7 +88,24 @@ rewrite a cast member's description. It can find a LoRA in your library and
 put it on the film, on one shot or on a cast member, or change or take off one
 that is there, and put a look from the style library at the front of the film's
 text or a shot's. It touches LoRAs and styles only when you ask it to. It never
-renders: Shoot stays yours.
+shoots the film: Shoot stays yours.
+
+It makes pictures on the [pre-stage](the-node.md#the-pre-stage), with whatever
+model and settings the pre-stage has, and only when you ask for one. Ask for an
+image and that is all it is: it is shown in the conversation and saved with
+your renders, and the film does not change. Ask for a frame a shot opens or
+ends on, or for a reference of a shot or of the whole film, and it makes the
+picture and puts it there. A frame is drawn the shape of the film. Ask for
+several and the first goes in; the others are kept, and "use the second one"
+puts that one in its place. Each picture it made has a name, p1, p2 and on, so
+"make the next one from p2" or "put p3 on shot 4's end" works. On a pre-stage
+model that edits pictures it can also make a changed version of one ("make it
+night"). A shot that continues from the one before opens on that shot's last
+frame, so it can't have a start frame of its own; Stagehand is told so before
+anything is rendered, and asks whether to cut the join instead. A new frame on
+a shot with a kept take lets the take go, as any change to the shot does,
+unless the take is locked. Each picture is a render on ComfyUI's queue, waited
+for inside the message, so Stop and Cancel stop it.
 
 ![Stagehand in the timeline: the message, one line for each thing it did, and the three shots it wrote in the script and on the reel](img/timeline-stagehand.png)
 

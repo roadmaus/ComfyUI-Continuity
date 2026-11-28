@@ -6,6 +6,7 @@ import { app } from "../../scripts/app.js";
 import { installStyles } from "./creator/styles.js";
 import { TimelineBody } from "./creator/timeline.js";
 import { PreStageBody } from "./creator/prestage.js";
+import { painterOf } from "./creator/painter.js";
 import { Satellite } from "./creator/satellite.js";
 import { adopted, SAMPLING_WIDGETS } from "./creator/sampling.js";
 import { rememberQueuedSeeds } from "./creator/seedmemory.js";
@@ -178,6 +179,9 @@ function togglePreStage(node) {
 /** What the two host editors hand their pre-stage pill. */
 const preStageControls = (node) => ({
   active: () => !!findPreStage(node),
+  // What Stagehand makes its pictures on: this node's pre-stage, found late
+  // for the same reason the result chips find their peer late.
+  painter: () => painterOf(findPreStage(node)),
   toggle: () => {
     togglePreStage(node);
     // The pill spawns or removes a whole node, and fullscreen hosts the pair in

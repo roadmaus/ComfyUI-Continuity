@@ -21,6 +21,7 @@ import { leadWithStyle, styleLeadOf } from "./presets.js";
 import * as S from "./state.js";
 import { rulesFor } from "./canvas.js";
 import { run as runJob, cancelPrompt } from "./queue.js";
+import { ASPECT_NAMES, nearestAspect } from "./painter.js";
 import { settings as refinerSettings, chosenModel } from "./refine.js";
 import { asking } from "./talk.js";
 import { MODELS, MODEL_GROUPS } from "./setmodels.js";
@@ -1432,6 +1433,299 @@ Returns:
   },
 };
 
+// ---- pictures ----------------------------------------------------------------------
+//
+// Stagehand makes pictures on the pre-stage, the image node beside the timeline
+// (`painter.js`), and only when it is asked to in words: a picture is a render,
+// and a render is the person's to ask for. Two kinds of asking, two tools. An
+// image is only a picture: it is shown in the conversation and saved with the
+// person's renders, and the film does not change. A still is a picture for the
+// film, put where it was asked for: the frame a shot opens or ends on, or a
+// reference. The film keeps, beside the file, the words it was made from and
+// the other pictures made with it (`made`), so it can be made again.
+//
+// Every picture made in a conversation has a name, p1, p2 and on, which is how
+// the model puts one on the film later or builds the next on it. The render is
+// waited for inside the call: a picture takes seconds, and a slot that says
+// "coming" would be a piece that cannot be shot. Where it goes is checked
+// before anything is rendered, so a refusal costs no render.
+
+/** How many pictures one call makes, at most. */
+const MOST_MADE = 4;
+const PLACES_AS = ["start", "end", "reference"];
+const ROLE_OF = { start: "first_frame", end: "last_frame", reference: "reference" };
+const ASPECT_WORDS = ["film", ...ASPECT_NAMES];
+
+const pictureArgs = {
+  text: str, count: whole, from: { type: "array", items: str },
+};
+const PICTURE_ARGS_DOC = `    text (str): What the picture shows, written for an image model: who and what is in it, where, the light, the framing. Somebody or something named in from is named, not described again.
+    count (int, optional): How many to make, 1 to ${MOST_MADE}, each from a new seed. Default 1.
+    from (list[str], optional): Pictures to make it from: a cast member's @handle for their picture, an attached file's @handle (as 3/@img-1 for the one on shot 3 where two shots have one), or a picture made before, as p2. The model reads only so many; the answer says when it reads none.`;
+
+/** The pre-stage, or a sentence about why there is none. */
+function painterIn(hand) {
+  const painter = hand.painter?.();
+  if (!painter) throw new Error("there is no pre-stage beside this timeline to make pictures on. The person adds one with the pre-stage pill");
+  return painter;
+}
+
+/** A picture made earlier in the conversation, by its name. */
+function madeIn(hand, name) {
+  const key = String(name ?? "").trim().replace(/^@/, "").toLowerCase();
+  const found = hand.made.find((item) => item.name === key);
+  if (!found) {
+    throw new Error(hand.made.length ? `there is no picture ${name}: the pictures made so far are ${hand.made.map((item) => item.name).join(", ")}`
+      : `there is no picture ${name}: none has been made yet`);
+  }
+  return found;
+}
+
+/** Every attached picture of the film, with where it is: `{asset, shot}`. */
+function attachedPictures(timeline) {
+  const out = (timeline.assets ?? []).map((asset) => ({ asset, shot: 0 }));
+  timeline.segments.forEach((segment, index) => {
+    if (S.isClip(segment)) return;
+    for (const asset of segment.assets ?? []) out.push({ asset, shot: index + 1 });
+  });
+  return out.filter(({ asset }) => isPicture(asset) && asset.filename);
+}
+
+/** One entry of `from` as a file: `{name, file}`. */
+function sourceOf(hand, timeline, given) {
+  const said = String(given ?? "").trim();
+  if (/^@?p\d+$/i.test(said)) {
+    const made = madeIn(hand, said);
+    return { name: made.name, file: made.file };
+  }
+  const [, shotWords, handleWords] = /^(?:(\d+)\s*\/\s*)?@?([A-Za-z][\w-]*)$/.exec(said) ?? [];
+  if (!handleWords) throw new Error(`"${said}" in from is not a picture: name a cast member or a file as @handle, or a picture made before as p1`);
+  const shot = shotWords ? Number(shotWords) : null;
+  const member = shot === null && (timeline.subjects ?? []).find((item) => item.handle === handleWords);
+  if (member) {
+    const file = castFile(timeline, member);
+    if (!file) throw new Error(`@${member.handle} has no picture to make it from`);
+    return { name: `@${member.handle}`, file: file.filename };
+  }
+  const found = attachedPictures(timeline).filter(({ asset, shot: at }) => asset.handle === handleWords && (shot === null || at === shot));
+  const files = new Set(found.map(({ asset }) => asset.filename));
+  if (files.size > 1) throw new Error(`@${handleWords} is on shots ${found.map(({ shot: at }) => at || "the film").join(" and ")}: name it as ${found[0].shot || 1}/@${handleWords}`);
+  if (!found.length) throw new Error(`there is no picture @${handleWords}${shot === null ? "" : ` on shot ${shot}`} to make it from`);
+  return { name: `${shot ? `${shot}/` : ""}@${handleWords}`, file: found[0].asset.filename };
+}
+
+/** Where a still goes, read and checked against the piece as it stands, before
+ *  anything is rendered. -> `{index, role, where}`, `index` null for the film. */
+function stillPlace(timeline, args) {
+  const as = oneOf(args.as ?? "reference", PLACES_AS, "place");
+  const role = ROLE_OF[as];
+  if (args.shot === undefined || args.shot === null) {
+    if (role !== "reference") throw new Error(`a ${as} frame is a shot's: say which shot`);
+    return { index: null, role, where: "a reference of the whole film" };
+  }
+  const { index } = shotIn(timeline, args);
+  const where = as === "reference" ? `a reference of shot ${index + 1}` : `the frame shot ${index + 1} ${as === "start" ? "opens" : "ends"} on`;
+  // Tried on a copy, with a file that is not there: the same refusals the
+  // placing gives, said before the render rather than after it.
+  const draft = S.parseTimeline(S.serializeTimeline(timeline));
+  S.syncTimeline(draft);
+  putFile(draft, { index, role }, { file: "(not made yet)", name: "" }, null);
+  return { index, role, where };
+}
+
+/** A handle no file of the film has now, so a citation cannot mean two files. */
+function freeHandle(draft) {
+  const taken = new Set(attachedPictures(draft).map(({ asset }) => asset.handle));
+  for (const segment of draft.segments) for (const asset of segment.assets ?? []) taken.add(asset.handle);
+  for (const asset of draft.assets ?? []) taken.add(asset.handle);
+  for (let n = 1; ; n += 1) if (!taken.has(`img-${n}`)) return `img-${n}`;
+}
+
+/** Put a picture on the film where `place` says. A frame already there is
+ *  replaced, which the answer says. -> the sentence of what was done. */
+function putFile(draft, { index, role }, picture, made) {
+  const target = index === null ? draft : draft.segments[index];
+  target.assets ??= [];
+  let replaced = null;
+  if (role !== "reference") {
+    replaced = S.frameAsset(target, role);
+    if (index !== null) {
+      const why = S.blockedReason(target, role);
+      if (why) throw new Error(why);
+    }
+  }
+  const asset = { handle: freeHandle(draft), kind: "image", role, filename: picture.file,
+    ...(role === "reference" ? { ref_size: "max" } : {}),
+    ...(made ? { made } : {}) };
+  if (replaced) target.assets = target.assets.filter((entry) => entry !== replaced);
+  target.assets.push(asset);
+  const problem = S.overflow(target, draft);
+  if (problem) throw new Error(problem);
+  return { asset, replaced };
+}
+
+/** What a placed picture keeps of how it was made. */
+const madeOf = (made, all) => ({ text: made.text, ...(made.from.length ? { from: made.from } : {}),
+  ...(all.length > 1 ? { variants: all.map((item) => item.file) } : {}) });
+
+/** Render `count` pictures and keep each under a name. -> `{made, shown, note}`. */
+async function paint(hand, args, { aspect = null, edit = false, sources = null } = {}) {
+  const painter = painterIn(hand);
+  const words = text(args, "text").trim();
+  if (!words) throw new Error("text is empty: say what the picture shows");
+  const many = args.count === undefined || args.count === null ? 1 : count(args, "count", 1, MOST_MADE);
+  const timeline = hand.timeline();
+  const from = sources ?? (args.from === undefined || args.from === null ? []
+    : (Array.isArray(args.from) ? args.from : [args.from]).map((given) => sourceOf(hand, timeline, given)));
+  if (from.length > painter.maxPictures) {
+    throw new Error(painter.maxPictures ? `${painter.label}, the pre-stage's model, reads at most ${painter.maxPictures} picture${painter.maxPictures === 1 ? "" : "s"} beside the words`
+      : `${painter.label}, the pre-stage's model, reads no pictures, only words: leave from out and say what is in it`);
+  }
+  const made = [];
+  const batch = (hand.batches = (hand.batches ?? 0) + 1);
+  let note = "";
+  for (let k = 0; k < many; k++) {
+    hand.told({ kind: "painting", done: k, of: many });
+    try {
+      const file = await painter.make({ text: words, pictures: from.map((item) => item.file), aspect, edit, signal: hand.abort?.signal });
+      made.push(hand.keep({ file, text: words, from: from.map((item) => item.name), batch }));
+    } catch (exc) {
+      // A Stop ends the message; anything else ends the pictures, keeping those made.
+      if (exc?.stopped || !made.length) throw exc;
+      note = ` The rest were not made: ${exc.message ?? exc}.`;
+      break;
+    }
+  }
+  const shown = await Promise.all(made.map((item) => attachedPicture({ file: item.file, clip: false, crop: null })));
+  return { made, shown, note, label: painter.label };
+}
+
+/** A tool's answer: what was said, then each picture small. */
+const withPictures = (said, shown) => [{ type: "text", text: said },
+  ...shown.filter(Boolean).map((url) => ({ type: "image_url", image_url: { url } }))];
+
+const names = (made) => made.map((item) => item.name).join(", ");
+
+const PICTURE_TOOLS = {
+  make_image: {
+    doc: `Make pictures with the image model of the pre-stage, the image node beside the timeline. Only when the person asks you for a picture, an image or a still in so many words; never on your own. These are only pictures: nothing in the film changes, and they are saved with the person's renders. Each picture is named p1, p2 and so on, and you are shown it.
+
+Args:
+${PICTURE_ARGS_DOC}
+    aspect (str, optional): Its shape: "film" for the film's frame, or one of ${ASPECT_NAMES.join(", ")}. Left out, the shape the pre-stage is set to.
+
+Returns:
+    image: The pictures made, and their names.`,
+    properties: { ...pictureArgs, aspect: { type: "string", enum: ASPECT_WORDS } },
+    required: ["text"],
+    ready: async (hand, args) => {
+      const asked = args.aspect === undefined || args.aspect === null ? null : oneOf(args.aspect, ASPECT_WORDS, "aspect");
+      const aspect = asked === "film" ? filmAspect(hand.timeline()) : asked;
+      return paint(hand, args, { aspect });
+    },
+    run: (hand, draft, args, ready) => withPictures(
+      `Made ${names(ready.made)} with ${ready.label}. ${ready.made.length === 1 ? "It is only a picture" : "They are only pictures"}, not on the film.${ready.note}`, ready.shown),
+  },
+
+  make_still: {
+    doc: `Make pictures for the film with the pre-stage's image model and put the first of them where the person asked: as the frame a shot opens or ends on, or as a reference of a shot or of the whole film. Only when the person asks for that. A frame is drawn the shape of the film. A frame put where one was replaces it. A shot that continues from the one before opens on that shot's last frame, so it cannot have a start frame of its own. The pictures made beside the first are kept by their names, and put_picture puts one in its place.
+
+Args:
+${PICTURE_ARGS_DOC}
+    shot (int, optional): Number of the shot it goes on, from 1. Left out, it is a reference of the whole film.
+    as (str): "start" for the frame the shot opens on, "end" for the one it ends on, or "reference".
+
+Returns:
+    image: The pictures made, their names, and where the first was put.`,
+    properties: { ...pictureArgs, shot: whole, as: { type: "string", enum: PLACES_AS } },
+    required: ["text", "as"],
+    ready: async (hand, args) => {
+      const place = stillPlace(hand.timeline(), args);
+      return { place, ...(await paint(hand, args, { aspect: place.role === "reference" ? null : filmAspect(hand.timeline()) })) };
+    },
+    run: (hand, draft, args, ready) => {
+      const [first] = ready.made;
+      const { replaced } = putFile(draft, ready.place, first, madeOf(first, ready.made));
+      const others = ready.made.slice(1);
+      return withPictures([`Made ${names(ready.made)} with ${ready.label} and put ${first.name} as ${ready.place.where}${replaced ? `, in place of @${replaced.handle}` : ""}.`,
+        others.length ? `${names(others)} ${others.length === 1 ? "is" : "are"} kept, not on the film.` : "", ready.note].filter(Boolean).join(" "), ready.shown);
+    },
+  },
+
+  put_picture: {
+    doc: `Put a picture made before on the film: as the frame a shot opens or ends on, or as a reference of a shot or of the whole film. A frame put where one was replaces it. Only when the person asks for it.
+
+Args:
+    picture (str): Its name, such as p2.
+    shot (int, optional): Number of the shot it goes on, from 1. Left out, it is a reference of the whole film.
+    as (str): "start", "end" or "reference".
+
+Returns:
+    str: Where it is now.`,
+    properties: { picture: str, shot: whole, as: { type: "string", enum: PLACES_AS } },
+    required: ["picture", "as"],
+    run: (hand, draft, args) => {
+      const made = madeIn(hand, args.picture);
+      const place = stillPlace(draft, args);
+      const together = hand.made.filter((item) => item.batch === made.batch);
+      const { replaced } = putFile(draft, place, made, madeOf(made, together));
+      return `${made.name} is ${place.where} now${replaced ? `, in place of @${replaced.handle}` : ""}.`;
+    },
+  },
+
+  take_off: {
+    doc: `Take a picture or a clip off the film: a shot's start or end frame, a reference of a shot, or a reference of the whole film. The cast's pictures are the cast's and stay. Only when the person asks for it.
+
+Args:
+    handle (str): Its @handle.
+    shot (int, optional): Number of the shot it is on. Left out, a reference of the whole film.
+
+Returns:
+    str: What is attached there now.`,
+    properties: { handle: str, shot: whole },
+    required: ["handle"],
+    run: (hand, draft, args) => {
+      const handle = text(args, "handle", undefined, 40).trim().replace(/^@/, "");
+      const onShot = args.shot !== undefined && args.shot !== null;
+      const { segment, index } = onShot ? shotIn(draft, args) : { segment: draft, index: null };
+      if (castHandles(draft).has(handle)) throw new Error(`@${handle} is a picture of the cast: change the cast to take it off`);
+      const asset = (segment.assets ?? []).find((item) => item.handle === handle);
+      if (!asset) throw new Error(`there is no @${handle} ${onShot ? `on shot ${index + 1}` : "on the whole film"}`);
+      segment.assets = segment.assets.filter((item) => item !== asset);
+      if (onShot) return `Took @${handle} off. ${filmShotLine(draft, segment, index)}`;
+      return `Took @${handle} off the whole film.${draft.assets.length ? ` Its references: ${draft.assets.map((item) => referenceWords(draft, item)).join(", ")}` : " It has no references now."}`;
+    },
+  },
+
+  change_picture: {
+    doc: `Make a changed picture from one there is, with the pre-stage's image model, when it is one that edits pictures: the same picture with what the words say changed. Only when the person asks for it. The new pictures are named like any other and are not on the film; put_picture puts one there.
+
+Args:
+    picture (str): The picture to change: a picture made before, as p2, or an attached file's @handle (as 3/@img-1 where two shots have one).
+    text (str): What to change, as an instruction: "make it night", "she looks to the left".
+    count (int, optional): How many to make, 1 to ${MOST_MADE}. Default 1.
+
+Returns:
+    image: The pictures made, and their names.`,
+    properties: { picture: str, text: str, count: whole },
+    required: ["picture", "text"],
+    ready: async (hand, args) => {
+      const painter = painterIn(hand);
+      if (!painter.edits) throw new Error(`${painter.label}, the pre-stage's model, does not edit pictures. Make a new one with make_image, from the old one`);
+      const source = sourceOf(hand, hand.timeline(), args.picture);
+      return paint(hand, args, { edit: true, sources: [source] });
+    },
+    run: (hand, draft, args, ready) => withPictures(
+      `Made ${names(ready.made)}, ${ready.made.length === 1 ? "a changed version" : "changed versions"} of ${ready.made[0].from[0]}. Not on the film.${ready.note}`, ready.shown),
+  },
+};
+
+/** The preset shape nearest the film's frame. */
+const filmAspect = (timeline) => {
+  const { w, h } = guideSize(timeline);
+  return nearestAspect(w, h);
+};
+
 /** What `look_at` was asked for: the attachment, or a cast member's pictures.
  *  -> `{label, items}`, or a sentence about why there is none. */
 function lookTarget(timeline, args) {
@@ -1480,7 +1774,8 @@ Returns:
   run: (hand, draft, args, ready) => [{ type: "text", text: ready.said }, ...ready.pictures.map((url) => ({ type: "image_url", image_url: { url } }))],
 };
 
-const PLACES = { blockout: { ...TOOLS, look_at, ...LORA_TOOLS, ...STYLE_TOOLS }, reel: { ...REEL_TOOLS, look_at, ...LORA_TOOLS, ...STYLE_TOOLS } };
+const PLACES = { blockout: { ...TOOLS, look_at, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS },
+  reel: { ...REEL_TOOLS, look_at, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS } };
 
 export const tools = (place = "blockout") => Object.entries(PLACES[place]).map(([name, { doc, properties = {}, required = [] }]) =>
   ({ type: "function", function: { name, description: doc, parameters: { type: "object", properties, required } } }));
@@ -1572,8 +1867,10 @@ const ROUTE = "/continuity/stagehand";
 
 export class Stagehand {
   constructor({ timeline, apply, request = refinerRequest, windowState = () => "", told = () => {}, place = () => "blockout",
-    cross = () => { throw new Error("the blockout cannot be opened from here"); }, library = LIBRARY, styles = STYLES }) {
-    Object.assign(this, { timeline, apply, request, windowState, told, place, cross, library, styles });
+    cross = () => { throw new Error("the blockout cannot be opened from here"); }, library = LIBRARY, styles = STYLES,
+    painter = () => null }) {
+    Object.assign(this, { timeline, apply, request, windowState, told, place, cross, library, styles, painter });
+    this.made = [];         // the pictures made in this conversation: {name, file, text, from, batch}
     this.session = `${new Date().toISOString().slice(0, 19).replace(/[^0-9]/g, "-")}-${Math.random().toString(36).slice(2, 8)}`;
     this.messages = [];
     this.logged = 0;
@@ -1599,6 +1896,14 @@ export class Stagehand {
    *  closes what it has out, and drops the model if the settings ask for that. */
   release() {
     api.fetchApi(`${ROUTE}/stop`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ session: this.session }) }).catch(() => {});
+  }
+
+  /** A picture made in this conversation, kept under the next name. The
+   *  pictures one call made share a batch: they are each other's variants. */
+  keep({ file, text: words, from, batch }) {
+    const made = { name: `p${this.made.length + 1}`, file, text: words, from, batch };
+    this.made.push(made);
+    return made;
   }
 
   /** The set being worked on: the one chosen, or the first. */

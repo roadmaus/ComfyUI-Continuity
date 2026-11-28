@@ -90,7 +90,27 @@ export function statusOf(name, args = {}) {
     find_styles: () => t("looking through the styles"),
     use_style: () => t("styling {where}", { where: loraWhere(args) }),
     remove_style: () => t("taking the style off {where}", { where: loraWhere(args) }),
+    make_image: () => t("making a picture"),
+    make_still: () => t("making a picture for {where}", { where: stillWhere(args) }),
+    put_picture: () => t("putting {name} on {where}", { name: args.picture ?? "", where: stillWhere(args) }),
+    take_off: () => t("taking @{handle} off", { handle: String(args.handle ?? "").replace(/^@/, "") }),
+    change_picture: () => t("changing {name}", { name: args.picture ?? "" }),
   }[name] ?? (() => t("working")))();
+}
+
+/** Where a still was asked for, in a few words: a shot's start or end, a
+ *  shot's reference, or the whole film's. */
+function stillWhere(args = {}) {
+  const shot = args.shot !== undefined && args.shot !== null;
+  if (!shot) return t("the whole film");
+  return args.as === "start" ? t("the start of shot {n}", { n: args.shot })
+    : args.as === "end" ? t("the end of shot {n}", { n: args.shot }) : t("shot {n}", { n: args.shot });
+}
+
+/** The names of the pictures an answer says were made: "p1, p2". */
+function madeNames(content) {
+  const said = /^Made ((?:p\d+(?:, )?)+)/.exec(typeof content === "string" ? content : "")?.[1] ?? "";
+  return said.trim() || t("a picture");
 }
 
 /** What `look_at` was asked to look at, in a few words. */
@@ -136,6 +156,11 @@ export function lineOf(name, args = {}, content = "", set = "") {
     find_styles: () => (args.query ? t("Looked for styles: {query}", { query: args.query }) : t("Looked through the styles")),
     use_style: () => t("Style {style} on {where}", { style: String(args.style ?? "").replace(/^style\./, ""), where: loraWhere(args) }),
     remove_style: () => t("Took the style off {where}", { where: loraWhere(args) }),
+    make_image: () => t("Made {names}", { names: madeNames(content) }),
+    make_still: () => t("Made {names} for {where}", { names: madeNames(content), where: stillWhere(args) }),
+    put_picture: () => t("Put {name} on {where}", { name: args.picture ?? "", where: stillWhere(args) }),
+    take_off: () => t("Took @{handle} off", { handle: String(args.handle ?? "").replace(/^@/, "") }),
+    change_picture: () => t("Made {names} from {name}", { names: madeNames(content), name: args.picture ?? "" }),
   }[name] ?? (() => name))();
 }
 
@@ -163,6 +188,7 @@ export class Talk {
     this.bench = null;       // the window on the piece, while one is open
     this.place = "blockout"; // which it is, or was: "reel" is the timeline
     this.write = null;       // how the node is written when none is
+    this.painter = null;     // the pre-stage pictures are made on, as the last bench lent it
     this.items = [];         // the transcript
     this.working = false;
     this.status = "";
@@ -182,12 +208,14 @@ export class Talk {
       told: (event) => this.heard(event),
       place: () => this.place,
       cross: (index) => this.cross(index),
+      painter: () => this.painter?.() ?? null,
     });
   }
 
   attach(bench, write, place = "blockout") {
     this.bench = bench;
     this.write = write ?? this.write;
+    this.painter = bench?.painter ?? this.painter;
     this.place = place;
   }
 
@@ -301,6 +329,13 @@ export class Talk {
       return;
     }
     this.trying = null;
+    if (event.kind === "painting") {
+      // A picture is a render: say how far along the call is, not "working".
+      this.status = event.of > 1 ? t("making picture {n} of {of}", { n: event.done + 1, of: event.of }) : t("making a picture");
+      this.bench?.paintAgent();
+      this.changed();
+      return;
+    }
     if (event.kind === "call") {
       this.status = statusOf(event.name, event.args);
       this.bench?.paintAgent();
@@ -528,14 +563,16 @@ export class StagehandWindow {
     if (working) {
       this.workingWords ??= el("span", {});
       this.workingLine ??= el("div", { class: "mmc-sh-working" }, [el("i", {}), this.workingWords]);
-      this.workingWords.textContent = trying ? againWords(trying) : t("Working");
+      // A picture takes long enough to be worth saying what is being waited for.
+      const painting = /^making /.test(this.talk.status) ? this.talk.status : "";
+      this.workingWords.textContent = trying ? againWords(trying) : painting ? painting.replace(/^m/, "M") : t("Working");
       this.workingLine.title = trying?.text ?? "";
       rows.push(this.workingLine);
     }
     if (!rows.length) {
       rows.push(this.empty ??= el("div", { class: "mmc-sh-empty", text: this.talk.place === "reel"
-        ? t("Say what the film is, who is in it and what the shots are. Stagehand builds it here while you watch, and never renders. Ask for a 3D scene and it opens the blockout.")
-        : t("Say what the set should be, who is in it and what the shots are. Stagehand builds it here while you watch, and never renders.") }));
+        ? t("Say what the film is, who is in it and what the shots are. Stagehand builds it here while you watch, and never shoots it. Ask for a 3D scene and it opens the blockout; ask for a picture and it makes one on the pre-stage.")
+        : t("Say what the set should be, who is in it and what the shots are. Stagehand builds it here while you watch, and never shoots it. Ask for a picture and it makes one on the pre-stage.") }));
     }
     // The newest line stays in view.
     this.transcript.show(rows, { follow: "always" });

@@ -34,10 +34,12 @@ const appStub = `export const app = { graph: { _nodes: [] }, extensionManager: {
 const NAMES = ['see_scene', 'add_objects', 'move_object', 'resize_object', 'describe_object', 'copy_object', 'remove_objects',
   'use_set', 'look_overview', 'look_from', 'look_through_camera', 'add_cast', 'write_film_text', 'add_shot', 'change_shot',
   'remove_shot', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk', 'look_at', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
-  'find_styles', 'use_style', 'remove_style'];
+  'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture'];
 const REEL_NAMES = ['see_scene', 'add_cast', 'change_cast', 'write_film_text', 'add_shot', 'change_shot', 'move_shot', 'remove_shot',
   'set_join', 'open_blockout', 'look_at', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
-  'find_styles', 'use_style', 'remove_style'];
+  'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture'];
+
+const PICTURE_NAMES = ['make_image', 'make_still', 'put_picture', 'take_off', 'change_picture'];
 
 let browser, requests = 0;
 // The model: each exchange takes the next reply off the script, a list of
@@ -118,7 +120,8 @@ async function stopped(count) {
     window.put = (next) => { tl = next; };
     window.hand = new H.Stagehand({ request: () => window.request, timeline: () => tl, windowState: () => window.open,
       apply: (next) => { tl = next; window.applied += 1; }, told: (event) => window.told.push(event),
-      place: () => window.place, cross: (index) => { window.crossed = index; window.place = 'blockout'; } });
+      place: () => window.place, cross: (index) => { window.crossed = index; window.place = 'blockout'; },
+      painter: () => window.painter ?? null });
   }, [piece, request]);
 
   /** Say something with the model's replies scripted. -> what each call was
@@ -462,7 +465,8 @@ async function stopped(count) {
   });
 
   await check('the piece is what the calls made of it', async () => {
-    assert.deepEqual([...NAMES].filter((name) => !called.has(name)), [], 'every tool was called');
+    // The picture tools are the same in both places, and called on the timeline below.
+    assert.deepEqual([...NAMES].filter((name) => !called.has(name) && !PICTURE_NAMES.includes(name)), [], 'every tool was called');
     const film = await piece();
     assert.deepEqual(film.sets.map((set) => [set.name, set.objects.length]), [['Kitchen', 5], ['Street', 0]]);
     assert.deepEqual(film.sets[0].objects.map((item) => [item.id, item.model || item.kind, item.word || '', item.plays || '']),
@@ -771,6 +775,116 @@ async function stopped(count) {
     refusedWith(await one('look_at', { handle: 'aud-1', shot: 1 }), '@aud-1 is a sound, with nothing to look at');
     refusedWith(await one('look_at', { handle: 'img-1', shot: 2 }), 'could not be read');
     refusedWith(await one('look_at', {}), 'say what to look at');
+  });
+
+
+  await check('a picture asked of the pre-stage is its own blob with the writing taken off and the request put on', async () => {
+    const out = await page.evaluate(async () => {
+      const P = await import('/ext/web/creator/painter.js');
+      const S = window.S;
+      const own = S.emptyPreStage();
+      Object.assign(own, { prompt: 'what the person wrote', init: { filename: 'theirs.png', denoise: 0.5 }, aspect: '4:3',
+        refs: [{ handle: 'img-1', kind: 'image', role: 'reference', filename: 'theirs.png' }] });
+      const kept = S.serializePreStage(own);
+      const blob = JSON.parse(P.blobFor(own, { text: 'a gull', pictures: ['a.png [output]'], aspect: '16:9' }));
+      const plain = JSON.parse(P.blobFor(own, { text: 'a gull' }));
+      const node = { id: 7, mmcBody: { state: own } };
+      const painter = P.painterOf(node);
+      return { blob, plain, untouched: S.serializePreStage(own) === kept,
+        nearest: [P.nearestAspect(1280, 720), P.nearestAspect(720, 1280), P.nearestAspect(1000, 1000), P.nearestAspect(2048, 858)],
+        painter: painter && { label: painter.label, reads: painter.maxPictures >= 0, none: P.painterOf(null), bodiless: P.painterOf({ id: 1 }) } };
+    });
+    assert.equal(out.untouched, true, "the person's own pre-stage is not changed");
+    assert.deepEqual([out.blob.prompt, out.blob.init ?? null, out.blob.aspect, out.blob.refs.map((ref) => ref.filename)],
+      ['a gull', null, '16:9', ['a.png [output]']]);
+    assert.deepEqual([out.plain.prompt, out.plain.aspect, out.plain.refs ?? []], ['a gull', '4:3', []]);
+    assert.deepEqual(out.nearest, ['16:9', '9:16', '1:1', '21:9']);
+    assert.deepEqual(out.painter, { label: out.painter.label, reads: true, none: null, bodiless: null });
+    assert.ok(out.painter.label);
+  });
+
+  await check('pictures are made on the pre-stage only through their tools, and only a still goes on the film', async () => {
+    await open();
+    await page.evaluate(() => { window.place = 'reel'; window.painter = null; });
+    refusedWith(await one('make_image', { text: 'a lighthouse' }), 'there is no pre-stage beside this timeline');
+    // A pre-stage that is a script: each picture is a file of its own, and
+    // what it was asked for is kept to be read back.
+    await page.evaluate(() => {
+      window.painter = { label: 'Krea 2', maxPictures: 2, edits: true, asked: [], fail: 0,
+        async make(request) {
+          if (this.fail && this.asked.length + 1 >= this.fail) throw new Error('out of memory');
+          this.asked.push({ ...request, signal: undefined });
+          return `stagehand/pic-${this.asked.length}.png [output]`;
+        } };
+    });
+    const asked = () => page.evaluate(() => window.painter.asked);
+    for (const words of ['Wide: the lighthouse at dusk.', 'Mara climbs the stairs.', 'She looks out to sea.']) {
+      await one('add_shot', { text: words, seconds: 4 });
+    }
+    const before = await piece();
+
+    const image = await say('Make me two images of the lamp room at night.', [['make_image', { text: 'The lamp room at night', count: 2, aspect: '1:1' }]]);
+    assert.equal(image.answers[0].text, 'Made p1, p2 with Krea 2. They are only pictures, not on the film.');
+    assert.equal(image.applied, 0, 'an image changes nothing in the film');
+    assert.deepEqual(await piece(), before);
+    assert.deepEqual((await asked()).map((one) => [one.text, one.aspect, one.pictures.length, one.edit]),
+      [['The lamp room at night', '1:1', 0, false], ['The lamp room at night', '1:1', 0, false]]);
+    const shown = await page.evaluate(() => window.hand.messages.at(-2).content);
+    assert.equal(shown.filter((part) => part.type === 'image_url').length, 2, 'each picture is shown to the model');
+
+    // From what it was made from, within what the model reads.
+    assert.equal((await one('make_image', { text: 'The same room by day', from: ['p1'] })).text, 'Made p3 with Krea 2. It is only a picture, not on the film.');
+    assert.deepEqual((await asked()).at(-1).pictures, ['stagehand/pic-1.png [output]']);
+    refusedWith(await one('make_image', { text: 'x', from: ['p1', 'p2', 'p3'] }), 'reads at most 2 pictures beside the words');
+    refusedWith(await one('make_image', { text: 'x', from: ['p9'] }), 'there is no picture p9: the pictures made so far are p1, p2, p3');
+    refusedWith(await one('make_image', { text: 'x', from: ['@nobody'] }), 'there is no picture @nobody to make it from');
+    refusedWith(await one('make_image', { text: '  ' }), 'text is empty');
+    refusedWith(await one('make_image', { text: 'x', count: 9 }), 'count has to be between 1 and 4');
+
+    // Where a still goes is checked before anything is rendered.
+    const made = (await asked()).length;
+    refusedWith(await one('make_still', { text: 'Mara on the stairs', shot: 2, as: 'start' }), "start frame is an earlier segment's last frame");
+    refusedWith(await one('make_still', { text: 'x', as: 'start' }), 'a start frame is a shot\'s: say which shot');
+    refusedWith(await one('make_still', { text: 'x', shot: 9, as: 'end' }), 'shot has to be between 1 and 3');
+    assert.equal((await asked()).length, made, 'a refused still renders nothing');
+
+    const still = await say('Open shot 1 on the lighthouse, two to pick from.', [['make_still', { text: 'The lighthouse at dusk', count: 2, shot: 1, as: 'start' }]]);
+    assert.equal(still.answers[0].text, 'Made p4, p5 with Krea 2 and put p4 as the frame shot 1 opens on. p5 is kept, not on the film.');
+    assert.equal(still.applied, 1);
+    const frame = (await piece()).segments[0].assets.find((asset) => asset.role === 'first_frame');
+    assert.deepEqual(frame, { handle: 'img-1', kind: 'image', role: 'first_frame', filename: 'stagehand/pic-4.png [output]',
+      made: { text: 'The lighthouse at dusk', variants: ['stagehand/pic-4.png [output]', 'stagehand/pic-5.png [output]'] } });
+    // A frame is drawn the shape of the film; a reference the pre-stage's.
+    assert.ok(/^\d+:\d+$/.test((await asked()).at(-1).aspect), 'a frame has the film\'s shape');
+    await one('make_still', { text: 'Grey sea', as: 'reference' });
+    assert.equal((await asked()).at(-1).aspect, null);
+    assert.deepEqual((await piece()).assets.map((asset) => [asset.handle, asset.role, asset.filename]), [['img-2', 'reference', 'stagehand/pic-6.png [output]']]);
+
+    // Another of the pictures in its place, and off again.
+    assert.equal((await one('put_picture', { picture: 'p5', shot: 1, as: 'start' })).text, 'p5 is the frame shot 1 opens on now, in place of @img-1.');
+    const swapped = (await piece()).segments[0].assets.filter((asset) => asset.role === 'first_frame');
+    assert.deepEqual(swapped.map((asset) => [asset.filename, asset.made.variants.length]), [['stagehand/pic-5.png [output]', 2]]);
+    assert.equal((await one('put_picture', { picture: 'p2', shot: 3, as: 'end' })).text, 'p2 is the frame shot 3 ends on now.');
+    refusedWith(await one('put_picture', { picture: 'p2', shot: 3, as: 'start' }), "start frame is an earlier segment's last frame");
+    assert.match((await one('take_off', { handle: 'img-1', shot: 3 })).text, /^Took @img-1 off\. Shot 3:/);
+    assert.match((await one('take_off', { handle: '@img-2' })).text, /^Took @img-2 off the whole film\. It has no references now\./);
+    refusedWith(await one('take_off', { handle: 'img-2' }), 'there is no @img-2 on the whole film');
+
+    // A changed picture is made from the one named, and goes nowhere.
+    const changed = await say('Make p1 a night scene.', [['change_picture', { picture: 'p1', text: 'make it night' }]]);
+    assert.deepEqual([changed.answers[0].text, changed.applied], ['Made p7, a changed version of p1. Not on the film.', 0]);
+    assert.deepEqual([(await asked()).at(-1).edit, (await asked()).at(-1).pictures], [true, ['stagehand/pic-1.png [output]']]);
+    assert.equal((await one('change_picture', { picture: '1/@img-3', text: 'brighter' })).text, 'Made p8, a changed version of 1/@img-3. Not on the film.');
+    await page.evaluate(() => { window.painter.edits = false; });
+    refusedWith(await one('change_picture', { picture: 'p1', text: 'x' }), 'does not edit pictures');
+
+    // A failure after the first keeps what was made; before it, says why.
+    await page.evaluate(() => { window.painter.fail = window.painter.asked.length + 2; });
+    assert.equal((await one('make_image', { text: 'Gulls', count: 3 })).text,
+      'Made p9 with Krea 2. It is only a picture, not on the film. The rest were not made: out of memory.');
+    refusedWith(await one('make_image', { text: 'Gulls' }), 'out of memory');
+    await page.evaluate(() => { window.painter = null; });
+    assert.deepEqual(PICTURE_NAMES.filter((name) => !called.has(name)), [], 'every picture tool was called');
   });
 
   assert.deepEqual(errors, []);

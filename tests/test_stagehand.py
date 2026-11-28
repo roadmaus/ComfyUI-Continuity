@@ -58,12 +58,12 @@ def entries(root, session):
 
 system = {"role": "system", "content": stagehand.system()}
 assert system["content"].startswith("You are staging a film in a blockout bench")
-assert "You cannot render." in system["content"]
+assert "You cannot render the film." in system["content"] and "make_image" in system["content"]
 
 # The timeline has a prompt of its own, put in front of what comes from there,
 # and a change of place within a conversation is written down with its tools.
 reel = {"role": "system", "content": stagehand.system("reel")}
-assert reel["content"].startswith("You are building a film on a timeline") and "You cannot render." in reel["content"]
+assert reel["content"].startswith("You are building a film on a timeline") and "You cannot render the film." in reel["content"] and "make_still" in reel["content"]
 with tempfile.TemporaryDirectory() as root:
     said = [{"role": "user", "content": "a chase, six shots"}]
     stagehand.turn("2026-reel", "m", said, [{"type": "function"}], 0, root=root, ask=ask, place="reel")

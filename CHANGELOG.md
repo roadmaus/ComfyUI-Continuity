@@ -6,6 +6,25 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stagehand makes pictures when it is asked to.** It could build a film and never render
+anything, so a start frame was a trip to the pre-stage and back by hand. It now makes
+pictures on the pre-stage beside the timeline, with that node's model, LoRAs, turbo switch
+and sampler row, and only when the person asks for one in words. Asked for an image
+(`make_image`), it makes a picture and nothing else: it is shown in the conversation and saved
+with the renders, and the film does not change. Asked for a frame or a reference
+(`make_still`), it makes the picture and puts it where it was asked: the frame a shot opens or
+ends on, drawn the shape of the film, or a reference of a shot or the whole film. Each
+picture made has a name, p1, p2 and on, so `put_picture` places one later, `from` builds the
+next on it or on a cast member's picture, `change_picture` makes a changed version on a
+pre-stage model that edits, and `take_off` takes a file off the film. Where a still goes is
+checked before anything renders, so a start frame on a shot that continues from the one
+before is refused for free, and the model asks whether to cut the join. Each picture is one
+prompt on ComfyUI's queue, the pre-stage queued alone on a blob of its own
+(`web/creator/painter.js`), so Cancel, Stop and the progress bar work and the person's own
+pre-stage is not written to; the line that says it is working says which picture it is on.
+A picture put on the film keeps the words it was made from and the pictures made beside it
+(`made`, which the compiler does not read).
+
 **Stagehand sees what is attached.** It was told a shot's text and length and nothing of the
 files on it, so a shot that opened on a picture or followed a clip was one it could not see,
 and it wrote over start frames it had never looked at. The scene now names every file on the

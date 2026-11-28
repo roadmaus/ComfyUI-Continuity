@@ -953,6 +953,8 @@ export class TimelineBody {
     return {
       queue: () => queueNode(this.nodeId()),
       queuePart: (blob) => queueNode(this.nodeId(), { inputs: { creator_data: blob } }),
+      // The pre-stage Stagehand makes its pictures on, or null.
+      painter: () => this.preStage?.painter?.() ?? null,
       runs: () => this.queuedRuns(),
       dropRun: (id) => this.dropRun(id),
       moveRun: (id, delta) => this.moveRun(id, delta),
