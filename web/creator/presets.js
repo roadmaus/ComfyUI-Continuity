@@ -872,6 +872,24 @@ export function renderSources(prompt) {
 }
 
 /**
+ * The one node that made a render, of the scope wanted. -> `{source, ambiguous}`.
+ *
+ * The file names its producer (`continuity_producer`, `{node, index}`) where it
+ * was written by a build that stamps one, and that answer is the only right
+ * one: a workflow holding several Creators would otherwise read the lowest id
+ * for every file, which is one node's prompt on the back of every card. A file
+ * from before the stamp falls back to the lowest id, and says it guessed.
+ */
+export function renderSource(meta, scope) {
+  const matching = renderSources(meta?.prompt).filter((source) => source.scope === scope);
+  const named = meta?.producer?.node;
+  const producer = named === undefined || named === null ? null
+    : matching.find((source) => String(source.id) === String(named));
+  if (producer) return { source: producer, ambiguous: 0 };
+  return { source: matching[0] ?? null, ambiguous: matching.length > 1 ? matching.length : 0 };
+}
+
+/**
  * One render, as a preset ready to be saved: `{scope, data, cover, defaultName}`
  * in the shape `savePreset` takes and a `presetTarget`'s `capture()` returns, so
  * the two ways of making a preset end in exactly the same call.
@@ -897,12 +915,11 @@ export function captureFromRender(meta, asset) {
       : t("That render carries no workflow — it was saved with metadata disabled, or written by something else."));
   }
   const wanted = asset?.kind === "image" ? "prestage" : "piece";
-  const matching = sources.filter((source) => source.scope === wanted);
-  if (!matching.length) {
+  const { source, ambiguous } = renderSource(meta, wanted);
+  if (!source) {
     throw new Error(t("That render's workflow holds no node that could have made a {kind}.",
                       { kind: t(asset?.kind === "image" ? "image" : "video") }));
   }
-  const source = matching[0];
 
   let data;
   if (source.scope === "prestage") {
@@ -927,7 +944,7 @@ export function captureFromRender(meta, asset) {
     defaultName: stem || t("Untitled preset"),
     // What the caller warns about. Not an error: the preset it made is a real
     // preset off a real node, it may simply be off the other one.
-    ambiguous: matching.length > 1 ? matching.length : 0,
+    ambiguous,
     node: source.id,
     // The one number a preset never carries and a take always has: what this
     // file was sampled on. Null where the seed arrived down a wire.
