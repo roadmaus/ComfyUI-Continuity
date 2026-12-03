@@ -23,8 +23,7 @@ async function shotsOf(path) {
   const rows = await listAssets({ root: "output" });
   const row = rows.find((candidate) => candidate.shots?.includes(path))
     ?? rows.find((candidate) => candidate.path === path);
-  const source = P.renderSources((await renderMeta(row?.path ?? path)).prompt)
-    .find((candidate) => candidate.scope === "piece");
+  const { source } = P.renderSource(await renderMeta(row?.path ?? path), "piece");
   if (!source) return null;
   const piece = S.parseTimeline(source.blob);
   S.syncTimeline(piece);

@@ -804,7 +804,9 @@ export async function renderMeta(path) {
     throw new Error(body.error || t("could not read that render ({status})", { status: response.status }));
   }
   if (body.error) throw new Error(body.error);
-  return { prompt: body.prompt ?? null, workflow: body.workflow ?? null };
+  // `producer` is `{node, index}` naming the node that wrote the file, where
+  // the file says; `presets.renderSource` reads it.
+  return { prompt: body.prompt ?? null, workflow: body.workflow ?? null, producer: body.producer ?? null };
 }
 
 // A framing blob's slack: `picture.js` WHOLE_SLACK — a window this close to the

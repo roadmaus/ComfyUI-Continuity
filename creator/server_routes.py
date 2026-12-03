@@ -168,11 +168,19 @@ async def render_meta(request):
     path = assets.input_path(request)
     if path is None:
         return web.json_response({"error": "not in the input or output folder"}, status=404)
+    from . import neuraltwin
+
     try:
         loop = asyncio.get_running_loop()
-        return web.json_response(await loop.run_in_executor(None, assets.read_embedded, path))
+        # The producer too: a workflow can hold several Creators or pre-stages,
+        # and only this tag says which of them wrote the file. Without it the
+        # back of every card read the lowest-numbered node's prompt.
+        meta = await loop.run_in_executor(
+            None, assets.read_embedded, path, ("prompt", "workflow", neuraltwin.PRODUCER_KEY))
+        return web.json_response({"prompt": meta.get("prompt"), "workflow": meta.get("workflow"),
+                                  "producer": meta.get(neuraltwin.PRODUCER_KEY)})
     except Exception as exc:  # noqa: BLE001 — an unreadable file is the caller's problem
-        return web.json_response({"prompt": None, "workflow": None, "error": str(exc)})
+        return web.json_response({"prompt": None, "workflow": None, "producer": None, "error": str(exc)})
 
 
 def _query_crop(text):

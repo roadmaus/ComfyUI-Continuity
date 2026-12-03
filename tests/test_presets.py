@@ -653,6 +653,17 @@ try {
   const twins = { prompt: { "9": creator, "4": creator } };
   const picked = P.captureFromRender(twins, RENDER_ASSET);
 
+  // Unless the file says: the saver stamps the node that wrote it, and that
+  // node is the answer whatever its id. Without this every card's back read
+  // the lowest-numbered Creator's prompt.
+  const other = { ...creator, inputs: { ...creator.inputs,
+    creator_data: JSON.stringify({ version: 1, prompt: "the one that made it" }) } };
+  const named = P.captureFromRender(
+    { prompt: { "9": other, "4": creator }, producer: { node: "9", index: 0 } }, RENDER_ASSET);
+  // A producer the prompt does not hold is ignored rather than trusted.
+  const stray = P.captureFromRender(
+    { prompt: { "9": other, "4": creator }, producer: { node: "77", index: 0 } }, RENDER_ASSET);
+
   out.whichNode = {
     clipScope: clip.scope, clipAmbiguous: clip.ambiguous,
     stillScope: still.scope, stillArch: still.data.weights?.arch,
@@ -660,6 +671,9 @@ try {
     twinsAmbiguous: picked.ambiguous,
     // Lowest id, so the same file always gives the same preset.
     twinsNode: picked.node,
+    namedNode: named.node, namedAmbiguous: named.ambiguous,
+    namedPrompt: JSON.stringify(named.data).includes("the one that made it"),
+    strayNode: stray.node,
   };
 } catch (error) {
   out.errors.push(`whichNode: ${error.stack}`);
@@ -1087,6 +1101,10 @@ check("two nodes of one kind cannot be told apart, and the caller is told so",
       which.get("twinsAmbiguous"), 2)
 check("...settled by the lowest id, so one file always gives one preset",
       which.get("twinsNode"), "4")
+check("a file that names its producer reads that node", which.get("namedNode"), "9")
+check("...and is not ambiguous", which.get("namedAmbiguous"), 0)
+check("...and its back carries that node's prompt", which.get("namedPrompt"), True)
+check("a producer the workflow does not hold falls back to the lowest id", which.get("strayNode"), "4")
 
 render_refusals = report.get("renderRefusals", {})
 for key in ("bare", "foreign", "wrongKind"):
