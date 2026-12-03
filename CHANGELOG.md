@@ -6,6 +6,10 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**The timeline's player shows the whole take.** The player above a shot's inspector is a
+fixed height and filled it, so a 4:3 take lost its top and bottom. It now fits the picture
+inside and fills the rest with the dark media background, as the live render already did.
+
 **Stagehand gives the cast pictures, and its pictures know the cast.** A portrait it made
 could not be hung on a cast member, so asked to, it put the portrait on the film as a
 reference; and its pictures sent the pre-stage the words "@operative" and nothing else, so

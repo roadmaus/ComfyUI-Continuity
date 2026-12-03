@@ -1010,7 +1010,6 @@ export const css = `
 .mmc-reel-stood-in .mmc-prompt { opacity: .6; }
 .mmc-reel-player .mmc-stage-slate { height: 100%; box-sizing: border-box; padding: 22px; background: var(--mmc-media-bg); }
 .mmc-reel-live-media { position: absolute; inset: 0; }
-.mmc-reel-live-media .mmc-reel-media { object-fit: contain; }
 .mmc-reel-live-said { font-variant-numeric: tabular-nums; color: var(--mmc-accent); }
 .mmc-reel-live-rule {
   position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--mmc-accent); transform-origin: left; transition: transform .2s;
@@ -1043,7 +1042,7 @@ export const css = `
   position: relative; flex: none; margin: 16px 20px 0; height: clamp(150px, 24vh, 290px); border-radius: calc(14px * var(--mmc-round));
   overflow: hidden; background: var(--mmc-media-bg);
 }
-.mmc-reel-media { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.mmc-reel-media { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .mmc-reel-blank {
   position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; text-align: center;
   color: var(--mmc-dim); background: repeating-linear-gradient(135deg, var(--mmc-surface) 0 14px, var(--mmc-surface-2) 14px 28px);
