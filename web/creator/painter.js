@@ -11,7 +11,7 @@
 //
 // The blob is the node's own with its writing taken off — the same keys Clear
 // takes (`state.clearPreStage`) — and the conversation's put on: the words, the
-// pictures to build on, the shape. What the node is set to as a machine stays,
+// cast they name, the pictures to build on, the shape. What the node is set to as a machine stays,
 // which is the point of borrowing it rather than building a render of its own.
 //
 // One picture is one prompt on ComfyUI's queue, so Cancel and the progress bar
@@ -51,7 +51,7 @@ const outputName = (saved) => `${saved.subfolder ? `${saved.subfolder}/` : ""}${
  *
  * `label` is its model's name; `maxPictures` how many pictures it reads beside
  * the words, 0 on one that reads none; `edits` whether it can change a picture
- * in place. `make({text, pictures, aspect, edit, signal})` renders one picture
+ * in place. `make({text, pictures, cast, aspect, edit, signal})` renders one picture
  * and resolves the file it saved.
  */
 export function painterOf(node) {
@@ -81,11 +81,20 @@ function labelOf(arch) {
  * The node's blob with the conversation's request on it. Pictures past what
  * the model reads are refused here rather than dropped, so the tool can say so.
  */
-export function blobFor(state, { text, pictures = [], aspect = null, edit = false }) {
+export function blobFor(state, { text, pictures = [], cast = [], aspect = null, edit = false }) {
   const blob = S.parsePreStage(S.serializePreStage(state));
   S.clearPreStage(blob);
   blob.prompt = text;
-  blob.refs = pictures.map((filename, at) => ({ handle: `img-${at + 1}`, kind: "image", role: "reference", filename }));
+  // The cast the words name goes as the node's own cast does, with their
+  // pictures among the refs, so its compile (`compile_image.cast_into_still`)
+  // turns @operative into his picture and description.
+  const theirs = cast.flatMap((member) => member.pictures.map((asset) => ({ handle: asset.handle, kind: "image", role: "reference",
+    filename: asset.filename, ...(asset.crop ? { crop: asset.crop } : {}), ...(asset.panels ? { panels: asset.panels } : {}), ...(asset.mods ? { mods: asset.mods } : {}) })));
+  const taken = new Set(theirs.map((ref) => ref.handle));
+  let n = 0;
+  const free = () => { do n += 1; while (taken.has(`img-${n}`)); return `img-${n}`; };
+  blob.refs = [...pictures.map((filename) => ({ handle: free(), kind: "image", role: "reference", filename })), ...theirs];
+  blob.subjects = cast.map((member) => member.subject);
   blob.edit_first = Boolean(edit && pictures.length);
   if (aspect && ASPECTS[aspect]) blob.aspect = aspect;
   return S.serializePreStage(blob);

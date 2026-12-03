@@ -6,6 +6,17 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stagehand gives the cast pictures, and its pictures know the cast.** A portrait it made
+could not be hung on a cast member, so asked to, it put the portrait on the film as a
+reference; and its pictures sent the pre-stage the words "@operative" and nothing else, so
+every frame drew a different man. `add_cast` and `change_cast` now take `pictures`, made
+pictures that land where the cast shelf's "+" puts one. A picture's words that name a cast
+member send that member, with their pictures, along with the request, and the pre-stage's
+own compile (`compile_image.cast_into_still`) turns the name into their picture and
+description, or their description alone on a model that reads no pictures. `from` no longer
+takes a cast member: naming them is enough. `look_at` on a shot with one file shows it, and a
+placed picture's answer gives the @handle it was attached as beside its p-name.
+
 **A shot shows what it opens and ends on, and a picture opens an inspector of its own.** A
 start or end frame was one more thumbnail among a shot's references, so a shot that opened on
 a picture looked like every other. Frames are now drawn at the bottom corners of a shot's card

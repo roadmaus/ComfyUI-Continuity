@@ -718,7 +718,7 @@ async function stopped(count) {
     await say('Write a third shot.', []);
     const [pictures, words] = [sent[0].messages[0].content.filter((part) => part.type === 'image_url'), sent[0].messages[0].content.at(-1).text];
     assert.deepEqual([thumbs, pictures.length, pictures.every((part) => part.image_url.url.startsWith('data:image/png;base64,'))], [['count.png', 'cat.png'], 2, true]);
-    assert.ok(words.includes('Cast: @count (has pictures, which the video model is given); @cat (has pictures, which the video model is given); @mara (a courier; no pictures)'));
+    assert.ok(words.includes('Cast: @count (has pictures, which go with every shot and picture that names them); @cat (has pictures, which go with every shot and picture that names them); @mara (a courier; no pictures)'));
     assert.ok(words.endsWith('Small pictures of the cast are attached, in this order: @count, @cat.'));
     // Seen once, they stay in the conversation and are not sent again.
     await say('And a fourth.', []);
@@ -772,6 +772,7 @@ async function stopped(count) {
     assert.equal((await one('look_at', { handle: 'count' })).text, "@count's pictures.");
     refusedWith(await one('look_at', { handle: 'img-1' }), '@img-1 is on shots 1 and 2: say which shot');
     refusedWith(await one('look_at', { shot: 1 }), "name which of shot 1's files: @img-1, @vid-1");
+    refusedWith(await one('look_at', { shot: 2 }), 'could not be read');
     refusedWith(await one('look_at', { handle: 'aud-1', shot: 1 }), '@aud-1 is a sound, with nothing to look at');
     refusedWith(await one('look_at', { handle: 'img-1', shot: 2 }), 'could not be read');
     refusedWith(await one('look_at', {}), 'say what to look at');
@@ -820,10 +821,13 @@ async function stopped(count) {
         refs: [{ handle: 'img-1', kind: 'image', role: 'reference', filename: 'theirs.png' }] });
       const kept = S.serializePreStage(own);
       const blob = JSON.parse(P.blobFor(own, { text: 'a gull', pictures: ['a.png [output]'], aspect: '16:9' }));
+      const mara = { handle: 'mara', takes: 'person', from: ['img-1'], description: 'a courier' };
+      const cast = JSON.parse(P.blobFor(own, { text: '@mara on a pier', pictures: ['b.png [output]'],
+        cast: [{ subject: mara, pictures: [{ handle: 'img-1', kind: 'image', role: 'reference', filename: 'mara.png' }] }] }));
       const plain = JSON.parse(P.blobFor(own, { text: 'a gull' }));
       const node = { id: 7, mmcBody: { state: own } };
       const painter = P.painterOf(node);
-      return { blob, plain, untouched: S.serializePreStage(own) === kept,
+      return { blob, plain, cast: { refs: cast.refs.map((ref) => [ref.handle, ref.filename]), cast: cast.subjects.map((member) => [member.handle, member.from]) }, untouched: S.serializePreStage(own) === kept,
         nearest: [P.nearestAspect(1280, 720), P.nearestAspect(720, 1280), P.nearestAspect(1000, 1000), P.nearestAspect(2048, 858)],
         painter: painter && { label: painter.label, reads: painter.maxPictures >= 0, none: P.painterOf(null), bodiless: P.painterOf({ id: 1 }) } };
     });
@@ -831,6 +835,8 @@ async function stopped(count) {
     assert.deepEqual([out.blob.prompt, out.blob.init ?? null, out.blob.aspect, out.blob.refs.map((ref) => ref.filename)],
       ['a gull', null, '16:9', ['a.png [output]']]);
     assert.deepEqual([out.plain.prompt, out.plain.aspect, out.plain.refs ?? []], ['a gull', '4:3', []]);
+    assert.deepEqual(out.cast, { refs: [['img-2', 'b.png [output]'], ['img-1', 'mara.png']], cast: [['mara', ['img-1']]] },
+      'the cast named goes as the node\'s own cast, with their pictures beside the others');
     assert.deepEqual(out.nearest, ['16:9', '9:16', '1:1', '21:9']);
     assert.deepEqual(out.painter, { label: out.painter.label, reads: true, none: null, bodiless: null });
     assert.ok(out.painter.label);
@@ -882,7 +888,7 @@ async function stopped(count) {
     assert.equal((await asked()).length, made, 'a refused still renders nothing');
 
     const still = await say('Open shot 1 on the lighthouse, two to pick from.', [['make_still', { text: 'The lighthouse at dusk', count: 2, shot: 1, as: 'start' }]]);
-    assert.equal(still.answers[0].text, 'Made p4, p5 with Krea 2 and put p4 as the frame shot 1 opens on. p5 is kept, not on the film.');
+    assert.equal(still.answers[0].text, 'Made p4, p5 with Krea 2 and put p4 as the frame shot 1 opens on, as @img-1. p5 is kept, not on the film.');
     assert.equal(still.applied, 1);
     const frame = (await piece()).segments[0].assets.find((asset) => asset.role === 'first_frame');
     assert.deepEqual(frame, { handle: 'img-1', kind: 'image', role: 'first_frame', filename: 'stagehand/pic-4.png [output]',
@@ -894,10 +900,10 @@ async function stopped(count) {
     assert.deepEqual((await piece()).assets.map((asset) => [asset.handle, asset.role, asset.filename]), [['img-2', 'reference', 'stagehand/pic-6.png [output]']]);
 
     // Another of the pictures in its place, and off again.
-    assert.equal((await one('put_picture', { picture: 'p5', shot: 1, as: 'start' })).text, 'p5 is the frame shot 1 opens on now, in place of @img-1.');
+    assert.equal((await one('put_picture', { picture: 'p5', shot: 1, as: 'start' })).text, 'p5 is the frame shot 1 opens on now, as @img-3, in place of @img-1.');
     const swapped = (await piece()).segments[0].assets.filter((asset) => asset.role === 'first_frame');
     assert.deepEqual(swapped.map((asset) => [asset.filename, asset.made.variants.length]), [['stagehand/pic-5.png [output]', 2]]);
-    assert.equal((await one('put_picture', { picture: 'p2', shot: 3, as: 'end' })).text, 'p2 is the frame shot 3 ends on now.');
+    assert.equal((await one('put_picture', { picture: 'p2', shot: 3, as: 'end' })).text, 'p2 is the frame shot 3 ends on now, as @img-1.');
     refusedWith(await one('put_picture', { picture: 'p2', shot: 3, as: 'start' }), "start frame is an earlier segment's last frame");
     assert.match((await one('take_off', { handle: 'img-1', shot: 3 })).text, /^Took @img-1 off\. Shot 3:/);
     assert.match((await one('take_off', { handle: '@img-2' })).text, /^Took @img-2 off the whole film\. It has no references now\./);
@@ -916,6 +922,24 @@ async function stopped(count) {
     assert.equal((await one('make_image', { text: 'Gulls', count: 3 })).text,
       'Made p9 with Krea 2. It is only a picture, not on the film. The rest were not made: out of memory.');
     refusedWith(await one('make_image', { text: 'Gulls' }), 'out of memory');
+
+    // Somebody in the cast is shown by pictures made before, and goes with the words that name them.
+    await page.evaluate(() => { window.painter.fail = 0; });
+    assert.equal((await one('add_cast', { handle: 'keeper', description: 'an old keeper', pictures: ['p1'] })).text,
+      '@keeper (an old keeper; has pictures, which go with every shot and picture that names them)');
+    refusedWith(await one('change_cast', { handle: 'keeper' }), 'say what changes');
+    refusedWith(await one('change_cast', { handle: 'keeper', pictures: ['p99'] }), 'there is no picture p99');
+    await one('change_cast', { handle: 'keeper', pictures: ['p3'] });
+    const cast = await piece();
+    const keeper = cast.subjects.find((member) => member.handle === 'keeper');
+    assert.deepEqual(keeper.from.map((handle) => cast.assets.find((asset) => asset.handle === handle).filename),
+      ['stagehand/pic-1.png [output]', 'stagehand/pic-3.png [output]']);
+    refusedWith(await one('make_image', { text: 'x', from: ['@keeper'] }), '@keeper is in the cast: name them as @keeper in the text');
+    await one('make_image', { text: '@keeper on the stairs' });
+    assert.deepEqual((await asked()).at(-1).cast.map((member) => [member.subject.handle, member.pictures.map((asset) => asset.filename)]),
+      [['keeper', ['stagehand/pic-1.png [output]', 'stagehand/pic-3.png [output]']]]);
+    assert.deepEqual((await asked()).at(-1).pictures, []);
+    refusedWith(await one('make_image', { text: '@keeper', from: ['p1', 'p2'] }), 'reads at most 2 pictures beside the words, and a cast member named with a picture is one');
     await page.evaluate(() => { window.painter = null; });
     assert.deepEqual(PICTURE_NAMES.filter((name) => !called.has(name)), [], 'every picture tool was called');
   });

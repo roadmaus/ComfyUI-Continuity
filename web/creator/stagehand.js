@@ -165,7 +165,7 @@ function filmShotLine(timeline, segment, index) {
  *  the piece's family where `timeline` is given. */
 function castWords(member, timeline = null) {
   const worn = timeline ? S.subjectLoras(member, S.pieceFamily(timeline)) : [];
-  const about = [member.description, member.from?.length ? "has pictures, which the video model is given" : "no pictures",
+  const about = [member.description, member.from?.length ? "has pictures, which go with every shot and picture that names them" : "no pictures",
     worn.length && `wears ${loraList(worn)}`].filter(Boolean).join("; ");
   return `@${member.handle} (${about})`;
 }
@@ -1079,24 +1079,45 @@ Returns:
     run: (hand) => hand.scene(),
   },
 
-  add_cast: TOOLS.add_cast,
-
-  change_cast: {
-    doc: `Change the description of somebody in the cast.
+  add_cast: {
+    doc: `Add somebody to the cast, so that texts can name them as @handle. Their pictures and description go with every shot and picture that names them.
 
 Args:
-    handle (str): Their handle.
-    description (str): Who they are. What somebody with pictures looks like is in the pictures: say it here only as far as they show it, or leave it out.
+    handle (str): A short name in lowercase letters, digits and underscores.
+    description (str): Who they are and what they look like. What somebody with pictures looks like is in the pictures: say it here only as far as they show it.
+    pictures (list[str], optional): Pictures made before, as p2, that show them.
 
 Returns:
     str: The cast member as they are now.`,
-    properties: { handle: str, description: str },
+    properties: { handle: str, description: str, pictures: { type: "array", items: str } },
     required: ["handle", "description"],
+    run: (hand, draft, args) => {
+      TOOLS.add_cast.run(hand, draft, args);
+      const member = draft.subjects.at(-1);
+      giveCastPictures(hand, draft, member, args.pictures);
+      return castWords(member, draft);
+    },
+  },
+
+  change_cast: {
+    doc: `Change somebody in the cast: their description, or the pictures that show them.
+
+Args:
+    handle (str): Their handle.
+    description (str, optional): Who they are. What somebody with pictures looks like is in the pictures: say it here only as far as they show it.
+    pictures (list[str], optional): Pictures made before, as p2, to show them, beside those they have.
+
+Returns:
+    str: The cast member as they are now.`,
+    properties: { handle: str, description: str, pictures: { type: "array", items: str } },
+    required: ["handle"],
     run: (hand, draft, args) => {
       const handle = text(args, "handle", undefined, 33).replace(/^@/, "");
       const member = (draft.subjects ?? []).find((item) => item.handle === handle);
       if (!member) throw new Error(`there is no @${handle} in the cast`);
-      member.description = text(args, "description");
+      if (args.description === undefined && !args.pictures?.length) throw new Error("say what changes: a description, pictures, or both");
+      if (args.description !== undefined) member.description = text(args, "description");
+      giveCastPictures(hand, draft, member, args.pictures);
       return castWords(member, draft);
     },
   },
@@ -1459,9 +1480,29 @@ const ASPECT_WORDS = ["film", ...ASPECT_NAMES];
 const pictureArgs = {
   text: str, count: whole, from: { type: "array", items: str },
 };
-const PICTURE_ARGS_DOC = `    text (str): What the picture shows, written for an image model: who and what is in it, where, the light, the framing. Somebody or something named in from is named, not described again.
+const PICTURE_ARGS_DOC = `    text (str): What the picture shows, written for an image model: who and what is in it, where, the light, the framing. A cast member is named as @handle, and their picture and description go with it, so the text does not describe them; somebody or something named in from is named, not described again.
     count (int, optional): How many to make, 1 to ${MOST_MADE}, each from a new seed. Default 1.
-    from (list[str], optional): Pictures to make it from: a cast member's @handle for their picture, an attached file's @handle (as 3/@img-1 for the one on shot 3 where two shots have one), or a picture made before, as p2. The model reads only so many; the answer says when it reads none.`;
+    from (list[str], optional): Other pictures to make it from: an attached file's @handle (as 3/@img-1 for the one on shot 3 where two shots have one), or a picture made before, as p2. The model reads only so many, a cast member named with a picture among them; the answer says when it reads none.`;
+
+/** Hang pictures made before on a cast member, where the cast shelf's "+" puts
+ *  a picture: the lone shot's row, or the pool. */
+function giveCastPictures(hand, draft, member, given) {
+  if (given === undefined || given === null) return;
+  if (!Array.isArray(given)) throw new Error("pictures has to be a list of names, as [\"p2\"]");
+  const single = draft.segments.length === 1;
+  const host = single ? draft.segments[0] : draft;
+  host.assets ??= [];
+  for (const name of given) {
+    const made = madeIn(hand, name);
+    const asset = { handle: single ? S.nextHandle(host, "image") : S.nextPoolHandle(draft), kind: "image", role: "reference",
+      filename: made.file, ref_size: "max", made: madeOf(made, [made]) };
+    host.assets.push(asset);
+    member.from = [...(member.from ?? []), asset.handle];
+    S.inheritTake(member, "from", asset);
+  }
+  const problem = S.overflow(host, draft);
+  if (problem) throw new Error(problem);
+}
 
 /** The pre-stage, or a sentence about why there is none. */
 function painterIn(hand) {
@@ -1499,14 +1540,10 @@ function sourceOf(hand, timeline, given) {
     return { name: made.name, file: made.file };
   }
   const [, shotWords, handleWords] = /^(?:(\d+)\s*\/\s*)?@?([A-Za-z][\w-]*)$/.exec(said) ?? [];
-  if (!handleWords) throw new Error(`"${said}" in from is not a picture: name a cast member or a file as @handle, or a picture made before as p1`);
+  if (!handleWords) throw new Error(`"${said}" in from is not a picture: name a file as @handle, or a picture made before as p1`);
   const shot = shotWords ? Number(shotWords) : null;
   const member = shot === null && (timeline.subjects ?? []).find((item) => item.handle === handleWords);
-  if (member) {
-    const file = castFile(timeline, member);
-    if (!file) throw new Error(`@${member.handle} has no picture to make it from`);
-    return { name: `@${member.handle}`, file: file.filename };
-  }
+  if (member) throw new Error(`@${member.handle} is in the cast: name them as @${member.handle} in the text, and their picture and description go with it`);
   const found = attachedPictures(timeline).filter(({ asset, shot: at }) => asset.handle === handleWords && (shot === null || at === shot));
   const files = new Set(found.map(({ asset }) => asset.filename));
   if (files.size > 1) throw new Error(`@${handleWords} is on shots ${found.map(({ shot: at }) => at || "the film").join(" and ")}: name it as ${found[0].shot || 1}/@${handleWords}`);
@@ -1546,8 +1583,12 @@ async function paint(hand, args, { aspect = null, edit = false, sources = null }
   const timeline = hand.timeline();
   const from = sources ?? (args.from === undefined || args.from === null ? []
     : (Array.isArray(args.from) ? args.from : [args.from]).map((given) => sourceOf(hand, timeline, given)));
-  if (from.length > painter.maxPictures) {
-    throw new Error(painter.maxPictures ? `${painter.label}, the pre-stage's model, reads at most ${painter.maxPictures} picture${painter.maxPictures === 1 ? "" : "s"} beside the words`
+  const named = S.citedSubjects([words], timeline.subjects ?? []);
+  const cast = (timeline.subjects ?? []).filter((member) => named.has(member.handle))
+    .map((member) => ({ subject: member, pictures: S.castAssets(timeline).filter((asset) => member.from?.includes(asset.handle)) }));
+  const shownCast = painter.maxPictures ? cast.filter((member) => castFile(timeline, member.subject)).length : 0;
+  if (from.length + shownCast > painter.maxPictures) {
+    throw new Error(painter.maxPictures ? `${painter.label}, the pre-stage's model, reads at most ${painter.maxPictures} picture${painter.maxPictures === 1 ? "" : "s"} beside the words, and a cast member named with a picture is one`
       : `${painter.label}, the pre-stage's model, reads no pictures, only words: leave from out and say what is in it`);
   }
   const made = [];
@@ -1556,7 +1597,7 @@ async function paint(hand, args, { aspect = null, edit = false, sources = null }
   for (let k = 0; k < many; k++) {
     hand.told({ kind: "painting", done: k, of: many });
     try {
-      const file = await painter.make({ text: words, pictures: from.map((item) => item.file), aspect, edit, signal: hand.abort?.signal });
+      const file = await painter.make({ text: words, pictures: from.map((item) => item.file), cast, aspect, edit, signal: hand.abort?.signal });
       made.push(hand.keep({ file, text: words, from: from.map((item) => item.name), batch }));
     } catch (exc) {
       // A Stop ends the message; anything else ends the pictures, keeping those made.
@@ -1614,9 +1655,9 @@ Returns:
     },
     run: (hand, draft, args, ready) => {
       const [first] = ready.made;
-      const { replaced } = S.placePicture(draft, ready.place, first.file, madeOf(first, ready.made));
+      const { asset, replaced } = S.placePicture(draft, ready.place, first.file, madeOf(first, ready.made));
       const others = ready.made.slice(1);
-      return withPictures([`Made ${names(ready.made)} with ${ready.label} and put ${first.name} as ${ready.place.where}${replaced ? `, in place of @${replaced.handle}` : ""}.`,
+      return withPictures([`Made ${names(ready.made)} with ${ready.label} and put ${first.name} as ${ready.place.where}, as @${asset.handle}${replaced ? `, in place of @${replaced.handle}` : ""}.`,
         others.length ? `${names(others)} ${others.length === 1 ? "is" : "are"} kept, not on the film.` : "", ready.note].filter(Boolean).join(" "), ready.shown);
     },
   },
@@ -1637,8 +1678,8 @@ Returns:
       const made = madeIn(hand, args.picture);
       const place = stillPlace(draft, args);
       const together = hand.made.filter((item) => item.batch === made.batch);
-      const { replaced } = S.placePicture(draft, place, made.file, madeOf(made, together));
-      return `${made.name} is ${place.where} now${replaced ? `, in place of @${replaced.handle}` : ""}.`;
+      const { asset, replaced } = S.placePicture(draft, place, made.file, madeOf(made, together));
+      return `${made.name} is ${place.where} now, as @${asset.handle}${replaced ? `, in place of @${replaced.handle}` : ""}.`;
     },
   },
 
@@ -1705,8 +1746,9 @@ function lookTarget(timeline, args) {
   if (!handle) {
     const clip = all.find((item) => item.shot === shot && !item.handle);
     if (clip) return { label: clip.label, items: [clip] };
-    const there = all.filter((item) => item.shot === shot).map((item) => `@${item.handle}`);
-    throw new Error(there.length ? `name which of shot ${shot}'s files: ${there.join(", ")}` : `shot ${shot} has nothing attached to look at`);
+    const there = all.filter((item) => item.shot === shot);
+    if (there.length === 1) return { label: there[0].label, items: there };
+    throw new Error(there.length ? `name which of shot ${shot}'s files: ${there.map((item) => `@${item.handle}`).join(", ")}` : `shot ${shot} has nothing attached to look at`);
   }
   const member = (timeline.subjects ?? []).find((item) => item.handle === handle);
   if (member && shot === null) {

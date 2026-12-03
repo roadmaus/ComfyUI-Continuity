@@ -84,7 +84,8 @@ the timeline while you watch: the film's text, its sound and music, the cast,
 and the shots, each with its text, its length and the join in front of it. It
 can add a shot anywhere, move one, change or remove one, set a join's picture
 to continue or to cut and its sound to carry over or to start fresh, and
-rewrite a cast member's description. It can find a LoRA in your library and
+rewrite a cast member's description or give them pictures it made ("use p2 for
+@operative"). It can find a LoRA in your library and
 put it on the film, on one shot or on a cast member, or change or take off one
 that is there, and put a look from the style library at the front of the film's
 text or a shot's. It touches LoRAs and styles only when you ask it to. It never
@@ -97,7 +98,9 @@ your renders, and the film does not change. Ask for a frame a shot opens or
 ends on, or for a reference of a shot or of the whole film, and it makes the
 picture and puts it there. A frame is drawn the shape of the film. Ask for
 several and the first goes in; the others are kept, and "use the second one"
-puts that one in its place. Each picture it made has a name, p1, p2 and on, so
+puts that one in its place. A picture whose words name somebody in the cast
+is made from their picture and description, the way the pre-stage reads its
+own cast. Each picture it made has a name, p1, p2 and on, so
 "make the next one from p2" or "put p3 on shot 4's end" works. On a pre-stage
 model that edits pictures it can also make a changed version of one ("make it
 night"). A shot that continues from the one before opens on that shot's last
