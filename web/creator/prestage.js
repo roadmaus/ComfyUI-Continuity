@@ -124,6 +124,12 @@ export class PreStageEditor {
       },
       onAttach: (row) => this.attachFromMention(row),
       attachBlocked: () => this.refBlocked(),
+      // Casting is not attaching a reference here. A model that reads no
+      // pictures still draws a member from their words
+      // (`compile_image.cast_into_still`), and a member with no pictures takes
+      // no slot, so neither condition `refBlocked` names keeps the roster out
+      // of the @ menu. Where their pictures do not fit, the shelf says so.
+      castBlocked: () => false,
       // The cast, exactly as a shot's box wires it: the names it declares
       // are chips, typing `@ann` offers the roster, and picking somebody
       // casts them here with their pictures — onto this still's own lists.

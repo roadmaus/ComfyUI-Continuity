@@ -326,6 +326,10 @@ export class PromptBox {
    *   pool asset is, and recognised differently: a subject's name is only a
    *   citation because somebody declared it, so the chips are built from this
    *   list rather than from a shape
+   * @param {()=>boolean} [hooks.castBlocked]  whether the @ menu keeps the cast
+   *   library out. Absent, it follows `attachBlocked("reference")`, which is a
+   *   shot's answer: casting attaches their pictures, and a keyframe shot
+   *   refuses references. A still answers it apart (`PreStageEditor`)
    * @param {(member:object)=>string|null} [hooks.castFromLibrary]  cast one
    *   kept member into the piece and answer with the name they landed under.
    *   Absent where there is no piece to cast them into — a card's editor is one
@@ -1797,7 +1801,11 @@ export class PromptBox {
     // their pictures, and a keyframe shot that also carries references is a node
     // that refuses to queue. They are still on the shelf, where the refusal can
     // be explained.
-    const roster = this.hooks.attachBlocked("reference") ? [] : (this.roster ?? [])
+    // `castBlocked` where the host answers it apart: a still casts a member
+    // whatever its picture slots say, since a member with no pictures needs
+    // none and a family that reads none is given their words instead.
+    const blocked = this.hooks.castBlocked ? this.hooks.castBlocked() : this.hooks.attachBlocked("reference");
+    const roster = blocked ? [] : (this.roster ?? [])
       .filter((row) => !here.has(row.name))
       .filter((row) => !this.query
         || row.name.toLowerCase().includes(this.query)

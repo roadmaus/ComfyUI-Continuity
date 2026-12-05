@@ -6,6 +6,14 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**The pre-stage's @ menu offers the cast library again.** It left the library out whenever
+the still could take no more reference pictures: on a model that reads none, such as
+Ideogram 4.0 or MOSS-Image, or once its slots were full. That is the rule for a shot with a
+start or end frame, and it does not hold for a still: a model that reads no pictures is
+given a member's words instead, and a member with no pictures takes no slot. The prompt box
+now asks a host whether casting is blocked apart from whether attaching is (`castBlocked`),
+and the pre-stage never blocks it.
+
 **Refine fills in how a cast member looks, and Stagehand can keep somebody.** A member
 known only by words was known by a line, "a 60 year old bearded lighthouse keeper", and
 every render chose the beard, the coat and the build for itself. The rows under their
