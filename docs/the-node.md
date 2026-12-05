@@ -509,6 +509,12 @@ the whole film, the same text as **What the model reads**, and the sampler row
 with the node's seed. Ask it why a shot came out as it did and it will usually
 start there.
 
+When the film is ready and you want to see it, Stagehand can offer a render: a
+card in the conversation with the model, the shots, the length and the frame,
+and **Render** and **Not yet**. Nothing is queued until you press Render, which
+queues the film as it is then, the way Shoot does. Stagehand hears which you
+pressed with your next message.
+
 ### Earlier conversations
 
 Every conversation is saved on this machine after each message, so a reload

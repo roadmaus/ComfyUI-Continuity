@@ -27,6 +27,15 @@ does; `set_route` and `set_seed` do what they say. The Shot tab, the timeline an
 have all five; the pre-stage only reads. Every place's prompt says when to use them and that the
 person starts the render.
 
+**Stagehand can offer a render, and only offer it.** `ask_render` changes nothing and answers
+that a card was offered. The window draws the card (`kind: "render"` in the transcript) with the
+model, shot count, length and frame, and Render / Not yet. Render calls the host's
+`renderOffered()`: the timeline and the bench Shoot, guides included; the node host does the same
+steps itself (staging words, guides, `queueLends().queue`). The next message tells Stagehand
+which was pressed. A newer offer retires an older one, and offers in a conversation reopened from
+the history can no longer be pressed. On the Shot tab, the timeline and the blockout; not on the
+pre-stage. Settings, read and render calls now have their own lines in the transcript.
+
 **Stagehand can read what the model is given and how it samples.** `read_prompt` asks the server
 for the compiled film (`compiledPrompt`, the call behind "What the model reads") with the node's
 seed, so a `{day|night}` reads as the render will choose it, and quotes one shot's pass or every

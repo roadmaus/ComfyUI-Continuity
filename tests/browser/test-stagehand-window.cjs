@@ -97,8 +97,8 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
       const timeline = S.parseTimeline(JSON.stringify({ segments: [{ prompt: words, duration_s: 6 }] }));
       S.syncTimeline(timeline);
       S.ensureCardIds(timeline);
-      const made = { timeline, commits: 0, root: document.createElement('div'), preStage: null, openBlockout() {},
-        commit() { made.commits += 1; } };
+      const made = { timeline, commits: 0, queued: 0, root: document.createElement('div'), preStage: null, openBlockout() {},
+        commit() { made.commits += 1; }, nodeId: () => 7, queueLends: () => ({ queue: () => { made.queued += 1; } }) };
       document.body.append(made.root);
       return made;
     };
@@ -206,6 +206,41 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     const undone = await page.evaluate(() => [S.serializeTimeline(one.timeline).includes('sodium light'),
       Boolean(document.querySelector('.mmc-sh-undo')), document.querySelector('.mmc-sh-log').textContent.includes('Undone.')]);
     assert.deepEqual(undone, [false, false, true]);
+  });
+
+  await check('A render card queues the node only when Render is pressed, and Stagehand hears what was pressed', async () => {
+    const say = async (words, replies) => {
+      script = replies;
+      await page.locator('.mmc-sh-box').fill(words);
+      await page.locator('.mmc-sh-box').press('Enter');
+      await page.waitForFunction(() => !talk.working);
+    };
+    await say('Is it ready?', [[['ask_render', {}]]]);
+    const card = () => page.evaluate(() => [...document.querySelectorAll('.mmc-sh-render')].map((node) => ({
+      what: node.querySelector('.mmc-sh-render-what').textContent, doors: node.querySelectorAll('.mmc-sh-render-doors button').length,
+      said: node.querySelector('.mmc-sh-quiet')?.textContent ?? '' })));
+    let cards = await card();
+    assert.equal(cards.length, 1);
+    assert.match(cards[0].what, /, one shot, 6 s, 16:9 at \d+x\d+$/);
+    assert.equal(cards[0].doors, 2);
+    assert.equal(await page.evaluate(() => one.queued), 0);
+    await page.click('.mmc-sh-render-doors button.primary');
+    assert.equal(await page.evaluate(() => one.queued), 1);
+    cards = await card();
+    assert.deepEqual([cards[0].doors, cards[0].said], [0, 'Queued.']);
+    await say('Thanks.', []);
+    assert.ok(JSON.stringify(sent.at(-1).messages).includes('pressed Render on your card'));
+    // A newer offer retires the older; Not yet is said and queues nothing.
+    await say('Again?', [[['ask_render', {}]]]);
+    await say('And again?', [[['ask_render', {}]]]);
+    cards = await card();
+    assert.deepEqual(cards.map((c) => c.doors), [0, 0, 2]);
+    assert.match(cards[1].said, /^No longer offered/);
+    await page.click('.mmc-sh-render-doors button:not(.primary)');
+    assert.deepEqual([(await card()).at(-1).said, await page.evaluate(() => one.queued)], ['Not rendered.', 1]);
+    await say('Fine.', []);
+    assert.ok(JSON.stringify(sent.at(-1).messages).includes('said Not yet'));
+    assert.ok(!JSON.stringify(sent.at(-1).messages.at(-1)).includes('pressed Render'));
   });
 
   const history = () => page.evaluate(() => [...document.querySelectorAll('.mmc-sh-hrow')].map((row) =>

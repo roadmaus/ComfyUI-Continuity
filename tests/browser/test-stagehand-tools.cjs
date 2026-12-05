@@ -35,14 +35,14 @@ const NAMES = ['see_scene', 'add_objects', 'move_object', 'resize_object', 'desc
   'use_set', 'look_overview', 'look_from', 'look_through_camera', 'add_cast', 'write_film_text', 'add_shot', 'change_shot',
   'remove_shot', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk', 'look_at', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
   'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture',
-  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling'];
+  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'ask_render'];
 const REEL_NAMES = ['see_scene', 'add_cast', 'change_cast', 'write_film_text', 'add_shot', 'change_shot', 'move_shot', 'remove_shot',
   'set_join', 'open_blockout', 'look_at', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
   'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture',
-  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling'];
+  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'ask_render'];
 
 const PICTURE_NAMES = ['make_image', 'make_still', 'put_picture', 'take_off', 'change_picture'];
-const SETTINGS_NAMES = ['read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling'];
+const SETTINGS_NAMES = ['read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'ask_render'];
 
 let browser, requests = 0;
 // The model: each exchange takes the next reply off the script, a list of
@@ -889,8 +889,15 @@ async function stopped(count) {
     await page.evaluate(() => { window.piece().segments[0].prompt = 'BROKEN'; });
     refusedWith(await one('read_prompt'), 'the film does not put together yet: shot 1 has no words');
     const kinds = await page.evaluate(() => window.H.tools('prestage').map((tool) => tool.function.name));
-    assert.deepEqual([kinds.includes('read_prompt'), kinds.includes('read_sampling')], [true, true]);
+    assert.deepEqual([kinds.includes('read_prompt'), kinds.includes('read_sampling'), kinds.includes('ask_render')], [true, true, false]);
     await page.evaluate(() => { window.seed = null; });
+    // A render is only offered, and changes nothing; an empty film has none.
+    await page.evaluate(() => { window.piece().segments[0].prompt = 'A pier.'; window.applied = 0; });
+    assert.match((await one('ask_render')).text, /^Offered the person a render card: .+, 2 shots, 10 s, 16:9 at \d+x\d+\. They start it/);
+    assert.equal(await page.evaluate(() => window.applied), 0);
+    await open({ version: 2, prompt: '', segments: [{ prompt: '' }] });
+    await page.evaluate(() => { window.place = 'shot'; });
+    refusedWith(await one('ask_render'), 'there is nothing to render yet');
   });
 
   await check('Clear empties a pre-stage of its screens, and forgets the conversation about a piece, stopping one at work', async () => {

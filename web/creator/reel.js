@@ -847,6 +847,16 @@ export class Reel {
     this.renderPlayer();
   }
 
+  /** Stagehand's render card, pressed: Shoot, when this window can.
+   *  -> why it could not, or null. Not `render`, which draws the window. */
+  renderOffered() {
+    if (!this.queue) return t("This window has no node to render.");
+    if (this.locked) return t("Stagehand is working. Stop it to change the film.");
+    if (this.shooting) return t("A render is being queued already.");
+    this.shoot();
+    return null;
+  }
+
   /** Queue the node this window belongs to, the way its own Render does. */
   shoot() {
     if (!this.queue || this.locked) return;

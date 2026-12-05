@@ -24,7 +24,7 @@ import { markdown } from "./markdown.js";
 import { t } from "./i18n.js";
 import * as S from "./state.js";
 import { syncStagingWords } from "./blockout.js";
-import { Stagehand, refinerRequest, MOST_PICTURES, madeOf } from "./stagehand.js";
+import { Stagehand, refinerRequest, MOST_PICTURES, madeOf, renderSummary } from "./stagehand.js";
 import { PromptBox, focusEnd } from "./prompt.js";
 import { openChoicePopover } from "./pills.js";
 import { viewUrl } from "./api.js";
@@ -102,6 +102,14 @@ export function statusOf(name, args = {}) {
     put_picture: () => t("putting {name} on {where}", { name: args.picture ?? "", where: stillWhere(args) }),
     take_off: () => t("taking @{handle} off", { handle: String(args.handle ?? "").replace(/^@/, "") }),
     change_picture: () => t("changing {name}", { name: args.picture ?? "" }),
+    read_settings: () => t("reading the settings"),
+    set_frame: () => t("changing the frame"),
+    set_model: () => t("changing the model"),
+    set_route: () => t("changing the checkpoint route"),
+    set_seed: () => t("setting the seed of shot {n}", shot),
+    read_prompt: () => t("reading what the model is given"),
+    read_sampling: () => t("reading the sampler row"),
+    ask_render: () => t("offering a render"),
   }[name] ?? (() => t("working")))();
 }
 
@@ -168,6 +176,14 @@ export function lineOf(name, args = {}, content = "", set = "") {
     put_picture: () => t("Put {name} on {where}", { name: args.picture ?? "", where: stillWhere(args) }),
     take_off: () => t("Took @{handle} off", { handle: String(args.handle ?? "").replace(/^@/, "") }),
     change_picture: () => t("Made {names} from {name}", { names: madeNames(content), name: args.picture ?? "" }),
+    read_settings: () => t("Read the settings"),
+    set_frame: () => t("Changed the frame"),
+    set_model: () => t("Changed the model to {model}", { model: args.model ?? "" }),
+    set_route: () => t("Checkpoint route: {route}", { route: args.route ?? "" }),
+    set_seed: () => (args.seed == null ? t("Shot {n} follows the node's seed", shot) : t("Shot {n} has seed {seed}", { n: args.shot, seed: args.seed })),
+    read_prompt: () => (args.shot == null ? t("Read what the model is given") : t("Read what the model is given for shot {n}", shot)),
+    read_sampling: () => t("Read the sampler row"),
+    ask_render: () => t("Offered a render"),
   }[name] ?? (() => name))();
 }
 
@@ -209,6 +225,7 @@ export class Talk {
     this.win = null;
     this.title = "";         // named by the person, or "" for the first thing they said
     this.pinned = false;
+    this.news = "";          // what the person did with a render card, said with their next message
     this.hand = this.fresh();
   }
 
@@ -254,6 +271,8 @@ export class Talk {
       setId: saved.set ?? null, logged: (saved.messages ?? []).length });
     this.hand = hand;
     this.items = (saved.items ?? []).map((item) => (Array.isArray(item.pictures) ? { ...item, pictures: item.pictures.map(pictureUrl) } : item));
+    // A card offered in an earlier sitting was for the film as it was then.
+    for (const item of this.items) if (item.kind === "render" && item.state === "offered") item.state = "stale";
     this.title = saved.title ?? "";
     this.pinned = saved.pinned === true;
     this.undo = null;
@@ -279,7 +298,7 @@ export class Talk {
     return new Stagehand({
       timeline: () => this.timeline,
       apply: (next) => this.land(next),
-      windowState: () => this.bench?.agentSees() ?? "",
+      windowState: () => [this.news, this.bench?.agentSees() ?? ""].filter(Boolean).join(" "),
       told: (event) => this.heard(event),
       place: () => this.place,
       cross: (index) => this.cross(index),
@@ -441,6 +460,7 @@ export class Talk {
       this.trying = null;
       const held = this.held;
       this.held = null;
+      this.news = "";
       this.bench?.oneStep(held);
       this.bench?.renderLock();
       if (this.forgetting) {
@@ -451,6 +471,34 @@ export class Talk {
       this.changed();
       this.save();
     }
+  }
+
+  /** A render card, for the film as it is now. One offered before it is for a
+   *  film that has changed since, so it can no longer be pressed. */
+  offerRender() {
+    for (const item of this.items) {
+      if (item.kind === "render" && item.state === "offered") { item.state = "stale"; item.redraw = true; }
+    }
+    this.items.push({ kind: "render", text: renderSummary(this.timeline), state: "offered" });
+  }
+
+  /** The person pressed a card's Render (`go`) or Not yet. Render goes through
+   *  the surface on top, which queues the way its own Shoot does; Stagehand is
+   *  told on the next message. -> why it could not render, or null. */
+  answerRender(item, go) {
+    if (this.working || item.state !== "offered") return null;
+    if (go) {
+      const why = this.bench?.renderOffered ? this.bench.renderOffered() : t("This surface cannot render.");
+      if (why) { item.problem = why; item.redraw = true; this.changed(); return why; }
+    }
+    item.state = go ? "queued" : "declined";
+    item.problem = "";
+    item.redraw = true;
+    this.news = go ? "The person pressed Render on your card: the film is queued as it stood then."
+      : "The person said Not yet to your render card.";
+    this.changed();
+    this.save();
+    return null;
   }
 
   /** Put the piece back as it was before the last message, on a surface with
@@ -502,6 +550,7 @@ export class Talk {
         looks: event.name.startsWith("look_") && !event.refused,
         pictures: typeof content === "string" ? [] : content.map((part) => part.image_url?.url).filter(Boolean),
       });
+      if (event.name === "ask_render" && !event.refused) this.offerRender();
       if (!event.refused && this.bench) {
         // The glass keeps the person's view, except to follow a change of set.
         if (event.name === "use_set") this.bench.onSet(this.hand.setId);
@@ -1049,7 +1098,9 @@ export class StagehandWindow {
       if (item.redraw) { this.transcript.forget(item); item.redraw = false; }
       // A failure's doors are there only while nothing was said after it.
       const live = item.kind === "error" && at === items.length - 1 && !working;
-      return { of: item, key: live ? "live" : "", draw: () => this.draw(item, live) };
+      // A render card's doors wait while it works.
+      const key = live ? "live" : item.kind === "render" && item.state === "offered" ? `offer-${working}` : "";
+      return { of: item, key, draw: () => this.draw(item, live) };
     });
     if (working) {
       this.workingWords ??= el("span", {});
@@ -1089,6 +1140,7 @@ export class StagehandWindow {
     }
     if (item.kind === "say") return el("div", { class: "mmc-sh-say mmc-md" }, markdown(item.text));
     if (item.kind === "note") return el("div", { class: "mmc-sh-quiet", text: item.text });
+    if (item.kind === "render") return this.drawRender(item);
     if (item.kind === "error") {
       return failRow({
         text: item.text, cls: `mmc-sh-error${item.quiet ? " quiet" : ""}`, door: "mmc-sh-btn",
@@ -1106,6 +1158,24 @@ export class StagehandWindow {
         el("pre", { class: "mmc-sh-answer", text: item.answer || t("A picture.") }),
       ]),
       ...thumbs(item.pictures, t("What Stagehand looked at")),
+    ]);
+  }
+
+  /** A render Stagehand offered: what it would be, and the person's doors. */
+  drawRender(item) {
+    const offered = item.state === "offered";
+    const said = { queued: t("Queued."), declined: t("Not rendered."), stale: t("No longer offered: the film may have changed since.") }[item.state];
+    return el("div", { class: `mmc-sh-render${offered ? "" : " done"}` }, [
+      el("div", { class: "mmc-sh-render-head", text: t("Render the film?") }),
+      el("div", { class: "mmc-sh-render-what", text: item.text }),
+      ...(item.problem ? [el("div", { class: "mmc-sh-render-problem", text: item.problem })] : []),
+      offered
+        ? el("div", { class: "mmc-sh-render-doors" }, [
+          el("button", { class: "mmc-sh-btn primary", text: t("Render"), disabled: this.talk.working,
+            title: t("Queues the film as it is now, the way Shoot does."), onclick: () => this.talk.answerRender(item, true) }),
+          el("button", { class: "mmc-sh-btn", text: t("Not yet"), disabled: this.talk.working, onclick: () => this.talk.answerRender(item, false) }),
+        ])
+        : el("div", { class: "mmc-sh-quiet", text: said ?? "" }),
     ]);
   }
 

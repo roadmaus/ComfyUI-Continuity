@@ -2050,9 +2050,36 @@ Returns:
   },
 };
 
-const PLACES = { blockout: { ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS },
-  reel: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS },
-  shot: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS },
+/** What a render of the piece would be, in one line: the card offered for it
+ *  says this, and so does the answer to the model. */
+export function renderSummary(timeline) {
+  const family = S.pieceFamily(timeline);
+  const shots = timeline.segments.length;
+  const seconds = timeline.segments.reduce((sum, segment) => sum + S.clipSeconds(segment), 0);
+  return `${S.FAMILY_LABEL[family]}, ${shots === 1 ? "one shot" : `${shots} shots`}, ${Math.round(seconds * 10) / 10} s, ${timeline.aspect} at ${frameSize(timeline)}`;
+}
+
+const RENDER_TOOLS = {
+  ask_render: {
+    doc: `Offer the person a render of the film as it stands now: a card in the conversation with Render and Not yet. You never start a render yourself; the person presses Render or does not. Offer one when the film is ready and they have said they want to see it, or when they ask. Not after every change.
+
+Args:
+    None.
+
+Returns:
+    str: That the card was offered, and what it would render.`,
+    properties: {},
+    required: [],
+    run: (hand, draft) => {
+      if (untouched(draft)) throw new Error("there is nothing to render yet");
+      return `Offered the person a render card: ${renderSummary(draft)}. They start it when they want; you are told on their next message whether they did.`;
+    },
+  },
+};
+
+const PLACES = { blockout: { ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, ...RENDER_TOOLS },
+  reel: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, ...RENDER_TOOLS },
+  shot: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, ...RENDER_TOOLS },
   // The pre-stage's own frame is its stills', not the film's: it reads the
   // film's settings and changes none of them.
   prestage: { see_scene: REEL_TOOLS.see_scene, add_cast: REEL_TOOLS.add_cast, change_cast: REEL_TOOLS.change_cast,

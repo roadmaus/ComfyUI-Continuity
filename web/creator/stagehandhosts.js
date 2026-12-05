@@ -19,7 +19,7 @@ import { el, icon } from "./dom.js";
 import { t } from "./i18n.js";
 import * as S from "./state.js";
 import * as P from "./presets.js";
-import { syncStagingWords } from "./blockout.js";
+import { syncStagingWords, guidesWanted, deriveGuides } from "./blockout.js";
 import { rulesFor } from "./canvas.js";
 import { talkOf } from "./stagehandwindow.js";
 
@@ -54,6 +54,25 @@ export class NodeHost {
   /** Editing the node waits while it works, as the timeline's does. */
   renderLock() {
     if (this.body.root) this.body.root.inert = this.locked;
+  }
+
+  /** Stagehand's render card, pressed: queue the node as the timeline's
+   *  Shoot does, with the guides of staged shots drawn first.
+   *  -> why it could not, or null. */
+  renderOffered() {
+    if (this.locked) return t("Stagehand is working. Stop it to change the film.");
+    if (this.body.nodeId?.() == null) return t("This node is not on the canvas, so it cannot be queued.");
+    const { queue } = this.body.queueLends();
+    if (syncStagingWords(this.timeline)) this.body.commit();
+    if (!guidesWanted(this.timeline).length) { queue(); return null; }
+    deriveGuides(this.timeline, {}).then((changed) => {
+      if (changed) this.body.commit();
+      queue();
+    }, (error) => {
+      this.talk.items.push({ kind: "error", text: t("The guide could not be drawn: {why}", { why: String(error?.message || error) }) });
+      this.talk.changed();
+    });
+    return null;
   }
 
   /** The number on the node's seed widget. */

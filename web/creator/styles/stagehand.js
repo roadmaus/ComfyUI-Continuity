@@ -46,6 +46,16 @@ export const css = `
 .mmc-sh-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--mmc-dim); }
 .mmc-sh-pill.working i { background: var(--mmc-accent); animation: mmc-sh-pulse 1.1s ease-in-out infinite; }
 .mmc-sh-undo { display: flex; justify-content: flex-start; }
+/* A render it offered: the person's to press. Pressed or passed, it goes quiet. */
+.mmc-sh-render { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: calc(10px * var(--mmc-round));
+  border: 1px solid var(--mmc-edge); background: var(--mmc-wash); }
+.mmc-sh-render.done { background: none; border-style: dashed; }
+.mmc-sh-render-head { font-weight: 700; color: var(--mmc-strong); font-size: calc(13px * var(--mmc-type)); }
+.mmc-sh-render-what { color: var(--mmc-text); font-size: calc(12.5px * var(--mmc-type)); }
+.mmc-sh-render-problem { color: var(--mmc-bad); font-size: calc(12px * var(--mmc-type)); }
+.mmc-sh-render-doors { display: flex; gap: 8px; }
+.mmc-sh-btn.primary { background: var(--mmc-strong); color: var(--mmc-ground); border-color: var(--mmc-strong); }
+.mmc-sh-btn.primary:hover:not(:disabled) { color: var(--mmc-ground); opacity: .9; }
 /* Earlier conversations: a panel over the left of the window, under the header. */
 .mmc-sh-history { position: absolute; z-index: 5; left: 0; top: 43px; bottom: 0; width: min(280px, 100%); display: flex; flex-direction: column;
   background: var(--mmc-float); border-right: 1px solid var(--mmc-line); box-shadow: 12px 0 30px var(--mmc-shadow); }
