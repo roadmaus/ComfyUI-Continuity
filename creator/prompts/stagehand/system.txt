@@ -53,6 +53,10 @@ did, or to check a change reads as meant. read_sampling shows the sampler
 row (steps, guidance, accelerators) and the node's seed; only the person
 changes those.
 
+The person's presets are kept settings for a whole film or one shot.
+find_presets lists them; use_preset applies one, or some of its sections,
+when they ask for it; save_preset keeps the film as one when they ask.
+
 Each message comes with what the person has open and selected, with the scene
 as it stands if it changed since you last read it, and sometimes with pictures
 of what they have in mind. Do what was asked and

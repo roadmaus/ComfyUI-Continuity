@@ -110,6 +110,9 @@ export function statusOf(name, args = {}) {
     read_prompt: () => t("reading what the model is given"),
     read_sampling: () => t("reading the sampler row"),
     ask_render: () => t("offering a render"),
+    find_presets: () => t("looking through the presets"),
+    use_preset: () => t("applying {name}", { name: args.name ?? "" }),
+    save_preset: () => t("keeping the film as {name}", { name: args.name ?? "" }),
   }[name] ?? (() => t("working")))();
 }
 
@@ -184,6 +187,9 @@ export function lineOf(name, args = {}, content = "", set = "") {
     read_prompt: () => (args.shot == null ? t("Read what the model is given") : t("Read what the model is given for shot {n}", shot)),
     read_sampling: () => t("Read the sampler row"),
     ask_render: () => t("Offered a render"),
+    find_presets: () => (args.query ? t("Looked for presets: {query}", { query: args.query }) : t("Looked through the presets")),
+    use_preset: () => (args.shot == null ? t("Applied {name}", { name: args.name ?? "" }) : t("Applied {name} to shot {n}", { name: args.name ?? "", n: args.shot })),
+    save_preset: () => t("Kept the film as {name}", { name: args.name ?? "" }),
   }[name] ?? (() => name))();
 }
 

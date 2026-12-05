@@ -515,6 +515,11 @@ and **Render** and **Not yet**. Nothing is queued until you press Render, which
 queues the film as it is then, the way Shoot does. Stagehand hears which you
 pressed with your next message.
 
+It can use your presets too: ask for one by name and it applies it, to the film
+or to one shot, all of it or the sections you name. A preset's strip replaces
+every shot, so that part is applied only when you ask for it. Ask it to save the
+film and it keeps it as a piece preset. Presets never carry the node's seed.
+
 ### What it may change
 
 Above the message box is a row of chips: **Film**, **Frame**, **Model**,

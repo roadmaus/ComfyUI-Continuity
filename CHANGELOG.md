@@ -27,6 +27,14 @@ does; `set_route` and `set_seed` do what they say. The Shot tab, the timeline an
 have all five; the pre-stage only reads. Every place's prompt says when to use them and that the
 person starts the render.
 
+**Stagehand can use the preset library.** `find_presets` lists the piece and shot presets, the
+person's and the built-in ones, with their sections and notes. `use_preset` applies one to the
+film or a shot through `applyToPiece` / `applyToShot`, every section that `crossable` lets land
+unless sections are named; the strip, which replaces every shot, only when named. `save_preset`
+keeps the film through `capturePiece` and `savePreset`. A draft has no widgets, so the speed row
+is read and written on the blob's `sampling` block and the node's seed is left out both ways.
+Using and saving are in the Film group; finding only reads.
+
 **Each Stagehand conversation has chips for what it may change.** Above the message box: Film,
 Frame, Model, Pictures, LoRAs and Render, only those the place has tools for. `GROUPS` in
 `stagehand.js` puts every changing tool in one; tools that only read are in `READ_ONLY` and never

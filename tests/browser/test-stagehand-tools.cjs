@@ -35,14 +35,14 @@ const NAMES = ['see_scene', 'add_objects', 'move_object', 'resize_object', 'desc
   'use_set', 'look_overview', 'look_from', 'look_through_camera', 'add_cast', 'write_film_text', 'add_shot', 'change_shot',
   'remove_shot', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk', 'look_at', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
   'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture',
-  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'ask_render'];
+  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'find_presets', 'use_preset', 'save_preset', 'ask_render'];
 const REEL_NAMES = ['see_scene', 'add_cast', 'change_cast', 'write_film_text', 'add_shot', 'change_shot', 'move_shot', 'remove_shot',
   'set_join', 'open_blockout', 'look_at', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
   'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture',
-  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'ask_render'];
+  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'find_presets', 'use_preset', 'save_preset', 'ask_render'];
 
 const PICTURE_NAMES = ['make_image', 'make_still', 'put_picture', 'take_off', 'change_picture'];
-const SETTINGS_NAMES = ['read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'ask_render'];
+const SETTINGS_NAMES = ['read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'find_presets', 'use_preset', 'save_preset', 'ask_render'];
 
 let browser, requests = 0;
 // The model: each exchange takes the next reply off the script, a list of
@@ -134,7 +134,9 @@ async function stopped(count) {
     window.hand = new H.Stagehand({ request: () => window.request, timeline: () => tl, windowState: () => window.open,
       apply: (next) => { tl = next; window.applied += 1; }, told: (event) => window.told.push(event),
       place: () => window.place, cross: (index) => { window.crossed = index; window.place = 'blockout'; },
-      painter: () => window.painter ?? null, seed: () => window.seed ?? null, allowed: () => window.allowed ?? {} });
+      painter: () => window.painter ?? null, seed: () => window.seed ?? null, allowed: () => window.allowed ?? {},
+      presets: { rows: async () => window.presetRows ?? [], body: async (row) => row.data ?? null,
+        save: async (preset) => { (window.savedPresets ??= []).push(preset); return { name: preset.name }; } } });
   }, [piece, request]);
 
   /** Say something with the model's replies scripted. -> what each call was
@@ -920,6 +922,38 @@ async function stopped(count) {
     await one('set_frame', { aspect: '9:16' });
     assert.equal((await piece()).aspect, '9:16');
     assert.ok(sent.at(-1).tools.some((tool) => tool.function.name === 'ask_render'));
+  });
+
+  await check('presets are found, applied by section to the film or a shot, and the film is kept as one', async () => {
+    await open({ version: 2, prompt: 'Day.', models: {}, segments: [{ prompt: 'A pier.', assets: [], loras: [], duration_s: 5 }] });
+    await page.evaluate(() => {
+      window.place = 'shot';
+      const family = window.S.pieceFamily(window.piece());
+      window.presetRows = [
+        { name: 'Night look', scope: 'piece', note: 'Tall and dark.', sections: ['look', 'speed', 'prompt', 'strip'], facts: { family },
+          data: { look: { aspect: '9:16' }, speed: { turbo: null, family, row: { steps: 7 } }, prompt: { prompt: 'Moonlight.' },
+            strip: { segments: [{ prompt: 'gone' }, { prompt: 'gone too' }] } } },
+        { name: 'A still', scope: 'prestage', sections: ['look'], data: { look: {} } },
+      ];
+      window.savedPresets = [];
+    });
+    const found = (await one('find_presets')).text;
+    assert.equal(found, '- "Night look" (the whole piece): look, speed, prompt, strip. Tall and dark.');
+    assert.equal((await one('find_presets', { query: 'nothing like it' })).text, 'No preset matches "nothing like it".');
+    const used = (await one('use_preset', { name: 'night LOOK' })).text;
+    assert.equal(used, 'Applied "Night look" to the film: look, speed, prompt. The node\'s seed was left as it was.');
+    const now = await piece();
+    assert.deepEqual([now.aspect, now.sampling?.steps, now.prompt, now.segments.length], ['9:16', 7, 'Moonlight.', 1]);
+    refusedWith(await one('use_preset', { name: 'Night look', shot: 1, sections: ['look'] }), 'The piece owns the canvas, not the shot.');
+    refusedWith(await one('use_preset', { name: 'A still' }), 'there is no preset "A still"');
+    refusedWith(await one('use_preset', { name: 'Night look', sections: ['loras'] }), 'loras: the preset has none');
+    await one('use_preset', { name: 'Night look', sections: ['strip'] });
+    assert.equal((await piece()).segments.length, 2, 'the strip lands when it is named');
+    assert.match((await one('save_preset', { name: 'Kept night' })).text, /^Kept the film as the preset "Kept night"\./);
+    const saved = await page.evaluate(() => window.savedPresets);
+    assert.deepEqual([saved.length, saved[0].scope, saved[0].data.look.aspect, saved[0].data.speed.row.steps], [1, 'piece', '9:16', 7]);
+    refusedWith(await one('save_preset', { name: '  ' }), 'give the preset a name');
+    await page.evaluate(() => { window.presetRows = []; });
   });
 
   await check('Clear empties a pre-stage of its screens, and forgets the conversation about a piece, stopping one at work', async () => {

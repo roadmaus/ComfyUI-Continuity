@@ -17,7 +17,8 @@
 import { api } from "../../../scripts/api.js";
 import { JSON_HEADERS, viewUrl, loadLoraPrefs, compiledPrompt } from "./api.js";
 import { videoFamily } from "./manifest.js";
-import { keepSubject, leadWithStyle, styleLeadOf } from "./presets.js";
+import { keepSubject, leadWithStyle, styleLeadOf, listPresets, loadBody, savePreset, capturePiece, crossable as presetCrossable, applyToPiece, applyToShot, SECTION } from "./presets.js";
+import { WIDGET_ONLY } from "./sampling.js";
 import * as S from "./state.js";
 import { rulesFor, resolveCanvas } from "./canvas.js";
 import { frameRatio } from "./framesize.js";
@@ -263,6 +264,16 @@ async function libraryLora(hand, name, about = false) {
  *
  * `rows()` -> `[{id, category, text, caption}]`.
  */
+/** The person's preset library, and the presets the pack ships. */
+export const PRESETS = {
+  async rows() {
+    const { BUILTIN } = await import("./presets/builtin.js");
+    return [...await listPresets({ force: true }), ...BUILTIN];
+  },
+  body: (row) => loadBody(row),
+  save: (preset) => savePreset(preset),
+};
+
 export const STYLES = {
   async rows() {
     const { styleRows } = await import("./presets/stylelib.js");
@@ -2050,6 +2061,129 @@ Returns:
   },
 };
 
+/** The sampler row of a draft, as a preset reads and writes it: the blob's
+ *  `sampling` block. The seed and the other widget-only names are the node's
+ *  widgets, which a draft does not hold, so they are left as they are. */
+function draftRow(draft) {
+  return {
+    value: (name, fallback) => (WIDGET_ONLY.includes(name) ? fallback : draft.sampling?.[name] ?? fallback),
+    set: (name, value) => {
+      if (WIDGET_ONLY.includes(name)) return;
+      draft.sampling = { ...(draft.sampling ?? {}), [name]: value };
+    },
+  };
+}
+
+/** Presets a film can use: the piece's and the shot's. */
+const FILM_SCOPES = ["piece", "shot"];
+
+/** One preset by its name, as find_presets gives it. */
+async function presetNamed(hand, name) {
+  const rows = (await hand.presets.rows()).filter((row) => FILM_SCOPES.includes(row.scope));
+  const wanted = String(name ?? "").trim().toLowerCase();
+  const found = rows.filter((row) => row.name.trim().toLowerCase() === wanted);
+  if (!found.length) throw new Error(`there is no preset "${name}"; find_presets lists them`);
+  if (found.length > 1 && new Set(found.map((row) => row.scope)).size === 1) throw new Error(`more than one preset is called "${name}"; ask the person which`);
+  return found;
+}
+
+const PRESET_TOOLS = {
+  find_presets: {
+    doc: `Look through the person's presets for a film, and those that come with the node: kept settings for the whole piece or for one shot. Read-only.
+
+Args:
+    query (str, optional): Words to look for in the name or note. Left out, every preset.
+
+Returns:
+    str: Each preset's name, whether it is for the piece or a shot, the sections it holds, and its note.`,
+    properties: { query: str },
+    required: [],
+    ready: (hand) => hand.presets.rows(),
+    run: (hand, draft, args, rows) => {
+      const query = text(args, "query", "", 200).trim().toLowerCase();
+      const found = rows.filter((row) => FILM_SCOPES.includes(row.scope))
+        .filter((row) => !query || `${row.name} ${row.note ?? ""}`.toLowerCase().includes(query));
+      if (!found.length) return query ? `No preset matches "${query}".` : "There are no presets for a film.";
+      const shown = found.slice(0, 40).map((row) => {
+        const sections = (row.sections ?? Object.keys(row.data ?? {})).map((key) => SECTION[key]?.label.toLowerCase() ?? key);
+        return `- "${row.name}" (${row.scope === "piece" ? "the whole piece" : "one shot"}${row.builtin ? ", comes with the node" : ""}): ${sections.join(", ")}${row.note ? `. ${String(row.note).slice(0, 160)}` : ""}`;
+      });
+      return [...shown, ...(found.length > 40 ? [`And ${found.length - 40} more; give a query.`] : [])].join("\n");
+    },
+  },
+
+  use_preset: {
+    doc: `Apply one of the person's presets to the film, or to one shot. Only when the person asks for a preset by name or for what one holds.
+
+Args:
+    name (str): The preset's name, as find_presets gives it.
+    sections (list[str], optional): Which of its sections to apply: look, weights, speed, prompt, loras, references, strip, shot, style, cast. Left out, every section it has that can land here, except the strip, which replaces every shot and is applied only when named.
+    shot (int, optional): A shot to apply it to, from 1. Left out, the whole film.
+
+Returns:
+    str: What was applied, and what could not be, with why.`,
+    properties: { name: str, sections: strings, shot: whole },
+    required: ["name"],
+    ready: async (hand, args) => {
+      const rows = await presetNamed(hand, text(args, "name", undefined, 120));
+      const onShot = args.shot !== undefined && args.shot !== null;
+      // A shot's preset where one is asked for a shot, the piece's otherwise.
+      const row = rows.find((item) => item.scope === (onShot ? "shot" : "piece")) ?? rows[0];
+      const body = await hand.presets.body(row);
+      if (!body) throw new Error(`the preset "${row.name}" could not be read`);
+      return { row, body };
+    },
+    run: (hand, draft, args, { row, body }) => {
+      const onShot = args.shot !== undefined && args.shot !== null;
+      const to = onShot ? "shot" : "piece";
+      const named = args.sections === undefined || args.sections === null ? null
+        : list(args, "sections").map((key) => (String(key).toLowerCase() === "references" ? "refs" : String(key).toLowerCase()));
+      const has = Object.keys(body);
+      const options = { family: row.facts?.family ?? null, targetFamily: S.pieceFamily(draft) };
+      const refused = [];
+      const keys = (named ?? has.filter((key) => key !== "strip")).filter((key) => {
+        if (!has.includes(key)) { refused.push(`${key}: the preset has none`); return false; }
+        const cross = presetCrossable(key, row.scope, to, options);
+        if (!cross.ok) { refused.push(`${key}: ${cross.why}`); return false; }
+        return true;
+      });
+      if (!keys.length) throw new Error(`nothing of "${row.name}" can be applied here${refused.length ? ` (${refused.join("; ")})` : ""}`);
+      if (onShot) {
+        const { segment } = shotIn(draft, args);
+        applyToShot(body, keys, segment, draftRow(draft), { from: row.scope, piece: draft });
+      } else {
+        applyToPiece(body, keys, draft, draftRow(draft), { from: row.scope });
+      }
+      S.syncTimeline(draft);
+      const names = keys.map((key) => SECTION[key]?.label.toLowerCase() ?? key);
+      return `Applied "${row.name}" to ${onShot ? `shot ${args.shot}` : "the film"}: ${names.join(", ")}.${refused.length ? ` Not applied: ${refused.join("; ")}.` : ""}`
+        + (keys.includes("speed") ? " The node's seed was left as it was." : "");
+    },
+  },
+
+  save_preset: {
+    doc: `Keep the whole film's settings as a preset in the person's library: the look, weights, sampler row, text, LoRAs, references and every shot. Only when the person asks to save or keep the film's setup.
+
+Args:
+    name (str): A short name for it.
+
+Returns:
+    str: The name it was kept under.`,
+    properties: { name: str },
+    required: ["name"],
+    // Off the piece as the calls before left it, as keep_cast is: the library
+    // is outside the piece.
+    ready: async (hand, args) => {
+      const name = text(args, "name", undefined, 80).trim();
+      if (!name) throw new Error("give the preset a name");
+      const timeline = hand.timeline();
+      const row = await hand.presets.save({ name, scope: "piece", data: capturePiece(timeline, draftRow(timeline)) });
+      return row.name;
+    },
+    run: (hand, draft, args, name) => `Kept the film as the preset "${name}". The node's seed is not in it.`,
+  },
+};
+
 /** What a render of the piece would be, in one line: the card offered for it
  *  says this, and so does the answer to the model. */
 export function renderSummary(timeline) {
@@ -2077,9 +2211,9 @@ Returns:
   },
 };
 
-const PLACES = { blockout: { ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, ...RENDER_TOOLS },
-  reel: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, ...RENDER_TOOLS },
-  shot: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, ...RENDER_TOOLS },
+const PLACES = { blockout: { ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, ...PRESET_TOOLS, ...RENDER_TOOLS },
+  reel: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, ...PRESET_TOOLS, ...RENDER_TOOLS },
+  shot: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, ...PRESET_TOOLS, ...RENDER_TOOLS },
   // The pre-stage's own frame is its stills', not the film's: it reads the
   // film's settings and changes none of them.
   prestage: { see_scene: REEL_TOOLS.see_scene, add_cast: REEL_TOOLS.add_cast, change_cast: REEL_TOOLS.change_cast,
@@ -2101,7 +2235,7 @@ const PLACES = { blockout: { ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STY
 export const GROUPS = {
   film: ["add_objects", "move_object", "resize_object", "describe_object", "copy_object", "remove_objects", "use_set",
     "add_cast", "change_cast", "keep_cast", "write_film_text", "add_shot", "change_shot", "move_shot", "remove_shot",
-    "set_join", "open_blockout", "move_camera", "keep_camera_on", "shake_camera", "walk", "set_seed"],
+    "set_join", "open_blockout", "move_camera", "keep_camera_on", "shake_camera", "walk", "set_seed", "use_preset", "save_preset"],
   frame: ["set_frame"],
   model: ["set_model", "set_route"],
   pictures: ["make_image", "make_still", "put_picture", "take_off", "change_picture"],
@@ -2111,7 +2245,7 @@ export const GROUPS = {
 
 /** The tools that only read, in no group. */
 export const READ_ONLY = ["see_scene", "look_overview", "look_from", "look_through_camera", "look_at", "find_loras", "read_lora",
-  "find_styles", "read_settings", "read_prompt", "read_sampling"];
+  "find_styles", "read_settings", "read_prompt", "read_sampling", "find_presets"];
 
 const GROUP_OF = Object.fromEntries(Object.entries(GROUPS).flatMap(([group, names]) => names.map((name) => [name, group])));
 
@@ -2221,9 +2355,9 @@ const ROUTE = "/continuity/stagehand";
 export class Stagehand {
   constructor({ timeline, apply, request = refinerRequest, windowState = () => "", told = () => {}, place = () => "blockout",
     cross = () => { throw new Error("the blockout cannot be opened from here"); }, library = LIBRARY, styles = STYLES,
-    painter = () => null, seed = () => null, allowed = () => ({}) }) {
+    painter = () => null, seed = () => null, allowed = () => ({}), presets = PRESETS }) {
     // `allowed()`: the conversation's groups, `{group: false}` for one refused.
-    Object.assign(this, { timeline, apply, request, windowState, told, place, cross, library, styles, painter, seed, allowed });
+    Object.assign(this, { timeline, apply, request, windowState, told, place, cross, library, styles, painter, seed, allowed, presets });
     this.made = [];         // the pictures made in this conversation: {name, file, text, from, batch}
     this.session = `${new Date().toISOString().slice(0, 19).replace(/[^0-9]/g, "-")}-${Math.random().toString(36).slice(2, 8)}`;
     this.messages = [];
