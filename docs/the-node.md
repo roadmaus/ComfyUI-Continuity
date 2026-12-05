@@ -495,6 +495,25 @@ hides it and it keeps working. The shape and place are remembered by this
 browser, not saved in the workflow. Only one Stagehand window is open at a
 time: opening another piece's closes this one.
 
+### Earlier conversations
+
+Every conversation is saved on this machine after each message, so a reload
+loses nothing. The clock button in the window's header lists them, newest
+first, with what each made as its picture and where it was held (Shot,
+Pre-stage, Timeline, Blockout). Search by title, or narrow the list to
+**This piece**. Pick one to go on with it here: what was said comes back and
+the model is sent it again. One that was about another piece goes on with
+the piece you have open, and says so.
+
+- **Pin** keeps one at the top and out of the clean-up; otherwise the newest
+  fifty are kept.
+- **Delete** asks once, then removes it and its pictures.
+- A conversation is named after the first thing you said. Double-click the
+  title in the header to rename it.
+
+They live in the user directory, in `continuity/stagehand/`, one folder per
+conversation with its pictures beside it, and are not part of the workflow.
+
 ## Sampler row extras
 
 - **Turbo** engages the family's distillation (a LoRA on H3 and Qwen Image

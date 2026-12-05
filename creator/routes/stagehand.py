@@ -109,3 +109,87 @@ async def stop(request):
     # Off the loop: dropping the model is a call to the server.
     stopped = await asyncio.get_running_loop().run_in_executor(None, stagehand.stop, session)
     return web.json_response({"stopped": stopped})
+
+
+# ---- saved conversations ---------------------------------------------------------
+#
+# The browser saves a conversation after each message and lists them in the
+# window's history. All file work runs off the event loop.
+
+async def _off_loop(fn, *args, **kwargs):
+    return await asyncio.get_running_loop().run_in_executor(None, lambda: fn(*args, **kwargs))
+
+
+@PromptServer.instance.routes.post("/continuity/stagehand/keep")
+@same_origin
+async def keep_talk(request):
+    """`{session, talk}` -> the saved conversation's summary."""
+    try:
+        body = await request.json()
+        session, talk = str(body["session"]), body["talk"]
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return web.json_response({"error": "expected a JSON body"}, status=400)
+    try:
+        return web.json_response(await _off_loop(stagehand.keep, session, talk))
+    except ValueError as problem:
+        return web.json_response({"error": str(problem)}, status=400)
+
+
+@PromptServer.instance.routes.get("/continuity/stagehand/talks")
+async def list_talks(request):
+    """-> `{"talks": [summary, ...]}`, newest first."""
+    return web.json_response({"talks": await _off_loop(stagehand.talks)})
+
+
+@PromptServer.instance.routes.get("/continuity/stagehand/talk")
+async def load_talk(request):
+    """`?session=` -> the saved conversation."""
+    try:
+        talk = await _off_loop(stagehand.load, request.query.get("session", ""))
+    except ValueError as problem:
+        return web.json_response({"error": str(problem)}, status=400)
+    if talk is None:
+        return web.json_response({"error": "there is no such conversation"}, status=404)
+    return web.json_response(talk)
+
+
+@PromptServer.instance.routes.get("/continuity/stagehand/file")
+async def talk_picture(request):
+    """`?session=&name=` -> one of a saved conversation's pictures."""
+    try:
+        path = stagehand.picture(request.query.get("session", ""), request.query.get("name", ""))
+    except ValueError:
+        path = None
+    if path is None:
+        return web.json_response({"error": "no such picture"}, status=404)
+    return web.FileResponse(path, headers={"Cache-Control": "private, max-age=86400"})
+
+
+@PromptServer.instance.routes.post("/continuity/stagehand/mark")
+@same_origin
+async def mark_talk(request):
+    """`{session, pinned?, title?}` -> the summary, changed."""
+    try:
+        body = await request.json()
+        session = str(body["session"])
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return web.json_response({"error": "expected a JSON body"}, status=400)
+    changes = {key: body[key] for key in ("pinned", "title") if key in body}
+    try:
+        return web.json_response(await _off_loop(stagehand.mark, session, **changes))
+    except ValueError as problem:
+        return web.json_response({"error": str(problem)}, status=400)
+
+
+@PromptServer.instance.routes.post("/continuity/stagehand/forget")
+@same_origin
+async def forget_talk(request):
+    """`{session}` -> `{"forgotten": whether it was there}`."""
+    try:
+        session = str((await request.json())["session"])
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return web.json_response({"error": "expected a JSON body"}, status=400)
+    try:
+        return web.json_response({"forgotten": await _off_loop(stagehand.forget, session)})
+    except ValueError as problem:
+        return web.json_response({"error": str(problem)}, status=400)

@@ -150,4 +150,34 @@ check("Stop takes the session", post("/continuity/stagehand/stop", {"session": "
 check("and hands it on", stopped, ["2026-a"])
 check("Stop with no session is refused", post("/continuity/stagehand/stop", {})[0], 400)
 
+# The saved conversations: each door hands the agent's half what it was given,
+# off the loop, and a bad session is refused inside the request.
+import os
+import tempfile
+
+with tempfile.TemporaryDirectory() as root:
+    stagehand.log_root = lambda: root
+    talk = {"title": "A", "place": "shot", "piece": "c1", "items": [{"kind": "user", "text": "Hi."}], "messages": [{"role": "user", "content": "Hi."}]}
+    status, summary = post("/continuity/stagehand/keep", {"session": "2026-k", "talk": talk})
+    check("keep saves a conversation", (status, summary["title"], summary["place"]), (200, "A", "shot"))
+    check("keep with no talk is refused", post("/continuity/stagehand/keep", {"session": "2026-k"})[0], 400)
+    check("keep with a bad session is refused", post("/continuity/stagehand/keep", {"session": "../x", "talk": talk}),
+          (400, {"error": "bad session id"}))
+
+    class Get:
+        def __init__(self, **query):
+            self.query = query
+
+    listed = asyncio.run(handlers["/continuity/stagehand/talks"](Get()))
+    check("talks lists it", [item["session"] for item in json.loads(listed.text)["talks"]], ["2026-k"])
+    loaded = asyncio.run(handlers["/continuity/stagehand/talk"](Get(session="2026-k")))
+    check("talk loads it", json.loads(loaded.text)["items"], talk["items"])
+    check("a missing one is a 404", asyncio.run(handlers["/continuity/stagehand/talk"](Get(session="2026-none"))).status, 404)
+    check("a bad session is a 400", asyncio.run(handlers["/continuity/stagehand/talk"](Get(session="../x"))).status, 400)
+    check("a picture that is not one of its files is a 404",
+          asyncio.run(handlers["/continuity/stagehand/file"](Get(session="2026-k", name="talk.json"))).status, 404)
+    check("mark pins it", post("/continuity/stagehand/mark", {"session": "2026-k", "pinned": True})[1]["pinned"], True)
+    check("forget deletes it", post("/continuity/stagehand/forget", {"session": "2026-k"}), (200, {"forgotten": True}))
+    check("and it is gone", os.path.isdir(os.path.join(root, "2026-k")), False)
+
 passed("the stagehand's doors answer as a chat turn's do")

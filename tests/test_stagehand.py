@@ -428,4 +428,59 @@ with tempfile.TemporaryDirectory() as root:
     refused(lambda: remote.converse("slow", talk, [], reasoning=False, held=held))
     assert held.closed
 
+# A conversation is saved with its pictures as files, named by their content so
+# saving again does not write them again; loading gives the transcript URLs and
+# the model's messages its pictures back whole.
+with tempfile.TemporaryDirectory() as root:
+    picture = f"data:image/png;base64,{PNG}"
+    talk = {"title": "Pier at dusk", "place": "shot", "piece": "7:card-1", "made": [{"name": "p1", "file": "a.png [output]"}],
+            "items": [{"kind": "user", "text": "Make it rain.", "pictures": [picture]}, {"kind": "say", "text": "Done."}],
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "Make it rain."}, {"type": "image_url", "image_url": {"url": picture}}]}]}
+    summary = stagehand.keep("2026-talk-a", talk, root=root)
+    assert summary["title"] == "Pier at dusk" and summary["place"] == "shot" and summary["cover"] == "a.png [output]", summary
+    files = sorted(name for name in os.listdir(os.path.join(root, "2026-talk-a")) if name.startswith("pic-"))
+    assert len(files) == 1, files
+    written = os.stat(os.path.join(root, "2026-talk-a", files[0])).st_mtime_ns
+    stagehand.keep("2026-talk-a", talk, root=root)
+    assert os.stat(os.path.join(root, "2026-talk-a", files[0])).st_mtime_ns == written, "a picture is written once"
+    raw = open(os.path.join(root, "2026-talk-a", "talk.json")).read()
+    assert "base64" not in raw, "no picture is inline in the saved file"
+    back = stagehand.load("2026-talk-a", root=root)
+    assert back["items"][0]["pictures"] == [f"/continuity/stagehand/file?session=2026-talk-a&name={files[0]}"], back["items"]
+    assert back["messages"][0]["content"][1]["image_url"]["url"] == picture
+    assert stagehand.picture("2026-talk-a", files[0], root=root).endswith(files[0])
+    assert stagehand.picture("2026-talk-a", "../talk.json", root=root) is None
+    assert stagehand.picture("2026-talk-a", "talk.json", root=root) is None
+    assert refused(lambda: stagehand.load("../etc", root=root), ValueError) == "bad session id"
+    assert stagehand.load("2026-nothing", root=root) is None
+    assert refused(lambda: stagehand.keep("2026-talk-b", {"items": "no"}, root=root), ValueError) == "a conversation has items and messages"
+    # A bad place is not kept as one.
+    assert stagehand.keep("2026-talk-b", {**talk, "place": "attic"}, root=root)["place"] == ""
+    # Listed newest first; pinned and renamed; forgotten.
+    assert [item["session"] for item in stagehand.talks(root=root)] == ["2026-talk-b", "2026-talk-a"]
+    assert stagehand.mark("2026-talk-a", root=root, pinned=True, title="Kept")["pinned"] is True
+    assert stagehand.keep("2026-talk-a", talk, root=root)["pinned"] is True, "saving again keeps the pin"
+    assert stagehand.talks(root=root)[0]["title"] == "Pier at dusk"
+    assert stagehand.forget("2026-talk-b", root=root) is True and stagehand.forget("2026-talk-b", root=root) is False
+    assert [item["session"] for item in stagehand.talks(root=root)] == ["2026-talk-a"]
+    assert stagehand.talks(root=os.path.join(root, "none")) == []
+
+# The newest `KEPT` conversations are kept, and a pinned one whatever its age.
+with tempfile.TemporaryDirectory() as root:
+    kept = stagehand.KEPT
+    stagehand.KEPT = 2
+    try:
+        bare = {"items": [], "messages": []}
+        stagehand.keep("2026-old-pinned", bare, root=root)
+        stagehand.mark("2026-old-pinned", root=root, pinned=True)
+        os.utime(os.path.join(root, "2026-old-pinned", "talk.json"), (1, 1))
+        for at, session in enumerate(["2026-s-one", "2026-s-two", "2026-s-three"]):
+            stagehand.keep(session, bare, root=root)
+            os.utime(os.path.join(root, session, "talk.json"), (100 + at, 100 + at))
+        stagehand.keep("2026-s-four", bare, root=root)
+        left = sorted(os.listdir(root))
+        assert "2026-old-pinned" in left and "2026-s-one" not in left and "2026-s-four" in left, left
+    finally:
+        stagehand.KEPT = kept
+
 server.shutdown()

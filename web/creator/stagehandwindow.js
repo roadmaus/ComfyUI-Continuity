@@ -30,6 +30,7 @@ import { openChoicePopover } from "./pills.js";
 import { viewUrl } from "./api.js";
 import { remoteStatus, openSettings as openRefinerSettings } from "./refine.js";
 import { Transcript, failRow, failureOf, againWords, scaled, isPicture, enlarge, PICTURE_EDGE } from "./talk.js";
+import { listTalks, loadTalk, keepTalk, markTalk, deleteTalk, pictureUrl, titleFrom } from "./stagehandstore.js";
 
 export { scaled, PICTURE_EDGE };
 
@@ -206,7 +207,66 @@ export class Talk {
     this.hosts = [];         // every surface showing this piece, the newest on top
     this.undo = null;        // what the last message replaced, on a host with no undo of its own
     this.win = null;
+    this.title = "";         // named by the person, or "" for the first thing they said
+    this.pinned = false;
     this.hand = this.fresh();
+  }
+
+  /** Which piece this is, as a saved conversation remembers it: its first
+   *  card's id, which the blob keeps. */
+  get pieceKey() {
+    return String(this.timeline.segments?.[0]?.card_id ?? "");
+  }
+
+  /** The title shown and saved. */
+  get named() {
+    return this.title || titleFrom(this.items.find((item) => item.kind === "user")?.text ?? "");
+  }
+
+  /** The conversation as the server keeps it. */
+  pack() {
+    return {
+      title: this.title, place: this.place, piece: this.pieceKey, pinned: this.pinned,
+      items: this.items.map(({ redraw, ...item }) => item),
+      messages: this.hand.messages, made: this.hand.made, set: this.hand.setId,
+    };
+  }
+
+  /** Save it, if anything was said. Errors are only logged: the conversation
+   *  in the page is what matters, and the next message saves it again. */
+  save() {
+    if (!this.items.some((item) => item.kind === "user")) return Promise.resolve(null);
+    const session = this.hand.session;
+    const packed = { ...this.pack(), title: this.named };
+    this.saving = keepTalk(session, packed).then((summary) => { this.win?.historyChanged(); return summary; },
+      (problem) => { console.warn("[continuity] Stagehand: the conversation was not saved:", problem.message); return null; });
+    return this.saving;
+  }
+
+  /** Continue a saved conversation here, in place of this one, which is
+   *  saved first. One about another piece goes on with this piece. */
+  async open(session) {
+    if (this.working) return;
+    await this.save();
+    const saved = await loadTalk(session);
+    const hand = this.fresh();
+    Object.assign(hand, { session: saved.session, messages: saved.messages ?? [], made: saved.made ?? [],
+      setId: saved.set ?? null, logged: (saved.messages ?? []).length });
+    this.hand = hand;
+    this.items = (saved.items ?? []).map((item) => (Array.isArray(item.pictures) ? { ...item, pictures: item.pictures.map(pictureUrl) } : item));
+    this.title = saved.title ?? "";
+    this.pinned = saved.pinned === true;
+    this.undo = null;
+    if (saved.piece && saved.piece !== this.pieceKey) {
+      this.items.push({ kind: "note", text: t("This conversation was about another piece. From here it works on this one.") });
+    }
+    this.changed();
+  }
+
+  rename(title) {
+    this.title = String(title ?? "").trim().slice(0, 120);
+    this.changed();
+    this.save();
   }
 
   /** The one floating window of this conversation, made when first asked for. */
@@ -302,6 +362,8 @@ export class Talk {
     if (this.working) return;
     this.items = [];
     this.undo = null;
+    this.title = "";
+    this.pinned = false;
     this.hand = this.fresh();
     this.changed();
   }
@@ -377,6 +439,7 @@ export class Talk {
         this.hand = this.fresh();
       }
       this.changed();
+      this.save();
     }
   }
 
@@ -389,6 +452,7 @@ export class Talk {
     host.land(held.state);
     this.items.push({ kind: "note", text: t("Undone. The piece is as it was before that message.") });
     this.changed();
+    this.save();
   }
 
   heard(event) {
@@ -572,6 +636,7 @@ export class StagehandWindow {
       },
     }, [
       this.head,
+      this.history = el("nav", { class: "mmc-sh-history", hidden: true, "aria-label": t("Earlier conversations") }),
       el("div", { class: "mmc-sh-row mmc-sh-modelrow", title: t("Designed for larger models, 27B and up.") }, [el("span", { class: "mmc-sh-model" }, [this.modelName, this.modelWhere]), this.changeButton]),
       this.log,
       el("div", { class: "mmc-sh-composer" }, [
@@ -605,14 +670,21 @@ export class StagehandWindow {
 
   /** The header: the title to move it by, the shape, minimise and close. */
   buildHead() {
-    this.headTitle = el("div", { class: "mmc-sh-handle", title: t("Drag to move") }, [
-      el("span", { class: "mmc-sh-title", text: t("Stagehand") }),
+    // The conversation's name; a double click renames it.
+    // On the handle, not the words: the drag captures the pointer, so the
+    // double click lands on the handle.
+    this.titleWords = el("span", { class: "mmc-sh-title", text: t("Stagehand") });
+    this.headTitle = el("div", { class: "mmc-sh-handle", title: t("Drag to move. Double-click to rename."), ondblclick: () => this.renaming() }, [
+      this.titleWords,
       this.placeWords = el("span", { class: "mmc-sh-place" }),
     ]);
+    this.historyButton = el("button", { class: "mmc-sh-icon", "aria-label": t("Earlier conversations"), title: t("Earlier conversations"),
+      "aria-pressed": "false", onclick: () => this.toggleHistory() }, [glyph("M9 3a6 6 0 1 1 0 12A6 6 0 0 1 9 3z M9 6v3.2l2.2 1.6")]);
     this.shapeButtons = SHAPES.map((shape) => el("button", { class: "mmc-sh-icon", "aria-label": t(SHAPE_NAMES[shape]), title: t(SHAPE_NAMES[shape]),
       onclick: () => this.setShape(shape) }, [glyph(`M2.5 2.5h13v13h-13z ${SHAPE_ICONS[shape]}`)]));
     return el("div", { class: "mmc-sh-head" }, [
       this.headTitle,
+      this.historyButton,
       this.restartButton,
       el("div", { class: "mmc-sh-shapes", role: "group", "aria-label": t("Window shape") }, this.shapeButtons),
       el("button", { class: "mmc-sh-icon", "aria-label": t("Minimise"), title: t("Minimise. It goes on working."), onclick: () => this.minimise() }, [glyph("M4 13.5h10")]),
@@ -624,7 +696,7 @@ export class StagehandWindow {
    *  are pinned to an edge, so there only their one free size changes. */
   dragging(handle, kind) {
     handle.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0 || event.target.closest("button")) return;
+      if (event.button !== 0 || event.target.closest("button") || event.target.isContentEditable) return;
       if (kind === "move" && this.geometry.shape !== "float") return;
       event.preventDefault();
       handle.setPointerCapture(event.pointerId);
@@ -649,6 +721,114 @@ export class StagehandWindow {
       handle.addEventListener("pointerup", up);
       handle.addEventListener("pointercancel", up);
     });
+  }
+
+  // ---- the conversation's name, and the earlier ones ---------------------------
+
+  /** Rename in place: Enter keeps it, Escape leaves it as it was. */
+  renaming() {
+    const words = this.titleWords;
+    if (words.isContentEditable || this.talk.working) return;
+    words.contentEditable = "true";
+    words.textContent = this.talk.named;
+    words.focus();
+    getSelection()?.selectAllChildren(words);
+    const done = (keep) => {
+      words.contentEditable = "false";
+      words.removeEventListener("keydown", key, true);
+      words.removeEventListener("blur", blur);
+      if (keep) this.talk.rename(words.textContent);
+      this.render();
+    };
+    const key = (event) => {
+      if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); done(true); }
+      else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); done(false); }
+    };
+    const blur = () => done(true);
+    words.addEventListener("keydown", key, true);
+    words.addEventListener("blur", blur);
+  }
+
+  toggleHistory(open = this.history.hidden) {
+    this.history.hidden = !open;
+    this.historyButton.setAttribute("aria-pressed", String(open));
+    if (open) this.historyChanged();
+  }
+
+  /** The list was or may be different: read it again while it shows. */
+  historyChanged() {
+    if (this.history.hidden) return;
+    listTalks().then((talks) => { this.talks = talks; this.renderHistory(); },
+      (problem) => { this.talks = null; this.historyProblem = problem.message; this.renderHistory(); });
+  }
+
+  renderHistory() {
+    this.search ??= el("input", { class: "mmc-sh-search", type: "search", placeholder: t("Search"), "aria-label": t("Search conversations"),
+      oninput: () => this.renderHistory() });
+    this.onlyHere ??= false;
+    const here = el("button", { class: "mmc-sh-chipbtn", "aria-pressed": String(this.onlyHere), text: t("This piece"),
+      onclick: () => { this.onlyHere = !this.onlyHere; this.renderHistory(); } });
+    const query = this.search.value.trim().toLowerCase();
+    const current = this.talk.hand.session;
+    const all = this.talks ?? [];
+    const shown = all.filter((item) => (!query || item.title.toLowerCase().includes(query))
+      && (!this.onlyHere || item.piece === this.talk.pieceKey));
+    // Pinned first, then today, then earlier.
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const groups = [
+      [t("Pinned"), shown.filter((item) => item.pinned)],
+      [t("Today"), shown.filter((item) => !item.pinned && item.updated * 1000 >= today.getTime())],
+      [t("Earlier"), shown.filter((item) => !item.pinned && item.updated * 1000 < today.getTime())],
+    ].filter(([, items]) => items.length);
+    const rows = groups.flatMap(([name, items]) => [el("div", { class: "mmc-sh-group", text: name }),
+      ...items.map((item) => this.historyRow(item, item.session === current))]);
+    if (this.talks === null) rows.push(el("div", { class: "mmc-sh-quiet", text: t("The list could not be read: {why}", { why: this.historyProblem ?? "" }) }));
+    else if (!rows.length) rows.push(el("div", { class: "mmc-sh-quiet", text: all.length ? t("Nothing matches.") : t("No saved conversations yet. Each one is saved after every message.") }));
+    const keepFocus = document.activeElement === this.search;
+    this.history.replaceChildren(el("div", { class: "mmc-sh-hhead" }, [this.search, here]), el("div", { class: "mmc-sh-hlist" }, rows));
+    if (keepFocus) this.search.focus();
+  }
+
+  historyRow(item, current) {
+    const when = new Date(item.updated * 1000);
+    const sameDay = when.toDateString() === new Date().toDateString();
+    const time = sameDay ? when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : when.toLocaleDateString([], { day: "numeric", month: "short" });
+    const cover = item.cover ? el("img", { class: "mmc-sh-cover", src: viewUrl(item.cover, { preview: true }), alt: "" }) : el("span", { class: "mmc-sh-cover" });
+    const remove = el("button", { class: "mmc-sh-icon mmc-sh-forget", "aria-label": t("Delete {name}", { name: item.title || t("this conversation") }), title: t("Delete"),
+      disabled: current && this.talk.working ? "" : undefined,
+      onclick: (event) => {
+        event.stopPropagation();
+        // Two presses: the first asks.
+        if (!remove.classList.contains("asking")) {
+          remove.classList.add("asking");
+          remove.textContent = t("Delete?");
+          setTimeout(() => remove.isConnected && this.renderHistory(), 3000);
+          return;
+        }
+        deleteTalk(item.session).then(() => {
+          if (current) this.talk.restart();
+          this.historyChanged();
+        }, (problem) => { this.said = problem.message; this.render(); });
+      } }, [glyph("M5 5l8 8M13 5l-8 8")]);
+    const pin = el("button", { class: "mmc-sh-icon", "aria-pressed": String(item.pinned), "aria-label": item.pinned ? t("Unpin") : t("Pin"),
+      title: item.pinned ? t("Unpin") : t("Pin: kept however many come after it"),
+      onclick: (event) => {
+        event.stopPropagation();
+        if (current) this.talk.pinned = !item.pinned;
+        markTalk(item.session, { pinned: !item.pinned }).then(() => this.historyChanged(), () => {});
+      } }, [glyph("M6.5 2.5h5l-1 4 3 3h-9l3-3z M9 9.5v6")]);
+    return el("div", { class: `mmc-sh-hrow${current ? " current" : ""}` }, [
+      el("button", { class: "mmc-sh-hopen", disabled: this.talk.working ? "" : undefined, "aria-current": current ? "true" : undefined,
+        title: current ? t("This conversation") : t("Go on with this conversation here"),
+        onclick: () => { if (!current) this.talk.open(item.session).then(() => this.toggleHistory(false), (problem) => { this.said = problem.message; this.render(); }); } }, [
+        cover,
+        el("span", { class: "mmc-sh-hwords" }, [
+          el("span", { class: "mmc-sh-htitle", text: item.title || t("Untitled") }),
+          el("span", { class: "mmc-sh-hmeta", text: [t(PLACE_NAMES[item.place] ?? ""), time].filter(Boolean).join(" · ") }),
+        ]),
+      ]),
+      pin, remove,
+    ]);
   }
 
   setShape(shape) {
@@ -819,6 +999,10 @@ export class StagehandWindow {
     const { working } = this.talk;
     const place = this.talk.place;
     this.placeWords.textContent = t(PLACE_NAMES[place] ?? "");
+    if (!this.titleWords.isContentEditable) this.titleWords.textContent = this.talk.named || t("Stagehand");
+    // The list's doors close while it works, and open again after.
+    if (working !== this.wasWorking && !this.history.hidden && this.talks) this.renderHistory();
+    this.wasWorking = working;
     this.pillWords.textContent = working ? `${t("Stagehand")} · ${this.talk.status || t("working")}` : t("Stagehand");
     this.pill.classList.toggle("working", working);
     this.pictureButton.title = place === "blockout" ? t("Attach a picture: a reference for the set, or a frame to match")

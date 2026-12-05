@@ -18,6 +18,16 @@ to the side or along the bottom, minimise it to a pill. Its shape and place are 
 this browser. One window is open at a time, and closing it or the bench it was opened
 from never stops the work (`web/creator/stagehandhosts.js`).
 
+**Stagehand's conversations are saved, and the window lists the earlier ones.** A
+conversation lived as long as the page did. It is now saved after every message, as
+`talk.json` in the log folder the server already kept for it, its pictures written once
+each as files named by their content (`creator/stagehand.py`: `keep`, `talks`, `load`,
+`mark`, `forget`, behind `/continuity/stagehand/keep`, `talks`, `talk`, `file`, `mark` and
+`forget`). The clock in the window's header lists them, searchable and pinnable; picking
+one goes on with it here, its messages sent to the model again. Fifty are kept, up from
+twenty, and a pinned one is never swept. A conversation is named by its first message and
+renamed by a double-click on the header.
+
 **The pre-stage's @ menu offers the cast library again.** It left the library out whenever
 the still could take no more reference pictures: on a model that reads none, such as
 Ideogram 4.0 or MOSS-Image, or once its slots were full. That is the rule for a shot with a

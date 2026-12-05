@@ -288,7 +288,7 @@ invent one.
 | Styles | it can search the style library's 941 looks by their words, and put one at the front of the film's text or a shot's, where it takes the place of a style already there, or take one off. Only the words: the library's pictures are never sent |
 | Pictures | only when asked: an image, which goes nowhere in the film, or a start frame, end frame or reference, which it puts there. They are made on the [pre-stage](the-node.md#the-pre-stage) with its own model, LoRAs and settings, one render each on ComfyUI's queue, and named p1, p2 and on so a later message can place one or build on it. A picture put on the film keeps the words it was made from and the pictures made beside it |
 | Undo | everything one message made it do is one step back, and one step forward again |
-| The transcript | what it says is drawn from its markdown: lists, tables, code and links. Under it is one line for each thing it did, which opens to the tool's own answer. A call that was refused is drawn as that, with the reason. **New conversation** forgets what was said and leaves the piece alone |
+| The transcript | what it says is drawn from its markdown: lists, tables, code and links. Under it is one line for each thing it did, which opens to the tool's own answer. A call that was refused is drawn as that, with the reason. **New conversation** starts a new one and leaves the piece alone; the one before stays in the history |
 
 The timeline has the same button, on the same conversation, with a film's tools
 in place of the bench's: see [Stagehand in the timeline](timeline.md#stagehand).
@@ -300,9 +300,11 @@ ComfyUI's queue, behind a render that is running. A server that does not call
 tools is asked the same way, and the window says so. Closing the window or the
 bench does not stop it: the button carries a dot while it works, and the
 conversation is there when the bench is opened again, for as long as the page
-is. It is not saved with the workflow. Every conversation is logged under the
-user directory, in `continuity/stagehand/`, with its pictures; the newest
-twenty are kept.
+is. It is not saved with the workflow, but it is saved on this machine after
+every message, and the window's **Earlier conversations** list opens it again
+(see [Stagehand on the node](the-node.md#stagehand)). Every conversation is
+logged under the user directory, in `continuity/stagehand/`, with its
+pictures; the newest fifty are kept, and any you pinned.
 
 Nothing here has been measured on a model yet: how well any model stages, how
 the plain-JSON form compares with tool calls, and what a model in ComfyUI costs

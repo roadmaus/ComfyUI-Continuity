@@ -91,6 +91,10 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     if (url.origin === ORIGIN && url.pathname === '/continuity/refine/remote') {
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ url: 'http://192.168.1.20:8080/v1', key_set: false }) });
     }
+    // A conversation is saved after each message; kept nowhere here.
+    if (url.origin === ORIGIN && url.pathname === '/continuity/stagehand/keep') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    }
     if (url.origin === ORIGIN && url.pathname === '/continuity/stagehand/stop') {
       hand.stops.push(JSON.parse(route.request().postData()).session);
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ stopped: true }) });

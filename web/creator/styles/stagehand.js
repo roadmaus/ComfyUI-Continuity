@@ -46,6 +46,30 @@ export const css = `
 .mmc-sh-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--mmc-dim); }
 .mmc-sh-pill.working i { background: var(--mmc-accent); animation: mmc-sh-pulse 1.1s ease-in-out infinite; }
 .mmc-sh-undo { display: flex; justify-content: flex-start; }
+/* Earlier conversations: a panel over the left of the window, under the header. */
+.mmc-sh-history { position: absolute; z-index: 5; left: 0; top: 43px; bottom: 0; width: min(280px, 100%); display: flex; flex-direction: column;
+  background: var(--mmc-float); border-right: 1px solid var(--mmc-line); box-shadow: 12px 0 30px var(--mmc-shadow); }
+.mmc-sh-history[hidden] { display: none; }
+.mmc-sh-hhead { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-bottom: 1px solid var(--mmc-line); }
+.mmc-sh-search { height: 32px; box-sizing: border-box; padding: 0 10px; border-radius: calc(8px * var(--mmc-round)); border: 1px solid var(--mmc-edge);
+  background: var(--mmc-bg); color: var(--mmc-strong); font: inherit; }
+.mmc-sh-chipbtn { align-self: flex-start; height: 24px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--mmc-edge); background: none;
+  color: var(--mmc-dim); font: inherit; font-size: calc(12px * var(--mmc-type)); cursor: pointer; }
+.mmc-sh-chipbtn[aria-pressed="true"] { background: var(--mmc-wash); color: var(--mmc-strong); }
+.mmc-sh-hlist { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 6px 10px; }
+.mmc-sh-group { padding: 10px 6px 4px; color: var(--mmc-dim); font-size: calc(11.5px * var(--mmc-type)); }
+.mmc-sh-hrow { display: flex; align-items: center; gap: 2px; border-radius: calc(8px * var(--mmc-round)); }
+.mmc-sh-hrow:hover, .mmc-sh-hrow.current { background: var(--mmc-wash); }
+.mmc-sh-hopen { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 6px; border: 0; background: none; color: var(--mmc-text);
+  font: inherit; text-align: left; cursor: pointer; }
+.mmc-sh-hopen:disabled { cursor: default; opacity: .6; }
+.mmc-sh-cover { flex: none; width: 34px; height: 34px; border-radius: calc(6px * var(--mmc-round)); object-fit: cover; background: var(--mmc-media-bg); }
+.mmc-sh-hwords { display: flex; flex-direction: column; min-width: 0; }
+.mmc-sh-htitle { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: calc(13px * var(--mmc-type)); color: var(--mmc-strong); }
+.mmc-sh-hmeta { color: var(--mmc-dim); font-size: calc(11.5px * var(--mmc-type)); }
+.mmc-sh-forget.asking { width: auto; padding: 0 8px; color: var(--mmc-bad); font: inherit; font-size: calc(12px * var(--mmc-type)); }
+.mmc-sh-title[contenteditable="true"] { outline: 1px solid var(--mmc-accent); outline-offset: 2px; border-radius: 3px; cursor: text; }
+.mmc-sh-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The button on the node's rail. */
 .mmc-sh-tool { position: relative; }
 .mmc-sh-tool[aria-pressed="true"] { background: var(--mmc-wash); color: var(--mmc-strong); }

@@ -1,6 +1,6 @@
 # Stagehand everywhere: spec
 
-Status: Phase 1 done (see "Phase 1: as built"). Phases 2 and 3 not started. Written 2026-12-05 on `claude/wizardly-brown-l5rjw3` at `58ce820a`.
+Status: Phases 1 and 2 done (see the "as built" notes). Phase 3 not started. Written 2026-12-05 on `claude/wizardly-brown-l5rjw3` at `58ce820a`.
 Mock-up: https://claude.ai/artifact/1ShuYQfTgmRgGQkbXT3L3Y (private canvas, 3 boards: Shot tab, Pre-stage tab, Toolbox).
 
 ## Goal
@@ -154,6 +154,15 @@ Out of scope: Stagehand starting a render by itself. Render is always a card the
 
 ### Tests
 - `tests/test_stagehand.py`: keep -> talks -> talk round trip; data URLs become files; traversal refused; sweep keeps pinned and newest 50.
+
+### Phase 2: as built (differences from the plan above)
+- No read-only mode. Any saved conversation can be opened on the current piece; one about another piece gets a note line and continues on this one. Simpler, and the model is re-sent the scene with the next message anyway (`known` is reset).
+- Piece key is the first card's `card_id` only (no workflow id).
+- Pictures are stored once per content (`pic-<sha1[:20]>.<ext>`) and replaced with `{"$file": name}`; `load` returns URLs in `items` and `data:` URLs in `messages`.
+- Extra route `GET /continuity/stagehand/file` (no `same_origin`: an `<img>` cannot send the header; names are validated against `pic-<hex>.<ext>`).
+- History is an overlay panel on the left of the window (all shapes), not a side column.
+- Saving: after each message ends, after Undo, on rename. Errors are logged to the console only.
+- Tests: `test_stagehand.py` (keep/load/sweep), `test_stagehand_route.py` (doors), `test-stagehand-window.cjs` (16 checks).
 
 ## Phase 3: new tools + permissions
 

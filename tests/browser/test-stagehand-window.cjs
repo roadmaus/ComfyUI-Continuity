@@ -27,6 +27,11 @@ const appStub = `export const app = { graph: { _nodes: [] }, extensionManager: {
 
 let script = [];
 const sent = [];
+// The saved conversations, as the server would keep them.
+const kept = new Map();
+let clock = 1000;
+const summary = (session) => { const { talk, updated } = kept.get(session);
+  return { session, title: talk.title, place: talk.place, piece: talk.piece, updated, pinned: talk.pinned === true, cover: '' }; };
 const results = [];
 async function check(name, fn) { await fn(); results.push({ name, passed: true }); }
 
@@ -48,6 +53,26 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
         if (fs.existsSync(file)) return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(file) });
       }
       if (url.pathname === '/continuity/stagehand/stop') return json({ stopped: false });
+      if (url.pathname === '/continuity/stagehand/keep') {
+        const { session, talk } = JSON.parse(route.request().postData());
+        const old = kept.get(session)?.talk ?? {};
+        kept.set(session, { talk: { ...talk, pinned: talk.pinned ?? old.pinned }, updated: clock++ });
+        return json(summary(session));
+      }
+      if (url.pathname === '/continuity/stagehand/talks') return json({ talks: [...kept.keys()].map(summary).sort((a, b) => b.updated - a.updated) });
+      if (url.pathname === '/continuity/stagehand/talk') {
+        const session = url.searchParams.get('session');
+        return kept.has(session) ? json({ session, ...kept.get(session).talk }) : json({ error: 'there is no such conversation' }, 404);
+      }
+      if (url.pathname === '/continuity/stagehand/mark') {
+        const { session, ...changes } = JSON.parse(route.request().postData());
+        Object.assign(kept.get(session).talk, changes);
+        return json(summary(session));
+      }
+      if (url.pathname === '/continuity/stagehand/forget') {
+        const { session } = JSON.parse(route.request().postData());
+        return json({ forgotten: kept.delete(session) });
+      }
       if (url.pathname === '/continuity/stagehand') {
         sent.push(JSON.parse(route.request().postData()));
         const next = script.shift();
@@ -71,6 +96,7 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     const body = (words) => {
       const timeline = S.parseTimeline(JSON.stringify({ segments: [{ prompt: words, duration_s: 6 }] }));
       S.syncTimeline(timeline);
+      S.ensureCardIds(timeline);
       const made = { timeline, commits: 0, root: document.createElement('div'), preStage: null, openBlockout() {},
         commit() { made.commits += 1; } };
       document.body.append(made.root);
@@ -180,6 +206,90 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     const undone = await page.evaluate(() => [S.serializeTimeline(one.timeline).includes('sodium light'),
       Boolean(document.querySelector('.mmc-sh-undo')), document.querySelector('.mmc-sh-log').textContent.includes('Undone.')]);
     assert.deepEqual(undone, [false, false, true]);
+  });
+
+  const history = () => page.evaluate(() => [...document.querySelectorAll('.mmc-sh-hrow')].map((row) =>
+    `${row.classList.contains('current') ? '*' : ''}${row.querySelector('.mmc-sh-htitle').textContent} | ${row.querySelector('.mmc-sh-hmeta').textContent.split(' · ')[0]}`));
+  const waitFor = (fn) => page.waitForFunction(fn);
+
+  await check('A message is saved with its title, place and piece', async () => {
+    await page.waitForTimeout(100);
+    const session = await page.evaluate(() => talk.hand.session);
+    const saved = kept.get(session)?.talk;
+    assert.ok(saved, 'saved');
+    assert.deepEqual([saved.title, saved.place, saved.piece, saved.items[0].text],
+      ['Make it rain.', 'shot', await page.evaluate(() => one.timeline.segments[0].card_id), 'Make it rain.']);
+    assert.ok(saved.messages.length >= 2);
+    assert.equal(await page.locator('.mmc-sh-title').textContent(), 'Make it rain.');
+  });
+
+  await check('The history lists it, marked as the one open; a new conversation is a second one', async () => {
+    await page.click('.mmc-sh-head [aria-label="Earlier conversations"]');
+    await waitFor(() => document.querySelectorAll('.mmc-sh-hrow').length === 1);
+    assert.deepEqual(await history(), ['*Make it rain. | Shot']);
+    await page.click('.mmc-sh-head [aria-label="Earlier conversations"]');
+    await page.click('.mmc-sh-btn:has-text("New conversation")');
+    script = [];
+    await page.locator('.mmc-sh-box').fill('Who is in it?');
+    await page.locator('.mmc-sh-box').press('Enter');
+    await waitFor(() => !talk.working);
+    await page.waitForTimeout(100);
+    await page.click('.mmc-sh-head [aria-label="Earlier conversations"]');
+    await waitFor(() => document.querySelectorAll('.mmc-sh-hrow').length === 2);
+    assert.deepEqual(await history(), ['*Who is in it? | Shot', 'Make it rain. | Shot']);
+  });
+
+  await check('Opening an earlier one goes on with it here: its transcript and messages are back', async () => {
+    await page.click('.mmc-sh-hrow:not(.current) .mmc-sh-hopen');
+    await waitFor(() => document.querySelector('.mmc-sh-history').hidden);
+    const now = await page.evaluate(() => ({ first: talk.items[0].text, title: document.querySelector('.mmc-sh-title').textContent,
+      messages: talk.hand.messages.length, session: talk.hand.session }));
+    assert.deepEqual([now.first, now.title], ['Make it rain.', 'Make it rain.']);
+    assert.equal(now.messages, kept.get(now.session).talk.messages.length);
+    script = [];
+    await page.locator('.mmc-sh-box').fill('And thunder.');
+    await page.locator('.mmc-sh-box').press('Enter');
+    await waitFor(() => !talk.working);
+    const asked = sent.at(-1).messages;
+    assert.equal(asked.filter((message) => message.role === 'user' && JSON.stringify(message.content).includes('Make it rain.')).length, 1,
+      'the model is sent the earlier messages');
+  });
+
+  await check('One about another piece opens on this one with a note', async () => {
+    await page.click('.mmc-sh-head [aria-label="Close Stagehand"]');
+    await page.click('#shot2');
+    await page.click('.mmc-sh-head [aria-label="Earlier conversations"]');
+    await waitFor(() => document.querySelectorAll('.mmc-sh-hrow').length === 2);
+    await page.click('.mmc-sh-hrow:has-text("Make it rain.") .mmc-sh-hopen');
+    await waitFor(() => window.W.talkOf(window.two.timeline).items.some((item) => item.kind === 'note'));
+    assert.equal(await page.evaluate(() => window.W.talkOf(window.two.timeline).items.at(-1).text),
+      'This conversation was about another piece. From here it works on this one.');
+    await page.click('.mmc-sh-head [aria-label="Close Stagehand"]');
+    await page.click('#shot1');
+  });
+
+  await check('Pin keeps one on top; delete asks once, then deletes', async () => {
+    await page.click('.mmc-sh-head [aria-label="Earlier conversations"]');
+    await waitFor(() => document.querySelectorAll('.mmc-sh-hrow').length === 2);
+    await page.click('.mmc-sh-hrow:has-text("Who is in it?") [aria-label="Pin"]');
+    await waitFor(() => document.querySelector('.mmc-sh-group')?.textContent === 'Pinned');
+    assert.equal((await history())[0], 'Who is in it? | Shot');
+    await page.click('.mmc-sh-hrow:has-text("Who is in it?") .mmc-sh-forget');
+    assert.equal(await page.locator('.mmc-sh-hrow:has-text("Who is in it?") .mmc-sh-forget').textContent(), 'Delete?');
+    await page.click('.mmc-sh-hrow:has-text("Who is in it?") .mmc-sh-forget');
+    await waitFor(() => document.querySelectorAll('.mmc-sh-hrow').length === 1);
+    assert.equal(kept.size, 1);
+    await page.click('.mmc-sh-head [aria-label="Earlier conversations"]');
+  });
+
+  await check('A double click on the title renames the conversation', async () => {
+    await page.dblclick('.mmc-sh-title');
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('Storm on the pier');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(100);
+    const session = await page.evaluate(() => talk.hand.session);
+    assert.deepEqual([await page.locator('.mmc-sh-title').textContent(), kept.get(session).talk.title], ['Storm on the pier', 'Storm on the pier']);
   });
 
   await check('Escape inside the window closes it', async () => {

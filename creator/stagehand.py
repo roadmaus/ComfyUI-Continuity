@@ -29,6 +29,7 @@ model that is a function.
 """
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -41,9 +42,9 @@ from .families import refine
 
 SESSION = re.compile(r"[a-z0-9-]{4,64}")
 
-# How many conversations the log keeps. A session is a folder of pictures, and
-# nobody reads the fortieth one back.
-KEPT = 20
+# How many conversations the log keeps. A session is a folder of pictures.
+# A conversation the person pinned is kept on top of these.
+KEPT = 50
 
 # How many of the pictures the tools made a request carries, and how many go
 # at a time when there are more: in steps, so the front of the conversation
@@ -139,17 +140,23 @@ def _readable(message, folder, stem):
 
 
 def _sweep(root):
-    """Keep the newest `KEPT` sessions' folders. One with an exchange out stays."""
+    """Keep the newest `KEPT` sessions' folders. One with an exchange out stays,
+    and so does one the person pinned."""
     def touched(entry):
-        try:
-            return os.stat(os.path.join(entry.path, "log.jsonl")).st_mtime
-        except OSError:
-            return entry.stat().st_mtime
+        times = []
+        for name in ("log.jsonl", TALK):
+            try:
+                times.append(os.stat(os.path.join(entry.path, name)).st_mtime)
+            except OSError:
+                pass
+        return max(times) if times else entry.stat().st_mtime
 
     with os.scandir(root) as entries:
         folders = sorted((entry for entry in entries if entry.is_dir() and SESSION.fullmatch(entry.name)),
                          key=touched, reverse=True)
     for entry in folders[KEPT:]:
+        if _summary(entry.path, entry.name).get("pinned"):
+            continue
         with _LOCK:
             if getattr(_SESSIONS.get(entry.name), "held", None) is not None:
                 continue
@@ -557,3 +564,177 @@ def stop(session):
     if warm:
         refine_remote.unload(warm)
     return False
+
+
+# ---- saved conversations -------------------------------------------------------
+#
+# The browser holds a conversation; this keeps it so it can be opened again
+# after a reload. It is saved as `talk.json` in the session's own log folder.
+# Every `data:` picture in it is written once as a file named by its content
+# (`pic-<sha1>.png`) and replaced by `{"$file": name}`, so saving after each
+# message rewrites the JSON and not the pictures. Loading turns them back:
+# into URLs for the transcript, and into `data:` URLs for the model's messages,
+# which have to be sent whole.
+
+TALK = "talk.json"
+_FILE = re.compile(r"pic-[0-9a-f]{20}\.(png|jpg|webp)")
+SUMMARY = ("session", "title", "place", "piece", "updated", "pinned", "cover")
+
+
+def _filed(value, folder):
+    """`value` (any JSON) with each `data:` picture written to a file."""
+    if isinstance(value, str):
+        kind = _PICTURE.match(value)
+        if not kind:
+            return value
+        raw = base64.b64decode(value[kind.end():])
+        name = f"pic-{hashlib.sha1(raw).hexdigest()[:20]}.{_EXTENSIONS[kind.group(1)]}"
+        path = os.path.join(folder, name)
+        if not os.path.exists(path):
+            with open(path + ".part", "wb") as handle:
+                handle.write(raw)
+            os.replace(path + ".part", path)
+        return {"$file": name}
+    if isinstance(value, list):
+        return [_filed(item, folder) for item in value]
+    if isinstance(value, dict):
+        return {key: _filed(item, folder) for key, item in value.items()}
+    return value
+
+
+_MIME = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
+
+
+def _unfiled(value, folder, session, inline):
+    """The other way: a `{"$file"}` -> a `data:` URL (`inline`) or a URL."""
+    if isinstance(value, dict):
+        if set(value) == {"$file"} and _FILE.fullmatch(str(value["$file"])):
+            name = value["$file"]
+            if not inline:
+                return f"/continuity/stagehand/file?session={session}&name={name}"
+            try:
+                with open(os.path.join(folder, name), "rb") as handle:
+                    raw = handle.read()
+            except OSError:
+                return ""
+            return f"data:{_MIME[name.rsplit('.', 1)[1]]};base64,{base64.b64encode(raw).decode('ascii')}"
+        return {key: _unfiled(item, folder, session, inline) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_unfiled(item, folder, session, inline) for item in value]
+    return value
+
+
+def _write_json(path, value):
+    with open(path + ".part", "w", encoding="utf-8") as handle:
+        json.dump(value, handle, ensure_ascii=False)
+    os.replace(path + ".part", path)
+
+
+def _read_talk(folder):
+    try:
+        with open(os.path.join(folder, TALK), "r", encoding="utf-8") as handle:
+            saved = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return saved if isinstance(saved, dict) else None
+
+
+def _summary(folder, session):
+    saved = _read_talk(folder)
+    if saved is None:
+        return {}
+    made = saved.get("made") if isinstance(saved.get("made"), list) else []
+    cover = next((item.get("file") for item in reversed(made) if isinstance(item, dict) and item.get("file")), "")
+    return {"session": session, "title": str(saved.get("title") or ""), "place": str(saved.get("place") or ""),
+            "piece": str(saved.get("piece") or ""), "updated": saved.get("updated") or 0,
+            "pinned": saved.get("pinned") is True, "cover": cover}
+
+
+def _folder(session, root):
+    if not SESSION.fullmatch(str(session)):
+        raise ValueError("bad session id")
+    return os.path.join(root or log_root(), session)
+
+
+def keep(session, talk, root=None):
+    """Save a conversation as the browser holds it. -> its summary."""
+    folder = _folder(session, root)
+    if not isinstance(talk, dict) or not isinstance(talk.get("items"), list) or not isinstance(talk.get("messages"), list):
+        raise ValueError("a conversation has items and messages")
+    new = not os.path.isdir(folder)
+    os.makedirs(folder, exist_ok=True)
+    if new:
+        _sweep(os.path.dirname(folder))
+    old = _read_talk(folder) or {}
+    place = talk.get("place")
+    saved = {
+        "v": 1, "session": session,
+        "title": str(talk.get("title") or old.get("title") or "")[:120],
+        "place": place if place in PLACES else "",
+        "piece": str(talk.get("piece") or "")[:200],
+        "pinned": talk.get("pinned", old.get("pinned")) is True,
+        "updated": time.time(),
+        "items": _filed(talk["items"], folder),
+        "messages": _filed(talk["messages"], folder),
+        "made": talk.get("made") if isinstance(talk.get("made"), list) else [],
+        "set": talk.get("set"),
+        "extra": talk.get("extra") if isinstance(talk.get("extra"), dict) else {},
+    }
+    _write_json(os.path.join(folder, TALK), saved)
+    return _summary(folder, session)
+
+
+def talks(root=None):
+    """Every saved conversation, newest first. -> a list of summaries."""
+    root = root or log_root()
+    if not os.path.isdir(root):
+        return []
+    with os.scandir(root) as entries:
+        found = [_summary(entry.path, entry.name) for entry in entries if entry.is_dir() and SESSION.fullmatch(entry.name)]
+    return sorted((item for item in found if item), key=lambda item: item["updated"], reverse=True)
+
+
+def load(session, root=None):
+    """One saved conversation, its pictures as URLs in the transcript and
+    inline in the messages. -> the conversation, or None."""
+    folder = _folder(session, root)
+    saved = _read_talk(folder)
+    if saved is None:
+        return None
+    return {**saved, "items": _unfiled(saved.get("items", []), folder, session, False),
+            "messages": _unfiled(saved.get("messages", []), folder, session, True)}
+
+
+def mark(session, root=None, **changes):
+    """Pin or rename a saved conversation. -> its summary."""
+    folder = _folder(session, root)
+    saved = _read_talk(folder)
+    if saved is None:
+        raise ValueError("there is no such conversation")
+    if "pinned" in changes:
+        saved["pinned"] = changes["pinned"] is True
+    if "title" in changes:
+        saved["title"] = str(changes["title"] or "")[:120]
+    _write_json(os.path.join(folder, TALK), saved)
+    return _summary(folder, session)
+
+
+def forget(session, root=None):
+    """Delete a saved conversation and its log. -> whether it was there."""
+    folder = _folder(session, root)
+    with _LOCK:
+        if getattr(_SESSIONS.get(session), "held", None) is not None:
+            raise ValueError("Stagehand is still working on this conversation.")
+        _SESSIONS.pop(session, None)
+    if not os.path.isdir(folder):
+        return False
+    shutil.rmtree(folder, ignore_errors=True)
+    return True
+
+
+def picture(session, name, root=None):
+    """The path of one of a conversation's picture files, or None."""
+    if not _FILE.fullmatch(str(name)):
+        return None
+    path = os.path.join(_folder(session, root), name)
+    return path if os.path.isfile(path) else None
