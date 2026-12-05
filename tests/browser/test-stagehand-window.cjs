@@ -243,6 +243,29 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     assert.ok(!JSON.stringify(sent.at(-1).messages.at(-1)).includes('pressed Render'));
   });
 
+  await check('The chips allow or refuse a group for this conversation, and the model is told', async () => {
+    const chips = () => page.evaluate(() => [...document.querySelectorAll('.mmc-sh-allow')].map((chip) => `${chip.dataset.group}:${chip.getAttribute('aria-pressed')}`));
+    assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'render:true']);
+    await page.click('.mmc-sh-allow[data-group="model"]');
+    assert.deepEqual((await chips())[2], 'model:false');
+    script = [[['set_model', { model: 'ltx25' }]]];
+    await page.locator('.mmc-sh-box').fill('Use LTX.');
+    await page.locator('.mmc-sh-box').press('Enter');
+    await page.waitForFunction(() => !talk.working);
+    const first = JSON.stringify(sent.at(-2).messages.at(-1));
+    assert.ok(first.includes('No longer allowed: the model.'), first);
+    assert.ok(first.includes('has not allowed these in this conversation, and a call to one is refused: the model.'), first);
+    assert.ok(JSON.stringify(sent.at(-1).messages).includes('the person has not allowed the model'));
+    assert.equal(await page.evaluate(() => talk.pack().permissions.model), false);
+    await page.click('.mmc-sh-allow[data-group="model"]');
+    assert.deepEqual(await page.evaluate(() => talk.pack().permissions), {});
+    // The pre-stage shows only what it has tools for.
+    await page.click('#pre1');
+    assert.deepEqual(await chips(), ['film:true', 'pictures:true']);
+    await page.click('#shot1');
+    if (!(await state()).open) await page.click('#shot1');
+  });
+
   const history = () => page.evaluate(() => [...document.querySelectorAll('.mmc-sh-hrow')].map((row) =>
     `${row.classList.contains('current') ? '*' : ''}${row.querySelector('.mmc-sh-htitle').textContent} | ${row.querySelector('.mmc-sh-hmeta').textContent.split(' · ')[0]}`));
   const waitFor = (fn) => page.waitForFunction(fn);

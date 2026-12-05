@@ -456,6 +456,11 @@ with tempfile.TemporaryDirectory() as root:
     assert refused(lambda: stagehand.keep("2026-talk-b", {"items": "no"}, root=root), ValueError) == "a conversation has items and messages"
     # A bad place is not kept as one.
     assert stagehand.keep("2026-talk-b", {**talk, "place": "attic"}, root=root)["place"] == ""
+    # Only refused groups are kept, and only as refused.
+    stagehand.keep("2026-talk-b", {**talk, "permissions": {"model": False, "frame": True, "loras": "no"}}, root=root)
+    assert stagehand.load("2026-talk-b", root=root)["permissions"] == {"model": False}
+    stagehand.keep("2026-talk-b", {**talk, "permissions": ["model"]}, root=root)
+    assert stagehand.load("2026-talk-b", root=root)["permissions"] == {}
     # Listed newest first; pinned and renamed; forgotten.
     assert [item["session"] for item in stagehand.talks(root=root)] == ["2026-talk-b", "2026-talk-a"]
     assert stagehand.mark("2026-talk-a", root=root, pinned=True, title="Kept")["pinned"] is True

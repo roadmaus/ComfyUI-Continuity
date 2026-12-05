@@ -134,7 +134,7 @@ async function stopped(count) {
     window.hand = new H.Stagehand({ request: () => window.request, timeline: () => tl, windowState: () => window.open,
       apply: (next) => { tl = next; window.applied += 1; }, told: (event) => window.told.push(event),
       place: () => window.place, cross: (index) => { window.crossed = index; window.place = 'blockout'; },
-      painter: () => window.painter ?? null, seed: () => window.seed ?? null });
+      painter: () => window.painter ?? null, seed: () => window.seed ?? null, allowed: () => window.allowed ?? {} });
   }, [piece, request]);
 
   /** Say something with the model's replies scripted. -> what each call was
@@ -898,6 +898,28 @@ async function stopped(count) {
     await open({ version: 2, prompt: '', segments: [{ prompt: '' }] });
     await page.evaluate(() => { window.place = 'shot'; });
     refusedWith(await one('ask_render'), 'there is nothing to render yet');
+  });
+
+  await check('every tool is in a group or only reads, and a refused group is refused; Render off is not offered', async () => {
+    const loose = await page.evaluate(() => {
+      const every = new Set(['blockout', 'reel', 'shot', 'prestage'].flatMap((place) => window.H.tools(place).map((tool) => tool.function.name)));
+      return [...every].filter((name) => !window.H.groupOf(name) && !window.H.READ_ONLY.includes(name));
+    });
+    assert.deepEqual(loose, []);
+    const both = await page.evaluate(() => Object.values(window.H.GROUPS).flat().filter((name) => window.H.READ_ONLY.includes(name)));
+    assert.deepEqual(both, []);
+    assert.deepEqual(await page.evaluate(() => window.H.groupsOf('prestage')), ['film', 'pictures']);
+    await open({ version: 2, prompt: '', models: {}, segments: [{ prompt: 'A pier.', assets: [], loras: [], duration_s: 5 }] });
+    await page.evaluate(() => { window.place = 'shot'; window.allowed = { frame: false, render: false }; window.applied = 0; });
+    refusedWith(await one('set_frame', { aspect: '9:16' }), 'the person has not allowed the frame in this conversation');
+    assert.equal((await piece()).aspect, '16:9');
+    assert.ok((await one('read_settings')).text.startsWith('Model: '), 'reading is never refused');
+    assert.ok(!sent.at(-1).tools.some((tool) => tool.function.name === 'ask_render'));
+    assert.ok(sent.at(-1).tools.some((tool) => tool.function.name === 'set_frame'), 'a refused tool is still listed, so it can be explained');
+    await page.evaluate(() => { window.allowed = {}; });
+    await one('set_frame', { aspect: '9:16' });
+    assert.equal((await piece()).aspect, '9:16');
+    assert.ok(sent.at(-1).tools.some((tool) => tool.function.name === 'ask_render'));
   });
 
   await check('Clear empties a pre-stage of its screens, and forgets the conversation about a piece, stopping one at work', async () => {

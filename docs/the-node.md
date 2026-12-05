@@ -515,6 +515,16 @@ and **Render** and **Not yet**. Nothing is queued until you press Render, which
 queues the film as it is then, the way Shoot does. Stagehand hears which you
 pressed with your next message.
 
+### What it may change
+
+Above the message box is a row of chips: **Film**, **Frame**, **Model**,
+**Pictures**, **LoRAs** and **Render** (the pre-stage shows only Film and
+Pictures). All start on. Turn one off and Stagehand cannot do that for the rest
+of the conversation: it says what it would have done and asks you to allow it.
+Reading is never refused, and looking through LoRAs and styles counts as
+reading. With Render off it does not offer render cards. The chips are saved
+with the conversation.
+
 ### Earlier conversations
 
 Every conversation is saved on this machine after each message, so a reload

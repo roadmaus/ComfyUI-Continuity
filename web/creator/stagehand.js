@@ -2085,11 +2085,53 @@ const PLACES = { blockout: { ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STY
   prestage: { see_scene: REEL_TOOLS.see_scene, add_cast: REEL_TOOLS.add_cast, change_cast: REEL_TOOLS.change_cast,
     look_at, keep_cast, ...PICTURE_TOOLS, read_settings: SETTINGS_TOOLS.read_settings, ...READ_TOOLS } };
 
+/**
+ * What the person can allow or refuse in one conversation, and the tools each
+ * covers. A tool in no group only reads, and is always allowed: seeing the
+ * scene, looking at pictures, reading settings, prompts and the libraries.
+ * `test-stagehand-tools.cjs` holds every tool to a group or to `READ_ONLY`, so
+ * a new tool cannot slip past the chips unnoticed.
+ *
+ * A refused group's tools stay in the list the model is sent, and a call to
+ * one is answered with why: the model can then tell the person what to turn
+ * on, which it could not do for a tool it never saw. Render is the exception:
+ * with it off, `ask_render` is not offered at all, since a card nobody wants
+ * is all it would make.
+ */
+export const GROUPS = {
+  film: ["add_objects", "move_object", "resize_object", "describe_object", "copy_object", "remove_objects", "use_set",
+    "add_cast", "change_cast", "keep_cast", "write_film_text", "add_shot", "change_shot", "move_shot", "remove_shot",
+    "set_join", "open_blockout", "move_camera", "keep_camera_on", "shake_camera", "walk", "set_seed"],
+  frame: ["set_frame"],
+  model: ["set_model", "set_route"],
+  pictures: ["make_image", "make_still", "put_picture", "take_off", "change_picture"],
+  loras: ["set_lora", "remove_lora", "use_style", "remove_style"],
+  render: ["ask_render"],
+};
+
+/** The tools that only read, in no group. */
+export const READ_ONLY = ["see_scene", "look_overview", "look_from", "look_through_camera", "look_at", "find_loras", "read_lora",
+  "find_styles", "read_settings", "read_prompt", "read_sampling"];
+
+const GROUP_OF = Object.fromEntries(Object.entries(GROUPS).flatMap(([group, names]) => names.map((name) => [name, group])));
+
+/** The group a tool is in, or null for one that only reads. */
+export const groupOf = (name) => GROUP_OF[name] ?? null;
+
+/** A group as a refusal and the window state name it. */
+export const GROUP_WORDS = { film: "changes to the film", frame: "the frame", model: "the model",
+  pictures: "pictures", loras: "LoRAs and styles", render: "render cards" };
+
+/** The groups a place has tools of, in the order the chips show them. */
+export const groupsOf = (place) => Object.keys(GROUPS).filter((group) => GROUPS[group].some((name) => Object.hasOwn(PLACES[place], name)));
+
 /** Where each place is, in the words a refused call uses. */
 const PLACE_WORDS = { blockout: "the blockout bench", reel: "the timeline", shot: "the node's Shot tab", prestage: "the pre-stage" };
 
-export const tools = (place = "blockout") => Object.entries(PLACES[place]).map(([name, { doc, properties = {}, required = [] }]) =>
-  ({ type: "function", function: { name, description: doc, parameters: { type: "object", properties, required } } }));
+export const tools = (place = "blockout", off = {}) => Object.entries(PLACES[place])
+  .filter(([name]) => !(groupOf(name) === "render" && off.render === false))
+  .map(([name, { doc, properties = {}, required = [] }]) =>
+    ({ type: "function", function: { name, description: doc, parameters: { type: "object", properties, required } } }));
 
 /** The longest shot the piece's family renders, in seconds. */
 export const longestShot = (timeline) => rulesFor(S.pieceFamily(timeline)).maxSeconds;
@@ -2179,8 +2221,9 @@ const ROUTE = "/continuity/stagehand";
 export class Stagehand {
   constructor({ timeline, apply, request = refinerRequest, windowState = () => "", told = () => {}, place = () => "blockout",
     cross = () => { throw new Error("the blockout cannot be opened from here"); }, library = LIBRARY, styles = STYLES,
-    painter = () => null, seed = () => null }) {
-    Object.assign(this, { timeline, apply, request, windowState, told, place, cross, library, styles, painter, seed });
+    painter = () => null, seed = () => null, allowed = () => ({}) }) {
+    // `allowed()`: the conversation's groups, `{group: false}` for one refused.
+    Object.assign(this, { timeline, apply, request, windowState, told, place, cross, library, styles, painter, seed, allowed });
     this.made = [];         // the pictures made in this conversation: {name, file, text, from, batch}
     this.session = `${new Date().toISOString().slice(0, 19).replace(/[^0-9]/g, "-")}-${Math.random().toString(36).slice(2, 8)}`;
     this.messages = [];
@@ -2374,7 +2417,7 @@ export class Stagehand {
     signal.throwIfAborted();
     this.queued = null;
     const place = this.place();
-    const asked = runJob(ROUTE, { session: this.session, ...this.asking, place, messages: this.messages, tools: tools(place), seen: this.logged },
+    const asked = runJob(ROUTE, { session: this.session, ...this.asking, place, messages: this.messages, tools: tools(place, this.allowed()), seen: this.logged },
       { onQueued: (id) => { this.queued = id; } });
     // Left behind by a Stop, it still ends, and nobody is listening.
     asked.catch(() => {});
@@ -2407,6 +2450,10 @@ export class Stagehand {
       args = JSON.parse(call.function.arguments || "{}");
       if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("the arguments have to be an object");
       this.told({ kind: "call", id: call.id, name, args });
+      const group = groupOf(name);
+      if (group && this.allowed()[group] === false) {
+        throw new Error(`the person has not allowed ${GROUP_WORDS[group]} in this conversation. Say what you would do, and that they can allow it above the message box`);
+      }
       // What a tool needs to ask somebody else is asked before the piece is
       // copied, so a change made meanwhile by hand is not written over.
       const ready = tool.ready ? await tool.ready(this, args) : undefined;

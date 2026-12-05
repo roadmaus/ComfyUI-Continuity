@@ -27,6 +27,15 @@ does; `set_route` and `set_seed` do what they say. The Shot tab, the timeline an
 have all five; the pre-stage only reads. Every place's prompt says when to use them and that the
 person starts the render.
 
+**Each Stagehand conversation has chips for what it may change.** Above the message box: Film,
+Frame, Model, Pictures, LoRAs and Render, only those the place has tools for. `GROUPS` in
+`stagehand.js` puts every changing tool in one; tools that only read are in `READ_ONLY` and never
+refused, and the tools test holds every tool to one list or the other. A call in a refused group
+is answered with why, and the tool stays listed so the model can tell the person what to allow;
+Render off removes `ask_render` from the list. The refused groups are said with every message,
+a change of them with the next one, and they are saved with the conversation (`permissions`,
+refused groups only). Everything starts allowed, which is how Stagehand worked before the chips.
+
 **Stagehand can offer a render, and only offer it.** `ask_render` changes nothing and answers
 that a card was offered. The window draws the card (`kind: "render"` in the transcript) with the
 model, shot count, length and frame, and Render / Not yet. Render calls the host's

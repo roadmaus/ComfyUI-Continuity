@@ -128,6 +128,12 @@ export const css = `
 .mmc-sh-send.stop { background: none; border: 1px solid var(--mmc-dim); color: var(--mmc-strong); font-weight: 600; }
 .mmc-sh-send:disabled { opacity: .45; cursor: default; }
 .mmc-sh-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* What it may change here: one chip per group of tools, filled while allowed. */
+.mmc-sh-allows { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.mmc-sh-allows-label { color: var(--mmc-dim); font-size: calc(11.5px * var(--mmc-type)); margin-right: 2px; }
+.mmc-sh-allow { height: 22px; padding: 0 9px; border-radius: 11px; border: 1px solid var(--mmc-edge); background: none; color: var(--mmc-dim);
+  font: inherit; font-size: calc(11.5px * var(--mmc-type)); cursor: pointer; text-decoration: line-through; }
+.mmc-sh-allow[aria-pressed="true"] { background: var(--mmc-wash); color: var(--mmc-strong); text-decoration: none; }
 /* The pictures made in the conversation: a row that scrolls sideways. */
 .mmc-sh-shelf { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
 .mmc-sh-shelf[hidden] { display: none; }

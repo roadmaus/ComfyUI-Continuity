@@ -678,6 +678,10 @@ def keep(session, talk, root=None):
         "messages": _filed(talk["messages"], folder),
         "made": talk.get("made") if isinstance(talk.get("made"), list) else [],
         "set": talk.get("set"),
+        # The groups of tools the person refused in it, by name; the browser
+        # says which groups there are, so only the shape is checked here.
+        "permissions": {str(group)[:40]: False for group, on in (talk.get("permissions") or {}).items() if on is False}
+        if isinstance(talk.get("permissions"), dict) else {},
         "extra": talk.get("extra") if isinstance(talk.get("extra"), dict) else {},
     }
     _write_json(os.path.join(folder, TALK), saved)

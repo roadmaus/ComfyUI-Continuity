@@ -1,6 +1,6 @@
 # Stagehand everywhere: spec
 
-Status: Phases 1 and 2 done. Phase 3 partly done: the settings tools, the read tools and the render card (see "Phase 3: as built"). The rest of phase 3 is open. Written 2026-12-05 on `claude/wizardly-brown-l5rjw3` at `58ce820a`.
+Status: Phases 1 and 2 done. Phase 3 partly done: the settings tools, the read tools, the render card and the permission chips (see "Phase 3: as built"). The rest of phase 3 is open. Written 2026-12-05 on `claude/wizardly-brown-l5rjw3` at `58ce820a`.
 Mock-up: https://claude.ai/artifact/1ShuYQfTgmRgGQkbXT3L3Y (private canvas, 3 boards: Shot tab, Pre-stage tab, Toolbox).
 
 ## Goal
@@ -230,10 +230,10 @@ Done:
 - `READ_TOOLS`: `read_prompt` (server compile via `api.compiledPrompt` with the node's seed; one shot's pass or all; long prompts cut at 6000 chars) and `read_sampling` (the family manifest's sampler/accel/guidance widgets, blob value or default, plus the node's seed). In every place. The seed comes from `Talk.pieceSeed()`: the newest host with a `pieceSeed()` (Reel, `NodeHost`; the bench falls through to the node under it).
 - `ask_render` (`RENDER_TOOLS`): no args (whole film only; no per-shot render). Card is a transcript item `{kind: "render", text, state: offered|queued|declined|stale, problem}`. `Talk.answerRender` calls `bench.renderOffered()` (named so because `Reel.render()` draws the window): Reel calls `shoot()`; `NodeHost` syncs staging words, derives guides, then `queueLends().queue()`. `Talk.news` is put in front of the window state on the next message and cleared when it ends. A new offer makes older offered cards stale; `Talk.open` makes them stale too. Not on the pre-stage place.
 - `statusOf`/`lineOf` have lines for the settings, read and render tools.
+- Permissions: `GROUPS` (film, frame, model, pictures, loras, render) and `READ_ONLY` in stagehand.js; `groupOf`, `groupsOf(place)`. Defaults: all on (the user did not pick; this keeps pre-chip behaviour). Stagehand option `allowed()` -> `{group: false}`; gate in `answer()` after `told(call)`. Refused tools stay listed; render off drops `ask_render` from `tools(place, off)`. `Talk.allowed`, `Talk.allow(group, on)` (adds a line to `news`), `Talk.refusedLine()` in every window state. Saved as `permissions` (server keeps `{group: false}` only). Chips: `.mmc-sh-allows` row first in the composer. Find/read LoRA and style tools are read-only, not gated.
 - `list_models` is covered by `read_settings`, which lists the video models; per-family capabilities are not listed.
 
 Not done (open):
 - Slot weights per family, `set_mode` beyond the route.
 - Presets (`use_preset` / `save_preset`), `contact_sheet`, `give_picture`, `restore_prestage`.
-- The permission chips and tool groups. Render needs no permission while it is only a card.
 - Lighting up the node pill a tool changed (`lit()` is still a no-op).

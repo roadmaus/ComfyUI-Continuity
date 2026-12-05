@@ -24,7 +24,7 @@ import { markdown } from "./markdown.js";
 import { t } from "./i18n.js";
 import * as S from "./state.js";
 import { syncStagingWords } from "./blockout.js";
-import { Stagehand, refinerRequest, MOST_PICTURES, madeOf, renderSummary } from "./stagehand.js";
+import { Stagehand, refinerRequest, MOST_PICTURES, madeOf, renderSummary, groupsOf, GROUP_WORDS } from "./stagehand.js";
 import { PromptBox, focusEnd } from "./prompt.js";
 import { openChoicePopover } from "./pills.js";
 import { viewUrl } from "./api.js";
@@ -226,6 +226,7 @@ export class Talk {
     this.title = "";         // named by the person, or "" for the first thing they said
     this.pinned = false;
     this.news = "";          // what the person did with a render card, said with their next message
+    this.allowed = {};       // the groups the person has refused here, as {group: false}
     this.hand = this.fresh();
   }
 
@@ -245,7 +246,7 @@ export class Talk {
     return {
       title: this.title, place: this.place, piece: this.pieceKey, pinned: this.pinned,
       items: this.items.map(({ redraw, ...item }) => item),
-      messages: this.hand.messages, made: this.hand.made, set: this.hand.setId,
+      messages: this.hand.messages, made: this.hand.made, set: this.hand.setId, permissions: this.allowed,
     };
   }
 
@@ -275,6 +276,7 @@ export class Talk {
     for (const item of this.items) if (item.kind === "render" && item.state === "offered") item.state = "stale";
     this.title = saved.title ?? "";
     this.pinned = saved.pinned === true;
+    this.allowed = Object.fromEntries(Object.entries(saved.permissions ?? {}).filter(([, on]) => on === false));
     this.undo = null;
     if (saved.piece && saved.piece !== this.pieceKey) {
       this.items.push({ kind: "note", text: t("This conversation was about another piece. From here it works on this one.") });
@@ -298,7 +300,8 @@ export class Talk {
     return new Stagehand({
       timeline: () => this.timeline,
       apply: (next) => this.land(next),
-      windowState: () => [this.news, this.bench?.agentSees() ?? ""].filter(Boolean).join(" "),
+      windowState: () => [this.news, this.refusedLine(), this.bench?.agentSees() ?? ""].filter(Boolean).join(" "),
+      allowed: () => this.allowed,
       told: (event) => this.heard(event),
       place: () => this.place,
       cross: (index) => this.cross(index),
@@ -473,6 +476,22 @@ export class Talk {
     }
   }
 
+  /** Allow or refuse a group of tools for the rest of this conversation.
+   *  The model is told with the next message. */
+  allow(group, on) {
+    if (on) delete this.allowed[group];
+    else this.allowed[group] = false;
+    this.news = [this.news, `${on ? "Now allowed" : "No longer allowed"}: ${GROUP_WORDS[group]}.`].filter(Boolean).join(" ");
+    this.changed();
+    this.save();
+  }
+
+  /** The groups refused here, said to the model with every message. */
+  refusedLine() {
+    const off = groupsOf(this.place).filter((group) => this.allowed[group] === false);
+    return off.length ? `The person has not allowed these in this conversation, and a call to one is refused: ${off.map((group) => GROUP_WORDS[group]).join(", ")}.` : "";
+  }
+
   /** A render card, for the film as it is now. One offered before it is for a
    *  film that has changed since, so it can no longer be pressed. */
   offerRender() {
@@ -565,6 +584,17 @@ export class Talk {
 }
 
 // ---- the window ---------------------------------------------------------------------
+
+/** The chips' names and what each covers. */
+const ALLOW_NAMES = { film: "Film", frame: "Frame", model: "Model", pictures: "Pictures", loras: "LoRAs", render: "Render" };
+const ALLOW_TITLES = {
+  film: "The film's text, cast, shots and sets.",
+  frame: "The frame's shape and size.",
+  model: "The video model and its checkpoint route.",
+  pictures: "Making pictures on the pre-stage and putting them on the film.",
+  loras: "Putting LoRAs and styles on or taking them off. Looking through them is always allowed.",
+  render: "Offering a render card. Only you start a render either way.",
+};
 
 const PICTURE_ICON = "M2.5 3.5h13v11h-13z M3 13l3.5-3.5 3 3 2-2 3.5 3.5";
 
@@ -682,6 +712,8 @@ export class StagehandWindow {
     }, true);
     this.sendButton = el("button", { class: "mmc-sh-send", onclick: () => (this.talk.working ? this.talk.stop() : this.send()) });
     this.note = el("div", { class: "mmc-sh-note", hidden: true });
+    // What it may do here: a chip per group of tools, pressed while allowed.
+    this.allows = el("div", { class: "mmc-sh-allows", role: "group", "aria-label": t("What Stagehand may do here") });
     this.head = this.buildHead();
     this.node = el("section", {
       class: "mmc-sh", hidden: true, "aria-label": t("Stagehand"),
@@ -699,6 +731,7 @@ export class StagehandWindow {
       el("div", { class: "mmc-sh-row mmc-sh-modelrow", title: t("Designed for larger models, 27B and up.") }, [el("span", { class: "mmc-sh-model" }, [this.modelName, this.modelWhere]), this.changeButton]),
       this.log,
       el("div", { class: "mmc-sh-composer" }, [
+        this.allows,
         this.shelf,
         this.chips,
         el("div", { class: "mmc-sh-row mmc-sh-write" }, [this.pictureButton, this.box.root, this.sendButton, this.file]),
@@ -1069,6 +1102,7 @@ export class StagehandWindow {
     this.restartButton.disabled = working || !this.talk.items.length;
     this.renderLog();
     this.renderShelf();
+    this.renderAllows();
     // The composer: free unless it is working, and shut only by having no model.
     this.box.root.contentEditable = working || !model ? "false" : "true";
     this.box.root.classList.toggle("off", working || !model);
@@ -1159,6 +1193,19 @@ export class StagehandWindow {
       ]),
       ...thumbs(item.pictures, t("What Stagehand looked at")),
     ]);
+  }
+
+  /** The chips: one per group of tools this place has. Off, its tools are
+   *  refused for the rest of the conversation. */
+  renderAllows() {
+    const groups = groupsOf(this.talk.place);
+    this.allows.replaceChildren(el("span", { class: "mmc-sh-allows-label", text: t("May change") }),
+      ...groups.map((group) => {
+        const on = this.talk.allowed[group] !== false;
+        return el("button", { class: "mmc-sh-allow", "aria-pressed": String(on), "data-group": group,
+          text: t(ALLOW_NAMES[group]), title: t(ALLOW_TITLES[group]),
+          onclick: () => this.talk.allow(group, !on) });
+      }));
   }
 
   /** A render Stagehand offered: what it would be, and the person's doors. */
