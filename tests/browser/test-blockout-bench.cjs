@@ -906,7 +906,7 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
         shadow: getComputedStyle(node).boxShadow !== 'none' };
     });
     assert.deepEqual(over, { onPage: true, fixed: true, above: true, inView: true, inspector: true, shadow: true });
-    assert.match((await lines())[0], /^empty: Say what the set should be/);
+    assert.match((await lines())[0], /^empty: Say what the film is/);
     // Escape closes the window before it closes the bench.
     await page.keyboard.press('Escape');
     assert.deepEqual([(await handState()).open, await page.evaluate(() => document.querySelectorAll('.mmc-overlay').length)], [false, 1]);
@@ -1018,9 +1018,9 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     assert.deepEqual(await lines(), ['user: Add a crate and make shot 1 longer.', 'working: Working']);
     assert.deepEqual([(await handState()).send, (await handState()).box], [['Stop', false], true]);
     const { session, messages, tools, seen, client_id, ...asked } = hand.sent[0];
-    assert.deepEqual(asked, { backend: 'remote', model: 'Bonsai-27B', device: '', eject: true, place: 'blockout' });
+    assert.deepEqual(asked, { backend: 'remote', model: 'Bonsai-27B', device: '', eject: true });
     assert.match(messages[0].content, /^Add a crate and make shot 1 longer\.\n\nThe bench has shot 1 open, at 0 s\. The glass shows the set "Kitchen"\. Nothing is selected\. The frame is \d+ by \d+\. The longest shot this film's model renders is 60 s\.\n\nFilm: /);
-    assert.match(messages[0].content, /\nShot 1: 5 s, on set "Kitchen", has a kept take that a change to the shot releases\. Text: /);
+    assert.match(messages[0].content, /\nShot 1: 5 s, staged in 3D on set "Kitchen", has a kept take that a change to the shot releases\. Text: /);
     // A hand on the glass turns the view and moves nothing; keys that write wait.
     const box = await page.locator('.mmc-st > canvas').boundingBox();
     const spot = await page.evaluate(() => { const at = bench.raster && null; const p = tl.sets[0].objects.find((o) => o.id === 5); return [p.x, p.z]; });
@@ -1089,7 +1089,7 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     hand.sent.length = 0;
     await say('And now?');
     await step();
-    assert.match(hand.sent[0].messages.at(-1).content, /\nSet "Kitchen", 8 objects:\n/);
+    assert.match(hand.sent[0].messages.at(-1).content, /\nSets: "Kitchen" \(8 objects, /);
     assert.equal(hand.sent[0].messages.length > 8, true);
   });
 

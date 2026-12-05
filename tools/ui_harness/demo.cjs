@@ -183,9 +183,9 @@ exports.buildFilm = ({ look, sound, shots } = exports.FILM) => [
   'Three shots: the empty kitchen, @anna and @ben at the counter, and @ben leaving in the rain. Shoot is yours.',
 ];
 
-/** What it answers when asked to stage shot 2: the library's kitchen, the two of them, a walk and a camera. */
+/** What it answers when asked to stage shot 2: the library's kitchen, the two of them, a walk and a camera.
+ *  Staged from wherever the conversation is held; no tool opens the bench yet. */
 exports.stageShot = () => [
-  [['open_blockout', { shot: 2 }]],
   [['use_set', { name: 'Kitchen', library: 'kitchen' }]],
   [['remove_objects', { ids: [12] }], ['describe_object', { id: 11, plays: 'anna' }],
    ['add_objects', { objects: [

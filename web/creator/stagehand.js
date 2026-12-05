@@ -1,11 +1,12 @@
 // Stagehand: a conversation with the user's own chat model, and the tools it
-// builds a piece with. It works in two places, each with a prompt and a set of
-// tools of its own: the timeline, where a film is shots and joins, and the
-// blockout bench, where a shot is staged in 3D. `open_blockout` is the one way
-// from the first to the second.
+// builds a piece with. It is one agent with one prompt and one list of tools,
+// wherever the conversation is held: the node's Shot and Pre-stage, the
+// timeline, the blockout bench. Every tool works on the piece and none needs a
+// screen open, so the 3D tools stage a shot with the bench shut and the film
+// tools add a shot from the pre-stage. Where the person is comes with each
+// message as something to know (`windowState`), never as a limit.
 //
-// The system prompt is the server's (`creator/prompts/stagehand/system.txt`) and
-// is short. Each tool's docstring says what it does, what it takes and what it
+// The system prompt is the server's (`creator/prompts/stagehand/stagehand.txt`). Each tool's docstring says what it does, what it takes and what it
 // answers, and none says how a scene should look. A tool does one small thing,
 // checks it, and answers with what now stands there or why it does not; nothing
 // is put right behind the model's back. When the calls of one reply have changed
@@ -103,14 +104,12 @@ function objectLine(piece) {
     piece.model ? piece.detail : ""].filter(Boolean).join(", ").replace(",", "");
 }
 
+/** A shot as the scene lists it: its line, then its camera and the paths of
+ *  whatever moves in it, where it is staged in 3D. */
 function shotLines(timeline, segment, index) {
-  if (S.isClip(segment)) return [`Shot ${index + 1}: a finished clip, ${round(segment.duration_s)} s`];
+  const out = [filmShotLine(timeline, segment, index)];
   const set = S.setOf(timeline, segment), staging = segment.staging;
-  // A kept take is the shot as it was rendered: changing the shot lets it go.
-  const kept = S.takeOn(segment) ? ", has a kept take that a change to the shot releases" : "";
-  const worn = segment.loras?.length ? ` On this shot: ${loraList(segment.loras)}.` : "";
-  const out = [`Shot ${index + 1}: ${round(segment.duration_s)} s, ${set ? `on set "${set.name}"` : "not staged yet"}${kept}. Text: ${segment.prompt || "none"}${attachedLine(timeline, segment)}${worn}`];
-  if (!staging) return out;
+  if (S.isClip(segment) || !set || !staging) return out;
   const at = (mark) => `${round(mark.t)} s (${[mark.x, mark.y ?? 0, mark.z].map(round).join(", ")})`;
   if (staging.camera.length) {
     // Kept on somebody, it is turned as that makes it, not as its marks say.
@@ -127,8 +126,11 @@ function untouched({ segments }) {
   return segments.length === 1 && !S.isClip(only) && !only.prompt && !only.staging && !only.assets?.length && !only.take;
 }
 
-export function sceneText(timeline, setId) {
-  const set = (timeline.sets ?? []).find((item) => item.id === setId);
+/** Everything in the piece: its texts, who and what it cites, its sets in one
+ *  line each, and the shots with their joins and staging. `setId` is the set
+ *  being worked on, which the sets line marks. The objects of a set are
+ *  `setText`'s. */
+export function sceneText(timeline, setId = null) {
   return [
     timeline.prompt && `Film: ${timeline.prompt}`,
     timeline.soundscape && `Sound: ${timeline.soundscape}`,
@@ -136,11 +138,24 @@ export function sceneText(timeline, setId) {
     timeline.subjects?.length && `Cast: ${timeline.subjects.map((member) => castWords(member, timeline)).join("; ")}`,
     timeline.assets?.length && `References: ${timeline.assets.map((asset) => referenceWords(timeline, asset)).join(", ")}`,
     timeline.loras?.length && `On the whole film: ${loraList(timeline.loras)}`,
-    timeline.sets?.length > 1 && `Sets: ${timeline.sets.map((item) => `"${item.name}"`).join(", ")}`,
-    set ? `Set "${set.name}", ${set.objects.length} objects:` : "There is no set yet.",
-    ...(set?.objects ?? []).map(objectLine),
-    ...(untouched(timeline) ? ["There are no shots yet."] : timeline.segments.flatMap((segment, index) => shotLines(timeline, segment, index))),
+    timeline.sets?.length && `Sets: ${timeline.sets.map((set) => setWords(timeline, set, setId)).join(", ")}`,
+    ...(untouched(timeline) ? ["There are no shots yet."]
+      : [...timeline.segments.flatMap((segment, index) => shotLines(timeline, segment, index)), `The film is ${round(S.timelineSeconds(timeline))} s long.`]),
   ].filter(Boolean).join("\n");
+}
+
+/** A set in the sets line: its name, its objects and the shots on it. */
+function setWords(timeline, set, setId) {
+  const shots = timeline.segments.flatMap((segment, index) => (!S.isClip(segment) && segment.set === set.id ? [index + 1] : []));
+  const on = shots.length ? `shot${shots.length === 1 ? "" : "s"} ${shots.join(", ")}` : "no shots";
+  return `"${set.name}" (${set.objects.length} object${set.objects.length === 1 ? "" : "s"}, ${on}${set.id === setId ? ", the one you are working on" : ""})`;
+}
+
+/** One set and every object in it, or that there is none. */
+export function setText(timeline, setId) {
+  const set = (timeline.sets ?? []).find((item) => item.id === setId);
+  if (!set) return "There is no set yet.";
+  return [`Set "${set.name}", ${set.objects.length} objects:`, ...set.objects.map(objectLine)].join("\n");
 }
 
 /** The join in front of a shot, in the words the tools take. */
@@ -501,21 +516,6 @@ async function attachedPicture(item, close = false) {
 /** How a clip's picture is laid out, in words. */
 const clipWords = (close) => (close ? "four frames across it, left to right and then the row below" : "three frames across it, left to right: start, middle, end");
 
-/** The film as the timeline has it: its texts, who and what it cites, and the
- *  shots with their joins. */
-export function filmText(timeline) {
-  return [
-    timeline.prompt && `Film: ${timeline.prompt}`,
-    timeline.soundscape && `Sound: ${timeline.soundscape}`,
-    timeline.music && `Music: ${timeline.music}`,
-    timeline.subjects?.length && `Cast: ${timeline.subjects.map((member) => castWords(member, timeline)).join("; ")}`,
-    timeline.assets?.length && `References: ${timeline.assets.map((asset) => referenceWords(timeline, asset)).join(", ")}`,
-    timeline.loras?.length && `On the whole film: ${loraList(timeline.loras)}`,
-    ...(untouched(timeline) ? ["There are no shots yet."]
-      : [...timeline.segments.map((segment, index) => filmShotLine(timeline, segment, index)), `The film is ${round(S.timelineSeconds(timeline))} s long.`]),
-  ].filter(Boolean).join("\n");
-}
-
 // ---- pictures ------------------------------------------------------------------------
 
 function aimed(eye, at, mm) {
@@ -603,7 +603,7 @@ const strings = { type: "array", items: str };
 /** Most phrases one cast member's looks hold. */
 const MOST_LOOKS = 16;
 
-/** How a cast member's looks are asked for, the same in add_cast in both places. */
+/** How a cast member's looks are asked for, in add_cast and change_cast. */
 const LOOKS_DOC = `    looks (list[str], optional): How they look, one thing each, as a phrase that follows "with": "a full grey-white beard cut close", "a navy wool peacoat with brass buttons". A phrase about their face, hair, build or clothing opens with that word and a colon: "hair: thinning white hair combed back". Say their age as it looks, build, face, skin, hair, eyes, a mark they are known by, and what they wear garment by garment with colours and materials. Only what stays the same from shot to shot: no pose, expression, place or light. A model with no picture of them knows only these words and the description, and fills whatever they leave open differently every time.`;
 
 /** The looks a call gave, checked. */
@@ -618,22 +618,12 @@ function looksIn(args) {
   });
 }
 
-/** One tool: its docstring, its arguments, and what it does to a draft of the
+/** The tools of staging in 3D: sets, objects, cameras and paths. One tool:
+ *  its docstring, its arguments, and what it does to a draft of the
  *  piece. `set` marks the ones that change how the set stands. `ready`, where
  *  a tool has it, asks whatever is outside the piece first, and what it
  *  answers is handed to `run`, which works on the draft without waiting. */
 const TOOLS = {
-  see_scene: {
-    doc: `Read everything that is there now: the film's text, the cast, the set you are working on with all its objects, and the shots.
-
-Args:
-    None.
-
-Returns:
-    str: One line for each object and shot.`,
-    run: (hand) => hand.scene(),
-  },
-
   add_objects: {
     set: true,
     doc: `Put one or more new objects into the set. Distances are metres and angles are degrees. x runs to the right, z runs forward, y runs up, and the floor is at y 0.
@@ -824,7 +814,22 @@ Returns:
         if (scene) set.objects = scene.make().objects.map((piece, at) => S.setPiece(piece, at + 1));
       }
       hand.setId = set.id;
-      return sceneText(draft, hand.setId);
+      return setText(draft, hand.setId);
+    },
+  },
+
+  see_set: {
+    doc: `Read a set: every object in it, with where it is, which way it faces and its size.
+
+Args:
+    name (str, optional): Name of the set. Left out, the set you are working on. Reading another set does not change which one that is.
+
+Returns:
+    str: One line for each object.`,
+    properties: { name: str },
+    run: (hand, draft, args) => {
+      const set = args.name === undefined || args.name === null ? hand.setIn(draft) : namedSet(draft, args.name);
+      return setText(draft, set.id);
     },
   },
 
@@ -879,112 +884,6 @@ Returns:
       if (!set || !segment.staging?.camera.length) throw new Error(`shot ${index + 1} has no camera yet`);
       const time = number(args, "time", 0, segment.duration_s, 0);
       return [picture(draft, stagedAt(set, segment.staging, time), filmAt(set, segment.staging, time, S.shakeRun(draft, index)))];
-    },
-  },
-
-  add_cast: {
-    doc: `Add somebody to the cast, so that texts can name them as @handle and a person in the set can play them.
-
-Args:
-    handle (str): A short name in lowercase letters, digits and underscores.
-    description (str): Who they are, in a few words.
-${LOOKS_DOC}
-
-Returns:
-    str: The cast.`,
-    properties: { handle: str, description: str, looks: strings },
-    required: ["handle", "description"],
-    run: (hand, draft, args) => {
-      const handle = text(args, "handle", undefined, 32);
-      if (!/^[a-z][a-z0-9_]*$/.test(handle)) throw new Error("handle has to be lowercase letters, digits and underscores, starting with a letter");
-      if ((draft.subjects ?? []).some((member) => member.handle === handle)) throw new Error(`@${handle} is in the cast already`);
-      const member = S.seedSubject({ handle, takes: "person", from: [], description: text(args, "description") });
-      if (args.looks !== undefined && args.looks !== null) S.landLooks(member, looksIn(args));
-      draft.subjects = [...(draft.subjects ?? []), member];
-      return draft.subjects.map((item) => `@${item.handle}`).join(", ");
-    },
-  },
-
-  write_film_text: {
-    doc: `Write the text for the film as a whole. What is left out stays as it is.
-
-Args:
-    look (str, optional): The look and setting of the film.
-    sound (str, optional): What is heard.
-    music (str, optional): The music.
-
-Returns:
-    str: "Done."`,
-    properties: { look: str, sound: str, music: str },
-    run: (hand, draft, args) => {
-      draft.prompt = text(args, "look", draft.prompt);
-      draft.soundscape = text(args, "sound", draft.soundscape);
-      draft.music = text(args, "music", draft.music);
-      return "Done.";
-    },
-  },
-
-  add_shot: {
-    doc: `Add a shot at the end of the film, on the set you are working on.
-
-Args:
-    text (str): What happens in the shot. Cast members are named as @handle.
-    seconds (float): How long it lasts, from 1 to the longest shot the film's model renders.
-
-Returns:
-    str: The shot and its number.`,
-    properties: { text: str, seconds: num },
-    required: ["text", "seconds"],
-    run: (hand, draft, args) => {
-      const set = hand.setIn(draft, true);
-      const words = text(args, "text"), seconds = number(args, "seconds", 1, longestShot(draft));
-      const unused = untouched(draft);
-      const segment = unused ? draft.segments[0] : S.emptySegment();
-      Object.assign(segment, { prompt: words, duration_s: seconds, set: set.id, staging: { camera: [], people: {} } });
-      if (!unused) draft.segments.push(segment);
-      return shotLines(draft, segment, draft.segments.indexOf(segment)).join("\n");
-    },
-  },
-
-  change_shot: {
-    doc: `Change the text or the length of a shot. What is left out stays as it is.
-
-Args:
-    shot (int): Number of the shot, from 1.
-    text (str, optional): What happens in the shot.
-    seconds (float, optional): How long it lasts, from 1 to the longest shot the film's model renders.
-
-Returns:
-    str: The shot as it is now.`,
-    properties: { shot: whole, text: str, seconds: num },
-    required: ["shot"],
-    run: (hand, draft, args) => {
-      const { segment, index } = shotIn(draft, args);
-      segment.prompt = text(args, "text", segment.prompt);
-      if (args.seconds !== undefined && args.seconds !== null) segment.duration_s = number(args, "seconds", 1, longestShot(draft));
-      return shotLines(draft, segment, index).join("\n");
-    },
-  },
-
-  remove_shot: {
-    doc: `Take a shot out of the film. The shots after it move up by one number.
-
-Args:
-    shot (int): Number of the shot, from 1.
-
-Returns:
-    str: How many shots are left.`,
-    properties: { shot: whole },
-    required: ["shot"],
-    run: (hand, draft, args) => {
-      const { index } = shotIn(draft, args);
-      if (draft.segments.length === 1) throw new Error("it is the only shot");
-      // As a hand removes one: the cast's pictures stay with the piece, and a
-      // join that named a shot by number follows it.
-      S.rescueCastFiles(draft, draft.segments[index]);
-      draft.segments.splice(index, 1);
-      S.remapContinueFrom(draft, (n) => (n === index + 1 ? null : n > index + 1 ? n - 1 : n));
-      return `${draft.segments.length} shots`;
     },
   },
 
@@ -1103,21 +1002,21 @@ Returns:
 
 const JOINS = ["continues", "cuts"], SOUNDS = ["carries", "fresh"];
 
-/** The tools of the timeline. What the two places share is the same tool. */
-const REEL_TOOLS = {
+/** The tools of the film: its text, its cast and its shots. */
+const FILM_TOOLS = {
   see_scene: {
-    doc: `Read everything that is there now: the film's text, the cast, the references, and the shots with their joins.
+    doc: `Read everything that is there now: the film's text, the cast, the references, the sets, and the shots with their joins and how each staged shot is staged. The objects of a set are see_set's.
 
 Args:
     None.
 
 Returns:
-    str: One line for each shot.`,
+    str: One line for each shot, and for each staged shot its camera and paths.`,
     run: (hand) => hand.scene(),
   },
 
   add_cast: {
-    doc: `Add somebody to the cast, so that texts can name them as @handle. Their pictures, description and looks go with every shot and picture that names them.
+    doc: `Add somebody to the cast, so that texts can name them as @handle. Their pictures, description and looks go with every shot and picture that names them. A person in a set can play them.
 
 Args:
     handle (str): A short name in lowercase letters, digits and underscores.
@@ -1130,8 +1029,12 @@ Returns:
     properties: { handle: str, description: str, looks: strings, pictures: strings },
     required: ["handle", "description"],
     run: (hand, draft, args) => {
-      TOOLS.add_cast.run(hand, draft, args);
-      const member = draft.subjects.at(-1);
+      const handle = text(args, "handle", undefined, 32);
+      if (!/^[a-z][a-z0-9_]*$/.test(handle)) throw new Error("handle has to be lowercase letters, digits and underscores, starting with a letter");
+      if ((draft.subjects ?? []).some((member) => member.handle === handle)) throw new Error(`@${handle} is in the cast already`);
+      const member = S.seedSubject({ handle, takes: "person", from: [], description: text(args, "description") });
+      if (args.looks !== undefined && args.looks !== null) S.landLooks(member, looksIn(args));
+      draft.subjects = [...(draft.subjects ?? []), member];
       giveCastPictures(hand, draft, member, args.pictures);
       return castWords(member, draft);
     },
@@ -1163,7 +1066,24 @@ Returns:
     },
   },
 
-  write_film_text: TOOLS.write_film_text,
+  write_film_text: {
+    doc: `Write the text for the film as a whole. What is left out stays as it is.
+
+Args:
+    look (str, optional): The look and setting of the film.
+    sound (str, optional): What is heard.
+    music (str, optional): The music.
+
+Returns:
+    str: "Done."`,
+    properties: { look: str, sound: str, music: str },
+    run: (hand, draft, args) => {
+      draft.prompt = text(args, "look", draft.prompt);
+      draft.soundscape = text(args, "sound", draft.soundscape);
+      draft.music = text(args, "music", draft.music);
+      return "Done.";
+    },
+  },
 
   add_shot: {
     doc: `Add a shot to the film.
@@ -1173,35 +1093,51 @@ Args:
     seconds (float): How long it lasts, from 1 to the longest shot the film's model renders.
     after (int, optional): Number of the shot it comes after, or 0 to put it first. Left out, it goes at the end.
     join (str, optional): How it joins the shot before it: "continues" or "cuts". Left out, it continues. The sound does as the picture does.
+    set (str, optional): Name of a set to stage the shot on in 3D. Only for a shot that is to be staged; it becomes the set you are working on.
 
 Returns:
     str: The shot and its number.`,
-    properties: { text: str, seconds: num, after: whole, join: { type: "string", enum: JOINS } },
+    properties: { text: str, seconds: num, after: whole, join: { type: "string", enum: JOINS }, set: str },
     required: ["text", "seconds"],
     run: (hand, draft, args) => {
       const words = text(args, "text"), seconds = number(args, "seconds", 1, longestShot(draft));
       const join = oneOf(args.join ?? "continues", JOINS, "join");
+      const set = args.set === undefined || args.set === null ? null : namedSet(draft, args.set);
       const unused = untouched(draft);
       const at = unused ? 0 : args.after === undefined || args.after === null ? draft.segments.length : count(args, "after", 0, draft.segments.length);
       const segment = unused ? draft.segments[0] : join === "continues" ? S.continuingSegment(draft) : S.emptySegment();
       Object.assign(segment, { prompt: words, duration_s: seconds });
+      if (set) {
+        Object.assign(segment, { set: set.id, staging: { camera: [], people: {} } });
+        hand.setId = set.id;
+      }
       if (!unused) {
         draft.segments.splice(at, 0, segment);
         S.remapContinueFrom(draft, (n) => (n > at ? n + 1 : n));
       }
       S.syncTimeline(draft);
-      return filmShotLine(draft, segment, at);
+      return shotLines(draft, segment, at).join("\n");
     },
   },
 
   change_shot: {
-    ...TOOLS.change_shot,
+    doc: `Change the text or the length of a shot. What is left out stays as it is.
+
+Args:
+    shot (int): Number of the shot, from 1.
+    text (str, optional): What happens in the shot.
+    seconds (float, optional): How long it lasts, from 1 to the longest shot the film's model renders.
+
+Returns:
+    str: The shot as it is now.`,
+    properties: { shot: whole, text: str, seconds: num },
+    required: ["shot"],
     run: (hand, draft, args) => {
       const { segment, index } = shotIn(draft, args);
       segment.prompt = text(args, "text", segment.prompt);
       if (args.seconds !== undefined && args.seconds !== null) segment.duration_s = number(args, "seconds", 1, longestShot(draft));
       S.syncTimeline(draft);
-      return filmShotLine(draft, segment, index);
+      return shotLines(draft, segment, index).join("\n");
     },
   },
 
@@ -1225,7 +1161,27 @@ Returns:
     },
   },
 
-  remove_shot: TOOLS.remove_shot,
+  remove_shot: {
+    doc: `Take a shot out of the film. The shots after it move up by one number.
+
+Args:
+    shot (int): Number of the shot, from 1.
+
+Returns:
+    str: How many shots are left.`,
+    properties: { shot: whole },
+    required: ["shot"],
+    run: (hand, draft, args) => {
+      const { index } = shotIn(draft, args);
+      if (draft.segments.length === 1) throw new Error("it is the only shot");
+      // As a hand removes one: the cast's pictures stay with the piece, and a
+      // join that named a shot by number follows it.
+      S.rescueCastFiles(draft, draft.segments[index]);
+      draft.segments.splice(index, 1);
+      S.remapContinueFrom(draft, (n) => (n === index + 1 ? null : n > index + 1 ? n - 1 : n));
+      return `${draft.segments.length} shots`;
+    },
+  },
 
   set_join: {
     doc: `Change the join between a shot and the one before it. What is left out stays as it is.
@@ -1262,31 +1218,14 @@ Returns:
       return filmShotLine(draft, segment, index);
     },
   },
-
-  open_blockout: {
-    doc: `Open a shot in the blockout bench, where it is staged in 3D: a rough set of plain shapes with a camera and people who move, given to the video model as a guide for the shot. Only when the person asks for a 3D scene, a blockout or a staged shot. The timeline closes, and from then on you have the bench's tools in place of these.
-
-Args:
-    shot (int): Number of the shot, from 1.
-
-Returns:
-    str: The scene as the bench has it.`,
-    properties: { shot: whole },
-    required: ["shot"],
-    run: (hand, draft, args) => {
-      const { index } = shotIn(draft, args);
-      hand.cross(index);
-      return hand.scene();
-    },
-  },
 };
 
 const WHERE = `    shot (int, optional): Number of the shot, from 1, for a LoRA on that shot alone.
     cast (str, optional): The handle of a cast member, for a LoRA they wear: it goes with every shot whose text names them.
     Give neither for a LoRA on the whole film.`;
 
-/** The tools for the LoRAs on this machine, the same in both places: a LoRA
- *  is a thing about the film, its shots and its cast, wherever it is asked for. */
+/** The tools for the LoRAs on this machine: a LoRA is a thing about the film,
+ *  its shots and its cast. */
 const LORA_TOOLS = {
   find_loras: {
     doc: `Search the LoRAs on this machine. A LoRA is a small file of extra weights for the video model that gives it a look, a style, a kind of motion, an effect or a person. A LoRA works only with the base model it was trained for, and the answer says which video model the film renders with. Only when the person has asked for a LoRA.
@@ -1409,7 +1348,7 @@ Returns:
 
 const STYLE_WHERE = `    shot (int, optional): Number of the shot, from 1, for that shot's text. Left out, the film's text, which goes with every shot.`;
 
-/** The style library's tools, the same in both places. */
+/** The style library's tools. */
 const STYLE_TOOLS = {
   find_styles: {
     doc: `Search the style library: looks written as a few words each, such as a medium, a technique, a film stock or a kind of light, made for MiniMax H3 and read by every video model. Only when the person has asked for a style.
@@ -1805,7 +1744,7 @@ function lookTarget(timeline, args) {
   throw new Error(`there is no @${handle}${shot === null ? " attached to the film" : ` on shot ${shot}`}`);
 }
 
-/** Looking at what is attached, the same in both places. */
+/** Looking at what is attached. */
 const look_at = {
   doc: `Look closely at a file attached to the film: a shot's start or end frame, a reference picture or clip, a guide, a shot that is a finished clip, or a cast member's pictures. A clip is shown as four frames across what of it plays.
 
@@ -1826,7 +1765,7 @@ Returns:
   run: (hand, draft, args, ready) => [{ type: "text", text: ready.said }, ...ready.pictures.map((url) => ({ type: "image_url", image_url: { url } }))],
 };
 
-/** Keeping somebody past this film, the same in both places. */
+/** Keeping somebody past this film. */
 const keep_cast = {
   doc: `Keep a cast member in the person's cast library, so that they can bring them into other films with their description, looks and pictures. Kept over whoever was kept under the same handle before. Only when the person asks for it in so many words: to keep somebody, save them, or make them a lasting cast member.
 
@@ -1851,9 +1790,6 @@ Returns:
   run: (hand, draft, args, kept) => `Kept ${kept} in the cast library.`,
 };
 
-// The node's Shot tab is the film as the timeline has it, with the node's
-// panel in place of the strip. The Pre-stage tab makes and places pictures and
-// works on the cast; the film's LoRAs and styles are not its business.
 // ---- the node's settings ---------------------------------------------------------
 //
 // What the node's pills set: the frame, the video model, the checkpoint route
@@ -2211,13 +2147,12 @@ Returns:
   },
 };
 
-const PLACES = { blockout: { ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, ...PRESET_TOOLS, ...RENDER_TOOLS },
-  reel: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, ...PRESET_TOOLS, ...RENDER_TOOLS },
-  shot: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, ...PRESET_TOOLS, ...RENDER_TOOLS },
-  // The pre-stage's own frame is its stills', not the film's: it reads the
-  // film's settings and changes none of them.
-  prestage: { see_scene: REEL_TOOLS.see_scene, add_cast: REEL_TOOLS.add_cast, change_cast: REEL_TOOLS.change_cast,
-    look_at, keep_cast, ...PICTURE_TOOLS, read_settings: SETTINGS_TOOLS.read_settings, ...READ_TOOLS } };
+/** Every tool, in the order the model is sent them: the film first, then
+ *  staging in 3D, then the rest. One list wherever the conversation is held:
+ *  a tool works on the piece, never on a screen, so none waits for one to be
+ *  open. */
+const ALL_TOOLS = { ...FILM_TOOLS, ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS,
+  ...SETTINGS_TOOLS, ...READ_TOOLS, ...PRESET_TOOLS, ...RENDER_TOOLS };
 
 /**
  * What the person can allow or refuse in one conversation, and the tools each
@@ -2235,7 +2170,7 @@ const PLACES = { blockout: { ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STY
 export const GROUPS = {
   film: ["add_objects", "move_object", "resize_object", "describe_object", "copy_object", "remove_objects", "use_set",
     "add_cast", "change_cast", "keep_cast", "write_film_text", "add_shot", "change_shot", "move_shot", "remove_shot",
-    "set_join", "open_blockout", "move_camera", "keep_camera_on", "shake_camera", "walk", "set_seed", "use_preset", "save_preset"],
+    "set_join", "move_camera", "keep_camera_on", "shake_camera", "walk", "set_seed", "use_preset", "save_preset"],
   frame: ["set_frame"],
   model: ["set_model", "set_route"],
   pictures: ["make_image", "make_still", "put_picture", "take_off", "change_picture"],
@@ -2244,7 +2179,7 @@ export const GROUPS = {
 };
 
 /** The tools that only read, in no group. */
-export const READ_ONLY = ["see_scene", "look_overview", "look_from", "look_through_camera", "look_at", "find_loras", "read_lora",
+export const READ_ONLY = ["see_scene", "see_set", "look_overview", "look_from", "look_through_camera", "look_at", "find_loras", "read_lora",
   "find_styles", "read_settings", "read_prompt", "read_sampling", "find_presets"];
 
 const GROUP_OF = Object.fromEntries(Object.entries(GROUPS).flatMap(([group, names]) => names.map((name) => [name, group])));
@@ -2256,13 +2191,12 @@ export const groupOf = (name) => GROUP_OF[name] ?? null;
 export const GROUP_WORDS = { film: "changes to the film", frame: "the frame", model: "the model",
   pictures: "pictures", loras: "LoRAs and styles", render: "render cards" };
 
-/** The groups a place has tools of, in the order the chips show them. */
-export const groupsOf = (place) => Object.keys(GROUPS).filter((group) => GROUPS[group].some((name) => Object.hasOwn(PLACES[place], name)));
+/** The groups, in the order the chips show them. */
+export const groupsOf = () => Object.keys(GROUPS);
 
-/** Where each place is, in the words a refused call uses. */
-const PLACE_WORDS = { blockout: "the blockout bench", reel: "the timeline", shot: "the node's Shot tab", prestage: "the pre-stage" };
-
-export const tools = (place = "blockout", off = {}) => Object.entries(PLACES[place])
+/** The tools as the model is sent them. With render refused, `ask_render` is
+ *  left out (see `GROUPS`). */
+export const tools = (off = {}) => Object.entries(ALL_TOOLS)
   .filter(([name]) => !(groupOf(name) === "render" && off.render === false))
   .map(([name, { doc, properties = {}, required = [] }]) =>
     ({ type: "function", function: { name, description: doc, parameters: { type: "object", properties, required } } }));
@@ -2300,6 +2234,15 @@ function newObject(draft, set, given) {
   return piece;
 }
 
+/** The set of that name, or a sentence naming the sets there are. */
+function namedSet(draft, name) {
+  const wanted = text({ name }, "name", undefined, 48).trim();
+  const set = (draft.sets ?? []).find((one) => one.name === wanted);
+  if (set) return set;
+  const sets = (draft.sets ?? []).map((one) => `"${one.name}"`);
+  throw new Error(`there is no set "${wanted}": ${sets.length ? `the sets are ${sets.join(", ")}` : "there is no set yet, and use_set makes one"}`);
+}
+
 function newSet(draft, name) {
   const taken = new Set((draft.sets ?? []).map((set) => set.id));
   let n = 1;
@@ -2333,10 +2276,9 @@ function stagedIn(hand, draft, args) {
  * `timeline()` is the piece, `apply(next)` puts a changed one in its place,
  * `windowState()` is what the user has open and selected, or "", and
  * `told(event)` hears what happens. `request()` is which model to ask, and is
- * the refiner's own answer unless the caller has another. `place()` is where
- * the person is, "reel" or "blockout": whose prompt and tools the next exchange
- * has. `cross(index)` opens the blockout on a shot, so that `place()` answers
- * with it from then on, or throws a sentence about why it cannot.
+ * the refiner's own answer unless the caller has another. Every exchange has
+ * the same prompt and the same tools, wherever the person is: where that is
+ * comes in `windowState()`, as something to know, not as a limit.
  *
  * What is told, in order: `{kind: "call", id, name, args}` before a call is
  * answered; `{kind: "result", id, name, args, content, refused, changed}` once
@@ -2353,11 +2295,10 @@ export function refinerRequest(current = refinerSettings()) {
 const ROUTE = "/continuity/stagehand";
 
 export class Stagehand {
-  constructor({ timeline, apply, request = refinerRequest, windowState = () => "", told = () => {}, place = () => "blockout",
-    cross = () => { throw new Error("the blockout cannot be opened from here"); }, library = LIBRARY, styles = STYLES,
+  constructor({ timeline, apply, request = refinerRequest, windowState = () => "", told = () => {}, library = LIBRARY, styles = STYLES,
     painter = () => null, seed = () => null, allowed = () => ({}), presets = PRESETS }) {
     // `allowed()`: the conversation's groups, `{group: false}` for one refused.
-    Object.assign(this, { timeline, apply, request, windowState, told, place, cross, library, styles, painter, seed, allowed, presets });
+    Object.assign(this, { timeline, apply, request, windowState, told, library, styles, painter, seed, allowed, presets });
     this.made = [];         // the pictures made in this conversation: {name, file, text, from, batch}
     this.session = `${new Date().toISOString().slice(0, 19).replace(/[^0-9]/g, "-")}-${Math.random().toString(36).slice(2, 8)}`;
     this.messages = [];
@@ -2411,8 +2352,7 @@ export class Stagehand {
 
   scene() {
     const timeline = this.timeline();
-    if (this.place() !== "blockout") return filmText(timeline);
-    return sceneText(timeline, (timeline.sets?.length ? this.setIn(timeline) : null)?.id);
+    return sceneText(timeline, timeline.sets?.length ? this.setIn(timeline).id : null);
   }
 
   /** The cast the model has not seen as they are now, a small picture each.
@@ -2550,8 +2490,7 @@ export class Stagehand {
     const { signal } = this.abort;
     signal.throwIfAborted();
     this.queued = null;
-    const place = this.place();
-    const asked = runJob(ROUTE, { session: this.session, ...this.asking, place, messages: this.messages, tools: tools(place, this.allowed()), seen: this.logged },
+    const asked = runJob(ROUTE, { session: this.session, ...this.asking, messages: this.messages, tools: tools(this.allowed()), seen: this.logged },
       { onQueued: (id) => { this.queued = id; } });
     // Left behind by a Stop, it still ends, and nobody is listening.
     asked.catch(() => {});
@@ -2572,15 +2511,10 @@ export class Stagehand {
   async answer(call) {
     this.abort.signal.throwIfAborted();
     const { name } = call.function;
-    const here = PLACES[this.place()];
-    const tool = Object.hasOwn(here, name) ? here[name] : null;
+    const tool = Object.hasOwn(ALL_TOOLS, name) ? ALL_TOOLS[name] : null;
     let content, changed = false, refused = false, args = {};
     try {
-      if (!tool) {
-        // One of the other place's is said as that, so it is not tried again.
-        throw new Error(!Object.values(PLACES).some((set) => Object.hasOwn(set, name)) ? `there is no tool ${name}`
-          : `${name} is not a tool of ${PLACE_WORDS[this.place()]}, which is where this is`);
-      }
+      if (!tool) throw new Error(`there is no tool ${name}`);
       args = JSON.parse(call.function.arguments || "{}");
       if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("the arguments have to be an object");
       this.told({ kind: "call", id: call.id, name, args });

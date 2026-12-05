@@ -31,13 +31,12 @@ const apiStub = "const ok = (body) => new Response(JSON.stringify(body), { statu
   + "};\n";
 const appStub = `export const app = { graph: { _nodes: [] }, extensionManager: { setting: { get() {} } }, ui: { settings: { getSettingValue() {} } } }; globalThis.app = app;`;
 
-const NAMES = ['see_scene', 'add_objects', 'move_object', 'resize_object', 'describe_object', 'copy_object', 'remove_objects',
-  'use_set', 'look_overview', 'look_from', 'look_through_camera', 'add_cast', 'write_film_text', 'add_shot', 'change_shot',
-  'remove_shot', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk', 'look_at', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
-  'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture',
-  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'find_presets', 'use_preset', 'save_preset', 'ask_render'];
-const REEL_NAMES = ['see_scene', 'add_cast', 'change_cast', 'write_film_text', 'add_shot', 'change_shot', 'move_shot', 'remove_shot',
-  'set_join', 'open_blockout', 'look_at', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
+// Every tool, in the order the model is sent them: one list wherever the
+// conversation is held.
+const NAMES = ['see_scene', 'add_cast', 'change_cast', 'write_film_text', 'add_shot', 'change_shot', 'move_shot', 'remove_shot', 'set_join',
+  'add_objects', 'move_object', 'resize_object', 'describe_object', 'copy_object', 'remove_objects', 'use_set', 'see_set',
+  'look_overview', 'look_from', 'look_through_camera', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk',
+  'look_at', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
   'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture',
   'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'find_presets', 'use_preset', 'save_preset', 'ask_render'];
 
@@ -129,11 +128,10 @@ async function stopped(count) {
     const H = await import('/ext/web/creator/stagehand.js');
     let tl = S.parseTimeline(JSON.stringify(piece));
     S.syncTimeline(tl);
-    Object.assign(window, { S, H, applied: 0, told: [], request, open: 'Open: nothing is selected.', piece: () => tl, place: 'blockout', crossed: null });
+    Object.assign(window, { S, H, applied: 0, told: [], request, open: 'Open: nothing is selected.', piece: () => tl });
     window.put = (next) => { tl = next; };
     window.hand = new H.Stagehand({ request: () => window.request, timeline: () => tl, windowState: () => window.open,
       apply: (next) => { tl = next; window.applied += 1; }, told: (event) => window.told.push(event),
-      place: () => window.place, cross: (index) => { window.crossed = index; window.place = 'blockout'; },
       painter: () => window.painter ?? null, seed: () => window.seed ?? null, allowed: () => window.allowed ?? {},
       presets: { rows: async () => window.presetRows ?? [], body: async (row) => row.data ?? null,
         save: async (preset) => { (window.savedPresets ??= []).push(preset); return { name: preset.name }; } } });
@@ -183,7 +181,8 @@ async function stopped(count) {
   });
 
   await check('an empty piece reads as empty, and nothing can be looked at or changed in it', async () => {
-    assert.equal((await one('see_scene')).text, 'There is no set yet.\nThere are no shots yet.');
+    assert.equal((await one('see_scene')).text, 'There are no shots yet.');
+    refusedWith(await one('see_set'), 'there is no set yet');
     refusedWith(await one('look_overview'), 'there is no set yet');
     refusedWith(await one('look_from', { x: 0, y: 1.6, z: -4, at_x: 0, at_y: 1, at_z: 0 }), 'there is no set yet');
     refusedWith(await one('move_object', { id: 1, x: 2 }), 'there is no set yet');
@@ -200,17 +199,18 @@ async function stopped(count) {
   });
 
   await check('use_set starts a set and goes back to one', async () => {
-    assert.equal((await one('use_set', { name: 'Kitchen' })).text, 'Set "Kitchen", 0 objects:\nThere are no shots yet.');
+    assert.equal((await one('use_set', { name: 'Kitchen' })).text, 'Set "Kitchen", 0 objects:');
     refusedWith(await one('use_set', { name: '  ' }), 'name is empty');
     refusedWith(await one('use_set', {}), 'name is missing');
-    assert.match((await one('use_set', { name: 'Street' })).text, /^Sets: "Kitchen", "Street"\nSet "Street", 0 objects:/);
+    assert.equal((await one('use_set', { name: 'Street' })).text, 'Set "Street", 0 objects:');
+    assert.equal((await one('see_scene')).text, 'Sets: "Kitchen" (0 objects, no shots), "Street" (0 objects, no shots, the one you are working on)\nThere are no shots yet.');
     assert.match((await one('use_set', { name: 'Kitchen' })).text, /Set "Kitchen", 0 objects:/);
     assert.deepEqual((await piece()).sets.map((set) => [set.id, set.name]), [['set-1', 'Kitchen'], ['set-2', 'Street']]);
   });
 
   await check('add_cast adds somebody once, under a handle a text can name', async () => {
-    assert.equal((await one('add_cast', { handle: 'anna', description: 'a woman in a grey coat' })).text, '@anna');
-    assert.equal((await one('add_cast', { handle: 'ben', description: 'a tall man' })).text, '@anna, @ben');
+    assert.equal((await one('add_cast', { handle: 'anna', description: 'a woman in a grey coat' })).text, '@anna (a woman in a grey coat; no pictures)');
+    assert.equal((await one('add_cast', { handle: 'ben', description: 'a tall man' })).text, '@ben (a tall man; no pictures)');
     refusedWith(await one('add_cast', { handle: 'anna', description: 'again' }), '@anna is in the cast already');
     refusedWith(await one('add_cast', { handle: 'Big Ben', description: 'a clock' }), 'lowercase letters, digits and underscores');
     refusedWith(await one('add_cast', { handle: 'carl' }), 'description is missing');
@@ -248,8 +248,8 @@ async function stopped(count) {
       ['move_object', { id: 3, x: 1.5 }],
       ['move_object', { id: 99, x: 0 }],
       ['resize_object', { id: 1, height: 3 }],
-      ['see_scene', {}]]]);
-    assert.deepEqual(answers.map((answer) => [answer.name, answer.pictures]), [['move_object', 0], ['move_object', 0], ['resize_object', 1], ['see_scene', 0]]);
+      ['see_set', {}]]]);
+    assert.deepEqual(answers.map((answer) => [answer.name, answer.pictures]), [['move_object', 0], ['move_object', 0], ['resize_object', 1], ['see_set', 0]]);
     assert.equal(applied, 2);
     assert.match(answers[3].text, /#3 person at x 1\.5, z 2/);
   });
@@ -303,9 +303,9 @@ async function stopped(count) {
   });
 
   await check('add_shot fills the empty first card, then adds after it, at a length the family renders', async () => {
-    assert.equal((await one('add_shot', { text: '@anna waits at the table.', seconds: 5 })).text, 'Shot 1: 5 s, on set "Kitchen". Text: @anna waits at the table.');
+    assert.equal((await one('add_shot', { text: '@anna waits at the table.', seconds: 5, set: 'Kitchen' })).text, 'Shot 1: 5 s, staged in 3D on set "Kitchen". Text: @anna waits at the table. Cast in it: @anna.');
     assert.equal((await piece()).segments.length, 1);
-    assert.equal((await one('add_shot', { text: '@ben comes in.', seconds: 4 })).text, 'Shot 2: 4 s, on set "Kitchen". Text: @ben comes in.');
+    assert.equal((await one('add_shot', { text: '@ben comes in.', seconds: 4, set: 'Kitchen' })).text, 'Shot 2: 4 s, the picture continues from shot 1, the sound carries over, staged in 3D on set "Kitchen". Text: @ben comes in. Cast in it: @ben.');
     const longest = await page.evaluate(() => window.H.longestShot(window.piece()));
     assert.equal(longest, 60);
     refusedWith(await one('add_shot', { text: 'too long', seconds: 61 }), 'seconds has to be between 1 and 60, and was 61');
@@ -315,8 +315,8 @@ async function stopped(count) {
   });
 
   await check('change_shot changes the text or the length', async () => {
-    assert.equal((await one('change_shot', { shot: 2, seconds: 6 })).text, 'Shot 2: 6 s, on set "Kitchen". Text: @ben comes in.');
-    assert.equal((await one('change_shot', { shot: 2, text: '@ben comes in, wet.' })).text, 'Shot 2: 6 s, on set "Kitchen". Text: @ben comes in, wet.');
+    assert.equal((await one('change_shot', { shot: 2, seconds: 6 })).text, 'Shot 2: 6 s, the picture continues from shot 1, the sound carries over, staged in 3D on set "Kitchen". Text: @ben comes in. Cast in it: @ben.');
+    assert.equal((await one('change_shot', { shot: 2, text: '@ben comes in, wet.' })).text, 'Shot 2: 6 s, the picture continues from shot 1, the sound carries over, staged in 3D on set "Kitchen". Text: @ben comes in, wet. Cast in it: @ben.');
     refusedWith(await one('change_shot', { shot: 3, seconds: 4 }), 'shot has to be between 1 and 2, and was 3');
     refusedWith(await one('change_shot', { shot: 2, seconds: 300 }), 'seconds has to be between 1 and 60, and was 300');
     refusedWith(await one('change_shot', { shot: 1.5, text: 'x' }), 'shot has to be a whole number');
@@ -324,7 +324,7 @@ async function stopped(count) {
 
   await check('move_camera places a camera that stands or travels, and answers with its first frame', async () => {
     const still = await one('move_camera', { shot: 1, points: [{ time: 0, x: 0, y: 1.5, z: -4, at_x: 0, at_y: 1, at_z: 2 }] });
-    assert.equal(still.text, 'Shot 1: 5 s, on set "Kitchen". Text: @anna waits at the table.\n  camera: 0 s (0, 1.5, -4) 0/-5 32 mm');
+    assert.equal(still.text, 'Shot 1: 5 s, staged in 3D on set "Kitchen". Text: @anna waits at the table. Cast in it: @anna.\n  camera: 0 s (0, 1.5, -4) 0/-5 32 mm');
     assert.equal(still.pictures, 1);
     const moving = await one('move_camera', { shot: 2, points: [
       { time: 6, x: 2, y: 1.5, z: -3, at_x: 0, at_y: 1, at_z: 2, lens: 50 }, { time: 0, x: -2, y: 1.5, z: -3, at_x: 0, at_y: 1, at_z: 2, lens: 50 }] });
@@ -482,7 +482,7 @@ async function stopped(count) {
   await check('add_cast takes their looks onto their rows, and keep_cast keeps them in the library', async () => {
     const kept = await page.evaluate(() => window.S.serializeTimeline(window.piece()));
     assert.match((await one('add_cast', { handle: 'keeper', description: 'a lighthouse keeper',
-      looks: ['hair: thinning white hair', 'a full grey-white beard'] })).text, /, @keeper$/);
+      looks: ['hair: thinning white hair', 'a full grey-white beard'] })).text, /^@keeper \(a lighthouse keeper; looks /);
     refusedWith(await one('add_cast', { handle: 'carl', description: 'a man', looks: 'a beard' }), 'looks has to be a list');
     const keeper = (await piece()).subjects.find((member) => member.handle === 'keeper');
     assert.deepEqual(keeper.features, [{ attr: 'face', is: '', instead: '' }, { attr: 'hair', is: 'thinning white hair', instead: '' },
@@ -502,8 +502,6 @@ async function stopped(count) {
   });
 
   await check('the piece is what the calls made of it', async () => {
-    // The picture and settings tools are the same in every place, and have checks of their own below.
-    assert.deepEqual([...NAMES].filter((name) => !called.has(name) && !PICTURE_NAMES.includes(name) && !SETTINGS_NAMES.includes(name)), [], 'every tool was called');
     const film = await piece();
     assert.deepEqual(film.sets.map((set) => [set.name, set.objects.length]), [['Kitchen', 5], ['Street', 0]]);
     assert.deepEqual(film.sets[0].objects.map((item) => [item.id, item.model || item.kind, item.word || '', item.plays || '']),
@@ -511,17 +509,20 @@ async function stopped(count) {
     const [shot] = film.segments;
     assert.deepEqual([film.segments.length, shot.prompt, shot.duration_s, shot.set, shot.staging.camera.length, shot.staging.camera[0].mm],
       [1, '@ben comes in, wet.', 6, 'set-1', 2, 50]);
-    const lines = (await one('see_scene')).text.split('\n');
-    assert.deepEqual([...lines.slice(0, 8), ...lines.slice(10)], [
+    assert.deepEqual((await one('see_scene')).text.split('\n'), [
       'Film: A small kitchen, early.', 'Sound: Rain on glass.', 'Music: None.',
-      'Cast: @anna (a woman in a grey coat; no pictures); @ben (a tall man; no pictures)', 'Sets: "Kitchen", "Street"', 'Set "Kitchen", 5 objects:',
+      'Cast: @anna (a woman in a grey coat; no pictures); @ben (a tall man; no pictures)',
+      'Sets: "Kitchen" (5 objects, shot 1, the one you are working on), "Street" (0 objects, no shots)',
+      'Shot 1: 6 s, staged in 3D on set "Kitchen". Text: @ben comes in, wet. Cast in it: @ben.',
+      '  camera: 0 s (-2, 1.5, -3) 22/-5 50 mm -> 6 s (2, 1.5, -3) -22/-5 50 mm',
+      'The film is 5.88 s long.']);
+    const lines = (await one('see_set')).text.split('\n');
+    assert.deepEqual([...lines.slice(0, 3), lines[5]], ['Set "Kitchen", 5 objects:',
       '#1 wall "far wall", at x 0, z 4, facing 0, 8 wide, 3 tall, 0.2 deep',
       '#2 person plays @anna, at x -1, z 2, facing 0, 0.5 wide, 1.75 tall, 0.35 deep',
-      '#6 post at x 3, z 3, facing 0, 0.16 wide, 2.4 tall, 0.16 deep',
-      'Shot 1: 6 s, on set "Kitchen". Text: @ben comes in, wet.',
-      '  camera: 0 s (-2, 1.5, -3) 22/-5 50 mm -> 6 s (2, 1.5, -3) -22/-5 50 mm']);
-    assert.match(lines[8], /^#4 table at x 0, z 1, facing 0, .* deep, block$/);
-    assert.match(lines[9], /^#5 table at x 2, z 1, facing 0, .* deep, block$/);
+      '#6 post at x 3, z 3, facing 0, 0.16 wide, 2.4 tall, 0.16 deep']);
+    assert.match(lines[3], /^#4 table at x 0, z 1, facing 0, .* deep, block$/);
+    assert.match(lines[4], /^#5 table at x 2, z 1, facing 0, .* deep, block$/);
   });
 
   await check('a shot is as long as its own family renders', async () => {
@@ -543,8 +544,9 @@ async function stopped(count) {
     });
     assert.ok(hasClip, 'the fixture has one take');
     const lines = (await one('see_scene')).text.split('\n');
-    assert.equal(lines[2], 'Shot 1: 5 s, on set "Yard", has a kept take that a change to the shot releases. Text: A yard.');
-    assert.equal(lines[3], 'Shot 2: 4 s, on set "Yard". Text: Still the yard.');
+    assert.deepEqual(lines.slice(0, 3), ['Sets: "Yard" (1 object, shots 1, 2, the one you are working on)',
+      'Shot 1: 5 s, staged in 3D on set "Yard", has a kept take that a change to the shot releases. Text: A yard.',
+      'Shot 2: 4 s, the picture cuts, the sound starts fresh, staged in 3D on set "Yard". Text: Still the yard.']);
   });
 
   await check('a message carries what is open and the scene, and the scene only when it has changed', async () => {
@@ -555,9 +557,9 @@ async function stopped(count) {
     assert.equal(sent.length, 2);
     const { session, messages, tools, ...asked } = sent[0];
     assert.match(session, /^[a-z0-9-]{4,64}$/);
-    assert.deepEqual(asked, { backend: 'remote', model: 'big', device: '', eject: true, place: 'blockout', seen: 0, client_id: 'tab-1' });
+    assert.deepEqual(asked, { backend: 'remote', model: 'big', device: '', eject: true, seen: 0, client_id: 'tab-1' });
     assert.equal(tools.length, NAMES.length);
-    assert.deepEqual(messages, [{ role: 'user', content: 'Build a street.\n\nOpen: nothing is selected.\n\nThere is no set yet.\nThere are no shots yet.' }]);
+    assert.deepEqual(messages, [{ role: 'user', content: 'Build a street.\n\nOpen: nothing is selected.\n\nThere are no shots yet.' }]);
     assert.deepEqual([sent[1].seen, sent[1].messages.length, sent[1].messages[2].role, sent[1].messages[2].tool_call_id], [2, 3, 'tool', 'c1-0']);
     assert.ok(!sent[1].messages.some((message) => message.role === 'system'), 'the prompt is the server\'s to put in front');
     // Nothing changed since the model last read it: the scene is not said again.
@@ -567,7 +569,7 @@ async function stopped(count) {
     // Changed by hand in between, it is.
     await page.evaluate(() => { const tl = window.piece(); tl.sets[0].objects.push({ id: 1, kind: 'block', x: 0, z: 2, w: 1, h: 1, d: 1 }); });
     await say('I added a block.', []);
-    assert.match(sent[3].messages.at(-1).content, /^I added a block\.\n\nOpen: the set Street\.\n\nSet "Street", 1 objects:\n#1 block /);
+    assert.equal(sent[3].messages.at(-1).content, 'I added a block.\n\nOpen: the set Street.\n\nSets: "Street" (1 object, no shots, the one you are working on)\nThere are no shots yet.');
     assert.deepEqual(stops, [], 'a message that ends in the model\'s own words asks for no Stop');
   });
 
@@ -619,7 +621,7 @@ async function stopped(count) {
     });
     assert.equal(result.failed, 'Stopped.');
     assert.deepEqual(result.sets.at(-1), ['Yard', 0]);
-    assert.deepEqual(result.answers, ['Sets: "Street", "Yard"', 'Stopped by the user.']);
+    assert.deepEqual(result.answers, ['Set "Yard", 0 objects:', 'Stopped by the user.']);
     await stopped(2);
     assert.equal((await say('Go on.', [['add_objects', { objects: [{ what: 'block', x: 0, z: 2 }] }]])).said, 'done');
     assert.deepEqual((await piece()).sets.at(-1).objects.length, 1);
@@ -684,22 +686,14 @@ async function stopped(count) {
     assert.equal((await piece()).sets.length, before + 1);
   });
 
-  // ---- the timeline: a film of shots and joins, and the one way into the bench ----
+  // ---- the film: shots and joins, and staging them with no bench open ----
 
   await open();
-  await page.evaluate(() => { window.place = 'reel'; });
 
-  await check('the timeline has tools of its own, each with a docstring, and is sent as the place it is', async () => {
-    const tools = await page.evaluate(() => window.H.tools('reel'));
-    assert.deepEqual(tools.map((tool) => tool.function.name), REEL_NAMES);
-    for (const { function: { name, description, parameters } } of tools) {
-      assert.ok(/\nArgs:\n/.test(description) && /\nReturns:\n/.test(description), `${name} says what it takes and answers`);
-      for (const key of parameters.required) assert.ok(parameters.properties[key], `${name} requires ${key} and describes it`);
-    }
+  await check('the tools sent are one list, the same wherever the person is, with no place', async () => {
     sent.length = 0;
     assert.equal((await one('see_scene')).text, 'There are no shots yet.');
-    assert.deepEqual([sent[0].place, sent[0].tools.map((tool) => tool.function.name)], ['reel', REEL_NAMES]);
-    refusedWith(await one('add_objects', { objects: [{ what: 'table', x: 0, z: 2 }] }), 'add_objects is not a tool of the timeline, which is where this is');
+    assert.deepEqual([sent[0].place, sent[0].tools.map((tool) => tool.function.name)], [undefined, NAMES]);
   });
 
   await check('add_shot makes no set, joins as asked and goes where asked', async () => {
@@ -741,16 +735,24 @@ async function stopped(count) {
     await page.evaluate((kept) => window.put(window.S.parseTimeline(kept)), kept);
   });
 
-  await check('open_blockout crosses to the bench: its scene is answered, and its tools are the next exchange\'s', async () => {
+  await check('a shot is staged in 3D with no bench open: a set, its objects and a camera, and the scene says where', async () => {
     sent.length = 0;
-    const { answers } = await say('Stage shot 2 in 3D.', [['open_blockout', { shot: 2 }], ['add_objects', { objects: [{ what: 'table', x: 0, z: 2 }] }], ['set_join', { shot: 2, picture: 'cuts' }]]);
-    assert.match(answers[0].text, /There is no set yet\.\nShot 1: 4 s, not staged yet\./);
-    assert.equal(await page.evaluate(() => window.crossed), 1);
-    assert.deepEqual(sent.map((body) => body.place), ['reel', 'blockout', 'blockout', 'blockout']);
-    assert.deepEqual(sent[1].tools.map((tool) => tool.function.name), NAMES);
+    const { answers } = await say('Stage shot 2 in 3D.', [['use_set', { name: 'Quay' }], ['add_objects', { objects: [{ what: 'table', x: 0, z: 2 }] }],
+      ['move_camera', { shot: 2, points: [{ time: 0, x: 0, y: 1.5, z: -4, at_x: 0, at_y: 1, at_z: 2 }] }], ['set_join', { shot: 2, picture: 'cuts' }]]);
+    assert.deepEqual(answers.map((answer) => answer.text.startsWith('Error: ')), [false, false, false, false], answers.map((answer) => answer.text).join('\n'));
     assert.match(answers[1].text, /^Added #1 table /);
-    assert.equal(answers[1].pictures, 1);
-    refusedWith(answers[2], 'set_join is not a tool of the blockout bench, which is where this is');
+    const made = await piece();
+    assert.deepEqual([made.sets.map((set) => set.name), made.segments[1].set, made.segments[1].staging.camera.length, made.segments[1].continue === true],
+      [['Quay'], made.sets[0].id, 1, false]);
+    const scene = (await one('see_scene')).text;
+    assert.ok(scene.includes('Sets: "Quay" (1 object, shot 2, the one you are working on)'), scene);
+    assert.ok(/Shot 2: .*, staged in 3D on set "Quay"\. .*\n  camera: 0 s \(0, 1\.5, -4\)/.test(scene), scene);
+    assert.match((await one('see_set')).text, /^Set "Quay", 1 objects:\n#1 table at x 0, z 2/);
+    assert.match((await one('see_set', { name: 'Quay' })).text, /^Set "Quay", 1 objects:/);
+    refusedWith(await one('see_set', { name: 'Hall' }), 'there is no set "Hall": the sets are "Quay"');
+    refusedWith(await one('add_shot', { text: 'x', seconds: 2, set: 'Hall' }), 'there is no set "Hall": the sets are "Quay"');
+    assert.match((await one('add_shot', { text: 'A table by the water.', seconds: 3, set: 'Quay', join: 'cuts' })).text, /^Shot 5: 3 s, the picture cuts, the sound starts fresh, staged in 3D on set "Quay"\. /);
+    refusedWith(await one('open_blockout', { shot: 2 }), 'there is no tool open_blockout');
   });
 
   await check('the cast is shown once, a small picture each, and the film says the video model is given them', async () => {
@@ -760,7 +762,6 @@ async function stopped(count) {
       subjects: [{ handle: 'count', from: ['ref-1'], takes: 'person' }, { handle: 'cat', from: ['ref-2'], takes: 'person' },
         { handle: 'mara', from: [], takes: 'person', description: 'a courier' }],
       segments: [{ prompt: '@count waits.', assets: [], loras: [], duration_s: 5 }, { prompt: '@cat sleeps.', assets: [], loras: [], duration_s: 5 }] });
-    await page.evaluate(() => { window.place = 'reel'; });
     sent.length = 0; thumbs.length = 0;
     await say('Write a third shot.', []);
     const [pictures, words] = [sent[0].messages[0].content.filter((part) => part.type === 'image_url'), sent[0].messages[0].content.at(-1).text];
@@ -784,7 +785,6 @@ async function stopped(count) {
           { handle: 'aud-1', kind: 'audio', role: 'reference', filename: 'rain.wav' }] },
         { prompt: 'Rain.', duration_s: 5, loras: [], assets: [{ handle: 'img-1', kind: 'image', role: 'last_frame', filename: 'gone.png' }] },
         { kind: 'clip', filename: 'finished.mp4', duration_s: 4 }] });
-    await page.evaluate(() => { window.place = 'reel'; });
     sent.length = 0; thumbs.length = 0;
     await say('Look at the shots.', []);
     const content = sent[0].messages[0].content;
@@ -808,7 +808,6 @@ async function stopped(count) {
     await say('And now.', []);
     assert.deepEqual(thumbs, ['door2.png']);
     // Closer: a picture, a clip as four frames, a cast member's pictures.
-    await page.evaluate(() => { window.place = 'reel'; });
     thumbs.length = 0;
     const still = await one('look_at', { handle: '@img-1', shot: 1 });
     assert.deepEqual([still.text, still.pictures], ['shot 1 @img-1, the start frame, a picture the shot opens on.', 0]);
@@ -829,7 +828,6 @@ async function stopped(count) {
   await check('the settings tools read and change the frame, the model, the route and a shot\'s seed, and refuse what cannot be', async () => {
     await open({ version: 2, prompt: '', models: {},
       segments: [{ prompt: 'A pier.', assets: [], loras: [], duration_s: 5 }, { prompt: 'Rain.', assets: [], loras: [], duration_s: 5 }] });
-    await page.evaluate(() => { window.place = 'shot'; });
     const read = (await one('read_settings')).text;
     assert.match(read, /^Model: .+\nFrame: 16:9, short edge \d+ px, renders at \d+x\d+\./, read);
     assert.ok(read.endsWith('Every shot uses the node\'s seed.'), read);
@@ -864,15 +862,12 @@ async function stopped(count) {
     } else {
       refusedWith(await one('set_route', { route: 'auto' }), 'there is no route to choose');
     }
-    // The pre-stage reads them and changes none.
-    const kinds = await page.evaluate(() => window.H.tools('prestage').map((tool) => tool.function.name));
-    assert.deepEqual([kinds.includes('read_settings'), kinds.includes('set_frame')], [true, false]);
   });
 
   await check('read_prompt reads what the model is given, a shot or the whole film, and read_sampling the sampler row', async () => {
     await open({ version: 2, prompt: 'Night.', models: {}, sampling: { steps: 9 },
       segments: [{ prompt: 'A pier.', assets: [], loras: [], duration_s: 5 }, { prompt: 'Rain.', assets: [], loras: [], duration_s: 5 }] });
-    await page.evaluate(() => { window.place = 'shot'; window.seed = 77; });
+    await page.evaluate(() => { window.seed = 77; });
     compiles.length = 0;
     const both = (await one('read_prompt')).text;
     assert.equal(both, 'Pass 1 of 2 (shot 1), t2v:\nNight. A pier.\n\nPass 2 of 2 (shot 2), t2v:\nNight. Rain.');
@@ -890,29 +885,26 @@ async function stopped(count) {
     assert.ok(sampling.includes("The node's seed is 77."), sampling);
     await page.evaluate(() => { window.piece().segments[0].prompt = 'BROKEN'; });
     refusedWith(await one('read_prompt'), 'the film does not put together yet: shot 1 has no words');
-    const kinds = await page.evaluate(() => window.H.tools('prestage').map((tool) => tool.function.name));
-    assert.deepEqual([kinds.includes('read_prompt'), kinds.includes('read_sampling'), kinds.includes('ask_render')], [true, true, false]);
     await page.evaluate(() => { window.seed = null; });
     // A render is only offered, and changes nothing; an empty film has none.
     await page.evaluate(() => { window.piece().segments[0].prompt = 'A pier.'; window.applied = 0; });
     assert.match((await one('ask_render')).text, /^Offered the person a render card: .+, 2 shots, 10 s, 16:9 at \d+x\d+\. They start it/);
     assert.equal(await page.evaluate(() => window.applied), 0);
     await open({ version: 2, prompt: '', segments: [{ prompt: '' }] });
-    await page.evaluate(() => { window.place = 'shot'; });
     refusedWith(await one('ask_render'), 'there is nothing to render yet');
   });
 
   await check('every tool is in a group or only reads, and a refused group is refused; Render off is not offered', async () => {
     const loose = await page.evaluate(() => {
-      const every = new Set(['blockout', 'reel', 'shot', 'prestage'].flatMap((place) => window.H.tools(place).map((tool) => tool.function.name)));
+      const every = new Set(window.H.tools().map((tool) => tool.function.name));
       return [...every].filter((name) => !window.H.groupOf(name) && !window.H.READ_ONLY.includes(name));
     });
     assert.deepEqual(loose, []);
     const both = await page.evaluate(() => Object.values(window.H.GROUPS).flat().filter((name) => window.H.READ_ONLY.includes(name)));
     assert.deepEqual(both, []);
-    assert.deepEqual(await page.evaluate(() => window.H.groupsOf('prestage')), ['film', 'pictures']);
+    assert.deepEqual(await page.evaluate(() => window.H.groupsOf()), ['film', 'frame', 'model', 'pictures', 'loras', 'render']);
     await open({ version: 2, prompt: '', models: {}, segments: [{ prompt: 'A pier.', assets: [], loras: [], duration_s: 5 }] });
-    await page.evaluate(() => { window.place = 'shot'; window.allowed = { frame: false, render: false }; window.applied = 0; });
+    await page.evaluate(() => { window.allowed = { frame: false, render: false }; window.applied = 0; });
     refusedWith(await one('set_frame', { aspect: '9:16' }), 'the person has not allowed the frame in this conversation');
     assert.equal((await piece()).aspect, '16:9');
     assert.ok((await one('read_settings')).text.startsWith('Model: '), 'reading is never refused');
@@ -927,7 +919,6 @@ async function stopped(count) {
   await check('presets are found, applied by section to the film or a shot, and the film is kept as one', async () => {
     await open({ version: 2, prompt: 'Day.', models: {}, segments: [{ prompt: 'A pier.', assets: [], loras: [], duration_s: 5 }] });
     await page.evaluate(() => {
-      window.place = 'shot';
       const family = window.S.pieceFamily(window.piece());
       window.presetRows = [
         { name: 'Night look', scope: 'piece', note: 'Tall and dark.', sections: ['look', 'speed', 'prompt', 'strip'], facts: { family },
@@ -1021,7 +1012,7 @@ async function stopped(count) {
 
   await check('pictures are made on the pre-stage only through their tools, and only a still goes on the film', async () => {
     await open();
-    await page.evaluate(() => { window.place = 'reel'; window.painter = null; });
+    await page.evaluate(() => { window.painter = null; });
     refusedWith(await one('make_image', { text: 'a lighthouse' }), 'there is no pre-stage beside this timeline');
     // A pre-stage that is a script: each picture is a file of its own, and
     // what it was asked for is kept to be read back.
@@ -1119,6 +1110,10 @@ async function stopped(count) {
     refusedWith(await one('make_image', { text: '@keeper', from: ['p1', 'p2'] }), 'reads at most 2 pictures beside the words, and a cast member named with a picture is one');
     await page.evaluate(() => { window.painter = null; });
     assert.deepEqual(PICTURE_NAMES.filter((name) => !called.has(name)), [], 'every picture tool was called');
+  });
+
+  await check('every tool was called', async () => {
+    assert.deepEqual(NAMES.filter((name) => !called.has(name)), []);
   });
 
   assert.deepEqual(errors, []);

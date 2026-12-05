@@ -57,29 +57,27 @@ def entries(root, session):
 
 
 system = {"role": "system", "content": stagehand.system()}
-assert system["content"].startswith("You are staging a film in a blockout bench")
-assert "You cannot render the film." in system["content"] and "make_image" in system["content"]
+assert system["content"].startswith("You build and change a film with the person")
+for said_in_it in ("You cannot render it.", "make_image", "make_still", "Stage a shot in 3D only when", "Every tool works from every\nscreen"):
+    assert said_in_it in system["content"], said_in_it
 
-# The timeline has a prompt of its own, put in front of what comes from there,
-# and a change of place within a conversation is written down with its tools.
-reel = {"role": "system", "content": stagehand.system("reel")}
-assert reel["content"].startswith("You are building a film on a timeline") and "You cannot render the film." in reel["content"] and "make_still" in reel["content"]
+# One prompt, wherever the person is talking from. The tools are written down
+# once, and again only when the list changes (the render chip takes one out).
+def tool(name):
+    return {"type": "function", "function": {"name": name}}
 with tempfile.TemporaryDirectory() as root:
     said = [{"role": "user", "content": "a chase, six shots"}]
-    stagehand.turn("2026-reel", "m", said, [{"type": "function"}], 0, root=root, ask=ask, place="reel")
-    assert asked[-1] == [reel, *said], "the timeline's prompt goes in front of the timeline's exchange"
-    across = said + [{"role": "assistant", "content": "ok"}, {"role": "tool", "tool_call_id": "c", "content": "The blockout is open."}]
-    stagehand.turn("2026-reel", "m", across, [], 2, root=root, ask=ask, place="blockout")
-    assert asked[-1] == [system, *across], "and the bench's once the conversation is there"
+    stagehand.turn("2026-reel", "m", said, [tool("add_shot"), tool("ask_render")], 0, root=root, ask=ask)
+    assert asked[-1] == [system, *said], "the prompt goes in front of the exchange"
+    more = said + [{"role": "assistant", "content": "ok"}, {"role": "tool", "tool_call_id": "c", "content": "Shot 1."}]
+    stagehand.turn("2026-reel", "m", more, [tool("add_shot"), tool("ask_render")], 2, root=root, ask=ask)
+    assert asked[-1] == [system, *more], "the same prompt the next time"
+    stagehand.turn("2026-reel", "m", more, [tool("add_shot")], 4, root=root, ask=ask)
     log = entries(root, "2026-reel")
-    assert [(entry["kind"], entry.get("place")) for entry in log if entry["kind"] == "tools"] == [("tools", "reel"), ("tools", "blockout")], log
-    assert refused(lambda: stagehand.turn("2026-reel", "m", said, [], 0, root=root, ask=ask, place="attic"), ValueError) == "bad place"
-    # Every place has a prompt of its own, and the node's two tabs are places.
-    for place in ("blockout", "reel", "shot", "prestage"):
-        assert stagehand.system(place), place
-    assert stagehand.system("shot") != stagehand.system("reel")
-    assert "LoRA" not in stagehand.system("prestage")
-    assert stagehand.fenced_system([], "reel").startswith(reel["content"])
+    tools_logged = [[item["function"]["name"] for item in entry["tools"]] for entry in log if entry["kind"] == "tools"]
+    assert tools_logged == [["add_shot", "ask_render"], ["add_shot"]], tools_logged
+    assert all("place" not in entry for entry in log), "no place is written down"
+    assert stagehand.fenced_system([]).startswith(system["content"])
 del asked[:]
 
 # ---- the prompt, and the log ------------------------------------------------------
@@ -437,7 +435,10 @@ with tempfile.TemporaryDirectory() as root:
             "items": [{"kind": "user", "text": "Make it rain.", "pictures": [picture]}, {"kind": "say", "text": "Done."}],
             "messages": [{"role": "user", "content": [{"type": "text", "text": "Make it rain."}, {"type": "image_url", "image_url": {"url": picture}}]}]}
     summary = stagehand.keep("2026-talk-a", talk, root=root)
-    assert summary["title"] == "Pier at dusk" and summary["place"] == "shot" and summary["cover"] == "a.png [output]", summary
+    assert summary["title"] == "Pier at dusk" and summary["cover"] == "a.png [output]", summary
+    # A conversation saved by an older page says where it was held. That is
+    # no longer kept: it is read past, and not written again.
+    assert "place" not in summary, summary
     files = sorted(name for name in os.listdir(os.path.join(root, "2026-talk-a")) if name.startswith("pic-"))
     assert len(files) == 1, files
     written = os.stat(os.path.join(root, "2026-talk-a", files[0])).st_mtime_ns
@@ -454,8 +455,7 @@ with tempfile.TemporaryDirectory() as root:
     assert refused(lambda: stagehand.load("../etc", root=root), ValueError) == "bad session id"
     assert stagehand.load("2026-nothing", root=root) is None
     assert refused(lambda: stagehand.keep("2026-talk-b", {"items": "no"}, root=root), ValueError) == "a conversation has items and messages"
-    # A bad place is not kept as one.
-    assert stagehand.keep("2026-talk-b", {**talk, "place": "attic"}, root=root)["place"] == ""
+    assert "place" not in json.load(open(os.path.join(root, "2026-talk-a", "talk.json")))
     # Only refused groups are kept, and only as refused.
     stagehand.keep("2026-talk-b", {**talk, "permissions": {"model": False, "frame": True, "loras": "no"}}, root=root)
     assert stagehand.load("2026-talk-b", root=root)["permissions"] == {"model": False}

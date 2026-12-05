@@ -58,7 +58,7 @@ export class Timeline extends Reel {
     // The conversation about this piece, which may be older than this window
     // and still working, and the window it is held in.
     this.agent = talkOf(this.timeline);
-    this.agent.attach(this, this.writeNode, "reel");
+    this.agent.attach(this, this.writeNode, "timeline");
     this.handWindow = this.agent.window;
     this.handDot = el("i", { class: "mmc-st-handdot", hidden: true });
     this.handButton = el("button", { class: "mmc-reel-btn mmc-st-handbtn", "aria-pressed": "false",
@@ -152,14 +152,6 @@ export class Timeline extends Reel {
     for (const node of [this.scriptEl, this.inspectHost]) node.inert = this.locked;
     if (this.blockoutButton) this.blockoutButton.disabled = this.locked;
     this.paintAgent();
-  }
-
-  /** The blockout on a shot, in place of this window: Stagehand's way across. */
-  openBlockoutOn(index) {
-    const go = this.openBlockoutWindow;
-    if (!go) throw new Error("the blockout cannot be opened from here");
-    this.close();
-    go(index);
   }
 
   close() {

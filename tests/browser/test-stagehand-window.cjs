@@ -31,7 +31,7 @@ const sent = [];
 const kept = new Map();
 let clock = 1000;
 const summary = (session) => { const { talk, updated } = kept.get(session);
-  return { session, title: talk.title, place: talk.place, piece: talk.piece, updated, pinned: talk.pinned === true, cover: '' }; };
+  return { session, title: talk.title, piece: talk.piece, updated, pinned: talk.pinned === true, cover: '' }; };
 const results = [];
 async function check(name, fn) { await fn(); results.push({ name, passed: true }); }
 
@@ -119,18 +119,18 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
       pill: Boolean(document.querySelector('.mmc-sh-pill') && !document.querySelector('.mmc-sh-pill').hidden) };
   });
 
-  await check('The Shot rail button opens the window on the Shot place', async () => {
+  await check('The Shot rail button opens the window, its header saying Shot', async () => {
     await page.click('#shot1');
     const now = await state();
     assert.deepEqual([now.open, now.place, now.pressed], [true, 'Shot', ['true', 'false', 'false']]);
-    assert.equal(await page.evaluate(() => talk.place), 'shot');
+    assert.equal(await page.evaluate(() => talk.screen), 'shot');
   });
 
-  await check('The Pre-stage button moves the same window to the Pre-stage place; pressed again it closes', async () => {
+  await check('The Pre-stage button moves the same window to the Pre-stage tab; pressed again it closes', async () => {
     await page.click('#pre1');
     let now = await state();
     assert.deepEqual([now.open, now.windows, now.place, now.pressed], [true, 1, 'Pre-stage', ['false', 'true', 'false']]);
-    assert.equal(await page.evaluate(() => talk.place), 'prestage');
+    assert.equal(await page.evaluate(() => talk.screen), 'prestage');
     await page.click('#pre1');
     now = await state();
     assert.deepEqual([now.open, now.windows], [false, 0]);
@@ -199,7 +199,7 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     await page.locator('.mmc-sh-box').fill('Make it rain.');
     await page.locator('.mmc-sh-box').press('Enter');
     await page.waitForFunction(() => !talk.working && document.querySelector('.mmc-sh-undo'));
-    assert.equal(sent.at(-1).place, 'shot');
+    assert.equal(sent.at(-1).place, undefined, 'no place is sent: the agent is the same everywhere');
     const after = await page.evaluate(() => [S.serializeTimeline(one.timeline).includes('sodium light'), one.commits]);
     assert.deepEqual([after[0], after[1] > before[1]], [true, true]);
     await page.click('.mmc-sh-undo button');
@@ -259,24 +259,24 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     assert.equal(await page.evaluate(() => talk.pack().permissions.model), false);
     await page.click('.mmc-sh-allow[data-group="model"]');
     assert.deepEqual(await page.evaluate(() => talk.pack().permissions), {});
-    // The pre-stage shows only what it has tools for.
+    // The pre-stage has the same tools, so the same chips.
     await page.click('#pre1');
-    assert.deepEqual(await chips(), ['film:true', 'pictures:true']);
+    assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'render:true']);
     await page.click('#shot1');
     if (!(await state()).open) await page.click('#shot1');
   });
 
   const history = () => page.evaluate(() => [...document.querySelectorAll('.mmc-sh-hrow')].map((row) =>
-    `${row.classList.contains('current') ? '*' : ''}${row.querySelector('.mmc-sh-htitle').textContent} | ${row.querySelector('.mmc-sh-hmeta').textContent.split(' · ')[0]}`));
+    `${row.classList.contains('current') ? '*' : ''}${row.querySelector('.mmc-sh-htitle').textContent}`));
   const waitFor = (fn) => page.waitForFunction(fn);
 
-  await check('A message is saved with its title, place and piece', async () => {
+  await check('A message is saved with its title and piece', async () => {
     await page.waitForTimeout(100);
     const session = await page.evaluate(() => talk.hand.session);
     const saved = kept.get(session)?.talk;
     assert.ok(saved, 'saved');
     assert.deepEqual([saved.title, saved.place, saved.piece, saved.items[0].text],
-      ['Make it rain.', 'shot', await page.evaluate(() => one.timeline.segments[0].card_id), 'Make it rain.']);
+      ['Make it rain.', undefined, await page.evaluate(() => one.timeline.segments[0].card_id), 'Make it rain.']);
     assert.ok(saved.messages.length >= 2);
     assert.equal(await page.locator('.mmc-sh-title').textContent(), 'Make it rain.');
   });
@@ -284,7 +284,7 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
   await check('The history lists it, marked as the one open; a new conversation is a second one', async () => {
     await page.click('.mmc-sh-head [aria-label="Earlier conversations"]');
     await waitFor(() => document.querySelectorAll('.mmc-sh-hrow').length === 1);
-    assert.deepEqual(await history(), ['*Make it rain. | Shot']);
+    assert.deepEqual(await history(), ['*Make it rain.']);
     await page.click('.mmc-sh-head [aria-label="Earlier conversations"]');
     await page.click('.mmc-sh-btn:has-text("New conversation")');
     script = [];
@@ -294,7 +294,7 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     await page.waitForTimeout(100);
     await page.click('.mmc-sh-head [aria-label="Earlier conversations"]');
     await waitFor(() => document.querySelectorAll('.mmc-sh-hrow').length === 2);
-    assert.deepEqual(await history(), ['*Who is in it? | Shot', 'Make it rain. | Shot']);
+    assert.deepEqual(await history(), ['*Who is in it?', 'Make it rain.']);
   });
 
   await check('Opening an earlier one goes on with it here: its transcript and messages are back', async () => {
@@ -331,7 +331,7 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     await waitFor(() => document.querySelectorAll('.mmc-sh-hrow').length === 2);
     await page.click('.mmc-sh-hrow:has-text("Who is in it?") [aria-label="Pin"]');
     await waitFor(() => document.querySelector('.mmc-sh-group')?.textContent === 'Pinned');
-    assert.equal((await history())[0], 'Who is in it? | Shot');
+    assert.equal((await history())[0], 'Who is in it?');
     await page.click('.mmc-sh-hrow:has-text("Who is in it?") .mmc-sh-forget');
     assert.equal(await page.locator('.mmc-sh-hrow:has-text("Who is in it?") .mmc-sh-forget').textContent(), 'Delete?');
     await page.click('.mmc-sh-hrow:has-text("Who is in it?") .mmc-sh-forget');

@@ -1,14 +1,14 @@
-// Stagehand's window in the timeline and in the blockout bench, and the
-// conversation it shows.
+// Stagehand's window, and the conversation it shows.
 //
 // The agent itself is `stagehand.js`: a conversation with the refiner's model
 // and the tools it builds a piece with. This file is what a person sees of it.
 // A `Talk` is one conversation about one piece. It lives for as long as the
 // page does, so closing a window and opening it again finds the conversation
-// there, and an agent still working; the timeline and the bench of one piece
-// show the same one. A `StagehandWindow` is the window either opens over its
-// inspector: header, transcript, composer. Here the window a piece is open in
-// is called the bench, whichever of the two it is.
+// there, and an agent still working; the node's Shot and Pre-stage, the
+// timeline and the bench of one piece show the same one, and the agent has the
+// same prompt and tools from each. A `StagehandWindow` is the one floating
+// window: header, transcript, composer. Here the surface a change is drawn and
+// undone through is called the bench, whichever it is.
 //
 // How the conversation is asked and drawn is `talk.js`, which the chat room
 // shares: a failure that passes is asked again unasked, one that does not has a
@@ -73,6 +73,7 @@ export function statusOf(name, args = {}) {
     copy_object: () => t("copying #{id}", args),
     remove_objects: () => t("taking objects out"),
     use_set: () => t("going to the set {name}", { name: args.name ?? "" }),
+    see_set: () => t("reading the set"),
     look_overview: () => t("looking at the set"),
     look_from: () => t("looking at the set"),
     look_through_camera: () => t("looking through the camera of shot {n}", shot),
@@ -85,7 +86,6 @@ export function statusOf(name, args = {}) {
     move_shot: () => t("moving shot {n}", shot),
     remove_shot: () => t("removing shot {n}", shot),
     set_join: () => t("changing the join before shot {n}", shot),
-    open_blockout: () => t("opening the blockout on shot {n}", shot),
     move_camera: () => t("placing the camera of shot {n}", shot),
     keep_camera_on: () => t("turning the camera of shot {n}", shot),
     shake_camera: () => t("shaking the camera of shot {n}", shot),
@@ -150,6 +150,7 @@ export function lineOf(name, args = {}, content = "", set = "") {
     copy_object: () => t(added === 1 ? "Copied #{id} once" : "Copied #{id} {n} times", { id: args.id, n: added }),
     remove_objects: () => t((args.ids?.length ?? 0) === 1 ? "Removed {n} object" : "Removed {n} objects", { n: args.ids?.length ?? 0 }),
     use_set: () => t("Went to the set {name}", { name: args.name ?? "" }),
+    see_set: () => (args.name ? t("Read the set {name}", { name: args.name }) : t("Read the set {name}", { name: set })),
     look_overview: () => (args.above === true ? t("Looked at the set from above") : t("Looked at the whole set")),
     look_from: () => t("Looked at the set from a point"),
     look_through_camera: () => t("Looked through the camera of shot {n}", shot),
@@ -158,7 +159,6 @@ export function lineOf(name, args = {}, content = "", set = "") {
     change_cast: () => t("Described @{handle}", { handle: args.handle ?? "" }),
     move_shot: () => t("Moved shot {n} to {to}", { n: args.shot, to: args.to }),
     set_join: () => t("Changed the join before shot {n}", shot),
-    open_blockout: () => t("Opened the blockout on shot {n}", shot),
     write_film_text: () => t("Wrote the film's text"),
     add_shot: () => t("Added a shot, {s} s", { s: args.seconds }),
     change_shot: () => (args.seconds != null && args.text == null ? t("Shot {n} is {s} s now", { n: args.shot, s: args.seconds }) : t("Changed shot {n}", shot)),
@@ -215,7 +215,7 @@ export class Talk {
   constructor(timeline) {
     this.timeline = timeline;
     this.bench = null;       // the window on the piece, while one is open
-    this.place = "blockout"; // which it is, or was: "reel" is the timeline
+    this.screen = "";        // what the newest surface is, for the window's header: "shot", "prestage", "timeline", "blockout"
     this.write = null;       // how the node is written when none is
     this.painter = null;     // the pre-stage pictures are made on, as the last bench lent it
     this.items = [];         // the transcript
@@ -250,7 +250,7 @@ export class Talk {
   /** The conversation as the server keeps it. */
   pack() {
     return {
-      title: this.title, place: this.place, piece: this.pieceKey, pinned: this.pinned,
+      title: this.title, piece: this.pieceKey, pinned: this.pinned,
       items: this.items.map(({ redraw, ...item }) => item),
       messages: this.hand.messages, made: this.hand.made, set: this.hand.setId, permissions: this.allowed,
     };
@@ -309,8 +309,6 @@ export class Talk {
       windowState: () => [this.news, this.refusedLine(), this.bench?.agentSees() ?? ""].filter(Boolean).join(" "),
       allowed: () => this.allowed,
       told: (event) => this.heard(event),
-      place: () => this.place,
-      cross: (index) => this.cross(index),
       painter: () => this.painter?.() ?? null,
       seed: () => this.pieceSeed(),
     });
@@ -325,19 +323,21 @@ export class Talk {
     return null;
   }
 
-  /** A surface showing this piece, on top of the others: the window works
-   *  through it from now on, as the place it is. */
-  attach(bench, write, place = "blockout") {
+  /** A surface showing this piece, on top of the others: changes are drawn
+   *  and undone through it from now on. It changes nothing about what the
+   *  agent can do, which is the same everywhere. `screen` names it in the
+   *  window's header. */
+  attach(bench, write, screen = "blockout") {
     this.hosts = this.hosts.filter((host) => host.bench !== bench);
-    this.hosts.push({ bench, write, place });
+    this.hosts.push({ bench, write, screen });
     this.onTop();
   }
 
   /** A surface that should be there to fall back to, without taking over from
    *  one that is open over it: the node under its own timeline. */
-  under(bench, write, place) {
+  under(bench, write, screen) {
     if (this.hosts.some((host) => host.bench === bench)) return;
-    this.hosts.unshift({ bench, write, place });
+    this.hosts.unshift({ bench, write, screen });
     this.onTop();
   }
 
@@ -346,7 +346,7 @@ export class Talk {
     const top = this.hosts.at(-1);
     this.bench = top?.bench ?? null;
     if (top) {
-      this.place = top.place;
+      this.screen = top.screen;
       this.write = top.write ?? this.write;
       this.painter = top.bench?.painter ?? this.painter;
     }
@@ -358,18 +358,6 @@ export class Talk {
   toggled() {
     for (const { bench } of this.hosts) bench.handOpened?.();
     this.changed();
-  }
-
-  /** From the timeline into the blockout, on a shot, in the middle of a
-   *  message: the timeline closes and the bench that opens attaches itself,
-   *  with Stagehand's window open as it was. */
-  cross(index) {
-    const from = this.bench;
-    if (!from?.openBlockoutOn) throw new Error("the blockout cannot be opened from here");
-    from.openBlockoutOn(index);
-    if (!this.bench || this.bench === from) throw new Error("the blockout did not open");
-    this.hand.setId = this.bench.set()?.id ?? this.hand.setId;
-    this.window.toggle(true);
   }
 
   detach(bench) {
@@ -494,7 +482,7 @@ export class Talk {
 
   /** The groups refused here, said to the model with every message. */
   refusedLine() {
-    const off = groupsOf(this.place).filter((group) => this.allowed[group] === false);
+    const off = groupsOf().filter((group) => this.allowed[group] === false);
     return off.length ? `The person has not allowed these in this conversation, and a call to one is refused: ${off.map((group) => GROUP_WORDS[group]).join(", ")}.` : "";
   }
 
@@ -578,7 +566,7 @@ export class Talk {
       if (event.name === "ask_render" && !event.refused) this.offerRender();
       if (!event.refused && this.bench) {
         // The glass keeps the person's view, except to follow a change of set.
-        if (event.name === "use_set") this.bench.onSet(this.hand.setId);
+        if (event.name === "use_set") this.bench.onSet?.(this.hand.setId);
         this.bench.lit(touchedBy(event.name, event.args, content));
       }
     } else if (event.kind === "picture") {
@@ -665,7 +653,7 @@ const SHAPE_ICONS = {
   side: "M11 2.5h4.5v13H11z",
   wide: "M2.5 10.5h13v5h-13z",
 };
-const PLACE_NAMES = { blockout: "Blockout", reel: "Timeline", shot: "Shot", prestage: "Pre-stage" };
+const SCREEN_NAMES = { blockout: "Blockout", timeline: "Timeline", shot: "Shot", prestage: "Pre-stage" };
 const SHAPE_NAMES = { float: "Float", side: "Dock to the side", wide: "Wide, along the bottom" };
 
 export class StagehandWindow {
@@ -774,7 +762,7 @@ export class StagehandWindow {
     this.titleWords = el("span", { class: "mmc-sh-title", text: t("Stagehand") });
     this.headTitle = el("div", { class: "mmc-sh-handle", title: t("Drag to move. Double-click to rename."), ondblclick: () => this.renaming() }, [
       this.titleWords,
-      this.placeWords = el("span", { class: "mmc-sh-place" }),
+      this.screenWords = el("span", { class: "mmc-sh-place" }),
     ]);
     this.historyButton = el("button", { class: "mmc-sh-icon", "aria-label": t("Earlier conversations"), title: t("Earlier conversations"),
       "aria-pressed": "false", onclick: () => this.toggleHistory() }, [glyph("M9 3a6 6 0 1 1 0 12A6 6 0 0 1 9 3z M9 6v3.2l2.2 1.6")]);
@@ -922,7 +910,7 @@ export class StagehandWindow {
         cover,
         el("span", { class: "mmc-sh-hwords" }, [
           el("span", { class: "mmc-sh-htitle", text: item.title || t("Untitled") }),
-          el("span", { class: "mmc-sh-hmeta", text: [t(PLACE_NAMES[item.place] ?? ""), time].filter(Boolean).join(" · ") }),
+          el("span", { class: "mmc-sh-hmeta", text: time }),
         ]),
       ]),
       pin, remove,
@@ -1095,16 +1083,14 @@ export class StagehandWindow {
     if (!this.open) return;
     const { backend, model } = this.renderModel();
     const { working } = this.talk;
-    const place = this.talk.place;
-    this.placeWords.textContent = t(PLACE_NAMES[place] ?? "");
+    this.screenWords.textContent = t(SCREEN_NAMES[this.talk.screen] ?? "");
     if (!this.titleWords.isContentEditable) this.titleWords.textContent = this.talk.named || t("Stagehand");
     // The list's doors close while it works, and open again after.
     if (working !== this.wasWorking && !this.history.hidden && this.talks) this.renderHistory();
     this.wasWorking = working;
     this.pillWords.textContent = working ? `${t("Stagehand")} · ${this.talk.status || t("working")}` : t("Stagehand");
     this.pill.classList.toggle("working", working);
-    this.pictureButton.title = place === "blockout" ? t("Attach a picture: a reference for the set, or a frame to match")
-      : t("Attach a picture of what you have in mind");
+    this.pictureButton.title = t("Attach a picture of what you have in mind");
     this.restartButton.disabled = working || !this.talk.items.length;
     this.renderLog();
     this.renderShelf();
@@ -1157,13 +1143,8 @@ export class StagehandWindow {
       rows.push(this.undoRow);
     }
     if (!rows.length) {
-      const place = this.talk.place;
       this.empty ??= el("div", { class: "mmc-sh-empty" });
-      this.empty.textContent = place === "blockout"
-        ? t("Say what the set should be, who is in it and what the shots are. Stagehand builds it here while you watch, and never shoots it. Ask for a picture and it makes one on the pre-stage.")
-        : place === "prestage"
-        ? t("Ask for the stills the film needs: cast pictures, start and end frames, references. Stagehand makes them on the pre-stage and puts them where you say.")
-        : t("Say what the film is, who is in it and what the shots are. Stagehand builds it here while you watch, and never shoots it. Ask for a 3D scene and it opens the blockout; ask for a picture and it makes one on the pre-stage.");
+      this.empty.textContent = t("Say what the film is, who is in it and what the shots are. Stagehand builds it while you watch, and never shoots it. Ask for a 3D scene and it stages one; ask for a picture and it makes one on the pre-stage.");
       rows.push(this.empty);
     }
     // The newest line stays in view.
@@ -1201,10 +1182,10 @@ export class StagehandWindow {
     ]);
   }
 
-  /** The chips: one per group of tools this place has. Off, its tools are
-   *  refused for the rest of the conversation. */
+  /** The chips: one per group of tools. Off, its tools are refused for the
+   *  rest of the conversation. */
   renderAllows() {
-    const groups = groupsOf(this.talk.place);
+    const groups = groupsOf();
     this.allows.replaceChildren(el("span", { class: "mmc-sh-allows-label", text: t("May change") }),
       ...groups.map((group) => {
         const on = this.talk.allowed[group] !== false;

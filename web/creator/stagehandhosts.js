@@ -4,8 +4,9 @@
 // in stagehandwindow.js). This module makes the node body one too, so the
 // floating window can work on a piece without either of them open.
 //
-// - `NodeHost` wraps a `TimelineBody`. Its `place` is "shot" or "prestage",
-//   which picks the system prompt and the tools.
+// - `NodeHost` wraps a `TimelineBody`. Its `screen` is "shot" or "prestage":
+//   which tab the person is on, said to the agent and shown in the window's
+//   header. The agent's prompt and tools are the same either way.
 // - The node has no undo stack, so a message's changes are kept on the talk
 //   (`talk.undo`) and the window offers one "Undo what it did" button.
 // - `stagehandTool` is the rail button. It follows the talk to show the
@@ -24,10 +25,10 @@ import { rulesFor } from "./canvas.js";
 import { talkOf } from "./stagehandwindow.js";
 
 export class NodeHost {
-  /** `body`: the piece's `TimelineBody`. `place`: "shot" or "prestage". */
-  constructor(body, place) {
+  /** `body`: the piece's `TimelineBody`. `screen`: "shot" or "prestage". */
+  constructor(body, screen) {
     this.body = body;
-    this.place = place;
+    this.screen = screen;
     this.painter = () => body.preStage?.painter?.() ?? null;
   }
 
@@ -87,7 +88,7 @@ export class NodeHost {
     const timeline = this.timeline;
     const { width, height } = this.body.frame?.() ?? {};
     const shots = timeline.segments.length;
-    const where = this.place === "prestage"
+    const where = this.screen === "prestage"
       ? "The person is on the pre-stage, the image node beside the film."
       : `The node is open on its Shot tab, showing ${shots === 1 ? "the film's only shot" : `the strip of ${shots} shots`}.`;
     const painter = this.painter();
@@ -138,17 +139,12 @@ export class NodeHost {
     this.body.commit();
     return null;
   }
-
-  /** `open_blockout` from the node: the bench opens over it and takes over. */
-  openBlockoutOn(index) {
-    this.body.openBlockout({ shot: index });
-  }
 }
 
-/** The node body's host for `place`, made once and kept on the body. */
-export function hostFor(body, place) {
+/** The node body's host for `screen`, made once and kept on the body. */
+export function hostFor(body, screen) {
   body.stagehandHosts ??= {};
-  return (body.stagehandHosts[place] ??= new NodeHost(body, place));
+  return (body.stagehandHosts[screen] ??= new NodeHost(body, screen));
 }
 
 /** The node under a timeline or bench opened over it: what the conversation
@@ -157,13 +153,13 @@ export function keepNodeUnder(body) {
   talkOf(body.timeline).under(hostFor(body, "shot"), () => body.commit(), "shot");
 }
 
-export function toggleStagehand(body, place) {
-  const host = hostFor(body, place);
+export function toggleStagehand(body, screen) {
+  const host = hostFor(body, screen);
   const talk = talkOf(body.timeline);
   const window_ = talk.window;
-  // Pressed while it shows another place: move it here rather than close it.
+  // Pressed while it shows another tab: move it here rather than close it.
   if (window_.shown && talk.bench === host) { window_.toggle(false); return; }
-  talk.attach(host, () => body.commit(), place);
+  talk.attach(host, () => body.commit(), screen);
   window_.toggle(true);
 }
 
@@ -172,7 +168,7 @@ export function toggleStagehand(body, place) {
  * is none (a pre-stage with no Shot beside it): then the button says so and
  * does nothing.
  */
-export function stagehandTool(body, place) {
+export function stagehandTool(body, screen) {
   const dot = el("i", { class: "mmc-st-handdot", hidden: true });
   const button = el("button", {
     class: "mmc-tool mmc-sh-tool",
@@ -180,7 +176,7 @@ export function stagehandTool(body, place) {
     title: t("Talk to Stagehand: it builds and changes the film with you. It runs on the model the refiner has selected."),
     onclick: () => {
       const piece = body();
-      if (piece) toggleStagehand(piece, place);
+      if (piece) toggleStagehand(piece, screen);
     },
   }, [el("span", { class: "mmc-tool-icon" }, [icon("wand")]), el("span", { text: t("Stagehand") }), dot]);
   const piece = body();
@@ -194,7 +190,7 @@ export function stagehandTool(body, place) {
     if (!button.isConnected && button.dataset.seen) { talk.listeners.delete(paint); return; }
     if (button.isConnected) button.dataset.seen = "1";
     dot.hidden = !talk.working;
-    button.setAttribute("aria-pressed", String(Boolean(talk.win?.shown && talk.bench === piece.stagehandHosts?.[place])));
+    button.setAttribute("aria-pressed", String(Boolean(talk.win?.shown && talk.bench === piece.stagehandHosts?.[screen])));
   };
   talk.listeners.add(paint);
   paint();
