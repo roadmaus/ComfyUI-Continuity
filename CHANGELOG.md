@@ -27,6 +27,14 @@ does; `set_route` and `set_seed` do what they say. The Shot tab, the timeline an
 have all five; the pre-stage only reads. Every place's prompt says when to use them and that the
 person starts the render.
 
+**Stagehand can read what the model is given and how it samples.** `read_prompt` asks the server
+for the compiled film (`compiledPrompt`, the call behind "What the model reads") with the node's
+seed, so a `{day|night}` reads as the render will choose it, and quotes one shot's pass or every
+pass. `read_sampling` lists the family's sampler, accelerator and guidance fields from the blob,
+each marked when it is the model's default, and the node's seed. Both are in every place,
+pre-stage included. The seed reaches Stagehand from the newest host that has one, so the bench
+reads the node's.
+
 The stagehand tools test expected the cast library to count all five rows of a kept member; it
 counts the ones filled in, which is two, as `factsOf` has done since rows were seeded.
 

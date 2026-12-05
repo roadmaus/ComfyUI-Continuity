@@ -36,6 +36,8 @@ them.
 
 read_settings tells you the film's video model, frame and seeds. The film's
 settings are changed on the Shot tab, not here.
+read_prompt shows the finished prompt the film's video model is given, and
+read_sampling its sampler row; both only read.
 
 Each message comes with what the person has selected, with the film as it
 stands if it changed since you last read it, and sometimes with pictures of

@@ -56,6 +56,11 @@ export class NodeHost {
     if (this.body.root) this.body.root.inert = this.locked;
   }
 
+  /** The number on the node's seed widget. */
+  pieceSeed() {
+    return this.body.pieceSeed?.() ?? null;
+  }
+
   paintAgent() {}
   lit() {}
 

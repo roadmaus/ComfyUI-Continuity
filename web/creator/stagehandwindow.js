@@ -284,7 +284,17 @@ export class Talk {
       place: () => this.place,
       cross: (index) => this.cross(index),
       painter: () => this.painter?.() ?? null,
+      seed: () => this.pieceSeed(),
     });
+  }
+
+  /** The seed the node will queue, from the newest surface that knows it: the
+   *  bench does not, and the node under it does. */
+  pieceSeed() {
+    for (const { bench } of [...this.hosts].reverse()) {
+      if (typeof bench?.pieceSeed === "function") return bench.pieceSeed();
+    }
+    return null;
   }
 
   /** A surface showing this piece, on top of the others: the window works

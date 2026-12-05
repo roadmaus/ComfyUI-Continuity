@@ -15,7 +15,7 @@
 // selected when the message is sent.
 
 import { api } from "../../../scripts/api.js";
-import { JSON_HEADERS, viewUrl, loadLoraPrefs } from "./api.js";
+import { JSON_HEADERS, viewUrl, loadLoraPrefs, compiledPrompt } from "./api.js";
 import { videoFamily } from "./manifest.js";
 import { keepSubject, leadWithStyle, styleLeadOf } from "./presets.js";
 import * as S from "./state.js";
@@ -1978,13 +1978,85 @@ Returns:
   },
 };
 
-const PLACES = { blockout: { ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS },
-  reel: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS },
-  shot: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS },
+/** The sampler row of the film's model, each field as set or as the model's
+ *  own default. Read off the blob, where the row lives; the seed is a widget
+ *  and is said apart. */
+function samplingText(draft, seed) {
+  const family = S.pieceFamily(draft);
+  const row = draft.sampling ?? {};
+  const widgets = videoFamily(family).widgets.filter((w) => ["sampler", "accel", "guidance"].includes(w.group));
+  const said = (value) => (typeof value === "boolean" ? (value ? "on" : "off") : String(value));
+  const lines = widgets.map((w) => {
+    const set = row[w.id] !== undefined && row[w.id] !== null;
+    const bounds = w.min !== undefined && w.max !== undefined ? `, ${w.min} to ${w.max}` : "";
+    return `- ${w.label || w.id} (${w.id}): ${said(set ? row[w.id] : w.default)}${set ? "" : ", the model's default"}${bounds}`;
+  });
+  return [`Sampler row of ${S.FAMILY_LABEL[family]}:`, ...lines,
+    `The node's seed is ${seed ?? "not known here"}.`, "Only the person changes these, on the node's sampler row."].join("\n");
+}
+
+/** The longest a pass's prompt is quoted: a prompt longer than this is cut. */
+const PROMPT_QUOTED = 6000;
+
+const READ_TOOLS = {
+  read_prompt: {
+    doc: `Read what the video model is given for a shot: the finished prompt, after the film's text, the cast, the styles and the shot's own words are put together. The way to check that a change reads as meant.
+
+Args:
+    shot (int, optional): Number of the shot, from 1. Left out, every pass of the film.
+
+Returns:
+    str: Each pass's prompt as the model reads it, with its mode.`,
+    properties: { shot: whole },
+    required: [],
+    ready: async (hand, args) => {
+      const timeline = hand.timeline();
+      if (args.shot !== undefined && args.shot !== null) count(args, "shot", 1, timeline.segments.length);
+      return compiledPrompt(JSON.parse(S.serializeTimeline(timeline)), hand.seed());
+    },
+    run: (hand, draft, args, answer) => {
+      if (answer.problem) throw new Error(`the film does not put together yet: ${answer.problem}`);
+      const passes = answer.passes ?? [];
+      const shotsOf = (at) => Object.keys(answer.cards ?? {}).filter((key) => answer.cards[key] === at).map((key) => Number(key) + 1);
+      const quoted = (pass, at) => {
+        const shots = shotsOf(at);
+        const head = `Pass ${at + 1} of ${passes.length}${shots.length ? ` (shot${shots.length > 1 ? "s" : ""} ${shots.join(", ")})` : ""}`
+          + `${pass.mode ? `, ${pass.mode}` : ""}${pass.overridden ? ", its prompt replaced by hand" : ""}:`;
+        if (pass.clip) return `${head} a finished clip, spliced in as it is; nothing is generated.`;
+        const prompt = String(pass.prompt ?? "");
+        return `${head}\n${prompt.length > PROMPT_QUOTED ? `${prompt.slice(0, PROMPT_QUOTED)} [cut]` : prompt}`;
+      };
+      if (args.shot === undefined || args.shot === null) {
+        if (!passes.length) throw new Error("there is nothing to render yet");
+        return passes.map(quoted).join("\n\n");
+      }
+      const at = answer.cards?.[args.shot - 1] ?? (passes.length === 1 ? 0 : undefined);
+      if (at === undefined || !passes[at]) throw new Error(`shot ${args.shot} is not in any pass yet`);
+      return quoted(passes[at], at);
+    },
+  },
+
+  read_sampling: {
+    doc: `Read the sampler row the film renders with: steps, guidance, the sampler, the accelerators, and the node's seed. Read-only.
+
+Args:
+    None.
+
+Returns:
+    str: Each setting, and whether it is the model's default.`,
+    properties: {},
+    required: [],
+    run: (hand, draft) => samplingText(draft, hand.seed()),
+  },
+};
+
+const PLACES = { blockout: { ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS },
+  reel: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS },
+  shot: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS },
   // The pre-stage's own frame is its stills', not the film's: it reads the
   // film's settings and changes none of them.
   prestage: { see_scene: REEL_TOOLS.see_scene, add_cast: REEL_TOOLS.add_cast, change_cast: REEL_TOOLS.change_cast,
-    look_at, keep_cast, ...PICTURE_TOOLS, read_settings: SETTINGS_TOOLS.read_settings } };
+    look_at, keep_cast, ...PICTURE_TOOLS, read_settings: SETTINGS_TOOLS.read_settings, ...READ_TOOLS } };
 
 /** Where each place is, in the words a refused call uses. */
 const PLACE_WORDS = { blockout: "the blockout bench", reel: "the timeline", shot: "the node's Shot tab", prestage: "the pre-stage" };
@@ -2080,8 +2152,8 @@ const ROUTE = "/continuity/stagehand";
 export class Stagehand {
   constructor({ timeline, apply, request = refinerRequest, windowState = () => "", told = () => {}, place = () => "blockout",
     cross = () => { throw new Error("the blockout cannot be opened from here"); }, library = LIBRARY, styles = STYLES,
-    painter = () => null }) {
-    Object.assign(this, { timeline, apply, request, windowState, told, place, cross, library, styles, painter });
+    painter = () => null, seed = () => null }) {
+    Object.assign(this, { timeline, apply, request, windowState, told, place, cross, library, styles, painter, seed });
     this.made = [];         // the pictures made in this conversation: {name, file, text, from, batch}
     this.session = `${new Date().toISOString().slice(0, 19).replace(/[^0-9]/g, "-")}-${Math.random().toString(36).slice(2, 8)}`;
     this.messages = [];

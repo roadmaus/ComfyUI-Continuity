@@ -24,7 +24,7 @@ const apiStub = "const ok = (body) => new Response(JSON.stringify(body), { statu
   + "const CATALOG = " + JSON.stringify(families) + ";\n"
   + "export const api = {\n"
   + "  clientId: 'tab-1',\n"
-  + "  async fetchApi(url, init) { if (url.startsWith('/continuity/stagehand')) return fetch(url, init);\n"
+  + "  async fetchApi(url, init) { if (url.startsWith('/continuity/stagehand') || url.startsWith('/continuity/compiled_prompt')) return fetch(url, init);\n"
   + "    return url.startsWith('/continuity/families') ? ok(CATALOG) : ok({}); },\n"
   + "  apiURL: (u) => u, getUserData: async () => new Response('{}', { status: 404 }),\n"
   + "  storeUserData: async () => {}, addEventListener() {}, removeEventListener() {},\n"
@@ -35,20 +35,20 @@ const NAMES = ['see_scene', 'add_objects', 'move_object', 'resize_object', 'desc
   'use_set', 'look_overview', 'look_from', 'look_through_camera', 'add_cast', 'write_film_text', 'add_shot', 'change_shot',
   'remove_shot', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk', 'look_at', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
   'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture',
-  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed'];
+  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling'];
 const REEL_NAMES = ['see_scene', 'add_cast', 'change_cast', 'write_film_text', 'add_shot', 'change_shot', 'move_shot', 'remove_shot',
   'set_join', 'open_blockout', 'look_at', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
   'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture',
-  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed'];
+  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling'];
 
 const PICTURE_NAMES = ['make_image', 'make_still', 'put_picture', 'take_off', 'change_picture'];
-const SETTINGS_NAMES = ['read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed'];
+const SETTINGS_NAMES = ['read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling'];
 
 let browser, requests = 0;
 // The model: each exchange takes the next reply off the script, a list of
 // `[tool, arguments]`, and says "done" when the script has run out.
 let script = [], hold = null;
-const sent = [], stops = [], thumbs = [], called = new Set();
+const sent = [], stops = [], thumbs = [], called = new Set(), compiles = [];
 const results = [];
 async function check(name, fn) { await fn(); results.push({ name, passed: true }); }
 /** The Stop route is told and not waited for: give the word time to arrive. */
@@ -87,6 +87,16 @@ async function stopped(count) {
         thumbs.push(url.searchParams.get('filename') + (url.searchParams.has('at') ? `@${url.searchParams.get('at')}` : ''));
         return route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64') });
       }
+      // The compile, answered as the server would for the piece it is sent:
+      // one pass per shot, its prompt the shot's own words; the seed echoed.
+      if (url.pathname === '/continuity/compiled_prompt') {
+        const asked = JSON.parse(route.request().postData());
+        compiles.push(asked);
+        const segments = asked.creator_data.segments ?? [];
+        if (segments.some((segment) => segment.prompt === 'BROKEN')) return json({ error: 'shot 1 has no words' }, 400);
+        return json({ passes: segments.map((segment) => ({ prompt: `${asked.creator_data.prompt ?? ''} ${segment.prompt}`.trim(), mode: 't2v' })),
+          cards: Object.fromEntries(segments.map((segment, at) => [at, at])) });
+      }
       if (url.pathname === '/continuity/stagehand/stop') {
         stops.push(JSON.parse(route.request().postData()).session);
         return json({ stopped: false });
@@ -124,7 +134,7 @@ async function stopped(count) {
     window.hand = new H.Stagehand({ request: () => window.request, timeline: () => tl, windowState: () => window.open,
       apply: (next) => { tl = next; window.applied += 1; }, told: (event) => window.told.push(event),
       place: () => window.place, cross: (index) => { window.crossed = index; window.place = 'blockout'; },
-      painter: () => window.painter ?? null });
+      painter: () => window.painter ?? null, seed: () => window.seed ?? null });
   }, [piece, request]);
 
   /** Say something with the model's replies scripted. -> what each call was
@@ -855,6 +865,32 @@ async function stopped(count) {
     // The pre-stage reads them and changes none.
     const kinds = await page.evaluate(() => window.H.tools('prestage').map((tool) => tool.function.name));
     assert.deepEqual([kinds.includes('read_settings'), kinds.includes('set_frame')], [true, false]);
+  });
+
+  await check('read_prompt reads what the model is given, a shot or the whole film, and read_sampling the sampler row', async () => {
+    await open({ version: 2, prompt: 'Night.', models: {}, sampling: { steps: 9 },
+      segments: [{ prompt: 'A pier.', assets: [], loras: [], duration_s: 5 }, { prompt: 'Rain.', assets: [], loras: [], duration_s: 5 }] });
+    await page.evaluate(() => { window.place = 'shot'; window.seed = 77; });
+    compiles.length = 0;
+    const both = (await one('read_prompt')).text;
+    assert.equal(both, 'Pass 1 of 2 (shot 1), t2v:\nNight. A pier.\n\nPass 2 of 2 (shot 2), t2v:\nNight. Rain.');
+    assert.equal(compiles[0].seed, 77);
+    // The first call gave the bare fixture its card ids; reading changes nothing after.
+    await page.evaluate(() => { window.applied = 0; });
+    assert.equal((await one('read_prompt', { shot: 2 })).text, 'Pass 2 of 2 (shot 2), t2v:\nNight. Rain.');
+    refusedWith(await one('read_prompt', { shot: 3 }), 'shot has to be between 1 and 2');
+    refusedWith(await one('read_prompt', { shot: 1.5 }), 'shot has to be a whole number');
+    assert.equal(await page.evaluate(() => window.applied), 0);
+    const sampling = (await one('read_sampling')).text;
+    assert.match(sampling, /^Sampler row of .+:\n/);
+    assert.ok(sampling.includes('(steps): 9, 1 to'), sampling);
+    assert.ok(/\(cfg\): [\d.]+, the model's default/.test(sampling) || !sampling.includes('(cfg)'), sampling);
+    assert.ok(sampling.includes("The node's seed is 77."), sampling);
+    await page.evaluate(() => { window.piece().segments[0].prompt = 'BROKEN'; });
+    refusedWith(await one('read_prompt'), 'the film does not put together yet: shot 1 has no words');
+    const kinds = await page.evaluate(() => window.H.tools('prestage').map((tool) => tool.function.name));
+    assert.deepEqual([kinds.includes('read_prompt'), kinds.includes('read_sampling')], [true, true]);
+    await page.evaluate(() => { window.seed = null; });
   });
 
   await check('Clear empties a pre-stage of its screens, and forgets the conversation about a piece, stopping one at work', async () => {

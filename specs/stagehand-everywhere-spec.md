@@ -1,6 +1,6 @@
 # Stagehand everywhere: spec
 
-Status: Phases 1 and 2 done. Phase 3 partly done: the settings tools (see "Phase 3: as built"). The rest of phase 3 is open. Written 2026-12-05 on `claude/wizardly-brown-l5rjw3` at `58ce820a`.
+Status: Phases 1 and 2 done. Phase 3 partly done: the settings tools and the read tools (see "Phase 3: as built"). The rest of phase 3 is open. Written 2026-12-05 on `claude/wizardly-brown-l5rjw3` at `58ce820a`.
 Mock-up: https://claude.ai/artifact/1ShuYQfTgmRgGQkbXT3L3Y (private canvas, 3 boards: Shot tab, Pre-stage tab, Toolbox).
 
 ## Goal
@@ -227,9 +227,11 @@ Done:
 - In blockout, reel and shot; prestage gets `read_settings` only.
 - A paragraph in each place prompt.
 - Test: one check in `test-stagehand-tools.cjs`. Fixed the stale keep_cast count there (5 -> 2).
+- `READ_TOOLS`: `read_prompt` (server compile via `api.compiledPrompt` with the node's seed; one shot's pass or all; long prompts cut at 6000 chars) and `read_sampling` (the family manifest's sampler/accel/guidance widgets, blob value or default, plus the node's seed). In every place. The seed comes from `Talk.pieceSeed()`: the newest host with a `pieceSeed()` (Reel, `NodeHost`; the bench falls through to the node under it).
+- `list_models` is covered by `read_settings`, which lists the video models; per-family capabilities are not listed.
 
 Not done (open):
-- `list_models` / slot weights per family, `set_mode` beyond the route, `read_prompt`, `read_sampling`.
+- Slot weights per family, `set_mode` beyond the route.
 - Presets (`use_preset` / `save_preset`), `contact_sheet`, `give_picture`, `restore_prestage`.
 - `ask_render` card and the permission chips. The prompts say the person starts every render, so there is nothing to permit yet.
 - Lighting up the node pill a tool changed (`lit()` is still a no-op).

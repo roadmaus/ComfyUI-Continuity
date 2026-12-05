@@ -504,6 +504,11 @@ A change lands with the message and **Undo what it did** takes it back with the
 rest. On the pre-stage it reads the film's settings and changes none. It never
 starts a render: Shoot is always yours.
 
+It can also read the finished prompt the video model is given for a shot or
+the whole film, the same text as **What the model reads**, and the sampler row
+with the node's seed. Ask it why a shot came out as it did and it will usually
+start there.
+
 ### Earlier conversations
 
 Every conversation is saved on this machine after each message, so a reload
