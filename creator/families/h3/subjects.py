@@ -300,6 +300,13 @@ class Subject:
         return out
 
     @property
+    def appearance(self):
+        """What they look like in words: the description and the described
+        rows. A property so a family that is not H3 can read it off the
+        member it is handed without importing this module. See `appearance`."""
+        return appearance(self)
+
+    @property
     def files(self):
         """Every asset handle this subject claims, in citation order."""
         out = list(self.sources)
@@ -1092,6 +1099,34 @@ def definitions(cast, asset_labels, extra_lines=(), ids=None):
             )
     lines.extend(line for line in extra_lines if line)
     return "\n".join(lines)
+
+
+def appearance(subject):
+    """What a member looks like, as words a caption can carry -> str, or "".
+
+    Every surface that is not H3's Context-IR knows a member only by words: a
+    still on the pre-stage that writes them where their name stood, and the
+    refiners of the families trained on captions, which list the cast to the
+    model writing the caption. Those surfaces read `description` alone, so the
+    feature rows somebody wrote out (or the cast card's Refine wrote for them:
+    a full grey-white beard, a red knit watch cap) reached the one family whose
+    definitions name features and no other. On a model with no reference
+    picture those rows are the only thing that keeps him the same man from one
+    render to the next, so they have to go where his words go.
+
+    The description leads, then the rows, "with" between them, the way a
+    definition with no picture behind it reads (`definitions`). A row the
+    target gives them *instead* is said as what they will look like: there is
+    no retention line in a caption to carry the change separately. A seeded
+    row with nothing typed in it says nothing and is left out, as there.
+    """
+    described = subject.description.rstrip(".")
+    rows = [f.instead or f.text for f in subject.features if f.instead or f.text]
+    if not rows:
+        return described
+    if described:
+        return f"{described}, with {_english(rows)}"
+    return f"{_NOUN[subject.takes]} with {_english(rows)}"
 
 
 def _feature_texts(features):

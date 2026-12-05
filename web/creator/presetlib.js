@@ -45,7 +45,8 @@ import { openPicker } from "./picker.js";
 import { downloadMod, openLoraMenu, openMenu, noteField, sizeRows, triggerField, MARKER_LABEL,
          MARKER_NOTE, ROLES, TAKES_NOTE } from "./cast.js";
 import { openLoras } from "./loras.js";
-import { SUBJECT_TAKES, seedFeatures, showSeconds, splitTriggers, tagIndex, tidyWears, wearOn,
+import { describeMember, refineButton } from "./refine.js";
+import { SUBJECT_TAKES, landLooks, seedFeatures, showSeconds, splitTriggers, tagIndex, tidyWears, wearOn,
          GUIDE_LORA_STRENGTH, guideLoraStyle, DEFAULT_VIDEO_FAMILY, checkpointsOf, routing, routesOf } from "./state.js";
 import { neuralDial } from "./neural.js";
 import { attributeWarning, styleAttributes } from "./presets/stylelib.js";
@@ -1277,6 +1278,7 @@ class PresetLibrary {
     this.editing = row;
     this.selected = row;
     this.armed = null;
+    this.looksNote = null;
     this.say(null);
     this.body = null;
     this.renderSheet();
@@ -1360,6 +1362,7 @@ class PresetLibrary {
             el("div", { class: "mmc-cast-sheet-col" }, [
               this.sheetWho(member),
               this.sheetWords(member),
+              this.sheetLooks(member),
             ]),
             el("div", { class: "mmc-cast-sheet-col" }, [
               this.sheetRefs(member),
@@ -1653,6 +1656,98 @@ class PresetLibrary {
       }),
       field,
     ]);
+  }
+
+  /**
+   * How they look, one thing to a row, and Refine to fill in the rest.
+   *
+   * The rows the cast card holds under a member on a node, here on their own
+   * page: a member made in the library had no way to reach them, and a member
+   * with no pictures is exactly the one whose rows matter most. Drawn with the
+   * card's own row classes so the two read as the same list. Refine is the
+   * card's (`CastShelf.refineLooks`): the refiner's model writes what the words
+   * leave open, never over a row somebody wrote, and what it wrote is marked
+   * as a guess until it is typed over.
+   */
+  sheetLooks(member) {
+    member.features = (member.features ?? []).map((row) => (typeof row === "string"
+      ? { is: row, instead: "" } : row));
+    const rows = member.features;
+    const write = (row, value, event) => {
+      row.is = value;
+      if (row.guessed) {
+        delete row.guessed;
+        event.target.closest(".mmc-cast-feature")?.classList.remove("guessed");
+      }
+      this.queueSave();
+    };
+    const drop = (row) => {
+      member.features = member.features.filter((other) => other !== row);
+      this.flushSave().then(() => this.renderSheet());
+    };
+    const line = (row) => el("div", {
+      class: `mmc-cast-feature${row.attr ? " attr" : ""}${row.guessed ? " guessed" : ""}`,
+    }, [
+      ...(row.attr ? [el("span", { class: "mmc-cast-feature-attr", text: t(row.attr) })] : []),
+      el("input", {
+        class: "mmc-cast-feature-is", value: row.is ?? "",
+        placeholder: t(row.attr ? "describe it" : "one thing about them"),
+        title: row.guessed
+          ? t("Refine wrote this. Type over it to make it yours; pressing Refine again "
+            + "writes it afresh.")
+          : "",
+        onkeydown: (event) => event.stopPropagation(),
+        oninput: (event) => write(row, event.target.value, event),
+        onblur: () => this.flushSave(),
+      }),
+      ...(row.instead ? [el("span", { class: "mmc-cast-feature-arrow", text: "→" }),
+                         el("span", { class: "mmc-cast-sheet-of", text: row.instead })] : []),
+      el("button", { class: "mmc-asset-x mmc-cast-feature-x", text: "✕",
+                     title: t("Drop this feature"), onclick: () => drop(row) }),
+    ]);
+    return el("div", { class: "mmc-cast-sheet-band" }, [
+      el("div", { class: "mmc-cast-features" }, [
+        el("div", { class: "mmc-cast-features-head" }, [
+          el("span", { class: "mmc-cast-sheet-legend", text: t("How they look") }),
+          refineButton({
+            run: (options) => this.refineLooks(member, options),
+            className: "mmc-cast-refine",
+            title: t("Fill in what your words leave open, one row each — age, face, hair, "
+              + "what they wear — so a model with no picture draws the same somebody "
+              + "every time. Rows you wrote stay as they are."),
+          }),
+          el("button", {
+            class: "mmc-cast-feature-add", text: t("+ add a feature"),
+            onclick: () => {
+              member.features = [...member.features, { is: "", instead: "" }];
+              this.renderSheet();
+              const boxes = this.sheet.querySelectorAll(".mmc-cast-feature-is");
+              boxes[boxes.length - 1]?.focus();
+            },
+          }),
+        ]),
+        ...rows.map(line),
+        ...(this.looksNote ? [el("div", { class: "mmc-cast-bad", text: this.looksNote })] : []),
+      ]),
+    ]);
+  }
+
+  /** Refine, on their page: the member and their pictures to the refiner's
+   *  model, the answer onto their rows, and the member saved. */
+  async refineLooks(member, options) {
+    const pictures = (member.files ?? [])
+      .filter((file) => file.slot === "from" && (file.kind ?? "image") === "image"
+        && file.filename && !isRefMod(file.filename))
+      .map((file) => ({ filename: file.filename, kind: "image" }));
+    try {
+      const { looks } = await describeMember(member, pictures, options);
+      this.looksNote = landLooks(member, looks, { guessed: true }) ? null
+        : t("Refine found nothing new to add.");
+      await this.flushSave();
+    } catch (error) {
+      this.looksNote = t("Could not refine them — {error}", { error: error.message ?? error });
+    }
+    if (this.body?.cast === member) this.renderSheet();
   }
 
   /** Delete them, export them, cast them. Export is the roster's .json — the

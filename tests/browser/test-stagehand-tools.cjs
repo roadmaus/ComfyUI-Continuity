@@ -33,10 +33,10 @@ const appStub = `export const app = { graph: { _nodes: [] }, extensionManager: {
 
 const NAMES = ['see_scene', 'add_objects', 'move_object', 'resize_object', 'describe_object', 'copy_object', 'remove_objects',
   'use_set', 'look_overview', 'look_from', 'look_through_camera', 'add_cast', 'write_film_text', 'add_shot', 'change_shot',
-  'remove_shot', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk', 'look_at', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
+  'remove_shot', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk', 'look_at', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
   'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture'];
 const REEL_NAMES = ['see_scene', 'add_cast', 'change_cast', 'write_film_text', 'add_shot', 'change_shot', 'move_shot', 'remove_shot',
-  'set_join', 'open_blockout', 'look_at', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
+  'set_join', 'open_blockout', 'look_at', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
   'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture'];
 
 const PICTURE_NAMES = ['make_image', 'make_still', 'put_picture', 'take_off', 'change_picture'];
@@ -464,6 +464,27 @@ async function stopped(count) {
     await page.evaluate((kept) => window.put(window.S.parseTimeline(kept)), kept);
   });
 
+  await check('add_cast takes their looks onto their rows, and keep_cast keeps them in the library', async () => {
+    const kept = await page.evaluate(() => window.S.serializeTimeline(window.piece()));
+    assert.match((await one('add_cast', { handle: 'keeper', description: 'a lighthouse keeper',
+      looks: ['hair: thinning white hair', 'a full grey-white beard'] })).text, /, @keeper$/);
+    refusedWith(await one('add_cast', { handle: 'carl', description: 'a man', looks: 'a beard' }), 'looks has to be a list');
+    const keeper = (await piece()).subjects.find((member) => member.handle === 'keeper');
+    assert.deepEqual(keeper.features, [{ attr: 'face', is: '', instead: '' }, { attr: 'hair', is: 'thinning white hair', instead: '' },
+      { attr: 'build', is: '', instead: '' }, { attr: 'clothing', is: '', instead: '' }, { is: 'a full grey-white beard', instead: '' }]);
+    assert.equal((await one('keep_cast', { handle: '@keeper' })).text,
+      'Kept @keeper (a lighthouse keeper; looks ["hair: thinning white hair","a full grey-white beard"]; no pictures) in the cast library.');
+    refusedWith(await one('keep_cast', { handle: 'nobody' }), 'there is no @nobody in the cast');
+    // Kept twice, kept once: the library holds one @keeper, with their rows.
+    await one('keep_cast', { handle: 'keeper' });
+    const rows = await page.evaluate(async () => {
+      const P = await import('/ext/web/creator/presets.js');
+      return (await P.listPresets({ force: true })).filter((row) => row.scope === 'cast').map((row) => [row.name, row.facts?.features ?? 0]);
+    });
+    assert.deepEqual(rows, [['keeper', 5]]);
+    await page.evaluate((kept) => window.put(window.S.parseTimeline(kept)), kept);
+  });
+
   await check('the piece is what the calls made of it', async () => {
     // The picture tools are the same in both places, and called on the timeline below.
     assert.deepEqual([...NAMES].filter((name) => !called.has(name) && !PICTURE_NAMES.includes(name)), [], 'every tool was called');
@@ -692,6 +713,16 @@ async function stopped(count) {
     assert.equal((await one('change_cast', { handle: '@mara', description: 'a courier in a red raincoat' })).text, '@mara (a courier in a red raincoat; no pictures)');
     refusedWith(await one('change_cast', { handle: 'ivo', description: 'x' }), 'there is no @ivo in the cast');
     assert.match((await one('see_scene')).text, /^Cast: @mara \(a courier in a red raincoat; no pictures\)\nShot 1: 4 s\. Text: Wide of the harbour\. Cast in it: nobody, since the text names no @handle\.\n[^]*\nThe film is [\d.]+ s long\.$/);
+  });
+
+  await check('change_cast takes a whole new list of looks, and leaves a change on its row', async () => {
+    const kept = await page.evaluate(() => window.S.serializeTimeline(window.piece()));
+    await one('add_cast', { handle: 'nell', description: 'a ferry pilot', looks: ['hair: a grey braid', 'a yellow oilskin'] });
+    assert.equal((await one('change_cast', { handle: 'nell', looks: ['hair: a grey crop', 'a navy peacoat'] })).text,
+      '@nell (a ferry pilot; looks ["hair: a grey crop","a navy peacoat"]; no pictures)');
+    refusedWith(await one('change_cast', { handle: 'nell' }), 'say what changes: a description, looks, pictures');
+    assert.match((await one('see_scene')).text, /@nell \(a ferry pilot; looks \["hair: a grey crop","a navy peacoat"\]; no pictures\)/);
+    await page.evaluate((kept) => window.put(window.S.parseTimeline(kept)), kept);
   });
 
   await check('open_blockout crosses to the bench: its scene is answered, and its tools are the next exchange\'s', async () => {

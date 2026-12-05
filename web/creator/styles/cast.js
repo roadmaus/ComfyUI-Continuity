@@ -439,11 +439,30 @@ img.mmc-cast-face { cursor: zoom-in; }
   color: var(--mmc-off); font-size: calc(10px * var(--mmc-type)); letter-spacing: .09em; text-transform: uppercase;
 }
 .mmc-cast-feature-add {
-  margin-left: auto; flex: none; appearance: none; border: 0; background: none;
+  flex: none; appearance: none; border: 0; background: none;
   padding: 2px 5px; margin-right: -5px; border-radius: calc(6px * var(--mmc-round)); cursor: pointer;
   color: var(--mmc-off); font: inherit; font-size: calc(11px * var(--mmc-type)); white-space: nowrap;
 }
 .mmc-cast-feature-add:hover { color: var(--mmc-accent); background: var(--mmc-surface-2); }
+/* Refine, beside the add: the same quiet word with the refiner's mark in front
+   of it, and the refiner's settings corner after it as a plain chevron rather
+   than the badge it is on a rail tile. Pushed right, so the two controls sit
+   together at the end of the title line. */
+.mmc-cast-features-head .mmc-refine-split { margin-left: auto; align-items: center; flex: none; }
+.mmc-cast-refine {
+  display: inline-flex; align-items: center; gap: 4px; appearance: none; border: 0; background: none;
+  padding: 2px 5px; border-radius: calc(6px * var(--mmc-round)); cursor: pointer;
+  color: var(--mmc-off); font: inherit; font-size: calc(11px * var(--mmc-type)); white-space: nowrap;
+}
+.mmc-cast-refine:hover { color: var(--mmc-accent); background: var(--mmc-surface-2); }
+.mmc-cast-refine.busy { color: var(--mmc-accent); cursor: progress; }
+.mmc-cast-refine .mmc-tool-icon {
+  display: inline-flex; width: auto; height: auto; background: none; border: 0; border-radius: 0;
+}
+.mmc-cast-refine svg { width: 12px; height: 12px; }
+.mmc-cast-features-head .mmc-refine-more {
+  position: static; width: 16px; height: 16px; margin-left: 0;
+}
 
 .mmc-cast-feature {
   display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap;
@@ -483,6 +502,10 @@ img.mmc-cast-face { cursor: zoom-in; }
   flex: none; color: var(--mmc-accent); font-size: calc(13px * var(--mmc-type)); line-height: 1;
 }
 .mmc-cast-feature.changed .mmc-cast-feature-is { color: var(--mmc-dim); }
+/* A row Refine wrote and nobody has typed over yet: the model's words, set a
+   step quieter and slanted, so what was chosen for them reads apart from
+   what the person wrote. Typing in it makes it theirs and the slant goes. */
+.mmc-cast-feature.guessed .mmc-cast-feature-is { color: var(--mmc-dim); font-style: italic; }
 .mmc-cast-feature.changed .mmc-cast-feature-instead { color: var(--mmc-text); }
 /* Kept is the quiet state, so it is a word and not a control: no border, no
    background, nothing to look at until you go looking for it. */

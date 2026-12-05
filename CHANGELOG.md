@@ -6,6 +6,21 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Refine fills in how a cast member looks, and Stagehand can keep somebody.** A member
+known only by words was known by a line, "a 60 year old bearded lighthouse keeper", and
+every render chose the beard, the coat and the build for itself. The rows under their
+description now have **Refine**, which asks the refiner's model for what the words leave
+open and writes it one thing to a row (`creator/castdescribe.py`, through
+`/continuity/cast/describe`, on the queue for a local model and on the socket for a
+server). Rows somebody wrote are never written over; the ones Refine wrote are marked and
+set in italics until they are typed over, and a second press writes those again rather
+than adding to them. A member's page in the cast library shows the same rows, under **How
+they look**, with the same Refine. The rows now reach every model that knows a member by words: a
+still's prompt and the caption families' refiners read the description and the described
+rows together (`subjects.appearance`), where they had read the description alone and
+only H3 saw the rows. Stagehand's `add_cast` and `change_cast` take `looks`, which land on
+the same rows, and a new `keep_cast` keeps a member in the cast library when asked to.
+
 **The timeline's player shows the whole take.** The player above a shot's inspector is a
 fixed height and filled it, so a 4:3 take lost its top and bottom. It now fits the picture
 inside and fills the rest with the dark media background, as the live render already did.

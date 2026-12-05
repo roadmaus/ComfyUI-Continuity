@@ -10,7 +10,9 @@ length and a text, and the text is all the video model reads about the shot,
 together with the film's text. A cast member is in a shot only when its text
 names them as @handle; their pictures and description go with it. The video
 model sees those pictures, so a text names somebody who has pictures and does
-not say what they look like.
+not say what they look like. Somebody with no pictures is known by their
+description and looks alone, so give them looks that leave nothing about how
+they look open; a model fills what is left open differently in every shot.
 
 A shot can have files attached: a start frame the shot opens on, an end frame
 it ends on, reference pictures and clips, and a guide whose shapes and motion

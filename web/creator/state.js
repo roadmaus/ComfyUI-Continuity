@@ -6555,8 +6555,66 @@ export function subjectFeatures(subject) {
         is: String(item?.is ?? "").trim(),
         instead: String(item?.instead ?? "").trim(),
         ...(item?.attr ? { attr: String(item.attr).trim() } : {}),
+        // Written by the card's Refine and not typed over since: shown as a
+        // guess, and written afresh by the next press. See `landLooks`.
+        ...(item?.guessed === true ? { guessed: true } : {}),
       }))
     .filter((feature) => feature.is || feature.attr);
+}
+
+/**
+ * Put phrases about how a member looks onto their rows -> how many landed.
+ *
+ * The one way words from a model reach the rows, whether the card's Refine
+ * wrote them (`creator/castdescribe.py`) or Stagehand did (`add_cast`,
+ * `change_cast`). A phrase that opens with one of the member's attributes and
+ * a colon — "hair: thinning white hair combed back" — fills that row; any
+ * other phrase is a row of its own. A row somebody typed into is never
+ * written over: a phrase for it is passed by, and one already there in other
+ * words is not added twice.
+ *
+ * `guessed` marks what lands as Refine's, and first takes back what Refine
+ * wrote last time and nobody has touched, so a second press is a second
+ * attempt rather than a second layer. `replace` is Stagehand's whole list:
+ * every row's words go, the attribute rows stay to be filled, and what the
+ * target gives them instead stays with its row.
+ */
+export function landLooks(subject, looks, { guessed = false, replace = false } = {}) {
+  seedSubject(subject);
+  const attrs = SUBJECT_ATTRIBUTES[subject.takes ?? "person"] ?? SUBJECT_ATTRIBUTES.person;
+  let rows = subjectFeatures(subject).map((row) => ({ ...row }));
+  if (replace) {
+    rows = rows.filter((row) => row.attr).map(({ attr, instead }) => ({ attr, is: "", instead }));
+  } else if (guessed) {
+    rows = rows.filter((row) => row.attr || !row.guessed)
+      .map(({ guessed: was, ...row }) => (was ? { ...row, is: "" } : row));
+  }
+  const known = new Set(rows.map((row) => row.is.toLowerCase()).filter(Boolean));
+  let landed = 0;
+  for (const raw of looks ?? []) {
+    let phrase = String(raw ?? "").replace(/\s+/g, " ").trim().replace(/\.+$/, "");
+    const head = /^([A-Za-z][A-Za-z ]{0,20}):\s*(.+)$/.exec(phrase);
+    const attr = head && attrs.includes(head[1].trim().toLowerCase()) ? head[1].trim().toLowerCase() : null;
+    if (attr) phrase = head[2].trim();
+    if (!phrase || known.has(phrase.toLowerCase())) continue;
+    const row = attr && rows.find((item) => item.attr === attr);
+    if (row && row.is) continue;
+    const mark = guessed ? { guessed: true } : {};
+    if (row) Object.assign(row, { is: phrase }, mark);
+    else rows.push({ is: phrase, instead: "", ...mark });
+    known.add(phrase.toLowerCase());
+    landed += 1;
+  }
+  subject.features = rows;
+  subject.seeded = true;
+  return landed;
+}
+
+/** What a member looks like in words, as Stagehand reads it back: the rows
+ *  with something in them. Mirrors the phrases `subjects.appearance` joins. */
+export function looksOf(subject) {
+  return subjectFeatures(subject).filter((row) => row.is || row.instead)
+    .map((row) => (row.attr ? `${row.attr}: ` : "") + (row.instead || row.is));
 }
 
 /**

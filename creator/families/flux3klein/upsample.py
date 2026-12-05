@@ -77,8 +77,8 @@ def user_message(request, pictures, cast=()):
     lines = [request, "", NAMES_NOTE]
     for subject in named:
         line = f"@{subject.handle}"
-        if subject.description:
-            line += f": {subject.description.rstrip('.')}"
+        if subject.appearance:
+            line += f": {subject.appearance}"
         shown = [f"image {order[h]}" for h in subject.sources if h in order]
         if shown:
             line += f" (shown in {', '.join(shown)})"

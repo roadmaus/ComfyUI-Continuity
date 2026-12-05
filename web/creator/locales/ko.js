@@ -3435,4 +3435,10 @@ export const ko = {
   "Take it off the queue": "대기열에서 빼기",
   "Queue": "대기열",
   "ComfyUI was still sending another render. Try again in a moment.": "ComfyUI가 아직 다른 렌더를 보내는 중입니다. 잠시 후 다시 시도하세요.",
+  "Fill in what the pictures and your words leave open, one row each, so every model reads the same somebody. Rows you wrote stay as they are.": "사진과 당신의 말이 비워 둔 부분을 한 줄씩 채워, 어떤 모델이든 같은 인물로 읽게 합니다. 당신이 쓴 줄은 그대로 남습니다.",
+  "Fill in what your words leave open, one row each — age, face, hair, what they wear — so a model with no picture draws the same somebody every time. Rows you wrote stay as they are.": "당신의 말이 비워 둔 부분을 한 줄씩 채웁니다 — 나이, 얼굴, 머리, 옷차림 — 사진이 없는 모델도 매번 같은 인물을 그리도록. 당신이 쓴 줄은 그대로 남습니다.",
+  "Refine wrote this. Type over it to make it yours; pressing Refine again writes it afresh.": "Refine이 쓴 줄입니다. 덮어쓰면 당신의 줄이 되고, Refine을 다시 누르면 새로 씁니다.",
+  "Refine found nothing new to add.": "Refine이 더할 것을 찾지 못했습니다.",
+  "Could not refine them — {error}": "Refine하지 못했습니다 — {error}",
+  "How they look": "생김새",
 };

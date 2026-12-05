@@ -447,6 +447,20 @@ export async function refine({ family = null, ...payload }, options) {
 }
 
 /**
+ * The rest of how a cast member looks, from the refiner's model -> `{looks}`.
+ *
+ * The cast card's Refine (`creator/castdescribe.py`). Only the member goes and
+ * the files of the pictures behind them: how somebody looks is not a fact
+ * about the shot they are in. The same backend, model and dials the prompt's
+ * Refine uses, because they are one model the person set up once.
+ */
+export async function describeMember(member, pictures, options) {
+  return await runJob("/continuity/cast/describe", {
+    member, pictures, ...refineRequest(),
+  }, options);
+}
+
+/**
  * The server as one card with a state: provider presets, URL and Connect on a
  * line, the write-only key box under it, and a status line whose dot says
  * whether the endpoint answered — connected, unreachable, or not set up yet.

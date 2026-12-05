@@ -101,6 +101,22 @@ pay for their pictures. A name and a description with no files behind it is a
 valid subject too, and it is what keeps a character consistent from shot 1 to
 shot 9.
 
+Under the name and description, an open member lists how they look one thing
+to a row: face, hair, build and clothing for a person to start with, and
+**+ add a feature** for anything else. **Refine** beside it asks the refiner's
+model for whatever your words leave open: you write "a 60 year old bearded
+lighthouse keeper", and it fills in the beard's colour, the coat, the build
+and the cap, one row each. Rows you wrote stay as they are. The rows Refine
+wrote are set in italics until you type over one; press Refine again and
+those are written afresh. It uses the same model, server and settings as the
+prompt's Refine, and sends the member's pictures, if they have any, so its
+rows agree with them. The rows go with the member everywhere they are named:
+into H3's subject definitions, and, after the description, into a still and
+into the caption families' refiners. A model that is given no picture of them
+knows only those words, so the more is decided there, the more alike they come
+out from one render to the next. A member's page in the cast library has the
+same rows and the same Refine, under **How they look**.
+
 Hanging a file on a cast member sets its scope dial for you.
 
 The cast shelf starts folded - on the Creator and the PreStage alike, and in

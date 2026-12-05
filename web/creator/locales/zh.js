@@ -3435,4 +3435,10 @@ export const zh = {
   "Take it off the queue": "移出队列",
   "Queue": "队列",
   "ComfyUI was still sending another render. Try again in a moment.": "ComfyUI 仍在发送另一个渲染。请稍后再试。",
+  "Fill in what the pictures and your words leave open, one row each, so every model reads the same somebody. Rows you wrote stay as they are.": "把照片和你的文字没说定的地方逐行补全，让每个模型读到的都是同一个人。你写的行保持不变。",
+  "Fill in what your words leave open, one row each — age, face, hair, what they wear — so a model with no picture draws the same somebody every time. Rows you wrote stay as they are.": "把你的文字没说定的地方逐行补全——年龄、脸、头发、穿着——让没有照片的模型每次都画出同一个人。你写的行保持不变。",
+  "Refine wrote this. Type over it to make it yours; pressing Refine again writes it afresh.": "这是 Refine 写的。改写它就成了你的；再按 Refine 会重新写。",
+  "Refine found nothing new to add.": "Refine 没有找到可以补充的内容。",
+  "Could not refine them — {error}": "无法 Refine — {error}",
+  "How they look": "外貌",
 };

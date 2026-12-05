@@ -592,6 +592,13 @@ export const css = `
   outline: none; resize: vertical; min-height: calc(112px * var(--mmc-type)); field-sizing: content;
 }
 .mmc-cast-sheet-desc:focus { border-color: var(--mmc-line); }
+/* How they look, on their page: the card's own rows, flush with the column
+   rather than indented to a tile lane the page does not have, under a legend
+   like every other band here. */
+.mmc-cast-sheet .mmc-cast-features { padding-left: 0; gap: 6px; }
+.mmc-cast-sheet .mmc-cast-features-head { align-items: center; margin-bottom: 4px; }
+.mmc-cast-sheet .mmc-cast-features-head .mmc-cast-sheet-legend { margin-bottom: 0; }
+.mmc-cast-sheet .mmc-cast-feature-is { flex: 1 1 15em; }
 .mmc-cast-sheet-desc::placeholder { color: var(--mmc-off); }
 .mmc-cast-sheet-line {
   display: flex; gap: 10px; align-items: center; margin-top: 12px; min-width: 0;

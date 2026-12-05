@@ -526,7 +526,9 @@ def cast_into_still(data, family_id, space=None, takes_pictures=True):
                     continue
                 picture = ref
                 break
-        text = subject.description
+        # Their rows with their description: a still with no picture of them
+        # has nothing else to draw them from (`subjects.appearance`).
+        text = subject.appearance
         if picture is not None:
             # Sent as pictures: the picture, and no rendition of it — a still
             # reads only its own space, so none of them is this render's.

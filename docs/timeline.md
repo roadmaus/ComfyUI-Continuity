@@ -85,7 +85,10 @@ and the shots, each with its text, its length and the join in front of it. It
 can add a shot anywhere, move one, change or remove one, set a join's picture
 to continue or to cut and its sound to carry over or to start fresh, and
 rewrite a cast member's description or give them pictures it made ("use p2 for
-@operative"). It can find a LoRA in your library and
+@operative"). It writes how a cast member looks onto their rows, one thing
+each, the way the cast card's Refine does, and asked to keep somebody ("make
+the keeper a permanent cast member") it keeps them in the cast library, as
+**Keep in library** on their card does. It can find a LoRA in your library and
 put it on the film, on one shot or on a cast member, or change or take off one
 that is there, and put a look from the style library at the front of the film's
 text or a shot's. It touches LoRAs and styles only when you ask it to. It never

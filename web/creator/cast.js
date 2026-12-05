@@ -59,6 +59,7 @@ import { isVisualReference, previewable, openReferencePreview } from "./referenc
 import { t } from "./i18n.js";
 import { loraBase, openLoras } from "./loras.js";
 import { DEFAULT_SPACE, costMark, forgetMods, keepCount, looks, modIn, remakeMods } from "./refmod.js";
+import { describeMember, refineButton } from "./refine.js";
 import * as S from "./state.js";
 import { WearsPanel } from "./wears.js";
 
@@ -1276,6 +1277,19 @@ export class CastShelf {
           class: "mmc-cast-features-title",
           text: fromFiles ? t("What the reference shows") : t("What they look like"),
         }),
+        // The rest of how they look, from the refiner's model: what their
+        // words leave open, decided once here rather than by every render
+        // again. See `refineLooks`.
+        refineButton({
+          run: (options) => this.refineLooks(subject, options),
+          className: "mmc-cast-refine",
+          title: fromFiles
+            ? t("Fill in what the pictures and your words leave open, one row each, "
+              + "so every model reads the same somebody. Rows you wrote stay as they are.")
+            : t("Fill in what your words leave open, one row each — age, face, hair, "
+              + "what they wear — so a model with no picture draws the same somebody "
+              + "every time. Rows you wrote stay as they are."),
+        }),
         el("button", {
           class: "mmc-cast-feature-add",
           title: t("One thing about them — their hair, what they are wearing, the "
@@ -1318,15 +1332,25 @@ export class CastShelf {
    */
   featureRow(subject, feature, index) {
     const changing = feature.instead || this.changing?.has(feature);
-    const write = (key, value) => {
+    const write = (key, value, event) => {
       feature[key] = value;
+      // Typed over, it is theirs: the next Refine leaves it alone. The class
+      // comes off in place, since the row is not redrawn under the caret.
+      if (feature.guessed) {
+        delete feature.guessed;
+        event?.target?.closest?.(".mmc-cast-feature")?.classList.remove("guessed");
+      }
       this.touch?.();
     };
     const field = (key, placeholder, title) => {
       const box = el("input", {
         class: `mmc-cast-feature-${key === "is" ? "is" : "instead"}`,
-        value: feature[key] ?? "", placeholder: t(placeholder), title: t(title),
-        oninput: (event) => write(key, event.target.value),
+        value: feature[key] ?? "", placeholder: t(placeholder),
+        title: key === "is" && feature.guessed
+          ? t("Refine wrote this. Type over it to make it yours; pressing Refine again "
+            + "writes it afresh.")
+          : t(title),
+        oninput: (event) => write(key, event.target.value, event),
         // An empty `is` is a row nobody filled in — dropped on the way out, the
         // same as `subjects._parse_features` drops it on the way in. An empty
         // `instead` is a change somebody thought better of, so the row goes back
@@ -1351,7 +1375,8 @@ export class CastShelf {
       return box;
     };
     return el("div", { class: `mmc-cast-feature${changing ? " changed" : ""}`
-                              + (feature.attr ? " attr" : "") }, [
+                              + (feature.attr ? " attr" : "")
+                              + (feature.guessed ? " guessed" : "") }, [
       ...(feature.attr ? [el("span", {
         class: "mmc-cast-feature-attr",
         text: t(feature.attr),
@@ -1390,6 +1415,36 @@ export class CastShelf {
         onclick: () => this.dropFeature(subject, feature),
       }),
     ]);
+  }
+
+  /**
+   * The rest of how they look, from the refiner's model, onto their rows.
+   *
+   * What lands is marked as Refine's (`S.landLooks`, `guessed`) until somebody
+   * types over it, so a second press writes those again instead of stacking a
+   * second guess on the first, and a row somebody wrote is never touched. The
+   * pictures behind them go with it, the first few, so a guessed coat does not
+   * argue with the one in the photograph; a saved reference is a latent and
+   * has no picture to send.
+   */
+  async refineLooks(subject, options) {
+    const claimed = new Set(S.subjectFiles(subject));
+    const pictures = this.getAssets()
+      .filter((asset) => claimed.has(asset.handle) && asset.kind === "image"
+        && asset.filename && !S.isRefMod(asset))
+      .map((asset) => ({ filename: asset.filename, kind: asset.kind }));
+    try {
+      const { looks: said } = await describeMember(subject, pictures, options);
+      const landed = S.landLooks(subject, said, { guessed: true });
+      this.note = landed ? null : {
+        subject, text: t("Refine found nothing new to add."),
+      };
+      this.save();
+    } catch (error) {
+      this.note = { subject, text: t("Could not refine them — {error}",
+                                     { error: error.message ?? error }) };
+      this.render();
+    }
   }
 
   addFeature(subject) {

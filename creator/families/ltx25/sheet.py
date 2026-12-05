@@ -103,8 +103,11 @@ def describe(plan, cast=()):
         # against the sheet the model is looking at.
         where = _placed(asset.rect) if getattr(asset, "rect", None) \
             else _where(*divmod(index, cols), cols, rows)
-        if subject is not None and getattr(subject, "description", ""):
-            what = str(subject.description).rstrip(".")
+        # Their rows too, where the member has them (`Subject.appearance`).
+        said = "" if subject is None else (getattr(subject, "appearance", None)
+                                           or getattr(subject, "description", ""))
+        if said:
+            what = str(said).rstrip(".")
         elif asset.takes in _TAKES_NOUN:
             what = f"{_TAKES_NOUN[asset.takes]} {where}".strip() if where \
                 else _TAKES_NOUN[asset.takes]

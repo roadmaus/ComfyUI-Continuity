@@ -3434,4 +3434,10 @@ export const ja = {
   "Take it off the queue": "キューから外す",
   "Queue": "キュー",
   "ComfyUI was still sending another render. Try again in a moment.": "ComfyUI がまだ別のレンダーを送信中です。少し待ってからもう一度お試しください。",
+  "Fill in what the pictures and your words leave open, one row each, so every model reads the same somebody. Rows you wrote stay as they are.": "写真とあなたの言葉で決まっていない部分を1行ずつ埋め、どのモデルにも同じ人物として読まれるようにします。あなたが書いた行はそのまま残ります。",
+  "Fill in what your words leave open, one row each — age, face, hair, what they wear — so a model with no picture draws the same somebody every time. Rows you wrote stay as they are.": "あなたの言葉で決まっていない部分を1行ずつ埋めます — 年齢、顔、髪、服装 — 写真のないモデルでも毎回同じ人物を描けるように。あなたが書いた行はそのまま残ります。",
+  "Refine wrote this. Type over it to make it yours; pressing Refine again writes it afresh.": "これは Refine が書きました。上書きするとあなたの行になります。もう一度 Refine を押すと書き直されます。",
+  "Refine found nothing new to add.": "Refine で追加できるものはありませんでした。",
+  "Could not refine them — {error}": "Refine できませんでした — {error}",
+  "How they look": "見た目",
 };

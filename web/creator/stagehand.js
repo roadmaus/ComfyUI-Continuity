@@ -17,7 +17,7 @@
 import { api } from "../../../scripts/api.js";
 import { JSON_HEADERS, viewUrl, loadLoraPrefs } from "./api.js";
 import { videoFamily } from "./manifest.js";
-import { leadWithStyle, styleLeadOf } from "./presets.js";
+import { keepSubject, leadWithStyle, styleLeadOf } from "./presets.js";
 import * as S from "./state.js";
 import { rulesFor } from "./canvas.js";
 import { run as runJob, cancelPrompt } from "./queue.js";
@@ -165,7 +165,9 @@ function filmShotLine(timeline, segment, index) {
  *  the piece's family where `timeline` is given. */
 function castWords(member, timeline = null) {
   const worn = timeline ? S.subjectLoras(member, S.pieceFamily(timeline)) : [];
-  const about = [member.description, member.from?.length ? "has pictures, which go with every shot and picture that names them" : "no pictures",
+  const looks = S.looksOf(member);
+  const about = [member.description, looks.length && `looks ${JSON.stringify(looks)}`,
+    member.from?.length ? "has pictures, which go with every shot and picture that names them" : "no pictures",
     worn.length && `wears ${loraList(worn)}`].filter(Boolean).join("; ");
   return `@${member.handle} (${about})`;
 }
@@ -584,6 +586,25 @@ const items = (properties, required) => ({ type: "array", items: { type: "object
 const modelSizes = MODEL_GROUPS.map((group) =>
   group.models.map((model) => `${model.id} ${model.w} x ${model.h} x ${model.d}`).join(", ")).join(", ");
 
+const strings = { type: "array", items: str };
+/** Most phrases one cast member's looks hold. */
+const MOST_LOOKS = 16;
+
+/** How a cast member's looks are asked for, the same in add_cast in both places. */
+const LOOKS_DOC = `    looks (list[str], optional): How they look, one thing each, as a phrase that follows "with": "a full grey-white beard cut close", "a navy wool peacoat with brass buttons". A phrase about their face, hair, build or clothing opens with that word and a colon: "hair: thinning white hair combed back". Say their age as it looks, build, face, skin, hair, eyes, a mark they are known by, and what they wear garment by garment with colours and materials. Only what stays the same from shot to shot: no pose, expression, place or light. A model with no picture of them knows only these words and the description, and fills whatever they leave open differently every time.`;
+
+/** The looks a call gave, checked. */
+function looksIn(args) {
+  const given = args.looks;
+  if (!Array.isArray(given)) throw new Error("looks has to be a list of phrases, as [\"hair: short grey hair\"]");
+  if (given.length > MOST_LOOKS) throw new Error(`looks can hold at most ${MOST_LOOKS} phrases`);
+  return given.map((phrase, index) => {
+    if (typeof phrase !== "string") throw new Error(`looks ${index + 1} has to be text`);
+    if (phrase.length > 240) throw new Error(`looks ${index + 1} can be at most 240 characters long`);
+    return phrase;
+  });
+}
+
 /** One tool: its docstring, its arguments, and what it does to a draft of the
  *  piece. `set` marks the ones that change how the set stands. `ready`, where
  *  a tool has it, asks whatever is outside the piece first, and what it
@@ -853,18 +874,21 @@ Returns:
 
 Args:
     handle (str): A short name in lowercase letters, digits and underscores.
-    description (str): Who they are and what they look like. They have no pictures, so this is all the video model knows of them.
+    description (str): Who they are, in a few words.
+${LOOKS_DOC}
 
 Returns:
     str: The cast.`,
-    properties: { handle: str, description: str },
+    properties: { handle: str, description: str, looks: strings },
     required: ["handle", "description"],
     run: (hand, draft, args) => {
       const handle = text(args, "handle", undefined, 32);
       if (!/^[a-z][a-z0-9_]*$/.test(handle)) throw new Error("handle has to be lowercase letters, digits and underscores, starting with a letter");
       if ((draft.subjects ?? []).some((member) => member.handle === handle)) throw new Error(`@${handle} is in the cast already`);
-      draft.subjects = [...(draft.subjects ?? []), { handle, takes: "person", from: [], description: text(args, "description") }];
-      return draft.subjects.map((member) => `@${member.handle}`).join(", ");
+      const member = S.seedSubject({ handle, takes: "person", from: [], description: text(args, "description") });
+      if (args.looks !== undefined && args.looks !== null) S.landLooks(member, looksIn(args));
+      draft.subjects = [...(draft.subjects ?? []), member];
+      return draft.subjects.map((item) => `@${item.handle}`).join(", ");
     },
   },
 
@@ -1080,16 +1104,17 @@ Returns:
   },
 
   add_cast: {
-    doc: `Add somebody to the cast, so that texts can name them as @handle. Their pictures and description go with every shot and picture that names them.
+    doc: `Add somebody to the cast, so that texts can name them as @handle. Their pictures, description and looks go with every shot and picture that names them.
 
 Args:
     handle (str): A short name in lowercase letters, digits and underscores.
-    description (str): Who they are and what they look like. What somebody with pictures looks like is in the pictures: say it here only as far as they show it.
+    description (str): Who they are, in a few words.
+${LOOKS_DOC} What somebody with pictures looks like is in the pictures: write here only what agrees with them.
     pictures (list[str], optional): Pictures made before, as p2, that show them.
 
 Returns:
     str: The cast member as they are now.`,
-    properties: { handle: str, description: str, pictures: { type: "array", items: str } },
+    properties: { handle: str, description: str, looks: strings, pictures: strings },
     required: ["handle", "description"],
     run: (hand, draft, args) => {
       TOOLS.add_cast.run(hand, draft, args);
@@ -1100,23 +1125,26 @@ Returns:
   },
 
   change_cast: {
-    doc: `Change somebody in the cast: their description, or the pictures that show them.
+    doc: `Change somebody in the cast: their description, their looks, or the pictures that show them.
 
 Args:
     handle (str): Their handle.
-    description (str, optional): Who they are. What somebody with pictures looks like is in the pictures: say it here only as far as they show it.
+    description (str, optional): Who they are, in a few words.
+    looks (list[str], optional): How they look, as add_cast takes it: the whole list, which takes the place of the looks they have. Give the ones that stay as well as the ones that change.
     pictures (list[str], optional): Pictures made before, as p2, to show them, beside those they have.
 
 Returns:
     str: The cast member as they are now.`,
-    properties: { handle: str, description: str, pictures: { type: "array", items: str } },
+    properties: { handle: str, description: str, looks: strings, pictures: strings },
     required: ["handle"],
     run: (hand, draft, args) => {
       const handle = text(args, "handle", undefined, 33).replace(/^@/, "");
       const member = (draft.subjects ?? []).find((item) => item.handle === handle);
       if (!member) throw new Error(`there is no @${handle} in the cast`);
-      if (args.description === undefined && !args.pictures?.length) throw new Error("say what changes: a description, pictures, or both");
-      if (args.description !== undefined) member.description = text(args, "description");
+      const given = (key) => args[key] !== undefined && args[key] !== null;
+      if (!given("description") && !given("looks") && !args.pictures?.length) throw new Error("say what changes: a description, looks, pictures, or more than one");
+      if (given("description")) member.description = text(args, "description");
+      if (given("looks")) S.landLooks(member, looksIn(args), { replace: true });
       giveCastPictures(hand, draft, member, args.pictures);
       return castWords(member, draft);
     },
@@ -1785,8 +1813,33 @@ Returns:
   run: (hand, draft, args, ready) => [{ type: "text", text: ready.said }, ...ready.pictures.map((url) => ({ type: "image_url", image_url: { url } }))],
 };
 
-const PLACES = { blockout: { ...TOOLS, look_at, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS },
-  reel: { ...REEL_TOOLS, look_at, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS } };
+/** Keeping somebody past this film, the same in both places. */
+const keep_cast = {
+  doc: `Keep a cast member in the person's cast library, so that they can bring them into other films with their description, looks and pictures. Kept over whoever was kept under the same handle before. Only when the person asks for it in so many words: to keep somebody, save them, or make them a lasting cast member.
+
+Args:
+    handle (str): Their handle.
+
+Returns:
+    str: Who was kept.`,
+  properties: { handle: str },
+  required: ["handle"],
+  // Kept before the draft, off the piece as the calls before this one left it:
+  // the library is outside the piece, and the person's own Keep in library
+  // writes them the same way (`presets.keepSubject`).
+  ready: async (hand, args) => {
+    const timeline = hand.timeline();
+    const handle = text(args, "handle", undefined, 33).trim().replace(/^@/, "");
+    const member = (timeline.subjects ?? []).find((item) => item.handle === handle);
+    if (!member) throw new Error(`there is no @${handle} in the cast`);
+    await keepSubject(member, S.castAssets(timeline));
+    return castWords(member, timeline);
+  },
+  run: (hand, draft, args, kept) => `Kept ${kept} in the cast library.`,
+};
+
+const PLACES = { blockout: { ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS },
+  reel: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS } };
 
 export const tools = (place = "blockout") => Object.entries(PLACES[place]).map(([name, { doc, properties = {}, required = [] }]) =>
   ({ type: "function", function: { name, description: doc, parameters: { type: "object", properties, required } } }));

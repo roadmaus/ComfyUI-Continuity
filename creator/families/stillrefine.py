@@ -324,8 +324,8 @@ def user_message(shots, shown=(), mode=None, cast=()):
         )
         for subject in cast:
             head = f"@{subject.handle}"
-            if subject.description:
-                head += f": {subject.description.rstrip('.')}"
+            if subject.appearance:
+                head += f": {subject.appearance}"
             if subject.sources:
                 head += f" (pictures: {', '.join('@' + h for h in subject.sources)})"
             lines.append("  " + head)

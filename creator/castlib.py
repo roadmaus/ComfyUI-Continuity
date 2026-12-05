@@ -160,6 +160,8 @@ def _features(stored):
                    "instead": str(item.get("instead") or "").strip()}
             if item.get("attr"):
                 row["attr"] = str(item["attr"]).strip()
+            if item.get("guessed") is True:
+                row["guessed"] = True
         else:
             continue
         if row["is"] or row.get("attr"):
