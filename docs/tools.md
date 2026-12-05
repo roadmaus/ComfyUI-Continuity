@@ -257,7 +257,9 @@ offers **Start shot N where shot N−1 ends**.
 
 ### Stagehand
 
-**Stagehand** in the bench's header opens a conversation over the inspector.
+**Stagehand** in the bench's header opens its floating window (see
+[Stagehand on the node](the-node.md#stagehand) for moving, docking and
+minimising it).
 Say what the set should be, who is in it and what the shots are, and it builds
 that in the bench while you watch: objects and ready models on the set, the
 cast, the scene's text, shots, a camera for each, and who walks where. It

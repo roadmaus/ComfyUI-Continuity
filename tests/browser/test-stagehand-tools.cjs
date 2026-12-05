@@ -683,7 +683,7 @@ async function stopped(count) {
     sent.length = 0;
     assert.equal((await one('see_scene')).text, 'There are no shots yet.');
     assert.deepEqual([sent[0].place, sent[0].tools.map((tool) => tool.function.name)], ['reel', REEL_NAMES]);
-    refusedWith(await one('add_objects', { objects: [{ what: 'table', x: 0, z: 2 }] }), 'add_objects is a tool of the blockout bench, and this is the timeline');
+    refusedWith(await one('add_objects', { objects: [{ what: 'table', x: 0, z: 2 }] }), 'add_objects is not a tool of the timeline, which is where this is');
   });
 
   await check('add_shot makes no set, joins as asked and goes where asked', async () => {
@@ -734,7 +734,7 @@ async function stopped(count) {
     assert.deepEqual(sent[1].tools.map((tool) => tool.function.name), NAMES);
     assert.match(answers[1].text, /^Added #1 table /);
     assert.equal(answers[1].pictures, 1);
-    refusedWith(answers[2], 'set_join is a tool of the timeline, and this is the blockout bench');
+    refusedWith(answers[2], 'set_join is not a tool of the blockout bench, which is where this is');
   });
 
   await check('the cast is shown once, a small picture each, and the film says the video model is given them', async () => {

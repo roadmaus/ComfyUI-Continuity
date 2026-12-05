@@ -78,7 +78,8 @@ full card, and a shot's rarer settings (*More for this shot*). See
 
 ## Stagehand
 
-**Stagehand** in the reel's header opens a conversation over the inspector. Say
+**Stagehand** in the reel's header opens its floating window, the same one the
+node's rail opens (see [Stagehand on the node](the-node.md#stagehand)). Say
 what the film is, who is in it and what the shots are, and it builds that on
 the timeline while you watch: the film's text, its sound and music, the cast,
 and the shots, each with its text, its length and the join in front of it. It

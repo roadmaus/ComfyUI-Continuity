@@ -74,6 +74,11 @@ with tempfile.TemporaryDirectory() as root:
     log = entries(root, "2026-reel")
     assert [(entry["kind"], entry.get("place")) for entry in log if entry["kind"] == "tools"] == [("tools", "reel"), ("tools", "blockout")], log
     assert refused(lambda: stagehand.turn("2026-reel", "m", said, [], 0, root=root, ask=ask, place="attic"), ValueError) == "bad place"
+    # Every place has a prompt of its own, and the node's two tabs are places.
+    for place in ("blockout", "reel", "shot", "prestage"):
+        assert stagehand.system(place), place
+    assert stagehand.system("shot") != stagehand.system("reel")
+    assert "LoRA" not in stagehand.system("prestage")
     assert stagehand.fenced_system([], "reel").startswith(reel["content"])
 del asked[:]
 

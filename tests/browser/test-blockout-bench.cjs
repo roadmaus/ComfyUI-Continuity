@@ -849,13 +849,14 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     if (block) localStorage.setItem('continuity.refiner', JSON.stringify(block)); else localStorage.removeItem('continuity.refiner');
   }, block);
   const handState = () => page.evaluate(() => {
-    const win = document.querySelector('.mmc-sh');
-    return { open: !win.hidden, pressed: document.querySelector('.mmc-st-handbtn').getAttribute('aria-pressed'),
-      model: win.querySelector('.mmc-sh-model').textContent, size: win.querySelector('.mmc-sh-size').textContent,
+    // The window is on the page only while it is open.
+    const win = bench.handWindow.node;
+    return { open: win.isConnected && !win.hidden, pressed: document.querySelector('.mmc-st-handbtn').getAttribute('aria-pressed'),
+      model: win.querySelector('.mmc-sh-model').textContent, size: win.querySelector('.mmc-sh-modelrow').title,
       box: win.querySelector('.mmc-sh-box').contentEditable === 'false', send: [win.querySelector('.mmc-sh-send').textContent, win.querySelector('.mmc-sh-send').disabled],
       note: win.querySelector('.mmc-sh-note').hidden ? '' : win.querySelector('.mmc-sh-note').textContent };
   });
-  const lines = () => page.evaluate(() => [...document.querySelector('.mmc-sh-log').children].map((node) =>
+  const lines = () => page.evaluate(() => [...bench.handWindow.node.querySelector('.mmc-sh-log').children].map((node) =>
     `${node.className.replace('mmc-sh-', '').replace(' mmc-talk-fail', '').replace(' mmc-md', '')}: ${(node.querySelector('summary') ?? node).textContent}${node.querySelectorAll('.mmc-sh-pic').length ? ` [${node.querySelectorAll('.mmc-sh-pic').length}]` : ''}`));
   const locks = () => page.evaluate(() => ({
     working: bench.locked, modal: bench.modal.classList.contains('mmc-agent-working'),
@@ -880,7 +881,7 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     throw new Error('the exchange never ended');
   };
 
-  await check('Stagehand opens as a window over the inspector, and closes again', async () => {
+  await check('Stagehand opens as a floating window over the bench, and closes again', async () => {
     await refiner({ backend: 'remote', remoteModel: 'Bonsai-27B' });
     await open();
     await page.waitForTimeout(200);
@@ -892,19 +893,21 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     assert.equal(shown.model, 'Bonsai-27B · on 192.168.1.20');
     assert.equal(shown.size, 'Designed for larger models, 27B and up.');
     const over = await page.evaluate(() => {
-      const win = document.querySelector('.mmc-sh').getBoundingClientRect(), side = document.querySelector('.mmc-reel-side').getBoundingClientRect();
-      const stage = document.querySelector('.mmc-st').getBoundingClientRect(), script = document.querySelector('.mmc-reel-script').getBoundingClientRect();
-      return { inside: win.right <= side.right && win.top >= side.top && win.bottom <= side.bottom, wide: win.width > side.width * 0.9,
-        clear: win.left > stage.left + stage.width * 0.8 && script.right < win.left, inspector: Boolean(document.querySelector('.mmc-reel-side .mmc-reel-ihead')),
-        shadow: getComputedStyle(document.querySelector('.mmc-sh')).boxShadow !== 'none' };
+      const node = document.querySelector('.mmc-sh'), win = node.getBoundingClientRect();
+      const overlay = document.querySelector('.mmc-overlay');
+      return { onPage: node.parentElement === document.body, fixed: getComputedStyle(node).position === 'fixed',
+        above: Number(node.style.zIndex) > Number(overlay.style.zIndex),
+        inView: win.left >= 0 && win.top >= 0 && win.right <= innerWidth && win.bottom <= innerHeight,
+        inspector: Boolean(document.querySelector('.mmc-reel-side .mmc-reel-ihead')),
+        shadow: getComputedStyle(node).boxShadow !== 'none' };
     });
-    assert.deepEqual(over, { inside: true, wide: true, clear: true, inspector: true, shadow: true });
+    assert.deepEqual(over, { onPage: true, fixed: true, above: true, inView: true, inspector: true, shadow: true });
     assert.match((await lines())[0], /^empty: Say what the set should be/);
     // Escape closes the window before it closes the bench.
     await page.keyboard.press('Escape');
     assert.deepEqual([(await handState()).open, await page.evaluate(() => document.querySelectorAll('.mmc-overlay').length)], [false, 1]);
     await page.locator('.mmc-st-handbtn').click();
-    await page.locator('.mmc-sh-x').click();
+    await page.locator('.mmc-sh-head [aria-label="Close Stagehand"]').click();
     assert.equal((await handState()).open, false);
   });
 
@@ -926,7 +929,7 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
         names: [...list.querySelectorAll('.mmc-mention-handle')].map((node) => node.textContent) } : null;
     });
     const state = () => page.evaluate(() => ({ words: bench.handWindow.box.getValue(), draft: bench.agent.draft,
-      cast: bench.timeline.subjects.map((member) => member.handle), open: !document.querySelector('.mmc-sh').hidden }));
+      cast: bench.timeline.subjects.map((member) => member.handle), open: bench.handWindow.shown }));
     // The box's own grace for a press landing on a menu row, after the window before closed.
     await page.waitForTimeout(200);
     await page.locator('.mmc-st-handbtn').click();
@@ -1222,7 +1225,8 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     await page.waitForTimeout(200);
     const again = await locks();
     assert.deepEqual([again.working, again.modal, again.shoot[0], again.dot], [true, true, true, true]);
-    await page.locator('.mmc-st-handbtn').click();
+    // The window floats on the page, so closing the bench left it open.
+    assert.equal((await handState()).open, true);
     assert.deepEqual((await lines()).slice(-3), ['call: ✓Added 1 object to the set Street [1]', 'call: ✓Added 1 object to the set Street [1]', 'working: Working']);
     const steps = await page.evaluate(() => bench.done.length);
     await step();

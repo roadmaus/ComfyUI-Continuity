@@ -1,0 +1,202 @@
+// Browser checks for Stagehand's floating window and its buttons on the node's
+// rails: stagehandwindow.js and stagehandhosts.js, loaded from this checkout
+// into a headless page. The node body is a stand-in with the parts a NodeHost
+// uses (timeline, root, commit). ComfyUI's api and app are stubbed, the
+// Stagehand route answers from a script, and nothing renders.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+
+const root = path.resolve(__dirname, '../..');
+const ORIGIN = 'http://localhost:5999';
+const families = JSON.parse(execFileSync('python3', ['-c',
+  'import sys; sys.path.insert(0, "tests"); import layout; sys.stdout.write(layout.catalog_json())'],
+  { cwd: root, encoding: 'utf8' }).replace(/\}[^}]*$/, '}'));
+const apiStub = "const ok = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });\n"
+  + "const CATALOG = " + JSON.stringify(families) + ";\n"
+  + "export const api = {\n"
+  + "  clientId: 'tab-1',\n"
+  + "  async fetchApi(url, init) { if (url.startsWith('/continuity/stagehand')) return fetch(url, init);\n"
+  + "    return url.startsWith('/continuity/families') ? ok(CATALOG) : ok({}); },\n"
+  + "  apiURL: (u) => u, getUserData: async () => new Response('{}', { status: 404 }),\n"
+  + "  storeUserData: async () => {}, addEventListener() {}, removeEventListener() {},\n"
+  + "};\n";
+const appStub = `export const app = { graph: { _nodes: [] }, extensionManager: { setting: { get() {} } }, ui: { settings: { getSettingValue() {} } } }; globalThis.app = app;`;
+
+let script = [];
+const sent = [];
+const results = [];
+async function check(name, fn) { await fn(); results.push({ name, passed: true }); }
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined, headless: true });
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    if (url.origin === ORIGIN) {
+      if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body></body></html>' });
+      if (url.pathname === '/scripts/api.js') return route.fulfill({ contentType: 'text/javascript', body: apiStub });
+      if (url.pathname === '/scripts/app.js') return route.fulfill({ contentType: 'text/javascript', body: appStub });
+      if (url.pathname.startsWith('/ext/web/creator/') && url.pathname.endsWith('.js')) {
+        const file = path.join(root, url.pathname.slice('/ext/'.length));
+        if (fs.existsSync(file)) return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(file) });
+      }
+      if (url.pathname === '/continuity/stagehand/stop') return json({ stopped: false });
+      if (url.pathname === '/continuity/stagehand') {
+        sent.push(JSON.parse(route.request().postData()));
+        const next = script.shift();
+        const message = { role: 'assistant', content: next ? '' : 'Done.' };
+        if (next) message.tool_calls = next.map(([name, given], at) => ({ id: `c${sent.length}-${at}`, type: 'function', function: { name, arguments: JSON.stringify(given) } }));
+        return json({ result: { choices: [{ message, finish_reason: 'stop' }], usage: { total_tokens: 7 } } });
+      }
+    }
+    return route.abort();
+  });
+  await page.goto(`${ORIGIN}/`);
+  await page.evaluate(() => localStorage.setItem('continuity.refiner', JSON.stringify({ backend: 'remote', remoteModel: 'big' })));
+
+  // Two pieces, each a node body with a Shot rail and a Pre-stage rail.
+  await page.evaluate(async () => {
+    await (await import('/ext/web/creator/manifest.js')).loadManifest?.();
+    (await import('/ext/web/creator/styles.js')).installStyles();
+    const S = await import('/ext/web/creator/state.js');
+    const Hosts = await import('/ext/web/creator/stagehandhosts.js');
+    const W = await import('/ext/web/creator/stagehandwindow.js');
+    const body = (words) => {
+      const timeline = S.parseTimeline(JSON.stringify({ segments: [{ prompt: words, duration_s: 6 }] }));
+      S.syncTimeline(timeline);
+      const made = { timeline, commits: 0, root: document.createElement('div'), preStage: null, openBlockout() {},
+        commit() { made.commits += 1; } };
+      document.body.append(made.root);
+      return made;
+    };
+    const one = body('She climbs.'), two = body('He waits.');
+    const rail = (piece, place, id) => { const button = Hosts.stagehandTool(() => piece, place); button.id = id; document.body.append(button); };
+    rail(one, 'shot', 'shot1'); rail(one, 'prestage', 'pre1'); rail(two, 'shot', 'shot2');
+    const lone = Hosts.stagehandTool(() => null, 'prestage'); lone.id = 'lone'; document.body.append(lone);
+    Object.assign(window, { S, W, one, two, talk: W.talkOf(one.timeline) });
+  });
+
+  const state = () => page.evaluate(() => {
+    const node = document.querySelector('.mmc-sh');
+    const box = node?.getBoundingClientRect();
+    return { open: Boolean(node && !node.hidden), windows: document.querySelectorAll('.mmc-sh').length,
+      place: node?.querySelector('.mmc-sh-place')?.textContent ?? '', shape: node?.dataset.shape ?? '',
+      box: box ? [Math.round(box.left), Math.round(box.top), Math.round(box.width), Math.round(box.height)] : null,
+      pressed: ['shot1', 'pre1', 'shot2'].map((id) => document.getElementById(id).getAttribute('aria-pressed')),
+      pill: Boolean(document.querySelector('.mmc-sh-pill') && !document.querySelector('.mmc-sh-pill').hidden) };
+  });
+
+  await check('The Shot rail button opens the window on the Shot place', async () => {
+    await page.click('#shot1');
+    const now = await state();
+    assert.deepEqual([now.open, now.place, now.pressed], [true, 'Shot', ['true', 'false', 'false']]);
+    assert.equal(await page.evaluate(() => talk.place), 'shot');
+  });
+
+  await check('The Pre-stage button moves the same window to the Pre-stage place; pressed again it closes', async () => {
+    await page.click('#pre1');
+    let now = await state();
+    assert.deepEqual([now.open, now.windows, now.place, now.pressed], [true, 1, 'Pre-stage', ['false', 'true', 'false']]);
+    assert.equal(await page.evaluate(() => talk.place), 'prestage');
+    await page.click('#pre1');
+    now = await state();
+    assert.deepEqual([now.open, now.windows], [false, 0]);
+  });
+
+  await check('A pre-stage with no Shot beside it has a button that says so and does nothing', async () => {
+    assert.deepEqual(await page.evaluate(() => [document.getElementById('lone').disabled, document.getElementById('lone').title]),
+      [true, 'Stagehand works on a film. Open this pre-stage from a Shot to use it here.']);
+  });
+
+  await check('Float, Side and Wide put the window where they say, and the shape is remembered', async () => {
+    await page.click('#shot1');
+    const shape = async (name) => { await page.click(`.mmc-sh-shapes [aria-label="${name}"]`); return state(); };
+    const side = await shape('Dock to the side');
+    assert.deepEqual([side.shape, side.box[0] + side.box[2], side.box[1], side.box[3]], ['side', 1400, 0, 900]);
+    const wide = await shape('Wide, along the bottom');
+    assert.deepEqual([wide.shape, wide.box[0], wide.box[2], wide.box[1] + wide.box[3]], ['wide', 12, 1376, 888]);
+    const float = await shape('Float');
+    assert.equal(float.shape, 'float');
+    assert.ok(float.box[1] >= 110 && float.box[1] + float.box[3] <= 900 - 200 + 1, `float box ${float.box}`);
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('continuity-stagehand-window')).shape), 'float');
+  });
+
+  await check('Dragging the title moves it, the corner sizes it, and both are remembered', async () => {
+    const before = (await state()).box;
+    const handle = await page.locator('.mmc-sh-handle').boundingBox();
+    await page.mouse.move(handle.x + 20, handle.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(handle.x - 180, handle.y + 60, { steps: 4 });
+    await page.mouse.up();
+    const moved = (await state()).box;
+    assert.deepEqual([moved[0], moved[1]], [before[0] - 200, before[1] + 50]);
+    const grip = await page.locator('.mmc-sh-grip').boundingBox();
+    await page.mouse.move(grip.x + 8, grip.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + 48, grip.y + 38, { steps: 4 });
+    await page.mouse.up();
+    const sized = (await state()).box;
+    assert.deepEqual([sized[2], sized[3]], [moved[2] + 40, moved[3] + 30]);
+    const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('continuity-stagehand-window')));
+    assert.deepEqual([kept.x, kept.y, kept.w, kept.h], sized);
+  });
+
+  await check('Minimise folds it into a pill, which brings it back', async () => {
+    await page.click('.mmc-sh-head [aria-label="Minimise"]');
+    let now = await state();
+    assert.deepEqual([now.open, now.pill], [false, true]);
+    await page.click('.mmc-sh-pill');
+    now = await state();
+    assert.deepEqual([now.open, now.pill], [true, false]);
+  });
+
+  await check('One window at a time: opening another piece\'s closes this one, where it was put', async () => {
+    const was = (await state()).box;
+    await page.click('#shot2');
+    const now = await state();
+    assert.deepEqual([now.windows, now.pressed], [1, ['false', 'false', 'true']]);
+    assert.deepEqual(now.box, was);
+    await page.click('#shot2');
+    await page.click('#shot1');
+  });
+
+  await check('A message on the Shot place changes the node through its commit, and Undo puts it back', async () => {
+    const before = await page.evaluate(() => [one.timeline.prompt ?? '', one.commits]);
+    script = [[['write_film_text', { look: 'Rain at night, sodium light.' }]]];
+    await page.locator('.mmc-sh-box').fill('Make it rain.');
+    await page.locator('.mmc-sh-box').press('Enter');
+    await page.waitForFunction(() => !talk.working && document.querySelector('.mmc-sh-undo'));
+    assert.equal(sent.at(-1).place, 'shot');
+    const after = await page.evaluate(() => [S.serializeTimeline(one.timeline).includes('sodium light'), one.commits]);
+    assert.deepEqual([after[0], after[1] > before[1]], [true, true]);
+    await page.click('.mmc-sh-undo button');
+    const undone = await page.evaluate(() => [S.serializeTimeline(one.timeline).includes('sodium light'),
+      Boolean(document.querySelector('.mmc-sh-undo')), document.querySelector('.mmc-sh-log').textContent.includes('Undone.')]);
+    assert.deepEqual(undone, [false, false, true]);
+  });
+
+  await check('Escape inside the window closes it', async () => {
+    // Focused, not clicked: a click on the empty box opens its menu, and the
+    // first Escape is that menu's.
+    await page.locator('.mmc-sh-box').focus();
+    await page.keyboard.press('Escape');
+    assert.equal((await state()).open, false);
+  });
+
+  await check('Nothing on the page failed', async () => {
+    assert.deepEqual(errors, []);
+  });
+
+  await browser.close();
+  console.log(JSON.stringify({ passed: results.length, results }, null, 2));
+})().catch(async (error) => {
+  console.error(error);
+  process.exit(1);
+});

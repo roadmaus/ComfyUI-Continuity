@@ -26,6 +26,7 @@ node tests/browser/test-timeline-reel.cjs
 node tests/browser/test-blockout-bench.cjs
 node tests/browser/test-stagehand-tools.cjs
 node tests/browser/test-talk.cjs
+node tests/browser/test-stagehand-window.cjs
 ```
 
 On other operating systems, the same scripts work with the equivalent environment

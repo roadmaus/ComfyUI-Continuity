@@ -1,27 +1,55 @@
-// Stagehand's window in the blockout bench (`stagehandwindow.js`).
+// Stagehand's window (`stagehandwindow.js`) and its button on the node's rails
+// (`stagehandhosts.js`).
 //
-// A window over the inspector's column, with an edge and a shadow so it reads
-// as a window and not as a panel of the bench. Everything is a class of its own
-// (`mmc-sh-*`); what the bench itself shows of the agent, the pill on the glass,
-// the dot on its button and the light on what a call touched, is `mmc-st-*` and
-// lives in the bench's own sheet.
+// The window floats on the page itself (position: fixed), over the node, the
+// timeline or the bench, in one of three shapes set by data-shape: float, side
+// and wide. Its z-index is set from script, above whatever overlay is open.
+// Everything is a class of its own (mmc-sh-*); what the bench shows of the
+// agent (the pill on the glass, the dot on its button, the light on what a
+// call touched) is mmc-st-* and lives in the bench's own sheet.
 
 export const css = `
-.mmc-sh { position: absolute; z-index: 7; inset: 10px 10px 10px -12px; display: flex; flex-direction: column; overflow: hidden;
+.mmc-sh { position: fixed; z-index: 1403; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box;
   border-radius: calc(14px * var(--mmc-round)); background: var(--mmc-float); border: 1px solid var(--mmc-edge); box-shadow: 0 18px 50px var(--mmc-shadow);
   font-size: calc(13px * var(--mmc-type)); line-height: 1.45; color: var(--mmc-text); }
+.mmc-sh[data-shape="side"] { border-radius: 0; border-width: 0 0 0 1px; }
 .mmc-sh[hidden] { display: none; }
-.mmc-sh-head { display: flex; flex-direction: column; gap: 7px; padding: 11px 12px 11px 15px; border-bottom: 1px solid var(--mmc-line); }
+.mmc-sh-head { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 12px; border-bottom: 1px solid var(--mmc-line); }
+.mmc-sh-handle { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; align-self: stretch; padding: 4px 0; cursor: grab; user-select: none; touch-action: none; }
+.mmc-sh[data-shape="side"] .mmc-sh-handle, .mmc-sh[data-shape="wide"] .mmc-sh-handle { cursor: default; }
+.mmc-sh-handle:active { cursor: grabbing; }
+.mmc-sh-place { color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); white-space: nowrap; }
+.mmc-sh-shapes { display: flex; padding: 2px; border-radius: calc(8px * var(--mmc-round)); background: var(--mmc-bg); }
+.mmc-sh-icon { flex: none; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: calc(7px * var(--mmc-round));
+  background: none; color: var(--mmc-dim); cursor: pointer; }
+.mmc-sh-icon:hover { background: var(--mmc-wash); color: var(--mmc-strong); }
+.mmc-sh-icon[aria-pressed="true"] { background: var(--mmc-wash); color: var(--mmc-strong); }
+.mmc-sh-modelrow { padding: 6px 12px 6px 15px; border-bottom: 1px solid var(--mmc-line); }
 .mmc-sh-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.mmc-sh-title { flex: 1; font-size: calc(15px * var(--mmc-type)); font-weight: 700; color: var(--mmc-strong); }
+.mmc-sh-title { font-size: calc(15px * var(--mmc-type)); font-weight: 700; color: var(--mmc-strong); }
 .mmc-sh-model { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); }
 .mmc-sh-model b { color: var(--mmc-strong); font-weight: 600; }
-.mmc-sh-size { color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); }
 .mmc-sh-btn { flex: none; height: 28px; padding: 0 10px; border-radius: calc(8px * var(--mmc-round)); border: 1px solid var(--mmc-edge); background: none; color: var(--mmc-text);
   font: inherit; font-size: calc(12px * var(--mmc-type)); cursor: pointer; }
 .mmc-sh-btn:hover:not(:disabled) { border-color: var(--mmc-dim); color: var(--mmc-strong); }
 .mmc-sh-btn:disabled { opacity: .45; cursor: default; }
-.mmc-sh-x { width: 28px; padding: 0; border-color: transparent; color: var(--mmc-dim); }
+/* The corner to size it by: both ways when floating, one way when pinned to an edge. */
+.mmc-sh-grip { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; touch-action: none;
+  background: linear-gradient(135deg, transparent 55%, var(--mmc-edge) 55%, var(--mmc-edge) 62%, transparent 62%, transparent 75%, var(--mmc-edge) 75%, var(--mmc-edge) 82%, transparent 82%); }
+.mmc-sh[data-shape="side"] .mmc-sh-grip { left: 0; right: auto; top: 0; bottom: 0; width: 6px; height: auto; cursor: ew-resize; background: none; }
+.mmc-sh[data-shape="wide"] .mmc-sh-grip { left: 0; right: 0; top: 0; bottom: auto; width: auto; height: 6px; cursor: ns-resize; background: none; }
+/* Folded away: a pill in the corner that says whether it is working. */
+.mmc-sh-pill { position: fixed; right: 24px; bottom: 24px; z-index: 1403; display: flex; align-items: center; gap: 9px; height: 40px; padding: 0 16px;
+  border-radius: 20px; border: 1px solid var(--mmc-edge); background: var(--mmc-float); color: var(--mmc-strong); box-shadow: 0 12px 30px var(--mmc-shadow);
+  font: inherit; font-size: calc(13px * var(--mmc-type)); cursor: pointer; }
+.mmc-sh-pill[hidden] { display: none; }
+.mmc-sh-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--mmc-dim); }
+.mmc-sh-pill.working i { background: var(--mmc-accent); animation: mmc-sh-pulse 1.1s ease-in-out infinite; }
+.mmc-sh-undo { display: flex; justify-content: flex-start; }
+/* The button on the node's rail. */
+.mmc-sh-tool { position: relative; }
+.mmc-sh-tool[aria-pressed="true"] { background: var(--mmc-wash); color: var(--mmc-strong); }
+.mmc-sh-tool .mmc-st-handdot { position: absolute; top: 5px; right: 7px; }
 
 .mmc-sh-log { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 15px; display: flex; flex-direction: column; gap: 10px; }
 .mmc-sh-empty, .mmc-sh-quiet { color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); }
@@ -84,5 +112,5 @@ export const css = `
 .mmc-sh-zoom { position: absolute; z-index: 20; inset: 0; display: flex; align-items: center; justify-content: center; padding: 28px; border: 0;
   background: var(--mmc-scrim); backdrop-filter: blur(3px); cursor: zoom-out; }
 .mmc-sh-zoom img { max-width: 100%; max-height: 100%; border-radius: calc(10px * var(--mmc-round)); border: 1px solid var(--mmc-edge); box-shadow: 0 18px 50px var(--mmc-shadow); }
-@media (prefers-reduced-motion: reduce) { .mmc-sh-working i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .mmc-sh-working i, .mmc-sh-pill.working i { animation: none; } }
 `;

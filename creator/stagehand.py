@@ -4,8 +4,9 @@ write it down.
 The conversation and its tools live in the browser (`web/creator/stagehand.js`),
 where the piece and the renderer are. What is left here is what a browser must
 not do: hold the server's key, and keep a log. There is a prompt for each place
-it works in, a file each: `prompts/stagehand/system.txt` for the blockout bench
-and `reel.txt` for the timeline. The one of the place an exchange comes from
+it works in, a file each: `prompts/stagehand/system.txt` for the blockout bench,
+`reel.txt` for the timeline, `shot.txt` for the node's Shot tab and
+`prestage.txt` for its Pre-stage tab. The one of the place an exchange comes from
 goes in front of it as it is.
 
 **Two ways of asking.** A server is asked with native tool calls: the
@@ -61,7 +62,7 @@ NO_TOOLS = "This server does not call tools; Stagehand is asking in plain JSON i
 
 _PROMPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompts", "stagehand")
 # Where it works, and the prompt of each.
-PLACES = {"blockout": "system.txt", "reel": "reel.txt"}
+PLACES = {"blockout": "system.txt", "reel": "reel.txt", "shot": "shot.txt", "prestage": "prestage.txt"}
 _PICTURE = re.compile(r"data:image/(png|jpeg|webp);base64,")
 _EXTENSIONS = {"png": "png", "jpeg": "jpg", "webp": "webp"}
 _read = {}

@@ -4266,10 +4266,10 @@ check("...and she is out of the cast", detached.get("cast"), 0)
 # nothing else in this file noticed: the chips render and the sentence queues.
 doors = report.get("doors") or {}
 check("a cast chip on the node face opens somebody", doors.get("onTheFace"), "true")
-# The fourth box is Stagehand's message box: a name there is a mention, it
-# opens nobody and does not wear the pointer that says it would.
+# Stagehand's message box is not among them: it is in its own floating window
+# on the page, not inside the timeline's.
 check("...and so does one in the window's scene and every shot of its script",
-      doors.get("inTheWindow"), "true,true,true,false")
+      doors.get("inTheWindow"), "true,true,true")
 check("...and one in a card of the strip, whose cast is owned a level up",
       doors.get("inACard"), "true")
 

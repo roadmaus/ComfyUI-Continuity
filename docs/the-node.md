@@ -5,7 +5,7 @@
 Everything is on one node. From top to bottom:
 
 - **The rail**: buttons for attaching images, video, audio and LoRAs, plus the
-  cast, presets, the gallery and settings.
+  cast, presets, the gallery, settings and **Stagehand**.
 - **The prompt box**: your prompt, with attached files cited by `@` name.
 - **The pills**: duration, aspect, resolution and the sampler row. The model
   pill says which family and checkpoint this render lands on.
@@ -469,6 +469,31 @@ for.
 
 One Queue runs both cards; an untouched pre-stage is a cache hit and doesn't
 re-render.
+
+## Stagehand
+
+**Stagehand** at the right end of the rail opens a conversation about the
+piece: say what you want and it changes the film while you watch. It is the
+same Stagehand as in the [timeline](timeline.md#stagehand) and the
+[blockout bench](tools.md#stagehand), with the same conversation.
+
+- On the **Shot** rail it works on the film: the shot's text, its length, the
+  cast, the film's text, LoRAs and styles, and more shots if you ask for them.
+- On the **Pre-stage** rail it makes stills and puts them where you say: on
+  the cast, or as a shot's start frame, end frame or reference. A pre-stage
+  with no Shot beside it has the button greyed out.
+- The node has no undo of its own, so after a message the window offers
+  **Undo what it did**, which puts the piece back as it was before that
+  message.
+- Editing the node waits while it works. **Stop** ends it at once.
+
+The window floats over everything. Drag it by its title, size it from its
+corner, or pick a shape in its header: **Float**, **Dock to the side** (full
+height on the right) or **Wide** (a band along the bottom). **Minimise**
+folds it into a pill in the corner that says whether it is working; **Close**
+hides it and it keeps working. The shape and place are remembered by this
+browser, not saved in the workflow. Only one Stagehand window is open at a
+time: opening another piece's closes this one.
 
 ## Sampler row extras
 

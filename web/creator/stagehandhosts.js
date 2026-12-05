@@ -1,0 +1,178 @@
+// Stagehand on the node itself: the Shot tab and the Pre-stage tab.
+//
+// The timeline and the blockout bench are hosts of a conversation (see `Talk`
+// in stagehandwindow.js). This module makes the node body one too, so the
+// floating window can work on a piece without either of them open.
+//
+// - `NodeHost` wraps a `TimelineBody`. Its `place` is "shot" or "prestage",
+//   which picks the system prompt and the tools.
+// - The node has no undo stack, so a message's changes are kept on the talk
+//   (`talk.undo`) and the window offers one "Undo what it did" button.
+// - `stagehandTool` is the rail button. It follows the talk to show the
+//   working dot and whether the window is open.
+//
+// Do not import reel.js, timeline.js or staging.js here: prestage.js imports
+// this module, and that cycle leaves `Reel` uninitialised when staging.js
+// evaluates. The frame comes from the body's own `frame()` instead.
+
+import { el, icon } from "./dom.js";
+import { t } from "./i18n.js";
+import * as S from "./state.js";
+import * as P from "./presets.js";
+import { syncStagingWords } from "./blockout.js";
+import { rulesFor } from "./canvas.js";
+import { talkOf } from "./stagehandwindow.js";
+
+export class NodeHost {
+  /** `body`: the piece's `TimelineBody`. `place`: "shot" or "prestage". */
+  constructor(body, place) {
+    this.body = body;
+    this.place = place;
+    this.painter = () => body.preStage?.painter?.() ?? null;
+  }
+
+  get timeline() { return this.body.timeline; }
+  get talk() { return talkOf(this.body.timeline); }
+  get locked() { return Boolean(this.talk.working); }
+
+  /** A changed piece in place of this one, written the way an edit is. */
+  land(next) {
+    const timeline = this.timeline;
+    for (const key of Object.keys(timeline)) delete timeline[key];
+    Object.assign(timeline, structuredClone(next));
+    syncStagingWords(timeline);
+    S.syncTimeline(timeline);
+    S.releaseEdited(timeline);
+    this.body.commit();
+  }
+
+  /** The end of a message: keep what it replaced, for the window's Undo. */
+  oneStep(held) {
+    if (held && held.text !== S.serializeTimeline(this.timeline)) this.talk.undo = { held, host: this };
+  }
+
+  /** Editing the node waits while it works, as the timeline's does. */
+  renderLock() {
+    if (this.body.root) this.body.root.inert = this.locked;
+  }
+
+  paintAgent() {}
+  lit() {}
+
+  agentSees() {
+    const timeline = this.timeline;
+    const { width, height } = this.body.frame?.() ?? {};
+    const shots = timeline.segments.length;
+    const where = this.place === "prestage"
+      ? "The person is on the pre-stage, the image node beside the film."
+      : `The node is open on its Shot tab, showing ${shots === 1 ? "the film's only shot" : `the strip of ${shots} shots`}.`;
+    const painter = this.painter();
+    return [
+      where,
+      `${width && height ? `The film's frame is ${width} by ${height}. ` : ""}The longest shot this film's model renders is ${rulesFor(S.pieceFamily(timeline)).maxSeconds} s.`,
+      painter ? `The pre-stage makes pictures with ${painter.label}, ${painter.aspect || "its own shape"}.` : "There is no pre-stage beside this film, so no picture can be made.",
+    ].join(" ");
+  }
+
+  castFromLibrary(member) {
+    const subject = P.addSubjectToPiece(member, this.timeline);
+    if (!subject) return null;
+    this.body.commit();
+    return subject.handle;
+  }
+
+  /** Where a made picture can go from the window: the shot's start, end and
+   *  references when the node shows one shot, and the film's references. */
+  pictureSpots() {
+    const timeline = this.timeline;
+    const spots = [];
+    if (timeline.segments.length === 1 && !S.isClip(timeline.segments[0])) {
+      spots.push({ label: t("Start frame of shot {n}", { n: 1 }), place: { index: 0, role: "first_frame" } },
+        { label: t("End frame of shot {n}", { n: 1 }), place: { index: 0, role: "last_frame" } },
+        { label: t("Reference of shot {n}", { n: 1 }), place: { index: 0, role: "reference" } });
+    }
+    spots.push({ label: t("Reference of the whole film"), place: { index: null, role: "reference" } });
+    return spots.map((spot) => ({ ...spot, why: this.cannotPlace(spot.place) }));
+  }
+
+  cannotPlace(place) {
+    if (this.locked) return t("Stagehand is working. Stop it to change the film.");
+    const draft = S.parseTimeline(S.serializeTimeline(this.timeline));
+    S.syncTimeline(draft);
+    try {
+      S.placePicture(draft, place, "(a picture)");
+      return null;
+    } catch (exc) {
+      return String(exc.message ?? exc);
+    }
+  }
+
+  putPicture(place, filename, made = null) {
+    const why = this.cannotPlace(place);
+    if (why) return why;
+    S.placePicture(this.timeline, place, filename, made);
+    this.body.commit();
+    return null;
+  }
+
+  /** `open_blockout` from the node: the bench opens over it and takes over. */
+  openBlockoutOn(index) {
+    this.body.openBlockout({ shot: index });
+  }
+}
+
+/** The node body's host for `place`, made once and kept on the body. */
+export function hostFor(body, place) {
+  body.stagehandHosts ??= {};
+  return (body.stagehandHosts[place] ??= new NodeHost(body, place));
+}
+
+/** The node under a timeline or bench opened over it: what the conversation
+ *  falls back to when that closes. */
+export function keepNodeUnder(body) {
+  talkOf(body.timeline).under(hostFor(body, "shot"), () => body.commit(), "shot");
+}
+
+export function toggleStagehand(body, place) {
+  const host = hostFor(body, place);
+  const talk = talkOf(body.timeline);
+  const window_ = talk.window;
+  // Pressed while it shows another place: move it here rather than close it.
+  if (window_.shown && talk.bench === host) { window_.toggle(false); return; }
+  talk.attach(host, () => body.commit(), place);
+  window_.toggle(true);
+}
+
+/**
+ * The rail button. `body()` is the piece's `TimelineBody`, or null when there
+ * is none (a pre-stage with no Shot beside it): then the button says so and
+ * does nothing.
+ */
+export function stagehandTool(body, place) {
+  const dot = el("i", { class: "mmc-st-handdot", hidden: true });
+  const button = el("button", {
+    class: "mmc-tool mmc-sh-tool",
+    "aria-pressed": "false",
+    title: t("Talk to Stagehand: it builds and changes the film with you. It runs on the model the refiner has selected."),
+    onclick: () => {
+      const piece = body();
+      if (piece) toggleStagehand(piece, place);
+    },
+  }, [el("span", { class: "mmc-tool-icon" }, [icon("wand")]), el("span", { text: t("Stagehand") }), dot]);
+  const piece = body();
+  if (!piece) {
+    button.disabled = true;
+    button.title = t("Stagehand works on a film. Open this pre-stage from a Shot to use it here.");
+    return button;
+  }
+  const talk = talkOf(piece.timeline);
+  const paint = () => {
+    if (!button.isConnected && button.dataset.seen) { talk.listeners.delete(paint); return; }
+    if (button.isConnected) button.dataset.seen = "1";
+    dot.hidden = !talk.working;
+    button.setAttribute("aria-pressed", String(Boolean(talk.win?.shown && talk.bench === piece.stagehandHosts?.[place])));
+  };
+  talk.listeners.add(paint);
+  paint();
+  return button;
+}

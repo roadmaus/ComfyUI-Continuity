@@ -6,6 +6,18 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stagehand is on the node's Shot and Pre-stage rails, in a window that floats.** It was
+only in the timeline and the blockout bench, as a panel pinned over the inspector. A
+button at the right end of each rail now opens it on the node itself: on the Shot rail
+it works on the film with the timeline's tools and a prompt of its own
+(`prompts/stagehand/shot.txt`); on the Pre-stage rail it makes and places pictures and
+works on the cast (`prestage.txt`). The node has no undo stack, so a message's changes
+are kept and the window offers **Undo what it did**. The window is now one per
+conversation on the page itself: drag it by the title, size it from the corner, dock it
+to the side or along the bottom, minimise it to a pill. Its shape and place are kept in
+this browser. One window is open at a time, and closing it or the bench it was opened
+from never stops the work (`web/creator/stagehandhosts.js`).
+
 **The pre-stage's @ menu offers the cast library again.** It left the library out whenever
 the still could take no more reference pictures: on a model that reads none, such as
 Ideogram 4.0 or MOSS-Image, or once its slots were full. That is the rule for a shot with a

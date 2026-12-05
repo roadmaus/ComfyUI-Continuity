@@ -1838,8 +1838,17 @@ Returns:
   run: (hand, draft, args, kept) => `Kept ${kept} in the cast library.`,
 };
 
+// The node's Shot tab is the film as the timeline has it, with the node's
+// panel in place of the strip. The Pre-stage tab makes and places pictures and
+// works on the cast; the film's LoRAs and styles are not its business.
 const PLACES = { blockout: { ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS },
-  reel: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS } };
+  reel: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS },
+  shot: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS },
+  prestage: { see_scene: REEL_TOOLS.see_scene, add_cast: REEL_TOOLS.add_cast, change_cast: REEL_TOOLS.change_cast,
+    look_at, keep_cast, ...PICTURE_TOOLS } };
+
+/** Where each place is, in the words a refused call uses. */
+const PLACE_WORDS = { blockout: "the blockout bench", reel: "the timeline", shot: "the node's Shot tab", prestage: "the pre-stage" };
 
 export const tools = (place = "blockout") => Object.entries(PLACES[place]).map(([name, { doc, properties = {}, required = [] }]) =>
   ({ type: "function", function: { name, description: doc, parameters: { type: "object", properties, required } } }));
@@ -1987,7 +1996,7 @@ export class Stagehand {
 
   scene() {
     const timeline = this.timeline();
-    if (this.place() === "reel") return filmText(timeline);
+    if (this.place() !== "blockout") return filmText(timeline);
     return sceneText(timeline, (timeline.sets?.length ? this.setIn(timeline) : null)?.id);
   }
 
@@ -2155,7 +2164,7 @@ export class Stagehand {
       if (!tool) {
         // One of the other place's is said as that, so it is not tried again.
         throw new Error(!Object.values(PLACES).some((set) => Object.hasOwn(set, name)) ? `there is no tool ${name}`
-          : this.place() === "reel" ? `${name} is a tool of the blockout bench, and this is the timeline` : `${name} is a tool of the timeline, and this is the blockout bench`);
+          : `${name} is not a tool of ${PLACE_WORDS[this.place()]}, which is where this is`);
       }
       args = JSON.parse(call.function.arguments || "{}");
       if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("the arguments have to be an object");

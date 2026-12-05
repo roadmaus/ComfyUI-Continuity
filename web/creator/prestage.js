@@ -56,6 +56,7 @@ import { editPicture, asPick, applyPick, cropLabel } from "./picture.js";
 import { t } from "./i18n.js";
 import { settingsHome } from "./slate.js";
 import * as S from "./state.js";
+import { stagehandTool } from "./stagehandhosts.js";
 
 const QUALITY_TITLE = {
   quality: "48 steps on the tight schedule — the hosted service's 'Quality' tier.",
@@ -82,7 +83,10 @@ export class PreStageEditor {
    */
   constructor({ state, onCommit, samplingWidgets, onWidgetChange, nodeId,
                 stage = null, archPill = null, presetTarget = null, clearTool = null,
-                refineTarget = null }) {
+                refineTarget = null, stagehandTool = null }) {
+    // The node's Stagehand button, at the far end of the rail; see the
+    // Creator's rail.
+    this.stagehandTool = stagehandTool;
     // The body's, like Clear: what the refine route is sent is the whole
     // pre-stage blob, and the body is what serializes it.
     this.refineTarget = refineTarget;
@@ -1228,6 +1232,7 @@ export class PreStageEditor {
              t("Browse finished stills and renders — attach one as a picture, or turn "
              + "one over to copy its prompt or put its settings back on this node"),
              () => this.openGallery()),
+        ...(this.stagehandTool?.() ?? []),
       ]),
     ]);
   }
@@ -2174,8 +2179,10 @@ export class PreStageRow {
  * being switched.
  */
 export class PreStageBody {
-  constructor({ state, onCommit, samplingWidgets, onWidgetChange, nodeId, peer = null }) {
+  constructor({ state, onCommit, samplingWidgets, onWidgetChange, nodeId, peer = null, pieceBody = null }) {
     this.state = state;
+    // The paired Shot's body, found late by scan: Stagehand works on its piece.
+    this.pieceBody = pieceBody ?? (() => null);
     this.onCommit = onCommit;
     this.samplingWidgets = samplingWidgets;
     this.onWidgetChange = onWidgetChange;
@@ -2237,6 +2244,7 @@ export class PreStageBody {
       presetTarget: () => this.presetTarget(),
       clearTool: () => [this.clearTool()],
       refineTarget: () => this.refineTarget(),
+      stagehandTool: () => [stagehandTool(() => this.pieceBody(), "prestage")],
     });
   }
 

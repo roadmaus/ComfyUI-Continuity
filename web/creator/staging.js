@@ -35,7 +35,7 @@ import {
   paintPass, castTints, stagedClauses, citeLine, flatForwardOf, stagingWords,
 } from "./blockout.js";
 import { rulesFor } from "./canvas.js";
-import { talkOf, StagehandWindow } from "./stagehandwindow.js";
+import { talkOf } from "./stagehandwindow.js";
 
 /** The four views of the glass. Still is drawn and not yet built (spec 7). */
 const VIEWS = ["stage", "guide", "still", "take"];
@@ -345,12 +345,12 @@ class Blockout extends Reel {
     // and still working, and the window it is held in.
     this.agent = talkOf(this.timeline);
     this.agent.attach(this, this.writeNode);
-    this.handWindow = new StagehandWindow(this, this.agent);
+    this.handWindow = this.agent.window;
     this.handDot = el("i", { class: "mmc-st-handdot", hidden: true });
     this.handButton = el("button", { class: "mmc-reel-btn mmc-st-handbtn", "aria-pressed": "false",
       title: t("Build or change the blockout by talking. It runs on the model the refiner has selected."),
       onclick: () => this.handWindow.toggle() }, [icon("wand", 16), el("span", { text: t("Stagehand") }), this.handDot]);
-    this.sideEl = el("div", { class: "mmc-reel-side" }, [this.playerHost, this.inspectHost, this.getsHost, this.handWindow.node]);
+    this.sideEl = el("div", { class: "mmc-reel-side" }, [this.playerHost, this.inspectHost, this.getsHost]);
     this.modal = el("div", { class: `mmc-modal mmc-tl-modal mmc-reel mmc-st-bench${this.single ? " mmc-st-single" : ""}` }, [
       el("div", { class: "mmc-reel-head" }, [
         this.back
@@ -382,7 +382,7 @@ class Blockout extends Reel {
     // its window, then in focus gives the window its
     // columns back, before it closes it.
     this.unmount = mountOverlay(this.overlay, () => (this.tool === "path" ? this.setTool("move") : this.handWindow.mentioning ? null
-      : this.handWindow.open ? this.handWindow.toggle(false)
+      : this.handWindow.shown ? this.handWindow.toggle(false)
       : this.focused ? this.setFocus(false) : this.close()));
     this.onUndoKey = (event) => this.undoKey(event);
     window.addEventListener("keydown", this.onUndoKey, true);
@@ -509,7 +509,7 @@ class Blockout extends Reel {
   syncDrawer() {
     const key = this.sel ? JSON.stringify(this.sel) : "";
     if (key !== this.drawerFor) { this.drawerFor = key; this.drawer = this.sel?.kind === "thing" || this.sel?.kind === "set"; }
-    this.modal?.classList.toggle("mmc-st-drawer", Boolean(this.focused && (this.drawer || this.handWindow?.open)));
+    this.modal?.classList.toggle("mmc-st-drawer", Boolean(this.focused && this.drawer));
   }
 
   toggleDrawer() {
@@ -521,7 +521,6 @@ class Blockout extends Reel {
     if (open === this) open = null;
     // The conversation goes on without a window, and is found again.
     this.agent?.detach(this);
-    this.handWindow?.unmount();
     this.unlit();
     // The derived guides this window's pieces named while it was open and name no
     // longer. Never the rest of the folder: another window, or a workflow that

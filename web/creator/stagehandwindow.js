@@ -203,7 +203,16 @@ export class Talk {
     this.draft = "";
     this.pictures = [];      // attached to the message being written, as data URLs
     this.listeners = new Set();
+    this.hosts = [];         // every surface showing this piece, the newest on top
+    this.undo = null;        // what the last message replaced, on a host with no undo of its own
+    this.win = null;
     this.hand = this.fresh();
+  }
+
+  /** The one floating window of this conversation, made when first asked for. */
+  get window() {
+    this.win ??= new StagehandWindow(this);
+    return this.win;
   }
 
   fresh() {
@@ -218,11 +227,39 @@ export class Talk {
     });
   }
 
+  /** A surface showing this piece, on top of the others: the window works
+   *  through it from now on, as the place it is. */
   attach(bench, write, place = "blockout") {
-    this.bench = bench;
-    this.write = write ?? this.write;
-    this.painter = bench?.painter ?? this.painter;
-    this.place = place;
+    this.hosts = this.hosts.filter((host) => host.bench !== bench);
+    this.hosts.push({ bench, write, place });
+    this.onTop();
+  }
+
+  /** A surface that should be there to fall back to, without taking over from
+   *  one that is open over it: the node under its own timeline. */
+  under(bench, write, place) {
+    if (this.hosts.some((host) => host.bench === bench)) return;
+    this.hosts.unshift({ bench, write, place });
+    this.onTop();
+  }
+
+  /** The newest surface is the one the conversation works through. */
+  onTop() {
+    const top = this.hosts.at(-1);
+    this.bench = top?.bench ?? null;
+    if (top) {
+      this.place = top.place;
+      this.write = top.write ?? this.write;
+      this.painter = top.bench?.painter ?? this.painter;
+    }
+    this.win?.hostChanged();
+    this.changed();
+  }
+
+  /** The window was opened or closed: every surface draws its button again. */
+  toggled() {
+    for (const { bench } of this.hosts) bench.handOpened?.();
+    this.changed();
   }
 
   /** From the timeline into the blockout, on a shot, in the middle of a
@@ -234,11 +271,12 @@ export class Talk {
     from.openBlockoutOn(index);
     if (!this.bench || this.bench === from) throw new Error("the blockout did not open");
     this.hand.setId = this.bench.set()?.id ?? this.hand.setId;
-    this.bench.handWindow.toggle(true);
+    this.window.toggle(true);
   }
 
   detach(bench) {
-    if (this.bench === bench) this.bench = null;
+    this.hosts = this.hosts.filter((host) => host.bench !== bench);
+    this.onTop();
   }
 
   changed() {
@@ -263,6 +301,7 @@ export class Talk {
   restart() {
     if (this.working) return;
     this.items = [];
+    this.undo = null;
     this.hand = this.fresh();
     this.changed();
   }
@@ -305,6 +344,7 @@ export class Talk {
   /** One stretch of work, however it was started and however it ends. */
   async run(start) {
     this.working = true;
+    this.undo = null;
     this.status = "";
     this.trying = null;
     this.held = { state: structuredClone(this.timeline), text: S.serializeTimeline(this.timeline) };
@@ -338,6 +378,17 @@ export class Talk {
       }
       this.changed();
     }
+  }
+
+  /** Put the piece back as it was before the last message, on a surface with
+   *  no undo of its own. */
+  undoLast() {
+    if (this.working || !this.undo) return;
+    const { held, host } = this.undo;
+    this.undo = null;
+    host.land(held.state);
+    this.items.push({ kind: "note", text: t("Undone. The piece is as it was before that message.") });
+    this.changed();
   }
 
   heard(event) {
@@ -404,12 +455,68 @@ function glyph(path, size = 18) {
   return svg;
 }
 
+/** Where the window's shape and place are kept: a preference of this browser,
+ *  not part of any workflow. */
+const GEOMETRY_KEY = "continuity-stagehand-window";
+const SHAPES = ["float", "side", "wide"];
+const MARGIN = 12;
+const TOP = 110;
+const STRIP = 200;
+const SMALLEST = { w: 360, h: 420 };
+/** The window that is open, of whichever piece. */
+let openWindow = null;
+
+function storedGeometry() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(GEOMETRY_KEY) ?? "null");
+    if (kept && SHAPES.includes(kept.shape)) return kept;
+  } catch { /* nothing kept, or nothing readable: the default */ }
+  return { shape: "float" };
+}
+
+function storeGeometry(geometry) {
+  try { localStorage.setItem(GEOMETRY_KEY, JSON.stringify(geometry)); } catch { /* not kept, and that is all */ }
+}
+
+/** The window's box for a shape, inside the viewport. Float keeps what it was
+ *  moved and sized to; Side and Wide are pinned to an edge and keep one size. */
+export function placed(geometry, viewport = { w: window.innerWidth, h: window.innerHeight }) {
+  const { w: vw, h: vh } = viewport;
+  const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+  if (geometry.shape === "side") {
+    const w = clamp(geometry.sideW ?? 440, SMALLEST.w, vw - MARGIN * 2);
+    return { x: vw - w, y: 0, w, h: vh };
+  }
+  if (geometry.shape === "wide") {
+    const h = clamp(geometry.wideH ?? 320, 220, vh - MARGIN * 2);
+    return { x: MARGIN, y: vh - h - MARGIN, w: vw - MARGIN * 2, h };
+  }
+  const w = clamp(geometry.w ?? 520, SMALLEST.w, vw - MARGIN * 2);
+  // By default below the header row of a timeline or bench, so their own
+  // buttons (close, Shoot, this window's) are never under it, and above the
+  // strip of shots along their bottom.
+  const h = clamp(geometry.h ?? Math.min(640, vh - TOP - STRIP), SMALLEST.h, vh - MARGIN * 2);
+  const x = clamp(geometry.x ?? vw - w - 24, MARGIN, vw - w - MARGIN);
+  const y = clamp(geometry.y ?? TOP, MARGIN, vh - h - MARGIN);
+  return { x, y, w, h };
+}
+
+const SHAPE_ICONS = {
+  float: "M5 4.5h8v9H5z",
+  side: "M11 2.5h4.5v13H11z",
+  wide: "M2.5 10.5h13v5h-13z",
+};
+const PLACE_NAMES = { blockout: "Blockout", reel: "Timeline", shot: "Shot", prestage: "Pre-stage" };
+const SHAPE_NAMES = { float: "Float", side: "Dock to the side", wide: "Wide, along the bottom" };
+
 export class StagehandWindow {
-  /** `bench`: the window this one is over. `talk`: the conversation it shows. */
-  constructor(bench, talk) {
-    this.bench = bench;
+  /** `talk`: the conversation it shows. One window per conversation, on the
+   *  page itself, over whichever surface the piece is open in. */
+  constructor(talk) {
     this.talk = talk;
     this.open = false;
+    this.minimised = false;
+    this.geometry = storedGeometry();
     this.host = null;
     this.modelName = el("b", {});
     this.modelWhere = el("span", {});
@@ -426,8 +533,7 @@ export class StagehandWindow {
     this.shelf = el("div", { class: "mmc-sh-shelf", hidden: true, role: "list", "aria-label": t("Pictures made in this conversation") });
     this.file = el("input", { type: "file", accept: "image/*", multiple: "", hidden: true,
       onchange: () => { this.attach([...this.file.files]); this.file.value = ""; } });
-    this.pictureButton = el("button", { class: "mmc-sh-picture", "aria-label": t("Attach a picture"),
-      title: talk.place === "reel" ? t("Attach a picture of what you have in mind") : t("Attach a picture: a reference for the set, or a frame to match"), onclick: () => this.file.click() }, [glyph(PICTURE_ICON)]);
+    this.pictureButton = el("button", { class: "mmc-sh-picture", "aria-label": t("Attach a picture"), onclick: () => this.file.click() }, [glyph(PICTURE_ICON)]);
     // The node's own prompt box, as the chat has it: `@` cites who is in the
     // piece's cast and offers the cast library, and somebody picked from there
     // is cast onto the piece, so the scene the model is told names them.
@@ -440,7 +546,7 @@ export class StagehandWindow {
       onAttach: (row) => { this.attachRow(row); return null; },
       attachBlocked: () => null,
       getCast: () => this.talk.timeline.subjects ?? [],
-      castFromLibrary: (member) => this.bench.castFromLibrary(member),
+      castFromLibrary: (member) => this.talk.bench?.castFromLibrary?.(member) ?? null,
     });
     this.box.root.classList.add("mmc-sh-box");
     this.box.root.setAttribute("aria-label", t("Message to Stagehand"));
@@ -453,6 +559,7 @@ export class StagehandWindow {
     }, true);
     this.sendButton = el("button", { class: "mmc-sh-send", onclick: () => (this.talk.working ? this.talk.stop() : this.send()) });
     this.note = el("div", { class: "mmc-sh-note", hidden: true });
+    this.head = this.buildHead();
     this.node = el("section", {
       class: "mmc-sh", hidden: true, "aria-label": t("Stagehand"),
       ondragover: (event) => { if ([...(event.dataTransfer?.types ?? [])].includes("Files")) event.preventDefault(); },
@@ -464,15 +571,8 @@ export class StagehandWindow {
         this.attach(files);
       },
     }, [
-      el("div", { class: "mmc-sh-head" }, [
-        el("div", { class: "mmc-sh-row" }, [
-          el("span", { class: "mmc-sh-title", text: t("Stagehand") }),
-          this.restartButton,
-          el("button", { class: "mmc-sh-btn mmc-sh-x", text: "✕", "aria-label": t("Close Stagehand"), title: t("Close. It goes on working."), onclick: () => this.toggle(false) }),
-        ]),
-        el("div", { class: "mmc-sh-row" }, [el("span", { class: "mmc-sh-model" }, [this.modelName, this.modelWhere]), this.changeButton]),
-        el("div", { class: "mmc-sh-size", text: t("Designed for larger models, 27B and up.") }),
-      ]),
+      this.head,
+      el("div", { class: "mmc-sh-row mmc-sh-modelrow", title: t("Designed for larger models, 27B and up.") }, [el("span", { class: "mmc-sh-model" }, [this.modelName, this.modelWhere]), this.changeButton]),
       this.log,
       el("div", { class: "mmc-sh-composer" }, [
         this.shelf,
@@ -481,23 +581,145 @@ export class StagehandWindow {
         this.note,
       ]),
     ]);
+    this.grip = el("span", { class: "mmc-sh-grip", "aria-hidden": "true" });
+    this.node.append(this.grip);
+    this.pill = el("button", { class: "mmc-sh-pill", hidden: true, onclick: () => this.restore() }, [el("i", {}), this.pillWords = el("span", {})]);
     this.onTalk = () => this.render();
     talk.listeners.add(this.onTalk);
+    this.node.addEventListener("pointerdown", () => this.raise(), true);
+    // Captured: the message box stops every key it is given, so ComfyUI's
+    // shortcuts do not fire while typing, and Escape would never get here.
+    this.node.addEventListener("keydown", (event) => {
+      // Escape is the @ menu's while it is up, and a picture's while one is
+      // enlarged; with an overlay open, the overlay's own handler has it first.
+      if (event.key !== "Escape" || this.mentioning || this.node.querySelector(".mmc-sh-zoom")
+        || document.querySelector(".mmc-overlay")) return;
+      event.stopPropagation();
+      this.toggle(false);
+    }, true);
+    this.dragging(this.headTitle, "move");
+    this.dragging(this.grip, "size");
+    this.onViewport = () => { if (this.open) this.layout(); };
+    window.addEventListener("resize", this.onViewport);
   }
+
+  /** The header: the title to move it by, the shape, minimise and close. */
+  buildHead() {
+    this.headTitle = el("div", { class: "mmc-sh-handle", title: t("Drag to move") }, [
+      el("span", { class: "mmc-sh-title", text: t("Stagehand") }),
+      this.placeWords = el("span", { class: "mmc-sh-place" }),
+    ]);
+    this.shapeButtons = SHAPES.map((shape) => el("button", { class: "mmc-sh-icon", "aria-label": t(SHAPE_NAMES[shape]), title: t(SHAPE_NAMES[shape]),
+      onclick: () => this.setShape(shape) }, [glyph(`M2.5 2.5h13v13h-13z ${SHAPE_ICONS[shape]}`)]));
+    return el("div", { class: "mmc-sh-head" }, [
+      this.headTitle,
+      this.restartButton,
+      el("div", { class: "mmc-sh-shapes", role: "group", "aria-label": t("Window shape") }, this.shapeButtons),
+      el("button", { class: "mmc-sh-icon", "aria-label": t("Minimise"), title: t("Minimise. It goes on working."), onclick: () => this.minimise() }, [glyph("M4 13.5h10")]),
+      el("button", { class: "mmc-sh-icon", "aria-label": t("Close Stagehand"), title: t("Close. It goes on working."), onclick: () => this.toggle(false) }, [glyph("M4.5 4.5l9 9M13.5 4.5l-9 9")]),
+    ]);
+  }
+
+  /** Move the window by its title, or size it by its corner. Side and Wide
+   *  are pinned to an edge, so there only their one free size changes. */
+  dragging(handle, kind) {
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || event.target.closest("button")) return;
+      if (kind === "move" && this.geometry.shape !== "float") return;
+      event.preventDefault();
+      handle.setPointerCapture(event.pointerId);
+      const start = { x: event.clientX, y: event.clientY, box: placed(this.geometry) };
+      const move = (moved) => {
+        const dx = moved.clientX - start.x, dy = moved.clientY - start.y;
+        const { box } = start;
+        if (kind === "move") Object.assign(this.geometry, { x: box.x + dx, y: box.y + dy });
+        else if (this.geometry.shape === "side") this.geometry.sideW = box.w - dx;
+        else if (this.geometry.shape === "wide") this.geometry.wideH = box.h - dy;
+        else Object.assign(this.geometry, { w: box.w + dx, h: box.h + dy });
+        this.layout();
+      };
+      const up = () => {
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", up);
+        handle.removeEventListener("pointercancel", up);
+        Object.assign(this.geometry, kind === "move" || this.geometry.shape === "float" ? placed(this.geometry) : {});
+        storeGeometry(this.geometry);
+      };
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", up);
+      handle.addEventListener("pointercancel", up);
+    });
+  }
+
+  setShape(shape) {
+    this.geometry.shape = shape;
+    storeGeometry(this.geometry);
+    this.layout();
+  }
+
+  /** Put the window where its shape says, inside the viewport. */
+  layout() {
+    const box = placed(this.geometry);
+    Object.assign(this.node.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
+    this.node.dataset.shape = this.geometry.shape;
+    this.shapeButtons.forEach((button, at) => button.setAttribute("aria-pressed", String(SHAPES[at] === this.geometry.shape)));
+  }
+
+  /** Above every overlay that is open, and under the popovers opened from it
+   *  (`floatAbove` puts those 5 over the overlays). */
+  raise() {
+    const z = String(1400 + document.querySelectorAll(".mmc-overlay").length * 10 + 3);
+    this.node.style.zIndex = z;
+    this.pill.style.zIndex = z;
+  }
+
+  /** The surface it works through changed: an overlay opened or closed. */
+  hostChanged() {
+    if (this.open) this.raise();
+    this.render();
+  }
+
+  minimise() {
+    this.minimised = true;
+    this.node.hidden = true;
+    this.pill.hidden = false;
+    this.raise();
+    this.render();
+  }
+
+  restore() {
+    this.minimised = false;
+    this.pill.hidden = true;
+    this.toggle(true);
+  }
+
+  /** Open and on screen, not folded into its pill. */
+  get shown() { return this.open && !this.minimised; }
 
   /** Whether the box's menu is up: Escape is the menu's then, not the window's. */
   get mentioning() { return Boolean(this.box.menu); }
 
-  /** Taken out of its bench: the conversation goes on without a window. */
-  unmount() {
-    this.talk.listeners.delete(this.onTalk);
-  }
-
-  toggle(open = !this.open) {
+  toggle(open = !this.open || this.minimised) {
     this.open = open;
+    this.minimised = false;
+    this.pill.hidden = true;
+    // One window at a time: the conversation about another piece closes, and
+    // goes on working if it was.
+    if (open && openWindow && openWindow !== this) openWindow.toggle(false);
+    if (open) openWindow = this; else if (openWindow === this) openWindow = null;
+    // On the page only while open, so a closed window of another piece is never
+    // found in its place.
+    if (open && !this.node.isConnected) document.body.append(this.node, this.pill);
+    if (!open) { this.node.remove(); this.pill.remove(); }
     this.node.hidden = !open;
-    this.bench.handOpened?.();
-    if (!open) return;
+    this.talk.toggled();
+    // An overlay opened or closed under it (the timeline, a picker) changes how
+    // high it has to sit, so while it is open it watches for that.
+    this.watch ??= typeof MutationObserver === "undefined" ? null : new MutationObserver(() => this.raise());
+    if (!open) { this.watch?.disconnect(); return; }
+    this.watch?.observe(document.body, { childList: true });
+    this.layout();
+    this.raise();
     this.render();
     this.box.root.focus();
     // Whose server it is on is the server's to say, once.
@@ -533,7 +755,7 @@ export class StagehandWindow {
   /** Where one of the conversation's pictures can go, as a list to pick from. */
   offer(anchor, item) {
     const look = { label: t("Look closer"), look: true };
-    const spots = this.bench?.pictureSpots?.() ?? [];
+    const spots = this.talk.bench?.pictureSpots?.() ?? [];
     openChoicePopover(anchor, {
       title: t("{name} on the film", { name: item.name }),
       options: [...spots, look],
@@ -542,7 +764,7 @@ export class StagehandWindow {
       onPick: (option) => {
         if (option.look) { this.enlarge(viewUrl(item.file)); return; }
         const together = this.talk.hand.made.filter((other) => other.batch === item.batch);
-        this.bench.putPicture(option.place, item.file, madeOf(item, together));
+        this.talk.bench?.putPicture(option.place, item.file, madeOf(item, together));
       },
     });
   }
@@ -595,6 +817,12 @@ export class StagehandWindow {
     if (!this.open) return;
     const { backend, model } = this.renderModel();
     const { working } = this.talk;
+    const place = this.talk.place;
+    this.placeWords.textContent = t(PLACE_NAMES[place] ?? "");
+    this.pillWords.textContent = working ? `${t("Stagehand")} · ${this.talk.status || t("working")}` : t("Stagehand");
+    this.pill.classList.toggle("working", working);
+    this.pictureButton.title = place === "blockout" ? t("Attach a picture: a reference for the set, or a frame to match")
+      : t("Attach a picture of what you have in mind");
     this.restartButton.disabled = working || !this.talk.items.length;
     this.renderLog();
     this.renderShelf();
@@ -638,10 +866,20 @@ export class StagehandWindow {
       this.workingLine.title = trying?.text ?? "";
       rows.push(this.workingLine);
     }
+    if (this.talk.undo && !working) {
+      this.undoRow ??= el("div", { class: "mmc-sh-undo" }, [el("button", { class: "mmc-sh-btn", text: t("Undo what it did"),
+        title: t("Puts the piece back as it was before the last message."), onclick: () => this.talk.undoLast() })]);
+      rows.push(this.undoRow);
+    }
     if (!rows.length) {
-      rows.push(this.empty ??= el("div", { class: "mmc-sh-empty", text: this.talk.place === "reel"
-        ? t("Say what the film is, who is in it and what the shots are. Stagehand builds it here while you watch, and never shoots it. Ask for a 3D scene and it opens the blockout; ask for a picture and it makes one on the pre-stage.")
-        : t("Say what the set should be, who is in it and what the shots are. Stagehand builds it here while you watch, and never shoots it. Ask for a picture and it makes one on the pre-stage.") }));
+      const place = this.talk.place;
+      this.empty ??= el("div", { class: "mmc-sh-empty" });
+      this.empty.textContent = place === "blockout"
+        ? t("Say what the set should be, who is in it and what the shots are. Stagehand builds it here while you watch, and never shoots it. Ask for a picture and it makes one on the pre-stage.")
+        : place === "prestage"
+        ? t("Ask for the stills the film needs: cast pictures, start and end frames, references. Stagehand makes them on the pre-stage and puts them where you say.")
+        : t("Say what the film is, who is in it and what the shots are. Stagehand builds it here while you watch, and never shoots it. Ask for a 3D scene and it opens the blockout; ask for a picture and it makes one on the pre-stage.");
+      rows.push(this.empty);
     }
     // The newest line stays in view.
     this.transcript.show(rows, { follow: "always" });
@@ -678,6 +916,6 @@ export class StagehandWindow {
   }
 
   enlarge(url) {
-    enlarge(url, this.bench.modal, "mmc-sh-zoom");
+    enlarge(url, this.node, "mmc-sh-zoom");
   }
 }

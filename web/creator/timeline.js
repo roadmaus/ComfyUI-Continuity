@@ -32,7 +32,8 @@ import * as Guide from "./guide.js";
 import { describeRatio, rulesFor } from "./canvas.js";
 import { openStaging } from "./staging.js";
 import { Reel, probeAspectSizes, timelineGeometry, fitText, compiledFor } from "./reel.js";
-import { talkOf, forgetTalk, StagehandWindow } from "./stagehandwindow.js";
+import { talkOf, forgetTalk } from "./stagehandwindow.js";
+import { stagehandTool, keepNodeUnder } from "./stagehandhosts.js";
 
 export function openTimeline(options) {
   return new Promise((resolve) => {
@@ -58,7 +59,7 @@ export class Timeline extends Reel {
     // and still working, and the window it is held in.
     this.agent = talkOf(this.timeline);
     this.agent.attach(this, this.writeNode, "reel");
-    this.handWindow = new StagehandWindow(this, this.agent);
+    this.handWindow = this.agent.window;
     this.handDot = el("i", { class: "mmc-st-handdot", hidden: true });
     this.handButton = el("button", { class: "mmc-reel-btn mmc-st-handbtn", "aria-pressed": "false",
       title: t("Build or change the film by talking. It runs on the model the refiner has selected."),
@@ -82,7 +83,7 @@ export class Timeline extends Reel {
       ]),
       el("div", { class: "mmc-reel-main" }, [
         (this.scriptEl = this.scriptColumn()),
-        el("div", { class: "mmc-reel-side" }, [this.playerHost, this.inspectHost, this.handWindow.node]),
+        el("div", { class: "mmc-reel-side" }, [this.playerHost, this.inspectHost]),
       ]),
       el("div", { class: "mmc-reel-foot" }, [this.reelHost, this.queueHost, this.statusHost]),
     ]);
@@ -94,7 +95,7 @@ export class Timeline extends Reel {
 
     // Escape closes Stagehand's list of the cast, then its window, then this one.
     this.unmount = mountOverlay(this.overlay, () => (this.handWindow.mentioning ? null
-      : this.handWindow.open ? this.handWindow.toggle(false) : this.close()));
+      : this.handWindow.shown ? this.handWindow.toggle(false) : this.close()));
     this.onUndoKey = (event) => this.undoKey(event);
     window.addEventListener("keydown", this.onUndoKey, true);
     this.toldFailure = this.stage?.failure ?? null;
@@ -164,7 +165,6 @@ export class Timeline extends Reel {
   close() {
     // The conversation goes on without a window, and is found again.
     this.agent.detach(this);
-    this.handWindow.unmount();
     this.unlit();
     this.endDrag?.(false);
     window.removeEventListener("keydown", this.onUndoKey, true);
@@ -783,6 +783,7 @@ export class TimelineBody {
       // nothing about it, which is the same promise the canvas and the weights
       // already make.
       presetTarget: () => this.presetTarget(),
+      stagehandTool: () => [stagehandTool(() => this, "shot")],
       // The piece's, for the same reason: the face is wearing the only card,
       // but what Clear empties is the node.
       clearTool: () => [this.clearTool()],
@@ -915,6 +916,7 @@ export class TimelineBody {
    *  handed back to it on the way across. */
   open({ edit = null, bench = {} } = {}) {
     let held = null;
+    keepNodeUnder(this);
     openTimeline({
       timeline: this.timeline,
       onCommit: () => this.commit(),
@@ -934,6 +936,7 @@ export class TimelineBody {
    *  in 3D. Lent what the strip is lent, and the way across to it. */
   openBlockout({ targets = [], back = null, shot = null } = {}) {
     let held = null;
+    keepNodeUnder(this);
     return openStaging({
       targets, back,
       edit: shot,
@@ -1116,6 +1119,7 @@ export class TimelineBody {
              // Re-rendered on close: the page can change what the sampler row
              // draws (the shift pills' visibility), and Done should look done.
              () => openSettings().then(() => this.render())),
+        stagehandTool(() => this, "shot"),
       ]),
     ]);
   }

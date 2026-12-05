@@ -461,6 +461,12 @@ app.registerExtension({
           onWidgetChange: () => node.graph?.setDirtyCanvas(true, true),
           nodeId: () => node.id,
           peer: peerOf(node),
+          // The Shot it is paired with, for Stagehand, by the same late scan.
+          pieceBody: () => {
+            const id = node.mmcBody?.state?.peer;
+            const body = id == null ? null : nodeById(node.graph, id)?.mmcBody;
+            return body?.timeline ? body : null;
+          },
         });
         return body;
       });

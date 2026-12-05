@@ -225,7 +225,7 @@ export class CreatorEditor {
                 piece = null, castPiece = null, growShot = null, presetTarget = null,
                 samplingStore = null, pinFamily = null,
                 clearTool = null, seedTarget = null, compiledPrompt = null,
-                castFromLibrary = null, fullscreen = null, varies = null }) {
+                castFromLibrary = null, fullscreen = null, varies = null, stagehandTool = null }) {
     // The seed and card a `{day|night}` in this prompt is chosen on, for the
     // box to light the alternative the render will take. Null where there is
     // no node under the box to answer for it — see `PromptBox.paintVariations`.
@@ -280,6 +280,9 @@ export class CreatorEditor {
     this.extraPills = extraPills;
     this.modelPill = modelPill;
     this.extraTools = extraTools;
+    // The node's Stagehand button, at the far end of the rail. Only a node body
+    // is given one: a timeline card is edited inside a window that has its own.
+    this.stagehandTool = stagehandTool;
     this.clearTool = clearTool;
     this.state = state;
     // Where the standing checkpoint route is read from and written to. A node
@@ -2234,6 +2237,7 @@ export class CreatorEditor {
           // draws (the shift pills' visibility), and Done should look done.
           onclick: () => openSettings().then(() => this.render()),
         }, [el("span", { class: "mmc-tool-icon" }, [icon("gear")]), el("span", { text: t("Settings") })])] : []),
+        ...(this.stagehandTool?.() ?? []),
       ]),
     ]);
   }
