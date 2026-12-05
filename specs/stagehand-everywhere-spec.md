@@ -1,6 +1,6 @@
 # Stagehand everywhere: spec
 
-Status: Phases 1 and 2 done (see the "as built" notes). Phase 3 not started. Written 2026-12-05 on `claude/wizardly-brown-l5rjw3` at `58ce820a`.
+Status: Phases 1 and 2 done. Phase 3 partly done: the settings tools (see "Phase 3: as built"). The rest of phase 3 is open. Written 2026-12-05 on `claude/wizardly-brown-l5rjw3` at `58ce820a`.
 Mock-up: https://claude.ai/artifact/1ShuYQfTgmRgGQkbXT3L3Y (private canvas, 3 boards: Shot tab, Pre-stage tab, Toolbox).
 
 ## Goal
@@ -219,3 +219,17 @@ Run the whole test suite with the ComfyUI venv (see CLAUDE.md) before each commi
 ## Open questions
 - Per-shot aspect: does any family allow it, or is the frame always the piece's? (editor.js `canvasPills` says segments do not own it.) If never, `set_frame` with `shot` is refused on a multi-shot piece and allowed on a one-shot piece. Check before Phase 3.
 - Workflow id for the piece key: check what ComfyUI exposes (`app.workflowManager?.activeWorkflow?.path`); fall back to node id only.
+
+
+### Phase 3: as built
+Done:
+- `SETTINGS_TOOLS` in `web/creator/stagehand.js`: `read_settings`, `set_frame` (aspect + short_edge, sets `aspect_source = "pill"`, snaps to `rules.multiple`, clamps `sample_edge`), `set_model` (`S.setFamily` + `rememberedWeights` + `adoptWeights`), `set_route` (`models.route`), `set_seed` (per shot `segment.seed`; the node's seed is a widget and stays out).
+- In blockout, reel and shot; prestage gets `read_settings` only.
+- A paragraph in each place prompt.
+- Test: one check in `test-stagehand-tools.cjs`. Fixed the stale keep_cast count there (5 -> 2).
+
+Not done (open):
+- `list_models` / slot weights per family, `set_mode` beyond the route, `read_prompt`, `read_sampling`.
+- Presets (`use_preset` / `save_preset`), `contact_sheet`, `give_picture`, `restore_prestage`.
+- `ask_render` card and the permission chips. The prompts say the person starts every render, so there is nothing to permit yet.
+- Lighting up the node pill a tool changed (`lit()` is still a no-op).

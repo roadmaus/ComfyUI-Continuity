@@ -34,12 +34,15 @@ const appStub = `export const app = { graph: { _nodes: [] }, extensionManager: {
 const NAMES = ['see_scene', 'add_objects', 'move_object', 'resize_object', 'describe_object', 'copy_object', 'remove_objects',
   'use_set', 'look_overview', 'look_from', 'look_through_camera', 'add_cast', 'write_film_text', 'add_shot', 'change_shot',
   'remove_shot', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk', 'look_at', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
-  'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture'];
+  'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture',
+  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed'];
 const REEL_NAMES = ['see_scene', 'add_cast', 'change_cast', 'write_film_text', 'add_shot', 'change_shot', 'move_shot', 'remove_shot',
   'set_join', 'open_blockout', 'look_at', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
-  'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture'];
+  'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture',
+  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed'];
 
 const PICTURE_NAMES = ['make_image', 'make_still', 'put_picture', 'take_off', 'change_picture'];
+const SETTINGS_NAMES = ['read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed'];
 
 let browser, requests = 0;
 // The model: each exchange takes the next reply off the script, a list of
@@ -481,13 +484,14 @@ async function stopped(count) {
       const P = await import('/ext/web/creator/presets.js');
       return (await P.listPresets({ force: true })).filter((row) => row.scope === 'cast').map((row) => [row.name, row.facts?.features ?? 0]);
     });
-    assert.deepEqual(rows, [['keeper', 5]]);
+    // The library counts the rows somebody filled in, not the empty ones a card is seeded with.
+    assert.deepEqual(rows, [['keeper', 2]]);
     await page.evaluate((kept) => window.put(window.S.parseTimeline(kept)), kept);
   });
 
   await check('the piece is what the calls made of it', async () => {
-    // The picture tools are the same in both places, and called on the timeline below.
-    assert.deepEqual([...NAMES].filter((name) => !called.has(name) && !PICTURE_NAMES.includes(name)), [], 'every tool was called');
+    // The picture and settings tools are the same in every place, and have checks of their own below.
+    assert.deepEqual([...NAMES].filter((name) => !called.has(name) && !PICTURE_NAMES.includes(name) && !SETTINGS_NAMES.includes(name)), [], 'every tool was called');
     const film = await piece();
     assert.deepEqual(film.sets.map((set) => [set.name, set.objects.length]), [['Kitchen', 5], ['Street', 0]]);
     assert.deepEqual(film.sets[0].objects.map((item) => [item.id, item.model || item.kind, item.word || '', item.plays || '']),
@@ -809,6 +813,49 @@ async function stopped(count) {
     refusedWith(await one('look_at', {}), 'say what to look at');
   });
 
+
+  await check('the settings tools read and change the frame, the model, the route and a shot\'s seed, and refuse what cannot be', async () => {
+    await open({ version: 2, prompt: '', models: {},
+      segments: [{ prompt: 'A pier.', assets: [], loras: [], duration_s: 5 }, { prompt: 'Rain.', assets: [], loras: [], duration_s: 5 }] });
+    await page.evaluate(() => { window.place = 'shot'; });
+    const read = (await one('read_settings')).text;
+    assert.match(read, /^Model: .+\nFrame: 16:9, short edge \d+ px, renders at \d+x\d+\./, read);
+    assert.ok(read.endsWith('Every shot uses the node\'s seed.'), read);
+    const tall = await one('set_frame', { aspect: '9:16', short_edge: 721 });
+    const now = await piece();
+    assert.deepEqual([now.aspect, now.aspect_source], ['9:16', 'pill']);
+    assert.equal(now.short_edge % 16 === 0 || now.short_edge % 8 === 0 || now.short_edge % 32 === 0, true);
+    assert.match(tall.text, /^Frame: 9:16, short edge \d+ px, renders at (\d+)x(\d+)\.$/);
+    const [w, h] = tall.text.match(/(\d+)x(\d+)/).slice(1).map(Number);
+    assert.ok(h > w, tall.text);
+    refusedWith(await one('set_frame', { aspect: '7:5' }), 'there is no frame shape "7:5"');
+    refusedWith(await one('set_frame', {}), 'give an aspect, a short_edge or both');
+    refusedWith(await one('set_frame', { short_edge: 4 }), 'short_edge has to be between');
+    await one('set_seed', { shot: 2, seed: 42 });
+    assert.equal((await piece()).segments[1].seed, 42);
+    assert.ok((await one('read_settings')).text.endsWith('Shots with a seed of their own: shot 2 42. The others use the node\'s seed.'));
+    await one('set_seed', { shot: 2 });
+    assert.equal((await piece()).segments[1].seed, undefined);
+    const family = await page.evaluate(() => window.S.pieceFamily(window.piece()));
+    refusedWith(await one('set_model', { model: family }), 'already');
+    refusedWith(await one('set_model', { model: 'nope' }), 'there is no model "nope"');
+    const other = await page.evaluate((was) => window.S.VIDEO_FAMILIES.find((id) => id !== was) ?? null, family);
+    if (other) {
+      assert.ok((await one('set_model', { model: other })).text.startsWith('Model: '));
+      assert.equal(await page.evaluate(() => window.S.pieceFamily(window.piece())), other);
+    }
+    const routed = await page.evaluate(() => window.S.routing(window.S.pieceFamily(window.piece())));
+    if (routed) {
+      const options = await page.evaluate(() => window.S.routeOptions(window.S.pieceFamily(window.piece())));
+      await one('set_route', { route: options.at(-1) });
+      assert.equal((await piece()).models.route, options.at(-1));
+    } else {
+      refusedWith(await one('set_route', { route: 'auto' }), 'there is no route to choose');
+    }
+    // The pre-stage reads them and changes none.
+    const kinds = await page.evaluate(() => window.H.tools('prestage').map((tool) => tool.function.name));
+    assert.deepEqual([kinds.includes('read_settings'), kinds.includes('set_frame')], [true, false]);
+  });
 
   await check('Clear empties a pre-stage of its screens, and forgets the conversation about a piece, stopping one at work', async () => {
     const pre = await page.evaluate(() => {

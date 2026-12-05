@@ -495,6 +495,15 @@ hides it and it keeps working. The shape and place are remembered by this
 browser, not saved in the workflow. Only one Stagehand window is open at a
 time: opening another piece's closes this one.
 
+### What it can change
+
+Besides the film's text, shots, cast, LoRAs, styles and pictures, Stagehand
+reads the node's settings and, on the Shot tab, changes them: the frame's shape
+and short edge, the video model, the checkpoint route, and a seed for one shot.
+A change lands with the message and **Undo what it did** takes it back with the
+rest. On the pre-stage it reads the film's settings and changes none. It never
+starts a render: Shoot is always yours.
+
 ### Earlier conversations
 
 Every conversation is saved on this machine after each message, so a reload

@@ -19,7 +19,9 @@ import { JSON_HEADERS, viewUrl, loadLoraPrefs } from "./api.js";
 import { videoFamily } from "./manifest.js";
 import { keepSubject, leadWithStyle, styleLeadOf } from "./presets.js";
 import * as S from "./state.js";
-import { rulesFor } from "./canvas.js";
+import { rulesFor, resolveCanvas } from "./canvas.js";
+import { frameRatio } from "./framesize.js";
+import { rememberedWeights, adoptWeights } from "./models.js";
 import { run as runJob, cancelPrompt } from "./queue.js";
 import { ASPECT_NAMES, nearestAspect } from "./painter.js";
 import { settings as refinerSettings, chosenModel } from "./refine.js";
@@ -1841,11 +1843,148 @@ Returns:
 // The node's Shot tab is the film as the timeline has it, with the node's
 // panel in place of the strip. The Pre-stage tab makes and places pictures and
 // works on the cast; the film's LoRAs and styles are not its business.
-const PLACES = { blockout: { ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS },
-  reel: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS },
-  shot: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS },
+// ---- the node's settings ---------------------------------------------------------
+//
+// What the node's pills set: the frame, the video model, the checkpoint route
+// and a shot's seed. They change the draft like every other tool, so they land
+// with the message and Undo takes them back.
+
+/** The render's size in pixels, as the node will make it. */
+function frameSize(timeline) {
+  const rules = rulesFor(S.pieceFamily(timeline));
+  const [w, h] = resolveCanvas(frameRatio(timeline, rules), timeline.short_edge ?? rules.nativeShortEdge, rules);
+  return `${w}x${h}`;
+}
+
+function settingsText(timeline) {
+  const family = S.pieceFamily(timeline), rules = rulesFor(family);
+  const source = timeline.aspect_source;
+  const from = source && source !== "pill" && source !== "auto" ? ", taken from a picture on the film" : "";
+  const lines = [
+    `Model: ${S.FAMILY_LABEL[family]} (${family}). Models there are: ${S.VIDEO_FAMILIES.map((id) => `${id} (${S.FAMILY_LABEL[id]})`).join(", ")}.`,
+    `Frame: ${timeline.aspect}${from}, short edge ${timeline.short_edge} px, renders at ${frameSize(timeline)}.`,
+    `Frame shapes this model takes: ${rules.aspects.map(([label]) => label).join(", ")}. Short edge from ${rules.minShortEdge} to ${rules.maxShortEdge} px in steps of ${rules.multiple}; the model was trained at ${rules.nativeShortEdge}.`,
+  ];
+  if (S.routing(family)) {
+    const labels = S.checkpointLabels(family), route = timeline.models?.route ?? "auto";
+    lines.push(`Checkpoint route: ${route === "auto" ? "auto, following what each shot is given" : `always ${route} (${labels[route]})`}. Routes: ${S.routeOptions(family).map((id) => (id === "auto" ? "auto" : `${id} (${labels[id]})`)).join(", ")}.`);
+  }
+  const seeds = timeline.segments.map((segment, index) => [index, S.segmentSeed(segment)]).filter(([, seed]) => seed !== null);
+  lines.push(seeds.length ? `Shots with a seed of their own: ${seeds.map(([index, seed]) => `shot ${index + 1} ${seed}`).join(", ")}. The others use the node's seed.` : "Every shot uses the node's seed.");
+  return lines.join("\n");
+}
+
+const SETTINGS_TOOLS = {
+  read_settings: {
+    doc: `Read the node's settings for this film: the video model, the frame shape and size, the checkpoint route and the seeds.
+
+Args:
+    None.
+
+Returns:
+    str: The settings, and what each of them can be set to.`,
+    properties: {},
+    required: [],
+    run: (hand, draft) => settingsText(draft),
+  },
+
+  set_frame: {
+    doc: `Change the film's frame: its shape, its size, or both. A shape chosen here rules over a picture's on the film. Only when the person asks, or when the shot they describe needs another shape (a tall frame for a phone, a wide one for a landscape).
+
+Args:
+    aspect (str, optional): The frame shape, one of those read_settings lists, such as "16:9" or "9:16".
+    short_edge (int, optional): The short side in pixels, within the bounds read_settings gives. Bigger is slower.
+
+Returns:
+    str: The frame as it is now.`,
+    properties: { aspect: str, short_edge: whole },
+    required: [],
+    run: (hand, draft, args) => {
+      const rules = rulesFor(S.pieceFamily(draft));
+      const has = (key) => args[key] !== undefined && args[key] !== null;
+      if (!has("aspect") && !has("short_edge")) throw new Error("give an aspect, a short_edge or both");
+      if (has("aspect")) {
+        draft.aspect = oneOf(args.aspect, rules.aspects.map(([label]) => label), "frame shape");
+        draft.aspect_source = "pill";
+      }
+      if (has("short_edge")) {
+        const edge = count(args, "short_edge", rules.minShortEdge, rules.maxShortEdge);
+        draft.short_edge = Math.round(edge / rules.multiple) * rules.multiple;
+        if (Number.isFinite(draft.sample_edge)) draft.sample_edge = Math.min(draft.sample_edge, draft.short_edge);
+      }
+      S.syncTimeline(draft);
+      return `Frame: ${draft.aspect}, short edge ${draft.short_edge} px, renders at ${frameSize(draft)}.`;
+    },
+  },
+
+  set_model: {
+    doc: `Render the film with another video model. The text, the cast and the shots stay; the model's own settings (its weights, turbo and checkpoint pins) are reset to what was last used with it. Only when the person asks for another model.
+
+Args:
+    model (str): The model's id, as read_settings lists it.
+
+Returns:
+    str: The settings as they are now.`,
+    properties: { model: str },
+    required: ["model"],
+    run: (hand, draft, args) => {
+      const id = oneOf(text(args, "model", undefined, 80), S.VIDEO_FAMILIES, "model");
+      if (id === S.pieceFamily(draft)) throw new Error(`the film is on ${S.FAMILY_LABEL[id]} already`);
+      S.setFamily(draft, id, rememberedWeights());
+      adoptWeights(draft);
+      S.syncTimeline(draft);
+      return settingsText(draft);
+    },
+  },
+
+  set_route: {
+    doc: `Choose which of the model's checkpoints every shot runs on, or "auto" to let each shot's inputs decide. Only on a model with more than one checkpoint, and only when the person asks.
+
+Args:
+    route (str): One of the routes read_settings lists.
+
+Returns:
+    str: The route as it is now.`,
+    properties: { route: str },
+    required: ["route"],
+    run: (hand, draft, args) => {
+      const family = S.pieceFamily(draft);
+      if (!S.routing(family)) throw new Error(`${S.FAMILY_LABEL[family]} has one checkpoint, so there is no route to choose`);
+      const route = oneOf(text(args, "route", undefined, 40), S.routeOptions(family), "route");
+      draft.models = { ...(draft.models ?? {}), route };
+      S.syncTimeline(draft);
+      return `Checkpoint route: ${route === "auto" ? "auto" : `always ${route} (${S.checkpointLabels(family)[route]})`}.`;
+    },
+  },
+
+  set_seed: {
+    doc: `Give a shot a seed of its own, so it renders the same way each time while the rest of the film follows the node's seed; or take its seed away. Only when the person asks.
+
+Args:
+    shot (int): Number of the shot, from 1.
+    seed (int, optional): A whole number from 0. Left out, the shot goes back to the node's seed.
+
+Returns:
+    str: The seeds as they are now.`,
+    properties: { shot: whole, seed: whole },
+    required: ["shot"],
+    run: (hand, draft, args) => {
+      const { segment } = shotIn(draft, args);
+      if (args.seed === undefined || args.seed === null) delete segment.seed;
+      else segment.seed = count(args, "seed", 0, 2 ** 53 - 1);
+      S.syncTimeline(draft);
+      return settingsText(draft).split("\n").at(-1);
+    },
+  },
+};
+
+const PLACES = { blockout: { ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS },
+  reel: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS },
+  shot: { ...REEL_TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS },
+  // The pre-stage's own frame is its stills', not the film's: it reads the
+  // film's settings and changes none of them.
   prestage: { see_scene: REEL_TOOLS.see_scene, add_cast: REEL_TOOLS.add_cast, change_cast: REEL_TOOLS.change_cast,
-    look_at, keep_cast, ...PICTURE_TOOLS } };
+    look_at, keep_cast, ...PICTURE_TOOLS, read_settings: SETTINGS_TOOLS.read_settings } };
 
 /** Where each place is, in the words a refused call uses. */
 const PLACE_WORDS = { blockout: "the blockout bench", reel: "the timeline", shot: "the node's Shot tab", prestage: "the pre-stage" };

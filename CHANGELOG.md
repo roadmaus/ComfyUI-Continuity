@@ -18,6 +18,18 @@ to the side or along the bottom, minimise it to a pill. Its shape and place are 
 this browser. One window is open at a time, and closing it or the bench it was opened
 from never stops the work (`web/creator/stagehandhosts.js`).
 
+**Stagehand can read and change the node's settings.** Five tools in a new group
+(`SETTINGS_TOOLS` in `web/creator/stagehand.js`): `read_settings` says the film's video model,
+frame, checkpoint route and per-shot seeds with what each can be set to; `set_frame` changes the
+shape and short edge, the shape written as the pill's choice so a picture does not overrule it;
+`set_model` switches the family through `setFamily` and the remembered weights, as the model pill
+does; `set_route` and `set_seed` do what they say. The Shot tab, the timeline and the blockout
+have all five; the pre-stage only reads. Every place's prompt says when to use them and that the
+person starts the render.
+
+The stagehand tools test expected the cast library to count all five rows of a kept member; it
+counts the ones filled in, which is two, as `factsOf` has done since rows were seeded.
+
 **Stagehand's conversations are saved, and the window lists the earlier ones.** A
 conversation lived as long as the page did. It is now saved after every message, as
 `talk.json` in the log folder the server already kept for it, its pictures written once
