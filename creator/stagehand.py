@@ -71,6 +71,104 @@ class Stopped(refine.RefineError):
     """The person pressed Stop under an exchange."""
 
 
+# The socket event that carries what the model writes while it writes it.
+STREAM = "mmc_stagehand_stream"
+# How often it is sent at most. A tab redraws on each, so not on every token.
+STREAM_EVERY = 0.1
+
+
+class Heard:
+    """What the model writes while it writes it, sent to the tab that asked.
+
+    The person sees the work as it happens: the reasoning, the words, and the
+    calls with their arguments as they arrive. A server says reasoning apart
+    (`thinking`); a model in ComfyUI and some servers write it into the words
+    between `<think>` and `</think>`, and it is taken out of them here, so the
+    tab is told the two apart either way. A trace whose opening tag was in the
+    prompt shows as words until its closing tag arrives, and moves then.
+
+    Each event carries, for each of `thinking`, `words` and `calls` that
+    changed, `[at, text]`: keep the first `at` characters and put `text` after
+    them. That is the whole of what changed when one is only appended to, and
+    still right when the words move into the reasoning, or start over because
+    the exchange is asked again (`again`). At most one event every `every`
+    seconds; `done` sends what is left.
+    """
+
+    KINDS = ("thinking", "words", "calls")
+
+    def __init__(self, session, send, every=STREAM_EVERY, clock=time.monotonic):
+        self.session, self.send, self.every, self.clock = session, send, every, clock
+        self._lock = threading.Lock()
+        self.reasoned = ""   # reasoning the server said apart
+        self.raw = ""        # the words as written, a trace in them and all
+        self.calls = ""
+        self.told = dict.fromkeys(self.KINDS, "")
+        self.last = None
+
+    def __call__(self, kind, text):
+        """A piece of `kind` (`thinking`, `words` or `calls`), appended."""
+        with self._lock:
+            if kind == "thinking":
+                self.reasoned += text
+            elif kind == "calls":
+                self.calls += text
+            else:
+                self.raw += text
+            self._tell()
+
+    def whole(self, text):
+        """Everything written so far, in place of what was: a model in ComfyUI
+        is decoded whole each time."""
+        with self._lock:
+            self.raw = text
+            self._tell()
+
+    def again(self):
+        """The exchange is asked again: what was written goes."""
+        with self._lock:
+            self.reasoned = self.raw = self.calls = ""
+            self._tell(force=True)
+
+    def done(self):
+        with self._lock:
+            self._tell(force=True)
+
+    def parts(self):
+        """-> `{thinking, words, calls}` as the person should read them now."""
+        raw, thought = self.raw, ""
+        if "</think>" in raw:
+            thought, raw = raw.rsplit("</think>", 1)
+            thought = thought.replace("<think>", "")
+        elif "<think>" in raw:
+            raw, thought = raw.split("<think>", 1)
+        return {"thinking": (self.reasoned + thought).strip("\n"), "words": raw.lstrip(), "calls": self.calls}
+
+    def _tell(self, force=False):
+        now = self.clock()
+        if not force and self.last is not None and now - self.last < self.every:
+            return
+        parts, changed = self.parts(), {}
+        for kind in self.KINDS:
+            was, now_ = self.told[kind], parts[kind]
+            if was == now_:
+                continue
+            at = 0
+            for a, b in zip(was, now_):
+                if a != b:
+                    break
+                at += 1
+            changed[kind] = [at, now_[at:]]
+        if not changed:
+            return
+        self.last = now
+        self.told = parts
+        try:
+            self.send({"session": self.session, **changed})
+        except Exception:  # noqa: BLE001 — a tab gone away does not end the exchange
+            pass
+
+
 class _Session:
     def __init__(self):
         self.held = None     # the connection of the exchange that is out, if one is
@@ -163,7 +261,7 @@ def _sweep(root):
 
 
 def turn(session, model, messages, tools, seen, backend="remote", eject=False, reasoning=None,
-         root=None, ask=None, write=None, fenced=False):
+         root=None, ask=None, write=None, fenced=False, heard=None):
     """One exchange -> the reply, as a chat-completions server gives one.
 
     `ask(model, conversation, tools, reasoning=, held=)` is a server asked with
@@ -180,6 +278,9 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
     `eject` asks the server to drop the model when the message is over: on the
     reply that calls no tool, and on any failure. Between the exchanges of one
     message it stays loaded, and `stop` drops it if the message ends there.
+
+    `heard` is a `Heard`, told what a server writes while it writes it. A
+    model in ComfyUI is heard through `write`, which the route builds with it.
     """
     if not SESSION.fullmatch(session):
         raise ValueError("bad session id")
@@ -197,10 +298,12 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
         if backend != "remote" and write is None:
             raise refine.RefineError("a model in ComfyUI is asked on ComfyUI's queue")
         body = _exchange(state, session, model, messages, tools, seen, backend, reasoning,
-                         root or log_root(), ask or refine_remote.converse, held, write, fenced)
+                         root or log_root(), ask or refine_remote.converse, held, write, fenced, heard)
         over = not body["choices"][0]["message"].get("tool_calls")
         return body
     finally:
+        if heard is not None:
+            heard.done()
         with _LOCK:
             state.held = None
             state.warm = model if eject and not over else ""
@@ -208,7 +311,7 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
             refine_remote.unload(model)
 
 
-def _exchange(state, session, model, messages, tools, seen, backend, reasoning, root, ask, held, write, fenced):
+def _exchange(state, session, model, messages, tools, seen, backend, reasoning, root, ask, held, write, fenced, heard):
     folder = os.path.join(root, session)
     new = not os.path.isdir(folder)
     os.makedirs(folder, exist_ok=True)
@@ -233,18 +336,22 @@ def _exchange(state, session, model, messages, tools, seen, backend, reasoning, 
         local = backend != "remote"
         note = ""
 
+        listening = {"heard": heard} if heard is not None else {}
+
         def written(system_text, turns_):
             """A server asked to write, where it is not a model in ComfyUI that is."""
+            if heard is not None:
+                heard.again()
             if write is not None:
                 return write(system_text, turns_)
             return refine_remote._content(ask(model, as_messages(system_text, turns_), None,
-                                              reasoning=reasoning, held=held))[0]
+                                              reasoning=reasoning, held=held, **listening))[0]
 
         try:
             body = None
             if not (local or fenced or state.fenced):
                 try:
-                    body = _native(state, ask, model, sent, tools, reasoning, held)
+                    body = _native(state, ask, model, sent, tools, reasoning, held, heard)
                 except refine_remote.ServerError as exc:
                     if not _refuses_tools(exc):
                         raise
@@ -286,7 +393,7 @@ def _refuses_tools(exc):
     return exc.code in (400, 404, 422, 501) and "tool" in str(exc.detail).lower() and "image" not in str(exc.detail).lower()
 
 
-def _native(state, ask, model, sent, tools, reasoning, held):
+def _native(state, ask, model, sent, tools, reasoning, held, heard=None):
     """The conversation as it is, with the tools as `tools`.
 
     A server that will not take a picture in a tool's answer refuses the whole
@@ -294,16 +401,19 @@ def _native(state, ask, model, sent, tools, reasoning, held):
     straight after the answers, and the session remembers to send them so.
     """
     conversation = [{"role": "system", "content": system()}, *(moved(sent) if state.moved else sent)]
+    listening = {"heard": heard} if heard is not None else {}
     try:
-        return ask(model, conversation, tools, reasoning=reasoning, held=held)
+        return ask(model, conversation, tools, reasoning=reasoning, held=held, **listening)
     except refine_remote.ServerError as exc:
         pictured = any(message.get("role") == "tool" and isinstance(message.get("content"), list) for message in sent)
         if state.moved or not pictured or exc.code not in (400, 415, 422) or _refuses_tools(exc):
             raise
         first = exc
+    if heard is not None:
+        heard.again()
     try:
         body = ask(model, [{"role": "system", "content": system()}, *moved(sent)], tools,
-                   reasoning=reasoning, held=held)
+                   reasoning=reasoning, held=held, **listening)
     except refine_remote.ServerError:
         # Not the pictures, then: the server's first words are the ones to hear.
         raise first from None

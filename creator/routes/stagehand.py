@@ -21,25 +21,36 @@ def _picture(url):
     return refine_local.to_tensor(Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))))
 
 
+def _heard(session, client_id):
+    """What the model writes, told to the tab that asked as it is written."""
+    def send(data):
+        PromptServer.instance.send_sync(stagehand.STREAM, data, client_id)
+
+    return stagehand.Heard(session, send)
+
+
 def _local(body):
     """One exchange on the model in ComfyUI. -> the reply, as a server gives one.
 
     The device is followed, and refused in the chat's words when it is gone.
     The seed is new every exchange and the temperature the chat's cold one.
+    What it writes is told to the tab as it is written.
     """
     device = str(body.get("device") or "").strip()
     if device and device not in core_models.device_options():
         raise refine.RefineError(f"the selected local LLM device '{device}' is no longer available")
+
+    heard = _heard(body["session"], body.get("client_id"))
 
     def write(system, turns):
         return refine_local.converse(
             body["model"], system, [(turn["role"], turn["text"], len(turn["images"])) for turn in turns],
             [_picture(url) for turn in turns for url in turn["images"]],
             temperature=stagehand.FENCED_TEMPERATURE, seed=-1, max_tokens=stagehand.FENCED_TOKENS,
-            **({"device": device} if device else {}))
+            heard=heard.whole, **({"device": device} if device else {}))
 
     return stagehand.turn(body["session"], body["model"], body["messages"], body["tools"], int(body["seen"]),
-                          backend="local", write=write)
+                          backend="local", write=write, heard=heard)
 
 
 def _job(body):
@@ -86,9 +97,10 @@ async def take_turn(request):
         except jobs.JobError as problem:
             return web.json_response({"error": str(problem)}, status=500)
         return web.json_response({"prompt_id": prompt_id})
+    heard = _heard(session, body.get("client_id"))
     answer_id = jobs.answer_later(
         lambda: stagehand.turn(session, model, messages, tools, seen, backend=backend,
-                               eject=body.get("eject") is True),
+                               eject=body.get("eject") is True, heard=heard),
         body.get("client_id"), (refine.RefineError, ValueError))
     return web.json_response({"answer_id": answer_id})
 

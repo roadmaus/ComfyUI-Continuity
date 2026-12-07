@@ -1598,7 +1598,7 @@ const names = (made) => made.map((item) => item.name).join(", ");
 
 const PICTURE_TOOLS = {
   make_image: {
-    doc: `Make pictures with the image model of the pre-stage, the image node beside the timeline. Only when the person asks you for a picture, an image or a still in so many words; never on your own. These are only pictures: nothing in the film changes, and they are saved with the person's renders. Each picture is named p1, p2 and so on, and you are shown it.
+    doc: `Make pictures with the image model of the pre-stage, the image node beside the timeline. Only when the person asks you for a picture, an image or a still in so many words; never on your own. These are only pictures: nothing in the film changes, and they are saved with the person's renders. The words, cast and pictures they are made from are written into the pre-stage, where the person sees them, and stay there after. Each picture is named p1, p2 and so on, and you are shown it.
 
 Args:
 ${PICTURE_ARGS_DOC}
@@ -2284,8 +2284,11 @@ function stagedIn(hand, draft, args) {
  * answered; `{kind: "result", id, name, args, content, refused, changed}` once
  * it is, the piece already changed; `{kind: "picture", id, url}` for the
  * picture of the set put on the last changing call of a reply; and
- * `{kind: "reply", message}` for each of the model's replies. `{kind: "note",
- * text}` is a sentence from the server half about how the model was asked.
+ * `{kind: "reply", message, thinking}` for each of the model's replies, with
+ * what it reasoned before it. `{kind: "note", text}` is a sentence from the
+ * server half about how the model was asked. While a reply is being written,
+ * `{kind: "stream", thinking, words, calls}` says all of it so far, a few times
+ * a second (`STREAM`).
  */
 export function refinerRequest(current = refinerSettings()) {
   const backend = current.backend === "remote" ? "remote" : "local";
@@ -2293,6 +2296,17 @@ export function refinerRequest(current = refinerSettings()) {
 }
 
 const ROUTE = "/continuity/stagehand";
+/** The socket event the server half says what the model writes on, while it
+ *  writes it (`creator/stagehand.py` `Heard`). */
+const STREAM = "mmc_stagehand_stream";
+
+/** A streamed text with one event's change on it: `[at, text]` keeps the first
+ *  `at` characters and puts `text` after them. */
+export function streamed(was, change) {
+  if (!Array.isArray(change)) return was;
+  const [at, text] = change;
+  return String(was ?? "").slice(0, Math.max(0, Number(at) || 0)) + String(text ?? "");
+}
 
 export class Stagehand {
   constructor({ timeline, apply, request = refinerRequest, windowState = () => "", told = () => {}, library = LIBRARY, styles = STYLES,
@@ -2452,7 +2466,7 @@ export class Stagehand {
     for (let turn = 0; turn < MOST_TURNS; turn++) {
       const message = await this.ask();
       this.messages.push(message);
-      this.told({ kind: "reply", message });
+      this.told({ kind: "reply", message, thinking: this.thought ?? "" });
       if (!message.tool_calls?.length) return message.content;
       let dressed = null;
       for (const call of message.tool_calls) if (await this.answer(call)) dressed = this.messages.at(-1);
@@ -2490,13 +2504,26 @@ export class Stagehand {
     const { signal } = this.abort;
     signal.throwIfAborted();
     this.queued = null;
-    const asked = runJob(ROUTE, { session: this.session, ...this.asking, messages: this.messages, tools: tools(this.allowed()), seen: this.logged },
-      { onQueued: (id) => { this.queued = id; } });
-    // Left behind by a Stop, it still ends, and nobody is listening.
-    asked.catch(() => {});
-    const body = await Promise.race([asked, new Promise((_, reject) => {
-      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-    })]);
+    // What it writes is heard while it writes it, and said on.
+    const live = this.live = { thinking: "", words: "", calls: "" };
+    const hear = ({ detail }) => {
+      if (detail?.session !== this.session || this.live !== live) return;
+      for (const kind of ["thinking", "words", "calls"]) live[kind] = streamed(live[kind], detail[kind]);
+      this.told({ kind: "stream", ...live });
+    };
+    api.addEventListener(STREAM, hear);
+    let body;
+    try {
+      const asked = runJob(ROUTE, { session: this.session, ...this.asking, messages: this.messages, tools: tools(this.allowed()), seen: this.logged },
+        { onQueued: (id) => { this.queued = id; } });
+      // Left behind by a Stop, it still ends, and nobody is listening.
+      asked.catch(() => {});
+      body = await Promise.race([asked, new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      })]);
+    } finally {
+      api.removeEventListener(STREAM, hear);
+    }
     this.queued = null;
     const { message } = body.choices[0];
     this.usage = body.usage;
@@ -2504,6 +2531,8 @@ export class Stagehand {
     if (body.note) this.told({ kind: "note", text: body.note });
     // Its own reply is in the log already.
     this.logged = this.messages.length + 1;
+    // What it reasoned, as heard, or as the reply carries it where nothing was.
+    this.thought = live.thinking || String(message.reasoning_content ?? message.reasoning ?? "");
     return { ...message, role: "assistant", content: message.content ?? "" };
   }
 

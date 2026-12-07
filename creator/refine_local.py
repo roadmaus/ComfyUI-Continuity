@@ -27,11 +27,16 @@ prose still holds a size down.
 Everything except the loading is in `refine.py`, unit-tested without torch.
 """
 
+import contextlib
 import gc
 import inspect
+import logging
 import random
+import time
 
 from .families import refine
+
+log = logging.getLogger(__name__)
 
 # What one generation is allowed to cost when the user has not said. Generation
 # is one forward pass per token, so this is the number that decides whether a
@@ -253,6 +258,57 @@ def _progress_context():
     return CurrentNodeContext(prompt_id=PROGRESS_ID, node_id=PROGRESS_ID)
 
 
+# How often what a model in ComfyUI has written so far is decoded and told.
+HEARD_EVERY = 0.15
+
+
+@contextlib.contextmanager
+def _listening(clip, heard):
+    """Tell `heard` what the model has written so far, while it writes.
+
+    Core's `generate` loop has no hook for a token, only a progress tick that
+    does not carry one. What every step does call is the model's own
+    `sample_token`, so for this one generation that method is wrapped on the
+    instance that generates: each token it picks is kept, and the whole is
+    decoded and told at most every `HEARD_EVERY` seconds, and once more at the
+    end. The wrapper is taken off however the generation ends. A core whose
+    model has no `sample_token` generates as before, unheard.
+    """
+    if heard is None:
+        yield
+        return
+    target = next((module for module in clip.cond_stage_model.modules()
+                   if callable(getattr(type(module), "sample_token", None))), None)
+    if target is None:
+        yield
+        return
+    picked, last = [], [0.0]
+    original = target.sample_token
+
+    def tell(force=False):
+        now = time.monotonic()
+        if not picked or (not force and now - last[0] < HEARD_EVERY):
+            return
+        last[0] = now
+        try:
+            heard(clip.decode(picked))
+        except Exception:  # noqa: BLE001 — a listener never breaks the generation
+            log.debug("[Continuity] telling what was written failed", exc_info=True)
+
+    def sample_token(*args, **kwargs):
+        token = original(*args, **kwargs)
+        picked.append(int(token.reshape(-1)[0]))
+        tell()
+        return token
+
+    target.sample_token = sample_token
+    try:
+        yield
+        tell(force=True)
+    finally:
+        del target.sample_token
+
+
 def converse(name, system, turns, images=(), **options):
     """One generation over a conversation -> the assistant's raw content string.
 
@@ -265,7 +321,7 @@ def converse(name, system, turns, images=(), **options):
 
 
 def chat(name, system, message, images=(), temperature=0.7, seed=-1, max_tokens=None,
-         prefill=refine.PREFILL, device="", reasoning=None, turns=None):
+         prefill=refine.PREFILL, device="", reasoning=None, turns=None, heard=None):
     """One generation -> the assistant's raw content string.
 
     The returned string carries the prefill back, because that is what the
@@ -285,6 +341,9 @@ def chat(name, system, message, images=(), temperature=0.7, seed=-1, max_tokens=
     trace), the budget grows by `refine.REASONING_ALLOWANCE`, and what comes
     back is the answer with the trace taken off. Readers find the brace
     themselves (`refine.json_object`), as they do on the remote path.
+
+    `heard(text)`, where given, is told everything written so far, trace and
+    all, a few times a second while it is written (`_listening`).
     """
     clip = load(name, device=device)
     max_tokens = refine.reply_tokens(max_tokens) if max_tokens is not None else MAX_TOKENS
@@ -315,7 +374,7 @@ def chat(name, system, message, images=(), temperature=0.7, seed=-1, max_tokens=
     # this always used; cores older than the kwarg get the same call as before.
     options = {"mtp": False} if "mtp" in inspect.signature(clip.generate).parameters else {}
     try:
-        with _progress_context():
+        with _progress_context(), _listening(clip, heard):
             generated = clip.generate(
                 tokens,
                 do_sample=float(temperature) > 0,

@@ -349,6 +349,44 @@ with tempfile.TemporaryDirectory() as root:
     assert refused(lambda: stagehand.turn("moved-b", "m", talk, TOOLS, 0, root=root, ask=down)).endswith("bad request 1"), "not the pictures: its first words are heard"
     assert len(took) == 2
 
+# ---- what the model writes, told while it writes it ---------------------------------
+
+sent, now = [], [0.0]
+heard = stagehand.Heard("2026-h", sent.append, every=1, clock=lambda: now[0])
+heard("thinking", "Hm")
+heard("words", "Ad")          # within the second: kept for later
+assert sent == [{"session": "2026-h", "thinking": [0, "Hm"]}], sent
+now[0] = 2
+heard("words", "ding")
+assert sent[-1] == {"session": "2026-h", "words": [0, "Adding"]}, sent
+heard.done()
+assert len(sent) == 2, "nothing new, nothing sent"
+# A trace written into the words is told as reasoning, and moves there when it closes.
+sent.clear()
+heard = stagehand.Heard("2026-h", sent.append, every=0)
+heard.whole("a plan")
+heard.whole("a plan</think>Done.")
+assert heard.parts() == {"thinking": "a plan", "words": "Done.", "calls": ""}, heard.parts()
+assert sent[-1] == {"session": "2026-h", "thinking": [0, "a plan"], "words": [0, "Done."]}, sent
+heard.whole("<think>again")
+assert heard.parts()["thinking"] == "again" and heard.parts()["words"] == ""
+heard("calls", "add_shot {}")
+heard.again()
+assert sent[-1] == {"session": "2026-h", "thinking": [0, ""], "calls": [0, ""]}, sent
+# A tab gone away does not end the exchange.
+stagehand.Heard("2026-h", lambda _: 1 / 0, every=0)("words", "x")
+# turn tells it what was written, through the server it asks, and sends the rest at the end.
+with tempfile.TemporaryDirectory() as root:
+    told = []
+
+    def writing(model, messages, tools, heard=None, **_):
+        heard("words", "Yes.")
+        return SAY
+
+    stagehand.turn("2026-hh", "m", [{"role": "user", "content": "go"}], [], 0, root=root, ask=writing,
+                   heard=stagehand.Heard("2026-hh", told.append, every=60))
+    assert told == [{"session": "2026-hh", "words": [0, "Yes."]}], told
+
 # ---- a server, and the Stop under it -----------------------------------------------
 
 got, hang, gone = [], threading.Event(), threading.Event()
@@ -372,6 +410,24 @@ class Server(http.server.BaseHTTPRequestHandler):
             except OSError:
                 pass
             return
+        if payload.get("stream"):
+            # A server streaming: reasoning, words, then a call in pieces, and the usage last.
+            if payload["model"] == "plain" and "stream_options" in payload:
+                raw = json.dumps({"error": {"message": "Unrecognized field: 'stream_options'"}}).encode()
+                self.send_response(400)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.end_headers()
+            for delta in STREAMED:
+                self.wfile.write(f"data: {json.dumps(delta)}\n\n".encode())
+                self.wfile.flush()
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
         refuses = payload["model"] == "strict" and "reasoning_effort" in payload
         body = {"error": {"message": "Unsupported parameter: 'reasoning_effort'"}} if refuses else SAY
         raw = json.dumps(body).encode()
@@ -381,6 +437,23 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+
+def piece(delta, finish=None):
+    return {"choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+
+
+STREAMED = [
+    piece({"role": "assistant", "reasoning_content": "The street "}),
+    piece({"reasoning_content": "needs a shot."}),
+    piece({"content": "Adding "}),
+    piece({"content": "one."}),
+    piece({"tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": "add_shot", "arguments": ""}}]}),
+    piece({"tool_calls": [{"index": 0, "function": {"arguments": "{\"seconds\""}}]}),
+    piece({"tool_calls": [{"index": 0, "function": {"arguments": ": 5}"}}]}),
+    piece({"tool_calls": [{"index": 1, "id": "c2", "function": {"name": "see_scene", "arguments": "{}"}}]}),
+    piece({}, "tool_calls"),
+    {"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 4}},
+]
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
 server.daemon_threads = True
@@ -395,6 +468,25 @@ remote.converse("m", talk, [], reasoning=True)
 assert "reasoning_effort" not in got[-1], "thinking on leaves the server's default"
 remote.converse("strict", talk, [], reasoning=False)
 assert "reasoning_effort" in got[-2] and "reasoning_effort" not in got[-1], "a server that refuses the word is asked without it"
+
+# Streamed: told as it comes, and given back whole, as a reply not streamed is.
+pieces = []
+body = remote.converse("m", talk, [], reasoning=True, heard=lambda kind, text: pieces.append((kind, text)))
+assert got[-1]["stream"] is True and got[-1]["stream_options"] == {"include_usage": True}, got[-1]
+assert body == {"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+    "role": "assistant", "content": "Adding one.", "reasoning_content": "The street needs a shot.",
+    "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "add_shot", "arguments": "{\"seconds\": 5}"}},
+                   {"id": "c2", "type": "function", "function": {"name": "see_scene", "arguments": "{}"}}]}}],
+    "usage": {"prompt_tokens": 9, "completion_tokens": 4}}, body
+assert "".join(text for kind, text in pieces if kind == "thinking") == "The street needs a shot."
+assert "".join(text for kind, text in pieces if kind == "words") == "Adding one."
+assert "".join(text for kind, text in pieces if kind == "calls") == "add_shot {\"seconds\": 5}\nsee_scene {}", pieces
+# A server that will not take stream_options is asked without them.
+remote.converse("plain", talk, [], reasoning=True, heard=lambda *_: None)
+assert "stream_options" in got[-2] and "stream_options" not in got[-1] and got[-1]["stream"] is True
+# Not asked to listen: not streamed.
+remote.converse("m", talk, [], reasoning=True)
+assert got[-1]["stream"] is False and "stream_options" not in got[-1]
 
 with tempfile.TemporaryDirectory() as root:
     stagehand.turn("wire-a", "m", talk, [], 0, reasoning=False, root=root)

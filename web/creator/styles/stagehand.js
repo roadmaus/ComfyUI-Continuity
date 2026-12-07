@@ -113,6 +113,17 @@ export const css = `
 .mmc-sh-working { display: flex; align-items: center; gap: 8px; color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); }
 .mmc-sh-working i { width: 7px; height: 7px; border-radius: 50%; background: var(--mmc-accent); animation: mmc-sh-pulse 1.1s ease-in-out infinite; }
 @keyframes mmc-sh-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+/* What the model is writing, as it writes it, and what it reasoned, kept after. */
+.mmc-sh-live { display: flex; flex-direction: column; gap: 8px; }
+.mmc-sh-live .mmc-sh-say { margin: 0; }
+.mmc-sh-thought { align-self: stretch; padding: 6px 10px; border-left: 2px solid var(--mmc-line); color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); }
+.mmc-sh-thought.live { border-left-color: var(--mmc-accent); }
+.mmc-sh-thought-head { font-size: calc(11px * var(--mmc-type)); letter-spacing: .02em; color: var(--mmc-dim); }
+summary.mmc-sh-thought-head { cursor: pointer; }
+.mmc-sh-thought summary:hover { color: var(--mmc-text); }
+.mmc-sh-live-text { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow-y: auto; line-height: 1.4; }
+.mmc-sh-live-calls { margin: 0; padding: 7px 9px; border-radius: calc(8px * var(--mmc-round)); background: var(--mmc-tint); border: 1px solid var(--mmc-line); color: var(--mmc-text);
+  font-size: calc(11.5px * var(--mmc-type)); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; }
 
 .mmc-sh-composer { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; border-top: 1px solid var(--mmc-line); }
 .mmc-sh-write { align-items: flex-end; }

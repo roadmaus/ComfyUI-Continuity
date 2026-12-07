@@ -21,12 +21,17 @@ const apiStub = "const ok = (body) => new Response(JSON.stringify(body), { statu
   + "  async fetchApi(url, init) { if (url.startsWith('/continuity/stagehand')) return fetch(url, init);\n"
   + "    return url.startsWith('/continuity/families') ? ok(CATALOG) : ok({}); },\n"
   + "  apiURL: (u) => u, getUserData: async () => new Response('{}', { status: 404 }),\n"
-  + "  storeUserData: async () => {}, addEventListener() {}, removeEventListener() {},\n"
-  + "};\n";
+  + "  storeUserData: async () => {},\n"
+  + "  addEventListener: (name, fn) => bus.addEventListener(name, fn), removeEventListener: (name, fn) => bus.removeEventListener(name, fn),\n"
+  + "};\n"
+  + "const bus = new EventTarget(); globalThis.apiBus = bus;\n";
 const appStub = `export const app = { graph: { _nodes: [] }, extensionManager: { setting: { get() {} } }, ui: { settings: { getSettingValue() {} } } }; globalThis.app = app;`;
 
 let script = [];
 const sent = [];
+// While set, the Stagehand route holds its answer until it is resolved: a
+// model still writing.
+let holding = null;
 // The saved conversations, as the server would keep them.
 const kept = new Map();
 let clock = 1000;
@@ -75,6 +80,11 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
       }
       if (url.pathname === '/continuity/stagehand') {
         sent.push(JSON.parse(route.request().postData()));
+        if (holding) {
+          const reply = await holding.promise;
+          holding = null;
+          return json({ result: reply });
+        }
         const next = script.shift();
         const message = { role: 'assistant', content: next ? '' : 'Done.' };
         if (next) message.tool_calls = next.map(([name, given], at) => ({ id: `c${sent.length}-${at}`, type: 'function', function: { name, arguments: JSON.stringify(given) } }));
@@ -206,6 +216,78 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     const undone = await page.evaluate(() => [S.serializeTimeline(one.timeline).includes('sodium light'),
       Boolean(document.querySelector('.mmc-sh-undo')), document.querySelector('.mmc-sh-log').textContent.includes('Undone.')]);
     assert.deepEqual(undone, [false, false, true]);
+  });
+
+  await check('A picture is written into the pre-stage, which waits while Stagehand works, lights up, and Undo puts it back', async () => {
+    await page.evaluate(() => {
+      const pre = { text: 'the person\'s still', locks: [], lit: 0 };
+      window.pre = pre;
+      one.preStage = { painter: () => ({ label: 'Krea 2', maxPictures: 2, edits: false, aspect: '16:9', get prompt() { return pre.text; },
+        snapshot: () => pre.text, restore: (text) => { pre.text = text; }, lock: (on) => pre.locks.push(on), lit: () => { pre.lit += 1; },
+        make: async ({ text }) => { pre.text = text; pre.locksDuring = pre.locks.slice(); return 'gull.png [output]'; } }) };
+    });
+    // The window follows the host it was opened from: move it to this piece's Pre-stage tab.
+    await page.click('#pre1');
+    if (!(await state()).open) await page.click('#pre1');
+    script = [[['make_image', { text: 'a gull over the pier' }]]];
+    await page.locator('.mmc-sh-box').fill('Make me a picture of a gull.');
+    await page.locator('.mmc-sh-box').press('Enter');
+    await page.waitForFunction(() => !talk.working && document.querySelector('.mmc-sh-undo'));
+    const told = sent.at(-1).messages.filter((message) => message.role === 'user').at(-1).content;
+    const during = await page.evaluate(() => ({ ...pre }));
+    assert.equal(typeof told === 'string' ? told.includes('the person\'s still') : JSON.stringify(told).includes('the person\'s still'), true,
+      'on the Pre-stage tab Stagehand is told what its prompt reads');
+    assert.deepEqual([during.text, during.locksDuring, during.locks, during.lit], ['a gull over the pier', [true], [true, false], 1]);
+    await page.click('.mmc-sh-undo button');
+    assert.equal(await page.evaluate(() => pre.text), 'the person\'s still');
+    await page.evaluate(() => { one.preStage = null; });
+    // Back to the Shot tab, where the checks after this one start.
+    await page.click('#shot1');
+  });
+
+  await check('What the model writes shows while it writes it, and its thinking stays in the transcript', async () => {
+    let release;
+    holding = { promise: new Promise((resolve) => { release = resolve; }) };
+    await page.locator('.mmc-sh-box').fill('Is it raining?');
+    await page.locator('.mmc-sh-box').press('Enter');
+    await page.waitForFunction(() => talk.working);
+    const say = (detail) => page.evaluate((detail) => apiBus.dispatchEvent(Object.assign(new Event('mmc_stagehand_stream'),
+      { detail: { session: talk.hand.session, ...detail } })), detail);
+    await say({ thinking: [0, 'The film has '] });
+    await say({ thinking: [13, 'rain in its text.'], words: [0, 'Yes, it'] });
+    await say({ session: 'another-talk', words: [0, 'Not this one'] });
+    await page.waitForFunction(() => document.querySelector('.mmc-sh-live .mmc-sh-say')?.textContent === 'Yes, it');
+    const live = await page.evaluate(() => ({
+      thinking: document.querySelector('.mmc-sh-live .mmc-sh-thought .mmc-sh-live-text').textContent,
+      calls: document.querySelector('.mmc-sh-live .mmc-sh-live-calls').hidden,
+      working: Boolean(document.querySelector('.mmc-sh-working')) }));
+    assert.deepEqual(live, { thinking: 'The film has rain in its text.', calls: true, working: true });
+    await say({ calls: [0, 'see_scene {}'] });
+    await page.waitForFunction(() => document.querySelector('.mmc-sh-live .mmc-sh-live-calls')?.textContent === 'see_scene {}');
+    release({ choices: [{ message: { role: 'assistant', content: 'Yes, it rains.', reasoning_content: 'The film has rain in its text.' }, finish_reason: 'stop' }] });
+    await page.waitForFunction(() => !talk.working);
+    const after = await page.evaluate(() => ({
+      live: Boolean(document.querySelector('.mmc-sh-live')),
+      thought: [...document.querySelectorAll('details.mmc-sh-thought')].at(-1)?.textContent,
+      said: [...document.querySelectorAll('.mmc-sh-say')].at(-1)?.textContent,
+      kept: talk.items.slice(-2).map((item) => item.kind) }));
+    assert.deepEqual(after, { live: false, thought: 'ThoughtThe film has rain in its text.', said: 'Yes, it rains.', kept: ['thought', 'say'] });
+  });
+
+  await check('A Stop under a reply keeps what had been written', async () => {
+    let release;
+    holding = { promise: new Promise((resolve) => { release = resolve; }) };
+    await page.locator('.mmc-sh-box').fill('Write me a long one.');
+    await page.locator('.mmc-sh-box').press('Enter');
+    await page.waitForFunction(() => talk.working);
+    await page.evaluate(() => apiBus.dispatchEvent(Object.assign(new Event('mmc_stagehand_stream'),
+      { detail: { session: talk.hand.session, thinking: [0, 'Planning the shots'], words: [0, 'First, the pier'] } })));
+    await page.waitForFunction(() => document.querySelector('.mmc-sh-live'));
+    await page.evaluate(() => talk.stop());
+    await page.waitForFunction(() => !talk.working);
+    release({ choices: [{ message: { role: 'assistant', content: 'late' }, finish_reason: 'stop' }] });
+    const kept = await page.evaluate(() => talk.items.slice(-3).map((item) => [item.kind, item.text]));
+    assert.deepEqual(kept, [['thought', 'Planning the shots'], ['say', 'First, the pier'], ['note', 'Stopped. What was done stays, as one step to undo.']]);
   });
 
   await check('A render card queues the node only when Render is pressed, and Stagehand hears what was pressed', async () => {

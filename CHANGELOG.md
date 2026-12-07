@@ -6,6 +6,25 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stagehand shows what the model writes while it writes it.** Its reasoning, its words
+and the calls it is writing, arguments and all, are drawn in the conversation a few times a
+second, and its reasoning stays afterwards, folded under **Thought**. A server is asked with
+`stream: true` and the pieces are put back together into the reply a whole one would have
+been (`refine_remote._streamed`); a model in ComfyUI is heard through its own `sample_token`,
+wrapped for one generation, since core's loop has no hook for a token
+(`refine_local._listening`). Both go through `stagehand.Heard`, which takes a trace written
+between `<think>` tags out of the words and sends only what changed, as
+`mmc_stagehand_stream`. A reply stopped or failed halfway keeps what it had written.
+
+**Stagehand writes its pictures into the pre-stage, as it writes the film into the shot.**
+It used to borrow the pre-stage for one render and leave it as it was. Now the picture's
+words, the cast they name, the pictures it builds on and its shape are written into the
+pre-stage, which redraws with them and lights its prompt, and the node is queued as it then
+stands (`painter.js`). The pre-stage waits while Stagehand works, as the Shot does, and
+**Undo what it did** puts it back with the rest of the message. On the Pre-stage tab
+Stagehand is told what its prompt reads, and on the Shot tab what a call touched lights up
+as it does in the timeline.
+
 **Stagehand is on the node's Shot and Pre-stage rails, in a window that floats.** It was
 only in the timeline and the blockout bench, as a panel pinned over the inspector. A
 button at the right end of each rail now opens it on the node itself: on the Shot rail

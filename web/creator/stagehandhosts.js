@@ -9,6 +9,9 @@
 //   header. The agent's prompt and tools are the same either way.
 // - The node has no undo stack, so a message's changes are kept on the talk
 //   (`talk.undo`) and the window offers one "Undo what it did" button.
+// - What a call touched is lit for a moment, as the timeline lights it: the
+//   prompt of a lone shot, or the film's text and the shot's block on the
+//   strip. A picture lights the pre-stage's prompt (`painter.lit`).
 // - `stagehandTool` is the rail button. It follows the talk to show the
 //   working dot and whether the window is open.
 //
@@ -82,7 +85,22 @@ export class NodeHost {
   }
 
   paintAgent() {}
-  lit() {}
+
+  /** Lead the eye to what a call touched, for a moment, as the timeline
+   *  does: a lone shot's prompt, or on the strip the film's text and the
+   *  shot's block. The view is not moved. */
+  lit({ texts = [], shot = null } = {}) {
+    const root = this.body.root;
+    if (!root?.querySelector || (!texts.length && !shot)) return;
+    const strip = root.querySelector(".mmc-tl-lane");
+    const nodes = strip
+      ? [texts.length ? root.querySelector(".mmc-tl-summary-prompt") : null, shot ? root.querySelectorAll(".mmc-tl-tick")[shot - 1] : null]
+      : [root.querySelector(".mmc-prompt")];
+    for (const node of nodes.filter(Boolean)) {
+      node.classList.add("mmc-st-lit");
+      setTimeout(() => node.classList.remove("mmc-st-lit"), 1600);
+    }
+  }
 
   agentSees() {
     const timeline = this.timeline;
@@ -92,11 +110,13 @@ export class NodeHost {
       ? "The person is on the pre-stage, the image node beside the film."
       : `The node is open on its Shot tab, showing ${shots === 1 ? "the film's only shot" : `the strip of ${shots} shots`}.`;
     const painter = this.painter();
+    const preWords = this.screen === "prestage" ? String(painter?.prompt ?? "").trim() : "";
     return [
       where,
+      preWords ? `The pre-stage's prompt reads: "${preWords.length > 400 ? `${preWords.slice(0, 400)}…` : preWords}".` : "",
       `${width && height ? `The film's frame is ${width} by ${height}. ` : ""}The longest shot this film's model renders is ${rulesFor(S.pieceFamily(timeline)).maxSeconds} s.`,
       painter ? `The pre-stage makes pictures with ${painter.label}, ${painter.aspect || "its own shape"}.` : "There is no pre-stage beside this film, so no picture can be made.",
-    ].join(" ");
+    ].filter(Boolean).join(" ");
   }
 
   castFromLibrary(member) {

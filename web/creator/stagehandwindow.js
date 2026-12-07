@@ -209,6 +209,17 @@ function touchedBy(name, args = {}, content = "") {
   return {};
 }
 
+/** Words with a reasoning trace written into them taken out: that is drawn as
+ *  the thought, apart. */
+function withoutTrace(words) {
+  const text = String(words ?? "");
+  const closed = text.lastIndexOf("</think>");
+  return (closed >= 0 ? text.slice(closed + "</think>".length) : text.replace(/<think>[\s\S]*$/, "")).trim();
+}
+
+/** The calls that write a picture's request into the pre-stage. */
+const PAINTS = new Set(["make_image", "make_still", "change_picture"]);
+
 // ---- one conversation -------------------------------------------------------------
 
 export class Talk {
@@ -222,12 +233,14 @@ export class Talk {
     this.working = false;
     this.status = "";
     this.trying = null;      // the further attempt an exchange is on, while it is
+    this.live = null;        // what the model is writing now: {thinking, words, calls}
     this.held = null;        // the piece as it stood when the message was sent
     this.draft = "";
     this.pictures = [];      // attached to the message being written, as data URLs
     this.listeners = new Set();
     this.hosts = [];         // every surface showing this piece, the newest on top
     this.undo = null;        // what the last message replaced, on a host with no undo of its own
+    this.preUndo = null;     // the pre-stage as it was before the last message changed it: {painter, text}
     this.win = null;
     this.title = "";         // named by the person, or "" for the first thing they said
     this.pinned = false;
@@ -284,6 +297,7 @@ export class Talk {
     this.pinned = saved.pinned === true;
     this.allowed = Object.fromEntries(Object.entries(saved.permissions ?? {}).filter(([, on]) => on === false));
     this.undo = null;
+    this.preUndo = null;
     if (saved.piece && saved.piece !== this.pieceKey) {
       this.items.push({ kind: "note", text: t("This conversation was about another piece. From here it works on this one.") });
     }
@@ -388,6 +402,7 @@ export class Talk {
     if (this.working) return;
     this.items = [];
     this.undo = null;
+    this.preUndo = null;
     this.title = "";
     this.pinned = false;
     this.hand = this.fresh();
@@ -433,9 +448,16 @@ export class Talk {
   async run(start) {
     this.working = true;
     this.undo = null;
+    this.preUndo = null;
     this.status = "";
     this.trying = null;
+    this.live = null;
     this.held = { state: structuredClone(this.timeline), text: S.serializeTimeline(this.timeline) };
+    // The pre-stage is written as the piece is: held, waiting while it works,
+    // and one step back with the rest.
+    const painter = this.painter?.() ?? null;
+    const preHeld = painter?.snapshot ? { painter, text: painter.snapshot() } : null;
+    painter?.lock?.(true);
     // It starts on the set the glass shows.
     const shown = this.bench?.set?.()?.id;
     if (shown) this.hand.setId = shown;
@@ -444,12 +466,15 @@ export class Talk {
     try {
       await start();
     } catch (exc) {
+      // What it was writing when it ended stays readable, before why it ended.
+      this.keepLive();
       const { kind, text } = failureOf(exc);
       if (kind === "stopped") this.items.push({ kind: "note", text: t("Stopped. What was done stays, as one step to undo.") });
       else if (kind === "limit") this.items.push({ kind: "error", quiet: true, again: true, text: t("Stagehand stopped after {n} exchanges.", { n: exc.limit }) });
       // A conversation that outgrew the model is not helped by asking again.
       else this.items.push({ kind: "error", text, again: kind !== "long", restart: kind === "long" });
     } finally {
+      this.live = null;
       // However it ended, the bench is the person's again at once, and what
       // the message did is one step back.
       this.working = false;
@@ -458,6 +483,8 @@ export class Talk {
       const held = this.held;
       this.held = null;
       this.news = "";
+      painter?.lock?.(false);
+      if (preHeld && preHeld.painter.snapshot() !== preHeld.text) this.preUndo = preHeld;
       this.bench?.oneStep(held);
       this.bench?.renderLock();
       if (this.forgetting) {
@@ -517,16 +544,37 @@ export class Talk {
   /** Put the piece back as it was before the last message, on a surface with
    *  no undo of its own. */
   undoLast() {
-    if (this.working || !this.undo) return;
-    const { held, host } = this.undo;
+    if (this.working || !(this.undo || this.preUndo)) return;
+    if (this.undo) {
+      const { held, host } = this.undo;
+      host.land(held.state);
+    }
+    if (this.preUndo) this.preUndo.painter.restore(this.preUndo.text);
     this.undo = null;
-    host.land(held.state);
+    this.preUndo = null;
     this.items.push({ kind: "note", text: t("Undone. The piece is as it was before that message.") });
     this.changed();
     this.save();
   }
 
+  /** What was being written, put in the transcript: a message that ended
+   *  under it, by a Stop or a failure, keeps what had been written. */
+  keepLive() {
+    const live = this.live;
+    this.live = null;
+    if (!live) return;
+    if (live.thinking.trim()) this.items.push({ kind: "thought", text: live.thinking.trim() });
+    const words = withoutTrace(live.words);
+    if (words) this.items.push({ kind: "say", text: words });
+  }
+
   heard(event) {
+    if (event.kind === "stream") {
+      // Drawn on its own, a few times a second: not the whole window.
+      this.live = { thinking: event.thinking, words: event.words, calls: event.calls };
+      this.win?.paintLive();
+      return;
+    }
     if (event.kind === "again") {
       // The exchange failed in a way that passes, and is being asked again.
       this.trying = event;
@@ -550,8 +598,12 @@ export class Talk {
     }
     if (event.kind === "note") this.items.push({ kind: "note", text: event.text });
     else if (event.kind === "reply") {
-      // Its words, as text: a line of what it is about to do, or its last.
-      const words = String(event.message.content ?? "").trim();
+      // What it reasoned, and its words, as text: a line of what it is about
+      // to do, or its last. What was heard while it wrote is these now.
+      this.live = null;
+      const thought = String(event.thinking ?? "").trim();
+      if (thought) this.items.push({ kind: "thought", text: thought });
+      const words = withoutTrace(event.message.content);
       if (words) this.items.push({ kind: "say", text: words });
     } else if (event.kind === "result") {
       const { content } = event;
@@ -569,6 +621,8 @@ export class Talk {
         if (event.name === "use_set") this.bench.onSet?.(this.hand.setId);
         this.bench.lit(touchedBy(event.name, event.args, content));
       }
+      // A picture is written on the pre-stage, wherever the person is.
+      if (!event.refused && PAINTS.has(event.name)) this.painter?.()?.lit?.();
     } else if (event.kind === "picture") {
       const item = this.items.findLast((entry) => entry.kind === "call" && entry.id === event.id);
       if (item) { item.pictures = [...item.pictures, event.url]; item.redraw = true; }
@@ -1128,6 +1182,7 @@ export class StagehandWindow {
       const key = live ? "live" : item.kind === "render" && item.state === "offered" ? `offer-${working}` : "";
       return { of: item, key, draw: () => this.draw(item, live) };
     });
+    if (working && this.paintLive(false)) rows.push(this.liveRow);
     if (working) {
       this.workingWords ??= el("span", {});
       this.workingLine ??= el("div", { class: "mmc-sh-working" }, [el("i", {}), this.workingWords]);
@@ -1137,9 +1192,9 @@ export class StagehandWindow {
       this.workingLine.title = trying?.text ?? "";
       rows.push(this.workingLine);
     }
-    if (this.talk.undo && !working) {
+    if ((this.talk.undo || this.talk.preUndo) && !working) {
       this.undoRow ??= el("div", { class: "mmc-sh-undo" }, [el("button", { class: "mmc-sh-btn", text: t("Undo what it did"),
-        title: t("Puts the piece back as it was before the last message."), onclick: () => this.talk.undoLast() })]);
+        title: t("Puts the piece and the pre-stage back as they were before the last message."), onclick: () => this.talk.undoLast() })]);
       rows.push(this.undoRow);
     }
     if (!rows.length) {
@@ -1151,6 +1206,41 @@ export class StagehandWindow {
     this.transcript.show(rows, { follow: "always" });
   }
 
+  /** What the model is writing now, drawn into the one row kept for it: its
+   *  reasoning, its words, and the calls it is writing. -> whether there is
+   *  anything to show. `follow`: keep the newest line in view, as the log
+   *  does when it is drawn. */
+  paintLive(follow = true) {
+    if (!this.open) return false;
+    const live = this.talk.live;
+    const shown = Boolean(live && (live.thinking || live.words || live.calls));
+    if (!this.liveRow) {
+      this.liveThinking = el("div", { class: "mmc-sh-live-text" });
+      this.liveThought = el("div", { class: "mmc-sh-thought live" }, [el("div", { class: "mmc-sh-thought-head", text: t("Thinking") }), this.liveThinking]);
+      this.liveWords = el("div", { class: "mmc-sh-say" });
+      this.liveCalls = el("pre", { class: "mmc-sh-live-calls" });
+      this.liveRow = el("div", { class: "mmc-sh-live" }, [this.liveThought, this.liveWords, this.liveCalls]);
+    }
+    if (!shown) {
+      if (this.liveRow.isConnected && follow) this.renderLog();
+      return false;
+    }
+    this.liveThinking.textContent = live.thinking;
+    this.liveThought.hidden = !live.thinking;
+    // Its words, as they come; drawn as markdown once the reply is whole.
+    this.liveWords.textContent = withoutTrace(live.words);
+    this.liveWords.hidden = !this.liveWords.textContent;
+    this.liveCalls.textContent = live.calls;
+    this.liveCalls.hidden = !live.calls;
+    // The newest of the reasoning stays in view inside its own box.
+    this.liveThinking.scrollTop = this.liveThinking.scrollHeight;
+    if (follow) {
+      if (!this.liveRow.isConnected) this.renderLog();
+      else this.log.scrollTop = this.log.scrollHeight;
+    }
+    return true;
+  }
+
   /** One line of the transcript. What the agent said is drawn from its
    *  markdown, by hand (markdown.js); nothing it wrote is parsed as HTML. */
   draw(item, live = false) {
@@ -1160,6 +1250,12 @@ export class StagehandWindow {
       return el("div", { class: "mmc-sh-user" }, [...thumbs(item.pictures, t("A picture you sent")), el("div", { class: "mmc-sh-words", text: item.text })]);
     }
     if (item.kind === "say") return el("div", { class: "mmc-sh-say mmc-md" }, markdown(item.text));
+    if (item.kind === "thought") {
+      return el("details", { class: "mmc-sh-thought" }, [
+        el("summary", { class: "mmc-sh-thought-head", text: t("Thought") }),
+        el("div", { class: "mmc-sh-live-text", text: item.text }),
+      ]);
+    }
     if (item.kind === "note") return el("div", { class: "mmc-sh-quiet", text: item.text });
     if (item.kind === "render") return this.drawRender(item);
     if (item.kind === "error") {

@@ -2,22 +2,23 @@
 //
 // The pre-stage is the node a timeline makes its stills on, with the weights,
 // LoRAs, turbo switch and sampler row the person dialled there. Stagehand is
-// asked for a picture in words and has no node of its own to render one on, so
-// it borrows that one: the pre-stage is queued alone, handed a blob of this
-// module's in place of its own for that one prompt (`queue.queueNode`'s
-// `inputs`), and the file its save node reports is the answer. Nothing is
-// written into the pre-stage: its prompt, its pictures and its undo are the
-// person's, and a picture asked for in a conversation is not a change to them.
+// asked for a picture in words and makes it there the way a hand would: the
+// request is written into the pre-stage, which redraws with it, and the node is
+// queued as it now stands. The person sees the prompt, the references and the
+// cast change on the pre-stage as they see the shot change, and the picture
+// lands on the pre-stage's own stage. Stagehand's window holds the pre-stage as
+// it was before the message, and its Undo puts it back (`snapshot`,
+// `restore`); while Stagehand works the pre-stage waits, as the Shot does
+// (`lock`).
 //
-// The blob is the node's own with its writing taken off — the same keys Clear
-// takes (`state.clearPreStage`) — and the conversation's put on: the words, the
-// cast they name, the pictures to build on, the shape. What the node is set to as a machine stays,
-// which is the point of borrowing it rather than building a render of its own.
+// What is written is the node's own blob with its writing taken off — the
+// same keys Clear takes (`state.clearPreStage`) — and the conversation's put
+// on: the words, the cast they name, the pictures to build on, the shape. What
+// the node is set to as a machine stays, which is the point of using it rather
+// than building a render of its own.
 //
 // One picture is one prompt on ComfyUI's queue, so Cancel and the progress bar
 // are the queue's, and a picture asked for while a render runs waits its turn.
-// The pre-stage's own stage hears the render as one of its own and shows it,
-// which is right: it is what the node made.
 
 import { api } from "../../../scripts/api.js";
 import { family as familyOf } from "./manifest.js";
@@ -51,8 +52,12 @@ const outputName = (saved) => `${saved.subfolder ? `${saved.subfolder}/` : ""}${
  *
  * `label` is its model's name; `maxPictures` how many pictures it reads beside
  * the words, 0 on one that reads none; `edits` whether it can change a picture
- * in place. `make({text, pictures, cast, aspect, edit, signal})` renders one picture
- * and resolves the file it saved.
+ * in place; `prompt` what its prompt reads now. `make({text, pictures, cast,
+ * aspect, edit, signal})` writes the request into the node, renders one
+ * picture and resolves the file it saved. `snapshot()` is the node's blob as
+ * text and `restore(text)` puts one back; `lock(on)` makes the node wait or
+ * frees it; `lit()` leads the eye to its prompt for a moment. `node` is the
+ * node itself.
  */
 export function painterOf(node) {
   const body = node?.mmcBody;
@@ -65,8 +70,39 @@ export function painterOf(node) {
     get maxPictures() { return reads(); },
     get edits() { return Boolean(S.PRESTAGE_REFS[own().arch]?.editFirst) && reads() > 0; },
     get aspect() { return own().aspect; },
-    make: (request) => render(id, blobFor(own(), request), request.signal),
+    get prompt() { return own().prompt ?? ""; },
+    node,
+    make: (request) => {
+      const blob = blobFor(own(), request);
+      write(body, blob);
+      return render(id, blob, request.signal);
+    },
+    snapshot: () => S.serializePreStage(own()),
+    restore: (text) => write(body, text),
+    lock: (on) => { if (body.root) body.root.inert = Boolean(on); },
+    lit: () => lightUp(body),
   };
+}
+
+/** Put `blob` into the node as its own and draw it, as Clear and a preset
+ *  do: the state in place (the editor and the node hold the same object), the
+ *  widget written, the editor mounted again, since its chips read the state
+ *  once. */
+export function write(body, blob) {
+  const next = S.parsePreStage(blob);
+  const state = body.state;
+  for (const key of Object.keys(state)) delete state[key];
+  Object.assign(state, next);
+  body.onCommit?.();
+  body.mount?.();
+}
+
+/** The pre-stage's prompt, marked for a moment: Stagehand wrote it. */
+function lightUp(body) {
+  const box = body.root?.querySelector?.(".mmc-prompt");
+  if (!box) return;
+  box.classList.add("mmc-st-lit");
+  setTimeout(() => box.classList.remove("mmc-st-lit"), 1600);
 }
 
 function labelOf(arch) {

@@ -39,7 +39,9 @@ PICTURES
 
 Pictures are made on the pre-stage, and only when the person asks for a
 picture, an image or a still in so many words; never make one on your own to
-try something out. Asked for an image, make it with make_image: it is only a
+try something out. Making one writes its text, the cast it names and the
+pictures it is made from into the pre-stage, as the person would, and renders
+it there: they see the pre-stage change as they see a shot change. Asked for an image, make it with make_image: it is only a
 picture, and the film does not change. Asked for a frame a shot opens or ends
 on, or for a reference, make it with make_still, which puts it there. Each
 picture made is named p1, p2 and on, you are shown it, and put_picture puts

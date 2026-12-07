@@ -1010,6 +1010,37 @@ async function stopped(count) {
     assert.ok(out.painter.label);
   });
 
+  await check('a picture is written into the pre-stage as a hand writes it, and can be put back', async () => {
+    const out = await page.evaluate(async () => {
+      const P = await import('/ext/web/creator/painter.js');
+      const S = window.S;
+      const own = S.emptyPreStage();
+      Object.assign(own, { prompt: 'what the person wrote', aspect: '4:3' });
+      const root = document.createElement('div');
+      root.append(Object.assign(document.createElement('div'), { className: 'mmc-prompt' }));
+      const body = { state: own, root, commits: 0, mounts: 0, onCommit() { body.commits += 1; }, mount() { body.mounts += 1; } };
+      const painter = P.painterOf({ id: 7, mmcBody: body });
+      const before = painter.snapshot();
+      const stopped = new AbortController();
+      stopped.abort();
+      // Stopped before it is queued: what is under test is what was written.
+      const made = await painter.make({ text: 'a gull over the pier', aspect: '16:9', signal: stopped.signal }).then(() => 'made', (error) => error.message);
+      const written = { prompt: body.state.prompt, aspect: body.state.aspect, same: body.state === own, commits: body.commits, mounts: body.mounts, said: painter.prompt };
+      painter.lock(true);
+      const locked = root.inert;
+      painter.lock(false);
+      painter.lit();
+      const lit = root.querySelector('.mmc-prompt').classList.contains('mmc-st-lit');
+      painter.restore(before);
+      return { made, written, locked, free: root.inert, lit, back: [body.state.prompt, body.state.aspect, painter.snapshot() === before] };
+    });
+    assert.equal(out.made, 'Stopped.');
+    assert.deepEqual(out.written, { prompt: 'a gull over the pier', aspect: '16:9', same: true, commits: 1, mounts: 1, said: 'a gull over the pier' },
+      'the request is the node\'s own now: its state, in place, written out and drawn');
+    assert.deepEqual([out.locked, out.free, out.lit], [true, false, true]);
+    assert.deepEqual(out.back, ['what the person wrote', '4:3', true]);
+  });
+
   await check('pictures are made on the pre-stage only through their tools, and only a still goes on the film', async () => {
     await open();
     await page.evaluate(() => { window.painter = null; });

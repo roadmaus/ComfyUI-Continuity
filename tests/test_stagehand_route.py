@@ -86,8 +86,11 @@ body = {"session": "2026-a", "backend": "remote", "model": "big", "device": "", 
 check("an exchange is answered with an id", post("/continuity/stagehand", body), (200, {"answer_id": "answer-3"}))
 check("addressed to the tab that asked", later[0][0], "tab")
 check("with a refusal said as a sentence", pkg.prompting.RefineError in later[0][1], True)
+heard = turned[0][1].pop("heard", None)
 check("and the agent given the request", turned,
       [(("2026-a", "big", said, [], 0), {"backend": "remote", "eject": True})])
+check("with what the model writes told to the tab that asked, by session",
+      (type(heard).__name__, getattr(heard, "session", None)), ("Heard", "2026-a"))
 # An older page still says where it is talking from: that is read past.
 check("a place from an older page is answered", post("/continuity/stagehand", {**body, "place": "reel"})[0], 200)
 check("and not handed on", "place" in turned.pop()[1], False)
@@ -136,6 +139,8 @@ with tempfile.TemporaryDirectory() as root:
     check("with the prompt in front", system.startswith(stagehand.system()), True)
     check("the conversation as turns", turns, [("user", "a street like this" if Image else "a street", 1 if Image else 0)])
     check("its pictures as tensors, in order", images, [(8, 4)] if Image else [])
+    told = options.pop("heard", None)
+    check("what it writes told to the tab as it is written", callable(told), True)
     check("on the device, cold, with a budget of its own",
           options, {"temperature": 0.3, "seed": -1, "max_tokens": stagehand.FENCED_TOKENS, "device": "cuda:1"})
     try:

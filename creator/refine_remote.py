@@ -295,7 +295,7 @@ def _opener(held):
     return urllib.request.build_opener(Plain, Secure).open
 
 
-def _request(url, key, payload=None, timeout=TIMEOUT, parse=True, held=None):
+def _request(url, key, payload=None, timeout=TIMEOUT, parse=True, held=None, read=None):
     """One HTTP exchange -> the parsed JSON body, every failure a RefineError.
 
     The provider's own complaint is worth relaying — "model not found" beats
@@ -305,12 +305,17 @@ def _request(url, key, payload=None, timeout=TIMEOUT, parse=True, held=None):
     `parse=False` is for the calls whose answer is the status alone: llama-swap
     acknowledges an unload with a bare `OK`, which as JSON would read as a
     broken reply and turn a call that worked into one that failed.
+
+    `read(response)` reads the body itself, for a reply that arrives in pieces
+    (`_streamed`); its failures are said the way a whole body's are.
     """
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     request = urllib.request.Request(url, data=data, headers=_headers(url, key),
                                      method="POST" if data else "GET")
     try:
         with (_opener(held) if held else urllib.request.urlopen)(request, timeout=timeout) as response:
+            if read is not None:
+                return read(response)
             return json.load(response) if parse else None
     except urllib.error.HTTPError as exc:
         detail = ""
@@ -492,7 +497,7 @@ def to_data_url(image):
 # only sent with a schema, and a server that cannot constrain to one still
 # answers the prompt.
 NEGOTIABLE = ("temperature", "seed", "max_tokens", "ttl", "reasoning_effort",
-              "response_format")
+              "response_format", "stream_options")
 
 
 def adapt(detail, payload):
@@ -674,7 +679,7 @@ def chat(model, system, message, images=(), temperature=0.7, seed=-1,
     return content
 
 
-def converse(model, conversation, tools, reasoning=None, held=None):
+def converse(model, conversation, tools, reasoning=None, held=None, heard=None):
     """One exchange of a conversation with tools -> the server's whole reply.
 
     For a caller that holds the conversation itself (`stagehand`): the messages
@@ -683,25 +688,114 @@ def converse(model, conversation, tools, reasoning=None, held=None):
     followed, the way `chat` follows it: off asks for no reasoning, on leaves
     the server's default, and a server that refuses the word is asked without.
     `held` is given the connection, so the caller can close it under the wait.
+
+    `heard(kind, text)`, where given, is told what the model writes while it
+    writes it: `thinking`, `words`, and `calls` (a tool's name, then its
+    arguments as they come). The reply is asked for as a stream for that, and
+    put back together into the body a whole reply would have been, so nothing
+    after this knows it was streamed.
     """
     stored = _read()
     url, key = stored.get("url", ""), stored.get("key", "")
     if not url:
         raise refine.RefineError(
             "no refiner server is configured — set its URL in the refiner's settings")
-    payload = {"model": model, "messages": conversation, "stream": False}
+    payload = {"model": model, "messages": conversation, "stream": heard is not None}
+    if heard is not None:
+        # The usage comes in the last piece only when asked for; a server that
+        # refuses the word is asked without it (`adapt`).
+        payload["stream_options"] = {"include_usage": True}
     # None is a conversation asked for in words alone (`stagehand`'s fenced form).
     if tools is not None:
         payload["tools"] = tools
     if not refine.reasoning(reasoning):
         payload["reasoning_effort"] = "none"
-    for _ in range(2):
+    read = (lambda response: _streamed(response, heard)) if heard is not None else None
+    for _ in range(3):
         try:
             body = _request(f"{url}/chat/completions", key, payload,
-                            timeout=CONVERSE_TIMEOUT, held=held)
+                            timeout=CONVERSE_TIMEOUT, held=held, read=read)
             break
         except ServerError as exc:
             if exc.code != 400 or not adapt(exc.detail, payload):
                 raise
     _content(body)
     return body
+
+
+def _streamed(response, heard):
+    """A streamed chat completion, told to `heard` as it comes and given back
+    whole, as `stream: false` would have given it.
+
+    The pieces are server-sent events, one `data:` line each, ending at
+    `[DONE]`. Words and reasoning are appended; a tool call comes in pieces
+    under its `index`, the name first and the arguments in fragments. A server
+    that ignored `stream` answers with a whole body, which is told at once.
+    """
+    if "text/event-stream" not in (response.headers.get("Content-Type") or ""):
+        body = json.load(response)
+        message = ((body.get("choices") or [{}])[0] or {}).get("message") or {}
+        for key in ("reasoning_content", "reasoning"):
+            if message.get(key):
+                heard("thinking", str(message[key]))
+        if isinstance(message.get("content"), str) and message["content"]:
+            heard("words", message["content"])
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") or {}
+            heard("calls", f"{function.get('name', '')} {function.get('arguments', '')}\n")
+        return body
+    content, reasoning, reason_key = "", "", None
+    calls, finish, extra = {}, None, {}
+    for raw in response:
+        line = raw.decode("utf-8", "replace").strip()
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            break
+        chunk = json.loads(data)
+        if chunk.get("error"):
+            error = chunk["error"]
+            detail = str((error.get("message") if isinstance(error, dict) else error) or "")[:ERROR_EXCERPT]
+            raise ServerError(f"the server failed while answering: {detail}", 500, detail)
+        for key in ("usage", "timings"):
+            if chunk.get(key):
+                extra[key] = chunk[key]
+        for choice in chunk.get("choices") or []:
+            delta = choice.get("delta") or {}
+            for key in ("reasoning_content", "reasoning"):
+                if isinstance(delta.get(key), str) and delta[key]:
+                    reason_key = reason_key or key
+                    reasoning += delta[key]
+                    heard("thinking", delta[key])
+            if isinstance(delta.get("content"), str) and delta["content"]:
+                content += delta["content"]
+                heard("words", delta["content"])
+            for piece in delta.get("tool_calls") or []:
+                at = piece.get("index", len(calls))
+                call = calls.get(at)
+                if call is None:
+                    call = calls[at] = {"id": "", "type": "function", "function": {"name": "", "arguments": ""}}
+                    if calls and len(calls) > 1:
+                        heard("calls", "\n")
+                function = piece.get("function") or {}
+                if piece.get("id"):
+                    call["id"] = piece["id"]
+                if function.get("name"):
+                    call["function"]["name"] += function["name"]
+                    heard("calls", function["name"] + " ")
+                arguments = function.get("arguments")
+                if arguments:
+                    # Some servers send the arguments as an object, whole.
+                    arguments = arguments if isinstance(arguments, str) else json.dumps(arguments)
+                    call["function"]["arguments"] += arguments
+                    heard("calls", arguments)
+            if choice.get("finish_reason"):
+                finish = choice["finish_reason"]
+    message = {"role": "assistant", "content": content}
+    if reason_key:
+        message[reason_key] = reasoning
+    if calls:
+        message["tool_calls"] = [{**call, "id": call["id"] or f"call_{at}"}
+                                 for at, call in sorted(calls.items())]
+    return {"choices": [{"index": 0, "message": message, "finish_reason": finish}], **extra}
