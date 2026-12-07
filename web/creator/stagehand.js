@@ -1586,7 +1586,9 @@ async function paint(hand, args, { aspect = null, edit = false, sources = null }
       break;
     }
   }
-  const shown = await Promise.all(made.map((item) => attachedPicture({ file: item.file, clip: false, crop: null })));
+  // At look_at's size, not a thumbnail's: this is what it judges its work by,
+  // and at 320 px a broken hand or a wrong face does not show.
+  const shown = await Promise.all(made.map((item) => attachedPicture({ file: item.file, clip: false, crop: null }, true)));
   return { made, shown, note, label: painter.label };
 }
 

@@ -6,6 +6,10 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stagehand sees the pictures it makes at a size it can judge.** It was shown each one as the
+file picker's 320 px thumbnail, where a broken hand or a wrong face does not show. It now gets
+the size `look_at` gets, 1024 px on the long side.
+
 **Stagehand shows what the model writes while it writes it.** Its reasoning, its words
 and the calls it is writing, arguments and all, are drawn in the conversation a few times a
 second, and its reasoning stays afterwards, folded under **Thought**. A server is asked with
