@@ -98,6 +98,18 @@ New tool `ask_person`, always allowed (it changes nothing).
 - Prompt: ask when the choice is the person's and changes what happens next. Not for things it
   can read from the film, and not to confirm what was just asked for.
 
+## As built
+
+Differences from the text above:
+
+- Only an obvious fault fails a check, not any visible defect.
+- There is no `watch` tool: `look_at` takes the name, with `check` to have it checked.
+- After a failed check the app asks, not the model.
+- A model in ComfyUI is given frames, not video.
+- The finished film is checked at its continuing joins, not as one clip.
+- A render's check reads the shot and film text, not the person's messages.
+- The bench cases are not written yet.
+
 ## Order of work
 
 1. `ask_person`, then the review step for pictures and its bench cases.

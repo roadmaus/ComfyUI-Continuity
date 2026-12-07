@@ -37,7 +37,7 @@ export class NodeHost {
 
   get timeline() { return this.body.timeline; }
   get talk() { return talkOf(this.body.timeline); }
-  get locked() { return Boolean(this.talk.working); }
+  get locked() { return Boolean(this.talk.busy); }
 
   /** A changed piece in place of this one, written the way an edit is. */
   land(next) {

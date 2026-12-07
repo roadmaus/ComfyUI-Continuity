@@ -36,7 +36,7 @@ import shutil
 import threading
 import time
 
-from . import refine_remote
+from . import refine_remote, stagehand_clip
 from .families import refine
 
 SESSION = re.compile(r"[a-z0-9-]{4,64}")
@@ -50,7 +50,20 @@ KEPT = 50
 # changes rarely and a server's cache of it keeps holding. A first guess.
 PICTURES_KEPT = 6
 PICTURES_DROPPED = 3
-EARLIER_PICTURE = "(an earlier picture of the set)"
+EARLIER_PICTURE = "(an earlier picture, no longer shown; look_at shows it again)"
+# How many of the clips from before the person's last message a request keeps.
+# The ones shown since are all sent, so nothing leaves the middle of a message
+# and the front of the conversation holds still for the server's cache.
+CLIPS_KEPT = 2
+# A check's report starts with `CHECKED` (written by `web/creator/stagehand.js`).
+CHECKS_KEPT = 2
+CHECKED = "Checked by a second viewer"
+EARLIER_CHECK = "(it was checked; what was found is no longer shown)"
+
+NO_VIDEO = "This server cannot play video; Stagehand's model is shown frames of a clip instead."
+PROBE = "Which digits appear in this video, in order? Answer with the digits only."
+# Whether a server's model sees video, by (server, model), once asked.
+_SEES = {}
 
 # The reply budget of a model in ComfyUI, which reserves memory for the prompt
 # plus this and so cannot be left open: sized for a list of calls. Its
@@ -177,6 +190,7 @@ class _Session:
         self.fenced = False  # the server refused tools, and is asked in plain JSON
         self.moved = False   # the server refused a picture in a tool's answer
         self.tools = ""      # the names of the tools the log last wrote down
+        self.frames_said = False  # the person was told a clip goes as frames
 
 
 _SESSIONS = {}
@@ -349,6 +363,11 @@ def _exchange(state, session, model, messages, tools, seen, backend, reasoning, 
 
         try:
             body = None
+            if any(_parts(message, "clip") for message in sent):
+                video = not local and sees_video(ask, model, held)
+                sent = shown(sent, video)
+                if not video and not local and not state.frames_said:
+                    state.frames_said, note = True, NO_VIDEO
             if not (local or fenced or state.fenced):
                 try:
                     body = _native(state, ask, model, sent, tools, reasoning, held, heard)
@@ -356,7 +375,7 @@ def _exchange(state, session, model, messages, tools, seen, backend, reasoning, 
                     if not _refuses_tools(exc):
                         raise
                     # Said once, and remembered for the conversation.
-                    state.fenced, note = True, NO_TOOLS
+                    state.fenced, note = True, " ".join(filter(None, [note, NO_TOOLS]))
             if body is None:
                 body = _fenced(written, sent, tools, local)
         except Exception as exc:
@@ -400,7 +419,10 @@ def _native(state, ask, model, sent, tools, reasoning, held, heard=None):
     request. It is asked once more with each picture moved into a user message
     straight after the answers, and the session remembers to send them so.
     """
-    conversation = [{"role": "system", "content": system()}, *(moved(sent) if state.moved else sent)]
+    # A video in a tool's answer is moved from the start; a picture only once a
+    # server has refused one there.
+    conversation = [{"role": "system", "content": system()},
+                    *(moved(sent) if state.moved else moved(sent, only=("video_url",)))]
     listening = {"heard": heard} if heard is not None else {}
     try:
         return ask(model, conversation, tools, reasoning=reasoning, held=held, **listening)
@@ -421,9 +443,13 @@ def _native(state, ask, model, sent, tools, reasoning, held, heard=None):
     return body
 
 
-def _pictures(message):
+def _parts(message, kind):
     content = message.get("content")
-    return [part for part in content if part.get("type") == "image_url"] if isinstance(content, list) else []
+    return [part for part in content if part.get("type") == kind] if isinstance(content, list) else []
+
+
+def _pictures(message):
+    return _parts(message, "image_url")
 
 
 def _words(message):
@@ -439,6 +465,7 @@ def thinned(messages):
     An older one is a line of text in what is sent. A person's pictures are the
     brief and are never taken out.
     """
+    messages = _fewer_checks(_fewer_clips(messages))
     made = [at for at, message in enumerate(messages) if message.get("role") == "tool" for _ in _pictures(message)]
     over = len(made) - PICTURES_KEPT
     if over <= 0:
@@ -458,15 +485,121 @@ def thinned(messages):
     return out
 
 
-def moved(messages):
-    """Each picture in a tool's answer, in a user message straight after the
-    answers of that reply instead."""
+def _fewer_checks(messages):
+    """The conversation with what the older checks found cut to a line.
+
+    A check's report ends in what the person chose to have done about it, which
+    stops being an instruction once it has been followed.
+    """
+    def cut(text):
+        head, found, _ = text.partition(CHECKED)
+        return head + EARLIER_CHECK if found else text
+
+    def texts(message):
+        content = message.get("content")
+        if isinstance(content, str):
+            return [content]
+        return [part.get("text", "") for part in content or [] if part.get("type") == "text"]
+
+    checked = [at for at, message in enumerate(messages)
+               if message.get("role") == "tool" and any(CHECKED in text for text in texts(message))]
+    older = set(checked[:-CHECKS_KEPT])
+    if not older:
+        return messages
+    out = []
+    for at, message in enumerate(messages):
+        if at in older:
+            content = message["content"]
+            content = cut(content) if isinstance(content, str) else [
+                {**part, "text": cut(part["text"])} if part.get("type") == "text" else part for part in content]
+            message = {**message, "content": content}
+        out.append(message)
+    return out
+
+
+def _fewer_clips(messages):
+    """The conversation with the older clips said in words.
+
+    The person's count as much as the tools': a clip is the dearest thing in a
+    request. What it was is named, so the model can look again.
+    """
+    current = max((at for at, message in enumerate(messages) if message.get("role") == "user"), default=0)
+    older = sum(len(_parts(message, "clip")) for message in messages[:current + 1])
+    drop = older - CLIPS_KEPT
+    if drop <= 0:
+        return messages
+    out = []
+    for message in messages:
+        if drop and _parts(message, "clip"):
+            parts = []
+            for part in message["content"]:
+                if part.get("type") == "clip" and drop:
+                    drop -= 1
+                    name = (part.get("clip") or {}).get("name") or "a clip"
+                    part = {"type": "text",
+                            "text": f"({name}, a clip watched earlier, no longer shown; look_at shows it again)"}
+                parts.append(part)
+            message = {**message, "content": parts}
+        out.append(message)
+    return out
+
+
+def _clip_parts(clip, video):
+    """One `clip` part as the model is sent it: the video, or frames of it."""
+    name = clip.get("name") or "a clip"
+    try:
+        url, seconds = stagehand_clip.encoded(clip.get("file"), clip.get("start"), clip.get("end"))
+        if video:
+            return [{"type": "text", "text": f"{name}, {seconds:g} s, as video without sound:"},
+                    {"type": "video_url", "video_url": {"url": url}}]
+        out = [{"type": "text", "text": f"{name}, {seconds:g} s, as frames:"}]
+        for at, picture in stagehand_clip.frames(url):
+            out.extend([{"type": "text", "text": f"t = {at:g} s"},
+                        {"type": "image_url", "image_url": {"url": picture}}])
+        return out
+    except Exception as exc:  # noqa: BLE001 — a file gone is said, not an exchange lost
+        return [{"type": "text", "text": f"({name} could not be read: {exc})"}]
+
+
+def shown(messages, video):
+    """Every `clip` part made into what is sent: `video`, or frames."""
+    out = []
+    for message in messages:
+        if _parts(message, "clip"):
+            parts = []
+            for part in message["content"]:
+                parts.extend(_clip_parts(part.get("clip") or {}, video) if part.get("type") == "clip" else [part])
+            message = {**message, "content": parts}
+        out.append(message)
+    return out
+
+
+def sees_video(ask, model, held=None):
+    """Whether this server's model really watches a video, asked once."""
+    key = (refine_remote._read().get("url", ""), model)
+    if key not in _SEES:
+        try:
+            body = ask(model, [{"role": "user", "content": [
+                {"type": "video_url", "video_url": {"url": stagehand_clip.probe_url()}},
+                {"type": "text", "text": PROBE}]}], None, reasoning=False, held=held)
+            _SEES[key] = stagehand_clip.saw(refine.THINK_RE.sub("", refine_remote._content(body)[0]))
+        except refine_remote.ServerError as exc:
+            if not 400 <= exc.code < 500 and exc.code != 501:
+                raise
+            _SEES[key] = False
+    return _SEES[key]
+
+
+def moved(messages, only=("image_url", "video_url")):
+    """What a tool's answer shows, in a user message straight after the answers
+    of that reply instead. An answer is moved when it holds one of `only`."""
     out, waiting = [], []
 
     def flush():
         if waiting:
+            what = "clips and pictures" if any(p["type"] == "video_url" for p in waiting) else "pictures"
             out.append({"role": "user", "content": [
-                {"type": "text", "text": "The pictures the tools answered with, in order:"}, *waiting]})
+                {"type": "text", "text": f"The {what} the tools answered with, in order:"}, *waiting]})
             waiting.clear()
 
     for message in messages:
@@ -474,10 +607,15 @@ def moved(messages):
             flush()
             out.append(message)
             continue
-        pictures = _pictures(message)
-        if pictures:
-            waiting.extend(pictures)
-            message = {**message, "content": "\n".join(filter(None, [_words(message), "(a picture follows)"]))}
+        if any(_parts(message, kind) for kind in only):
+            # The first words stay as the answer; the labels after them go with
+            # what they name.
+            parts = message["content"]
+            led = parts[0].get("type") == "text"
+            said = parts[0].get("text", "") if led else ""
+            waiting.extend(parts[1:] if led else parts)
+            follows = "(shown below)" if _parts(message, "video_url") else "(a picture follows)"
+            message = {**message, "content": "\n".join(filter(None, [said, follows]))}
         out.append(message)
     flush()
     return out
@@ -532,8 +670,10 @@ def turns(messages, fold=False):
     for at, message in enumerate(messages):
         role = message.get("role")
         images = [part["image_url"]["url"] for part in _pictures(message)]
+        videos = [part["video_url"]["url"] for part in _parts(message, "video_url")]
+        videos = {"videos": videos} if videos else {}
         if role == "user":
-            out.append({"role": "user", "text": _words(message), "images": images})
+            out.append({"role": "user", "text": _words(message), "images": images, **videos})
         elif role == "assistant":
             for call in message.get("tool_calls") or []:
                 names[call.get("id")] = call["function"]["name"]
@@ -544,7 +684,8 @@ def turns(messages, fold=False):
             if fold and at < current:
                 continue
             name = names.get(message.get("tool_call_id"), "a tool")
-            out.append({"role": "user", "text": f"{name} answered:\n{_words(message)}".rstrip(), "images": images})
+            out.append({"role": "user", "text": f"{name} answered:\n{_words(message)}".rstrip(), "images": images,
+                        **videos})
     return out
 
 
@@ -553,8 +694,9 @@ def as_messages(system_text, turns_):
     out = [{"role": "system", "content": system_text}]
     for turn_ in turns_:
         content = turn_["text"]
-        if turn_["images"]:
+        if turn_["images"] or turn_.get("videos"):
             content = [*({"type": "image_url", "image_url": {"url": url}} for url in turn_["images"]),
+                       *({"type": "video_url", "video_url": {"url": url}} for url in turn_.get("videos", ())),
                        {"type": "text", "text": turn_["text"]}]
         out.append({"role": turn_["role"], "content": content})
     return out

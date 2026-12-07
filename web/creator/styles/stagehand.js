@@ -2,8 +2,8 @@
 // (`stagehandhosts.js`).
 //
 // The window floats on the page itself (position: fixed), over the node, the
-// timeline or the bench, in one of three shapes set by data-shape: float, side
-// and wide. Its z-index is set from script, above whatever overlay is open.
+// timeline or the bench, in one of two shapes set by data-shape: float and
+// side. Its z-index is set from script, above whatever overlay is open.
 // Everything is a class of its own (mmc-sh-*); what the bench shows of the
 // agent (the pill on the glass, the dot on its button, the light on what a
 // call touched) is mmc-st-* and lives in the bench's own sheet.
@@ -15,8 +15,8 @@ export const css = `
 .mmc-sh[data-shape="side"] { border-radius: 0; border-width: 0 0 0 1px; }
 .mmc-sh[hidden] { display: none; }
 .mmc-sh-head { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 12px; border-bottom: 1px solid var(--mmc-line); }
-.mmc-sh-handle { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; align-self: stretch; padding: 4px 0; cursor: grab; user-select: none; touch-action: none; }
-.mmc-sh[data-shape="side"] .mmc-sh-handle, .mmc-sh[data-shape="wide"] .mmc-sh-handle { cursor: default; }
+.mmc-sh-handle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; align-self: stretch; padding: 4px 0; cursor: grab; user-select: none; touch-action: none; }
+.mmc-sh[data-shape="side"] .mmc-sh-handle { cursor: default; }
 .mmc-sh-handle:active { cursor: grabbing; }
 .mmc-sh-place { color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); white-space: nowrap; }
 .mmc-sh-shapes { display: flex; padding: 2px; border-radius: calc(8px * var(--mmc-round)); background: var(--mmc-bg); }
@@ -24,20 +24,21 @@ export const css = `
   background: none; color: var(--mmc-dim); cursor: pointer; }
 .mmc-sh-icon:hover { background: var(--mmc-wash); color: var(--mmc-strong); }
 .mmc-sh-icon[aria-pressed="true"] { background: var(--mmc-wash); color: var(--mmc-strong); }
-.mmc-sh-modelrow { padding: 6px 12px 6px 15px; border-bottom: 1px solid var(--mmc-line); }
 .mmc-sh-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .mmc-sh-title { font-size: calc(15px * var(--mmc-type)); font-weight: 700; color: var(--mmc-strong); }
-.mmc-sh-model { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); }
-.mmc-sh-model b { color: var(--mmc-strong); font-weight: 600; }
+.mmc-sh-model { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mmc-sh-down { width: 22px; height: 22px; }
+.mmc-sh-down svg { width: 15px; height: 15px; }
+/* The pack's icons are bare paths: each owner says how they are drawn. */
+.mmc-sh-down svg, .mmc-sh-round svg, .mmc-sh-cardrow svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .mmc-sh-btn { flex: none; height: 28px; padding: 0 10px; border-radius: calc(8px * var(--mmc-round)); border: 1px solid var(--mmc-edge); background: none; color: var(--mmc-text);
   font: inherit; font-size: calc(12px * var(--mmc-type)); cursor: pointer; }
 .mmc-sh-btn:hover:not(:disabled) { border-color: var(--mmc-dim); color: var(--mmc-strong); }
 .mmc-sh-btn:disabled { opacity: .45; cursor: default; }
-/* The corner to size it by: both ways when floating, one way when pinned to an edge. */
+/* The corner to size it by: both ways when floating, the width when docked. */
 .mmc-sh-grip { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; touch-action: none;
   background: linear-gradient(135deg, transparent 55%, var(--mmc-edge) 55%, var(--mmc-edge) 62%, transparent 62%, transparent 75%, var(--mmc-edge) 75%, var(--mmc-edge) 82%, transparent 82%); }
 .mmc-sh[data-shape="side"] .mmc-sh-grip { left: 0; right: auto; top: 0; bottom: 0; width: 6px; height: auto; cursor: ew-resize; background: none; }
-.mmc-sh[data-shape="wide"] .mmc-sh-grip { left: 0; right: 0; top: 0; bottom: auto; width: auto; height: 6px; cursor: ns-resize; background: none; }
 /* Folded away: a pill in the corner that says whether it is working. */
 .mmc-sh-pill { position: fixed; right: 24px; bottom: 24px; z-index: 1403; display: flex; align-items: center; gap: 9px; height: 40px; padding: 0 16px;
   border-radius: 20px; border: 1px solid var(--mmc-edge); background: var(--mmc-float); color: var(--mmc-strong); box-shadow: 0 12px 30px var(--mmc-shadow);
@@ -125,41 +126,87 @@ summary.mmc-sh-thought-head { cursor: pointer; }
 .mmc-sh-live-calls { margin: 0; padding: 7px 9px; border-radius: calc(8px * var(--mmc-round)); background: var(--mmc-tint); border: 1px solid var(--mmc-line); color: var(--mmc-text);
   font-size: calc(11.5px * var(--mmc-type)); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; }
 
-.mmc-sh-composer { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; border-top: 1px solid var(--mmc-line); }
-.mmc-sh-write { align-items: flex-end; }
-.mmc-sh-picture { flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: calc(10px * var(--mmc-round));
-  border: 1px solid var(--mmc-edge); background: none; color: var(--mmc-text); cursor: pointer; }
-.mmc-sh-picture:disabled { opacity: .45; cursor: default; }
+/* One message box, with what it carries above the words and its controls under them. */
+.mmc-sh-foot { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 12px; }
+.mmc-sh-composer { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: calc(14px * var(--mmc-round)); border: 1px solid var(--mmc-edge); background: var(--mmc-bg); }
+.mmc-sh-composer:focus-within { border-color: var(--mmc-dim); }
 /* The node's prompt box, as a message's: three classes, to sit over the box's own sheet. */
-.mmc-sh .mmc-prompt.mmc-sh-box { flex: 1; min-width: 0; min-height: 44px; max-height: 160px; overflow-y: auto; box-sizing: border-box; padding: 6px 10px; border-radius: calc(10px * var(--mmc-round));
-  border: 1px solid var(--mmc-edge); background: var(--mmc-bg); color: var(--mmc-strong); font: inherit; line-height: 1.35; }
+.mmc-sh .mmc-prompt.mmc-sh-box { min-width: 0; min-height: 40px; max-height: 160px; overflow-y: auto; box-sizing: border-box; padding: 6px 8px;
+  border: 0; background: none; color: var(--mmc-strong); font: inherit; line-height: 1.35; }
 .mmc-sh .mmc-prompt.mmc-sh-box.off { opacity: .6; }
-.mmc-sh-send { flex: none; height: 44px; padding: 0 16px; border-radius: calc(10px * var(--mmc-round)); border: 0; background: var(--mmc-accent); color: var(--mmc-on-accent);
-  font: inherit; font-weight: 700; cursor: pointer; }
-.mmc-sh-send.stop { background: none; border: 1px solid var(--mmc-dim); color: var(--mmc-strong); font-weight: 600; }
-.mmc-sh-send:disabled { opacity: .45; cursor: default; }
+.mmc-sh-round, .mmc-sh-send { flex: none; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; padding: 0; border-radius: 50%;
+  border: 1px solid var(--mmc-edge); background: none; color: var(--mmc-text); font: inherit; cursor: pointer; }
+.mmc-sh-round svg { width: 17px; height: 17px; }
+.mmc-sh-send { margin-left: auto; border-color: var(--mmc-accent); background: var(--mmc-accent); color: var(--mmc-on-accent); font-size: calc(16px * var(--mmc-type)); font-weight: 700; }
+.mmc-sh-send.stop { border-color: var(--mmc-dim); background: none; color: var(--mmc-strong); font-size: calc(11px * var(--mmc-type)); }
+.mmc-sh-round:disabled, .mmc-sh-send:disabled { opacity: .45; cursor: default; }
+.mmc-sh-quietbtn { min-width: 0; height: 28px; padding: 0 9px; border: 0; border-radius: 14px; background: none; color: var(--mmc-dim);
+  font: inherit; font-size: calc(12px * var(--mmc-type)); white-space: nowrap; cursor: pointer; }
+.mmc-sh-quietbtn:hover, .mmc-sh-quietbtn[aria-expanded="true"] { background: var(--mmc-wash); color: var(--mmc-strong); }
+.mmc-sh-modelbtn { flex: 0 1 auto; overflow: hidden; }
 .mmc-sh-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 /* What it may change here: one chip per group of tools, filled while allowed. */
 .mmc-sh-allows { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.mmc-sh-allows-label { color: var(--mmc-dim); font-size: calc(11.5px * var(--mmc-type)); margin-right: 2px; }
-.mmc-sh-allow { height: 22px; padding: 0 9px; border-radius: 11px; border: 1px solid var(--mmc-edge); background: none; color: var(--mmc-dim);
+.mmc-sh-allows[hidden] { display: none; }
+.mmc-sh-allow { height: 24px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--mmc-edge); background: none; color: var(--mmc-dim);
   font: inherit; font-size: calc(11.5px * var(--mmc-type)); cursor: pointer; text-decoration: line-through; }
 .mmc-sh-allow[aria-pressed="true"] { background: var(--mmc-wash); color: var(--mmc-strong); text-decoration: none; }
-/* The pictures made in the conversation: a row that scrolls sideways. */
-.mmc-sh-shelf { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
-.mmc-sh-shelf[hidden] { display: none; }
-.mmc-sh-made { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0; border: 0; background: none; color: var(--mmc-dim); cursor: pointer; font: inherit; font-size: calc(11px * var(--mmc-type)); }
-.mmc-sh-made img { width: 64px; height: 40px; object-fit: cover; border-radius: calc(6px * var(--mmc-round)); border: 1px solid var(--mmc-edge); background: var(--mmc-media-bg); }
-.mmc-sh-made:hover img, .mmc-sh-made:focus-visible img { border-color: var(--mmc-accent); }
-.mmc-sh-made:hover, .mmc-sh-made:focus-visible { color: var(--mmc-text); outline: none; }
 .mmc-sh-chips[hidden], .mmc-sh-note[hidden] { display: none; }
 .mmc-sh-chip { display: flex; align-items: center; gap: 7px; max-width: 100%; padding: 3px 4px; border-radius: calc(8px * var(--mmc-round)); background: var(--mmc-wash); font-size: calc(12px * var(--mmc-type)); }
-.mmc-sh-chip img { width: 34px; height: 24px; border-radius: calc(4px * var(--mmc-round)); object-fit: cover; }
+.mmc-sh-chip img { width: 40px; height: 30px; border-radius: calc(4px * var(--mmc-round)); object-fit: cover; }
 .mmc-sh-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mmc-sh-chip button { flex: none; width: 24px; height: 24px; border: 0; background: none; color: var(--mmc-dim); cursor: pointer; font: inherit; }
 .mmc-sh-note { color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); }
+/* What a message carried, large enough to know apart. */
+.mmc-sh-files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-bottom: 8px; }
+.mmc-sh-file { position: relative; width: 92px; height: 92px; padding: 0; border: 1px solid var(--mmc-edge); border-radius: calc(9px * var(--mmc-round)); overflow: hidden; background: var(--mmc-media-bg); cursor: zoom-in; }
+.mmc-sh-file img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.mmc-sh-file span { position: absolute; left: 4px; bottom: 4px; padding: 0 5px; border-radius: 6px; background: var(--mmc-scrim); color: var(--mmc-strong); font-size: calc(11px * var(--mmc-type)); }
+/* A picture it made: the picture, then where it can go. */
+.mmc-sh-cards { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.mmc-sh-card { margin: 0; border: 1px solid var(--mmc-edge); border-radius: calc(12px * var(--mmc-round)); overflow: hidden; background: var(--mmc-surface); }
+.mmc-sh-plate { display: block; width: 100%; padding: 0; border: 0; background: var(--mmc-media-bg); cursor: zoom-in; line-height: 0; }
+.mmc-sh-plate img { display: block; width: 100%; max-height: 320px; object-fit: contain; }
+.mmc-sh-cardrow { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 7px 8px; }
+.mmc-sh-cardrow b { margin-right: auto; color: var(--mmc-strong); font-size: calc(12.5px * var(--mmc-type)); }
+.mmc-sh-cardrow .mmc-sh-icon svg { width: 16px; height: 16px; }
+.mmc-sh-what { padding: 0 10px 9px; color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); white-space: pre-wrap; overflow-wrap: anywhere; }
+.mmc-sh-what[hidden] { display: none; }
+/* A finished run of steps, in one line. */
+.mmc-sh-run { color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); }
+.mmc-sh-run > summary { cursor: pointer; }
+.mmc-sh-run > summary:hover { color: var(--mmc-text); }
+.mmc-sh-run .mmc-sh-call { margin: 6px 0 0 12px; }
+/* A question waiting for the person: the one thing in the log that is theirs to do. */
+.mmc-sh-ask { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: calc(12px * var(--mmc-round));
+  border: 1px solid var(--mmc-accent); background: var(--mmc-surface); }
+.mmc-sh-ask.done { border-color: var(--mmc-line); background: none; }
+.mmc-sh-ask-head { color: var(--mmc-accent); font-size: calc(11.5px * var(--mmc-type)); }
+.mmc-sh-ask.done .mmc-sh-ask-head { color: var(--mmc-dim); }
+.mmc-sh-q { align-self: stretch; display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.mmc-sh-q legend { padding: 0 0 6px; color: var(--mmc-strong); font-weight: 600; }
+.mmc-sh-option { display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: calc(9px * var(--mmc-round)); border: 1px solid var(--mmc-edge);
+  background: none; color: var(--mmc-text); font: inherit; text-align: left; cursor: pointer; }
+.mmc-sh-option:hover:not(:disabled) { border-color: var(--mmc-dim); }
+.mmc-sh-option[aria-pressed="true"] { border-color: var(--mmc-accent); background: var(--mmc-wash); color: var(--mmc-strong); }
+.mmc-sh-option:disabled { cursor: default; }
+.mmc-sh-option img { flex: none; width: 56px; height: 40px; object-fit: cover; border-radius: calc(6px * var(--mmc-round)); background: var(--mmc-media-bg); }
+.mmc-sh-optwords { display: flex; flex-direction: column; min-width: 0; }
+.mmc-sh-optwords b { font-weight: 600; }
+.mmc-sh-optwords small { color: var(--mmc-dim); }
+.mmc-sh-own { box-sizing: border-box; height: 32px; padding: 0 10px; border-radius: calc(9px * var(--mmc-round)); border: 1px solid var(--mmc-edge); background: var(--mmc-bg); color: var(--mmc-strong); font: inherit; }
+/* What a check found, one line a thing. */
+.mmc-sh-review { display: flex; flex-direction: column; gap: 6px; padding: 9px 12px; border-left: 2px solid var(--mmc-bad); }
+.mmc-sh-review.passed { border-left-color: var(--mmc-role-voice); }
+.mmc-sh-verdict { color: var(--mmc-strong); font-weight: 600; }
+.mmc-sh-review ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: calc(12.5px * var(--mmc-type)); }
+.mmc-sh-review li { display: flex; gap: 8px; }
+.mmc-sh-review li i { flex: none; width: 12px; font-style: normal; text-align: center; }
+.mmc-sh-review li.good i { color: var(--mmc-role-voice); }
+.mmc-sh-review li.bad i { color: var(--mmc-bad); }
+.mmc-sh-review li.unsure { color: var(--mmc-dim); }
 .mmc-sh-link { margin-left: 6px; padding: 0; border: 0; background: none; color: var(--mmc-accent); font: inherit; cursor: pointer; text-decoration: underline; }
-.mmc-sh button:focus-visible, .mmc-sh-box:focus-visible { outline: 2px solid var(--mmc-accent); outline-offset: 2px; }
+.mmc-sh button:focus-visible, .mmc-sh summary:focus-visible, .mmc-sh-own:focus-visible { outline: 2px solid var(--mmc-accent); outline-offset: 2px; }
 .mmc-sh-zoom { position: absolute; z-index: 20; inset: 0; display: flex; align-items: center; justify-content: center; padding: 28px; border: 0;
   background: var(--mmc-scrim); backdrop-filter: blur(3px); cursor: zoom-out; }
 .mmc-sh-zoom img { max-width: 100%; max-height: 100%; border-radius: calc(10px * var(--mmc-round)); border: 1px solid var(--mmc-edge); box-shadow: 0 18px 50px var(--mmc-shadow); }

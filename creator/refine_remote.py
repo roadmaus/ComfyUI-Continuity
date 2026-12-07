@@ -679,7 +679,7 @@ def chat(model, system, message, images=(), temperature=0.7, seed=-1,
     return content
 
 
-def converse(model, conversation, tools, reasoning=None, held=None, heard=None):
+def converse(model, conversation, tools, reasoning=None, held=None, heard=None, options=None):
     """One exchange of a conversation with tools -> the server's whole reply.
 
     For a caller that holds the conversation itself (`stagehand`): the messages
@@ -688,6 +688,9 @@ def converse(model, conversation, tools, reasoning=None, held=None, heard=None):
     followed, the way `chat` follows it: off asks for no reasoning, on leaves
     the server's default, and a server that refuses the word is asked without.
     `held` is given the connection, so the caller can close it under the wait.
+    `options` are more of the request's fields, for a caller that is not in a
+    conversation and wants its own temperature or shape (`stagehand_review`);
+    a server that refuses one of them is asked without it (`adapt`).
 
     `heard(kind, text)`, where given, is told what the model writes while it
     writes it: `thinking`, `words`, and `calls` (a tool's name, then its
@@ -710,8 +713,9 @@ def converse(model, conversation, tools, reasoning=None, held=None, heard=None):
         payload["tools"] = tools
     if not refine.reasoning(reasoning):
         payload["reasoning_effort"] = "none"
+    payload.update(options or {})
     read = (lambda response: _streamed(response, heard)) if heard is not None else None
-    for _ in range(3):
+    for _ in range(3 + len(options or {})):
         try:
             body = _request(f"{url}/chat/completions", key, payload,
                             timeout=CONVERSE_TIMEOUT, held=held, read=read)

@@ -681,23 +681,27 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     await page.evaluate(() => {
       reel.agent.hand.made = [{ name: 'p1', file: 'stagehand/p1.png [output]', text: 'Gulls over the rock', from: [], batch: 1 },
         { name: 'p2', file: 'stagehand/p2.png [output]', text: 'Gulls over the rock', from: [], batch: 1 }];
+      reel.agent.items.push({ kind: 'call', line: 'Made p1, p2', answer: '', pictures: [], made: reel.agent.hand.made.map((one) => ({ ...one })) });
       reel.handWindow.render();
     });
-    assert.equal(await page.locator('.mmc-sh-made').count(), 2);
-    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-shelf.png') });
+    assert.equal(await page.locator('.mmc-sh-card').count(), 2);
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-cards.png') });
     await page.locator('.mmc-reel-card').nth(1).click();
-    await page.locator('.mmc-sh-made').first().click();
-    const offered = await page.evaluate(() => [...document.querySelectorAll('.mmc-pop button')].map((b) => b.textContent));
-    assert.ok(offered.some((text) => text.startsWith('Start frame of shot 2') && text.includes('last frame')), offered.join(' | '));
-    await page.locator('.mmc-pop button', { hasText: 'End frame of shot 2' }).click();
+    const card = (n) => page.locator('.mmc-sh-card').nth(n);
+    const press = async (n, words) => {
+      await card(n).locator('button', { hasText: words }).first().click();
+      return page.evaluate(() => [...document.querySelectorAll('.mmc-pop button')].map((b) => b.textContent));
+    };
+    // One end there is, on the shot selected: put straight there.
+    assert.deepEqual(await press(0, 'End'), []);
     assert.deepEqual(await page.evaluate(() => [tl.segments[1].assets.map((a) => [a.role, a.filename, a.made?.variants?.length]),
       document.querySelector('.mmc-reel-ihead b').textContent]),
       [[['last_frame', 'stagehand/p1.png [output]', 2]], '@img-1']);
     // A place that cannot take it says why, and changes nothing.
-    await page.locator('.mmc-sh-made').nth(1).click();
-    await page.locator('.mmc-pop button', { hasText: 'Start frame of shot 2' }).click();
-    assert.deepEqual(await page.evaluate(() => [tl.segments[1].assets.length, document.querySelector('.mmc-reel-plan').textContent.includes('last frame')]), [1, true]);
-    await page.evaluate(() => { reel.refusal = null; reel.agent.hand.made = []; reel.handWindow.toggle(false); reel.painter = () => null; reel.render(); });
+    await page.locator('.mmc-reel-card').nth(1).click();
+    await press(1, 'Start');
+    assert.deepEqual(await page.evaluate(() => [tl.segments[1].assets.length, document.querySelector('.mmc-sh-note').textContent.includes('last frame')]), [1, true]);
+    await page.evaluate(() => { reel.refusal = null; reel.agent.hand.made = []; reel.agent.items = []; reel.handWindow.toggle(false); reel.painter = () => null; reel.render(); });
   });
 
   if (process.env.SHOT) {

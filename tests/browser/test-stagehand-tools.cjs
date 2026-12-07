@@ -24,7 +24,7 @@ const apiStub = "const ok = (body) => new Response(JSON.stringify(body), { statu
   + "const CATALOG = " + JSON.stringify(families) + ";\n"
   + "export const api = {\n"
   + "  clientId: 'tab-1',\n"
-  + "  async fetchApi(url, init) { if (url.startsWith('/continuity/stagehand') || url.startsWith('/continuity/compiled_prompt')) return fetch(url, init);\n"
+  + "  async fetchApi(url, init) { if (url.startsWith('/continuity/stagehand') || url.startsWith('/continuity/compiled_prompt') || url.startsWith('/continuity/probe')) return fetch(url, init);\n"
   + "    return url.startsWith('/continuity/families') ? ok(CATALOG) : ok({}); },\n"
   + "  apiURL: (u) => u, getUserData: async () => new Response('{}', { status: 404 }),\n"
   + "  storeUserData: async () => {}, addEventListener() {}, removeEventListener() {},\n"
@@ -36,7 +36,7 @@ const appStub = `export const app = { graph: { _nodes: [] }, extensionManager: {
 const NAMES = ['see_scene', 'add_cast', 'change_cast', 'write_film_text', 'add_shot', 'change_shot', 'move_shot', 'remove_shot', 'set_join',
   'add_objects', 'move_object', 'resize_object', 'describe_object', 'copy_object', 'remove_objects', 'use_set', 'see_set',
   'look_overview', 'look_from', 'look_through_camera', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk',
-  'look_at', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
+  'look_at', 'put_clip', 'ask_person', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
   'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture',
   'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'find_presets', 'use_preset', 'save_preset', 'ask_render'];
 
@@ -48,6 +48,8 @@ let browser, requests = 0;
 // `[tool, arguments]`, and says "done" when the script has run out.
 let script = [], hold = null;
 const sent = [], stops = [], thumbs = [], called = new Set(), compiles = [];
+// What a check was asked, and what the next ones are to find.
+const reviews = [], verdicts = [];
 const results = [];
 async function check(name, fn) { await fn(); results.push({ name, passed: true }); }
 /** The Stop route is told and not waited for: give the word time to arrive. */
@@ -96,9 +98,14 @@ async function stopped(count) {
         return json({ passes: segments.map((segment) => ({ prompt: `${asked.creator_data.prompt ?? ''} ${segment.prompt}`.trim(), mode: 't2v' })),
           cards: Object.fromEntries(segments.map((segment, at) => [at, at])) });
       }
+      if (url.pathname === '/continuity/probe') return json({ duration: 4, width: 640, height: 360, has_audio: false });
       if (url.pathname === '/continuity/stagehand/stop') {
         stops.push(JSON.parse(route.request().postData()).session);
         return json({ stopped: false });
+      }
+      if (url.pathname === '/continuity/stagehand/review') {
+        reviews.push(JSON.parse(route.request().postData()).task);
+        return json({ result: verdicts.shift() ?? { checked: true, passed: true, asked: [], same: [], faults: [] } });
       }
       if (url.pathname === '/continuity/stagehand') {
         sent.push(JSON.parse(route.request().postData()));
@@ -154,7 +161,9 @@ async function stopped(count) {
         if (message.role !== 'tool') continue;
         const { content } = message;
         answers.push({ name: names.get(message.tool_call_id),
-          text: typeof content === 'string' ? content : content.filter((part) => part.type === 'text').map((part) => part.text).join('\n'),
+          full: typeof content === 'string' ? content : content.filter((part) => part.type === 'text').map((part) => part.text).join('\n'),
+          // What a check found follows the tool's own answer, and has checks of its own.
+          text: (typeof content === 'string' ? content : content.filter((part) => part.type === 'text').map((part) => part.text).join('\n')).split('\n\nChecked by a second viewer')[0],
           pictures: typeof content === 'string' ? 0 : content.filter((part) => /^data:image\/png;base64,.{2000}/.test(part.image_url?.url ?? '')).length });
       }
       return { said, failed, answers, applied: window.applied - before };
@@ -807,14 +816,18 @@ async function stopped(count) {
     await page.evaluate(() => { window.piece().segments[0].assets[0].filename = 'door2.png'; });
     await say('And now.', []);
     assert.deepEqual(thumbs, ['door2.png']);
-    // Closer: a picture, a clip as four frames, a cast member's pictures.
+    // Closer: a picture, a clip as the clip itself, a cast member's pictures.
     thumbs.length = 0;
     const still = await one('look_at', { handle: '@img-1', shot: 1 });
     assert.deepEqual([still.text, still.pictures], ['shot 1 @img-1, the start frame, a picture the shot opens on.', 0]);
     assert.deepEqual(thumbs, ['view:door2.png']);
-    assert.equal((await one('look_at', { handle: 'vid-1' })).text, 'shot 1 @vid-1, a reference clip, its picture only, as four frames across it, left to right and then the row below.');
-    assert.equal(thumbs.filter((name) => name.startsWith('walk.mp4@')).length, 4, thumbs.join(' '));
-    assert.match((await one('look_at', { shot: 3 })).text, /^shot 3, the finished clip, as four frames/);
+    assert.equal((await one('look_at', { what: '@vid-1' })).text, 'shot 1 @vid-1, a reference clip, its picture only.');
+    // Named to the server by file and span, not sampled into frames here.
+    assert.deepEqual(sent.at(-1).messages.at(-1).content.at(-1), { type: 'clip', clip: { file: 'walk.mp4', name: 'shot 1 @vid-1, a reference clip, its picture only', start: 1, end: 3 } });
+    assert.equal(thumbs.filter((name) => name.startsWith('walk.mp4@')).length, 0, thumbs.join(' '));
+    assert.equal((await one('look_at', { what: 'shot 3' })).text, 'shot 3, the finished clip.');
+    refusedWith(await one('look_at', { what: 'film' }), 'no finished film is known');
+    refusedWith(await one('look_at', { what: 'p4' }), 'nothing has been made or attached');
     assert.equal((await one('look_at', { handle: 'count' })).text, "@count's pictures.");
     refusedWith(await one('look_at', { handle: 'img-1' }), '@img-1 is on shots 1 and 2: say which shot');
     refusedWith(await one('look_at', { shot: 1 }), "name which of shot 1's files: @img-1, @vid-1");
@@ -824,6 +837,20 @@ async function stopped(count) {
     refusedWith(await one('look_at', {}), 'say what to look at');
   });
 
+
+  await check('put_clip puts a clip there is on a shot, to carry on from or as a reference', async () => {
+    await open({ version: 2, prompt: '', models: {}, segments: [{ prompt: 'She runs.', duration_s: 5, loras: [], assets: [] }] });
+    await page.evaluate(() => { window.hand.film = 'film.mp4 [output]'; });
+    const reference = await one('put_clip', { clip: 'film', shot: 1, as: 'reference', start: 1, end: 3 });
+    assert.ok(reference.text.startsWith('the finished film is a reference of shot 1, as @vid-1.'), reference.text);
+    assert.deepEqual((await piece()).segments[0].assets.map((a) => [a.kind, a.role, a.filename, a.trim]), [['video', 'reference', 'film.mp4 [output]', { start: 1, end: 3 }]]);
+    const on = await one('put_clip', { clip: 'film', shot: 1, as: 'continue' });
+    assert.ok(on.text.startsWith('the finished film is shot 1 now, a finished clip, and shot 2 carries on from it.'), on.text);
+    const now = await piece();
+    assert.deepEqual([now.segments.map((segment) => segment.kind ?? 'shot'), now.segments[1].continue], [['clip', 'shot'], true]);
+    refusedWith(await one('put_clip', { clip: 'p9', shot: 2, as: 'reference' }), 'there is no p9');
+    refusedWith(await one('put_clip', { clip: 'film', shot: 1, as: 'reference' }), 'shot 1 is a finished clip');
+  });
 
   await check('the settings tools read and change the frame, the model, the route and a shot\'s seed, and refuse what cannot be', async () => {
     await open({ version: 2, prompt: '', models: {},
@@ -1039,6 +1066,34 @@ async function stopped(count) {
       'the request is the node\'s own now: its state, in place, written out and drawn');
     assert.deepEqual([out.locked, out.free, out.lit], [true, false, true]);
     assert.deepEqual(out.back, ['what the person wrote', '4:3', true]);
+  });
+
+  await check('a made picture is checked by a second viewer, and what fails is put to the person before anything else runs', async () => {
+    await open();
+    await page.evaluate(() => {
+      window.painter = { label: 'Krea 2', maxPictures: 2, edits: true, async make() { return 'stagehand/check.png [output]'; } };
+      window.questions = [];
+      window.hand.question = async (questions) => { window.questions.push(questions); return [{ chosen: [questions[0].options[0].label], typed: '' }]; };
+    });
+    reviews.length = 0;
+    verdicts.push({ checked: true, passed: false, asked: [{ what: 'a red umbrella', found: 'no', where: 'her hand' }], same: [],
+      faults: [{ what: 'two thumbs', where: 'lower left', obvious: true }] });
+    const made = await say('A woman with a red umbrella.', [[['make_image', { text: 'A woman in the rain' }], ['add_shot', { text: 'x', seconds: 3 }]]]);
+    assert.deepEqual([reviews[0].request, reviews[0].made_from, reviews[0].result.url.slice(0, 22)],
+      ['A woman with a red umbrella.', 'A woman in the rain', 'data:image/png;base64,']);
+    assert.deepEqual(await page.evaluate(() => window.questions[0][0].options.map((option) => option.label)),
+      ['Missing: a red umbrella', 'two thumbs', 'Keep it as it is']);
+    assert.ok(made.answers[0].full.endsWith('p1: Asked for and not there: a red umbrella (her hand). Faults: two thumbs (lower left).\n'
+      + 'The person saw this and chose: "Missing: a red umbrella". Do that and nothing else.'), made.answers[0].full);
+    assert.ok(made.answers[1].text.startsWith('Not run: it came before the person had answered.'), made.answers[1].text);
+    assert.ok(!(await piece()).segments.some((segment) => segment.prompt === 'x'), 'the call after the question did not run');
+    // A pass asks nothing.
+    const fine = await say('Another.', [['make_image', { text: 'A gull' }]]);
+    assert.ok(fine.answers[0].full.endsWith('p2: everything asked for is there, no faults found.\nSay in a sentence what you made; the person judges it.'), fine.answers[0].full);
+    assert.equal(await page.evaluate(() => window.questions.length), 1);
+    const asked = await say('Which?', [['ask_person', { questions: [{ question: 'Which one?', options: ['The first', 'The second', 'Other'] }] }]]);
+    assert.equal(asked.answers[0].text, 'Which one? They chose "The first".');
+    refusedWith(await one('ask_person', { questions: [{ question: 'Which?', options: ['Only this'] }] }), 'needs 2 to 4 options');
   });
 
   await check('pictures are made on the pre-stage only through their tools, and only a still goes on the film', async () => {

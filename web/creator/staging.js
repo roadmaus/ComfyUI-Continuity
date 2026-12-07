@@ -378,6 +378,7 @@ class Blockout extends Reel {
       class: "mmc-overlay",
       onpointerdown: (event) => { if (event.target === this.overlay) this.close(); },
     }, [this.modal]);
+    this.overlay.dataset.surface = "";   // Stagehand's window floats over this
     // Escape puts down the path being drawn, then Stagehand's list of the cast and
     // its window, then in focus gives the window its
     // columns back, before it closes it.

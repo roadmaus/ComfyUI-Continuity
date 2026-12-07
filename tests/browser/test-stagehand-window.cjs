@@ -151,13 +151,11 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
       [true, 'Stagehand works on a film. Open this pre-stage from a Shot to use it here.']);
   });
 
-  await check('Float, Side and Wide put the window where they say, and the shape is remembered', async () => {
+  await check('Float and Side put the window where they say, and the shape is remembered', async () => {
     await page.click('#shot1');
     const shape = async (name) => { await page.click(`.mmc-sh-shapes [aria-label="${name}"]`); return state(); };
     const side = await shape('Dock to the side');
     assert.deepEqual([side.shape, side.box[0] + side.box[2], side.box[1], side.box[3]], ['side', 1400, 0, 900]);
-    const wide = await shape('Wide, along the bottom');
-    assert.deepEqual([wide.shape, wide.box[0], wide.box[2], wide.box[1] + wide.box[3]], ['wide', 12, 1376, 888]);
     const float = await shape('Float');
     assert.equal(float.shape, 'float');
     assert.ok(float.box[1] >= 110 && float.box[1] + float.box[3] <= 900 - 200 + 1, `float box ${float.box}`);
@@ -328,6 +326,7 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
   await check('The chips allow or refuse a group for this conversation, and the model is told', async () => {
     const chips = () => page.evaluate(() => [...document.querySelectorAll('.mmc-sh-allow')].map((chip) => `${chip.dataset.group}:${chip.getAttribute('aria-pressed')}`));
     assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'render:true']);
+    await page.click('.mmc-sh-quietbtn[aria-expanded]');
     await page.click('.mmc-sh-allow[data-group="model"]');
     assert.deepEqual((await chips())[2], 'model:false');
     script = [[['set_model', { model: 'ltx25' }]]];
@@ -346,6 +345,59 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'render:true']);
     await page.click('#shot1');
     if (!(await state()).open) await page.click('#shot1');
+  });
+
+  await check('A question waits with the film free, and is answered by choosing, by typing, or closed by Stop', async () => {
+    const ask = { questions: [{ question: 'Which light?', options: [{ label: 'Dawn', detail: 'cold and pale' }, { label: 'Dusk' }] }] };
+    const open = async (words) => {
+      script = [[['ask_person', ask]]];
+      await page.locator('.mmc-sh-box').fill(words);
+      await page.locator('.mmc-sh-box').press('Enter');
+      await page.waitForFunction(() => talk.pending);
+    };
+    const waiting = () => page.evaluate(() => [talk.working, talk.busy, document.querySelector('.mmc-sh-box').contentEditable,
+      document.querySelectorAll('.mmc-sh-ask:not(.done) .mmc-sh-option').length]);
+    const answered = () => sent.at(-1).messages.at(-1).content;
+    await open('Light it.');
+    assert.deepEqual(await waiting(), [true, false, 'true', 2]);
+    await page.click('.mmc-sh-ask:not(.done) .mmc-sh-option:has-text("Dusk")');
+    await page.waitForFunction(() => !talk.working);
+    assert.equal(answered(), 'Which light? They chose "Dusk".');
+    await open('Again.');
+    await page.locator('.mmc-sh-box').fill('Noon, flat.');
+    await page.locator('.mmc-sh-box').press('Enter');
+    await page.waitForFunction(() => !talk.working);
+    assert.equal(answered(), 'Which light? They wrote: "Noon, flat.".');
+    await open('Once more.');
+    await page.click('.mmc-sh-send.stop');
+    await page.waitForFunction(() => !talk.working);
+    assert.deepEqual(await page.evaluate(() => [talk.pending, talk.items.findLast((item) => item.kind === 'question').state,
+      document.querySelectorAll('.mmc-sh-option:not(:disabled)').length]), [null, 'expired', 0]);
+  });
+
+  await check('The window sits over a surface it works on and under a picker or a dialog', async () => {
+    const over = await page.evaluate(async () => {
+      const { mountOverlay, el } = await import('/ext/web/creator/dom.js');
+      const win = document.querySelector('.mmc-sh');
+      const tick = () => new Promise((done) => setTimeout(done, 20));
+      const layer = async (surface) => {
+        const overlay = el('div', { class: 'mmc-overlay' });
+        if (surface) overlay.dataset.surface = '';
+        const unmount = mountOverlay(overlay, () => {});
+        await tick();
+        return [overlay, unmount];
+      };
+      const above = (overlay) => Number(win.style.zIndex) > Number(overlay.style.zIndex);
+      const [surface, shut] = await layer(true);
+      const first = above(surface);
+      const [picker, close] = await layer(false);
+      const second = [above(surface), above(picker)];
+      close(); await tick();
+      const third = above(surface);
+      shut();
+      return [first, ...second, third];
+    });
+    assert.deepEqual(over, [true, true, false, true]);
   });
 
   const history = () => page.evaluate(() => [...document.querySelectorAll('.mmc-sh-hrow')].map((row) =>
@@ -368,7 +420,7 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     await waitFor(() => document.querySelectorAll('.mmc-sh-hrow').length === 1);
     assert.deepEqual(await history(), ['*Make it rain.']);
     await page.click('.mmc-sh-head [aria-label="Earlier conversations"]');
-    await page.click('.mmc-sh-btn:has-text("New conversation")');
+    await page.click('.mmc-sh-btn:has-text("New")');
     script = [];
     await page.locator('.mmc-sh-box').fill('Who is in it?');
     await page.locator('.mmc-sh-box').press('Enter');

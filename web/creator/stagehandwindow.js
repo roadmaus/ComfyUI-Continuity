@@ -19,7 +19,7 @@
 // window's own commit (`Reel.land`) and is drawn before the next is answered,
 // editing waits while the agent works, and a whole message is one step back.
 
-import { el } from "./dom.js";
+import { el, icon } from "./dom.js";
 import { markdown } from "./markdown.js";
 import { t } from "./i18n.js";
 import * as S from "./state.js";
@@ -27,9 +27,13 @@ import { syncStagingWords } from "./blockout.js";
 import { Stagehand, refinerRequest, MOST_PICTURES, madeOf, renderSummary, groupsOf, GROUP_WORDS } from "./stagehand.js";
 import { PromptBox, focusEnd } from "./prompt.js";
 import { openChoicePopover } from "./pills.js";
-import { viewUrl } from "./api.js";
+import { viewUrl, upload, download } from "./api.js";
+import { openPicker } from "./picker.js";
+import { openLoupe } from "./loupe.js";
+import { findingsOf } from "./stagehandcheck.js";
+import { followRender } from "./stagehandrender.js";
 import { remoteStatus, openSettings as openRefinerSettings } from "./refine.js";
-import { Transcript, failRow, failureOf, againWords, scaled, isPicture, enlarge, PICTURE_EDGE } from "./talk.js";
+import { Transcript, failRow, failureOf, againWords, scaled, enlarge, PICTURE_EDGE } from "./talk.js";
 import { listTalks, loadTalk, keepTalk, markTalk, deleteTalk, pictureUrl, titleFrom } from "./stagehandstore.js";
 
 export { scaled, PICTURE_EDGE };
@@ -78,6 +82,8 @@ export function statusOf(name, args = {}) {
     look_from: () => t("looking at the set"),
     look_through_camera: () => t("looking through the camera of shot {n}", shot),
     look_at: () => t("looking at {what}", { what: lookedAt(args) }),
+    put_clip: () => t("putting {name} on {where}", { name: args.clip ?? "", where: t("shot {n}", shot) }),
+    ask_person: () => t("waiting for your answer"),
     add_cast: () => t("adding to the cast"),
     change_cast: () => t("describing @{handle}", { handle: args.handle ?? "" }),
     write_film_text: () => t("writing the scene"),
@@ -133,6 +139,7 @@ function madeNames(content) {
 
 /** What `look_at` was asked to look at, in a few words. */
 function lookedAt(args = {}) {
+  if (args.what) return String(args.what);
   const handle = args.handle ? `@${String(args.handle).replace(/^@/, "")}` : "";
   return [handle, args.shot != null && t("on shot {n}", { n: args.shot })].filter(Boolean).join(" ") || t("an attachment");
 }
@@ -155,6 +162,8 @@ export function lineOf(name, args = {}, content = "", set = "") {
     look_from: () => t("Looked at the set from a point"),
     look_through_camera: () => t("Looked through the camera of shot {n}", shot),
     look_at: () => t("Looked at {what}", { what: lookedAt(args) }),
+    put_clip: () => t("Put {name} on {where}", { name: args.clip ?? "", where: t("shot {n}", shot) }),
+    ask_person: () => t("Asked you"),
     add_cast: () => t("Added @{handle} to the cast", { handle: args.handle ?? "" }),
     change_cast: () => t("Described @{handle}", { handle: args.handle ?? "" }),
     move_shot: () => t("Moved shot {n} to {to}", { n: args.shot, to: args.to }),
@@ -204,6 +213,7 @@ function touchedBy(name, args = {}, content = "") {
   if (name === "add_shot") return { shot: Number(/^Shot (\d+)/.exec(text)?.[1]) || null };
   if (["change_shot", "set_join", "move_camera", "keep_camera_on", "shake_camera"].includes(name)) return { shot: args.shot };
   if (name === "move_shot") return { shot: args.to };
+  if (name === "put_clip") return { shot: args.shot };
   if (["set_lora", "remove_lora"].includes(name) && args.shot != null) return { shot: args.shot };
   if (["use_style", "remove_style"].includes(name)) return args.shot != null ? { shot: args.shot } : { texts: ["look"] };
   return {};
@@ -216,6 +226,16 @@ function withoutTrace(words) {
   const closed = text.lastIndexOf("</think>");
   return (closed >= 0 ? text.slice(closed + "</think>".length) : text.replace(/<think>[\s\S]*$/, "")).trim();
 }
+
+/** The picture or first frame of each thing in a tool's answer, to draw. */
+const shownIn = (content) => (typeof content === "string" ? [] : content.map((part) => (
+  part.type === "clip" ? viewUrl(part.clip.file, { preview: true }) : part.image_url?.url)).filter(Boolean));
+
+/** A file a message carries, as the transcript draws it. */
+const attachmentUrl = (item) => viewUrl(item.file, { preview: true, ...(item.crop ? { crop: item.crop } : {}) });
+
+/** Whether a dropped or pasted file can go with a message. */
+const isMedia = (file) => /^(image|video)\//.test(file?.type ?? "");
 
 /** The calls that write a picture's request into the pre-stage. */
 const PAINTS = new Set(["make_image", "make_still", "change_picture"]);
@@ -231,12 +251,14 @@ export class Talk {
     this.painter = null;     // the pre-stage pictures are made on, as the last bench lent it
     this.items = [];         // the transcript
     this.working = false;
+    this.waiting = false;    // working, and the film is the person's: a question or a check
+    this.pending = null;     // the question being waited on: {item, resolve}
     this.status = "";
     this.trying = null;      // the further attempt an exchange is on, while it is
     this.live = null;        // what the model is writing now: {thinking, words, calls}
     this.held = null;        // the piece as it stood when the message was sent
     this.draft = "";
-    this.pictures = [];      // attached to the message being written, as data URLs
+    this.files = [];         // attached to the message being written: {file, kind, trim, crop, name}
     this.listeners = new Set();
     this.hosts = [];         // every surface showing this piece, the newest on top
     this.undo = null;        // what the last message replaced, on a host with no undo of its own
@@ -266,6 +288,7 @@ export class Talk {
       title: this.title, piece: this.pieceKey, pinned: this.pinned,
       items: this.items.map(({ redraw, ...item }) => item),
       messages: this.hand.messages, made: this.hand.made, set: this.hand.setId, permissions: this.allowed,
+      extra: { attached: this.hand.attached, film: this.hand.film },
     };
   }
 
@@ -288,11 +311,14 @@ export class Talk {
     const saved = await loadTalk(session);
     const hand = this.fresh();
     Object.assign(hand, { session: saved.session, messages: saved.messages ?? [], made: saved.made ?? [],
-      setId: saved.set ?? null, logged: (saved.messages ?? []).length });
+      setId: saved.set ?? null, logged: (saved.messages ?? []).length,
+      attached: saved.extra?.attached ?? [], film: saved.extra?.film ?? "" });
     this.hand = hand;
     this.items = (saved.items ?? []).map((item) => (Array.isArray(item.pictures) ? { ...item, pictures: item.pictures.map(pictureUrl) } : item));
     // A card offered in an earlier sitting was for the film as it was then.
     for (const item of this.items) if (item.kind === "render" && item.state === "offered") item.state = "stale";
+    // Nobody is waiting on a question from an earlier sitting.
+    for (const item of this.items) if (item.kind === "question" && item.state === "open") item.state = "expired";
     this.title = saved.title ?? "";
     this.pinned = saved.pinned === true;
     this.allowed = Object.fromEntries(Object.entries(saved.permissions ?? {}).filter(([, on]) => on === false));
@@ -325,7 +351,63 @@ export class Talk {
       told: (event) => this.heard(event),
       painter: () => this.painter?.() ?? null,
       seed: () => this.pieceSeed(),
+      question: (questions) => this.ask(questions),
     });
+  }
+
+  /** Whether an agent is changing the piece, so editing waits. It does not
+   *  while a question is open or a render is being checked. */
+  get busy() {
+    return this.working && !this.waiting;
+  }
+
+  /** Give the film back to the person while the agent waits. What it did so
+   *  far is a step of its own. */
+  pause() {
+    if (this.waiting || !this.working) return;
+    this.waiting = true;
+    this.bench?.oneStep(this.held);
+    this.pausedAt = S.serializeTimeline(this.timeline);
+    this.heldPainter?.lock?.(false);
+    this.bench?.renderLock();
+  }
+
+  /** Take the film again, from how the person left it. */
+  resume() {
+    if (!this.waiting) return;
+    this.waiting = false;
+    const text = S.serializeTimeline(this.timeline);
+    // Undoing what was done before the wait would take the person's edits too.
+    if (text !== this.pausedAt) this.undo = null;
+    this.held = { state: structuredClone(this.timeline), text };
+    this.heldPainter?.lock?.(true);
+    this.bench?.renderLock();
+  }
+
+  /** Put questions in the conversation and wait. -> the answers, one each. */
+  ask(questions) {
+    const item = { kind: "question", questions, state: "open", answers: questions.map(() => ({ chosen: [], typed: "" })) };
+    this.items.push(item);
+    this.pause();
+    this.status = t("waiting for your answer");
+    this.bench?.paintAgent();
+    return new Promise((resolve) => {
+      this.pending = { item, resolve };
+      this.win?.restore();
+      this.changed();
+    });
+  }
+
+  /** The person answered the open question. */
+  answerQuestion() {
+    const pending = this.pending;
+    if (!pending) return;
+    this.pending = null;
+    pending.item.state = "answered";
+    pending.item.redraw = true;
+    this.resume();
+    this.changed();
+    pending.resolve(pending.item.answers);
   }
 
   /** The seed the node will queue, from the newest surface that knows it: the
@@ -400,6 +482,7 @@ export class Talk {
   /** Forget what was said. The piece is not changed. */
   restart() {
     if (this.working) return;
+    this.files = [];
     this.items = [];
     this.undo = null;
     this.preUndo = null;
@@ -423,10 +506,12 @@ export class Talk {
     this.stop();
   }
 
-  send(words, pictures = []) {
+  send(words, files = []) {
     if (this.working || !refinerRequest().model) return null;
-    this.items.push({ kind: "user", text: words, pictures });
-    return this.run(() => this.hand.send(words, pictures));
+    // The names the agent will give them, in the order it holds them.
+    const next = this.hand.attached.length;
+    this.items.push({ kind: "user", text: words, files: files.map((file, at) => ({ ...file, handle: `a${next + at + 1}` })) });
+    return this.run(() => this.hand.send(words, files));
   }
 
   /** Whether the message that ended last can be gone on with: it failed, or
@@ -445,8 +530,9 @@ export class Talk {
   }
 
   /** One stretch of work, however it was started and however it ends. */
-  async run(start) {
+  async run(start, { open = false } = {}) {
     this.working = true;
+    this.waiting = open;
     this.undo = null;
     this.preUndo = null;
     this.status = "";
@@ -457,7 +543,8 @@ export class Talk {
     // and one step back with the rest.
     const painter = this.painter?.() ?? null;
     const preHeld = painter?.snapshot ? { painter, text: painter.snapshot() } : null;
-    painter?.lock?.(true);
+    this.heldPainter = painter;
+    if (!open) painter?.lock?.(true);
     // It starts on the set the glass shows.
     const shown = this.bench?.set?.()?.id;
     if (shown) this.hand.setId = shown;
@@ -477,15 +564,24 @@ export class Talk {
       this.live = null;
       // However it ended, the bench is the person's again at once, and what
       // the message did is one step back.
+      // A question left unanswered, by a Stop or a failure, is closed.
+      if (this.pending) {
+        this.pending.item.state = "expired";
+        this.pending.item.redraw = true;
+        this.pending = null;
+      }
+      const paused = this.waiting;
       this.working = false;
+      this.waiting = false;
+      this.heldPainter = null;
       this.status = "";
       this.trying = null;
-      const held = this.held;
+      const held = paused ? null : this.held;
       this.held = null;
       this.news = "";
       painter?.lock?.(false);
       if (preHeld && preHeld.painter.snapshot() !== preHeld.text) this.preUndo = preHeld;
-      this.bench?.oneStep(held);
+      if (held) this.bench?.oneStep(held);
       this.bench?.renderLock();
       if (this.forgetting) {
         this.forgetting = false;
@@ -528,8 +624,11 @@ export class Talk {
   answerRender(item, go) {
     if (this.working || item.state !== "offered") return null;
     if (go) {
+      // Listening before the press, so the prompt it queues is not missed.
+      const session = this.hand.session;
+      const stop = followRender((made) => this.checkRender(made, session));
       const why = this.bench?.renderOffered ? this.bench.renderOffered() : t("This surface cannot render.");
-      if (why) { item.problem = why; item.redraw = true; this.changed(); return why; }
+      if (why) { stop(); item.problem = why; item.redraw = true; this.changed(); return why; }
     }
     item.state = go ? "queued" : "declined";
     item.problem = "";
@@ -539,6 +638,34 @@ export class Talk {
     this.changed();
     this.save();
     return null;
+  }
+
+  /** A render started from the card has landed: check it, and where the
+   *  person wants something changed, let the model change it. Waits for
+   *  whatever is being worked on; a conversation left behind is not checked. */
+  async checkRender(made, session) {
+    if (this.hand.session !== session || !refinerRequest().model) return;
+    if (this.working) {
+      const wait = () => {
+        if (this.working) return;
+        this.listeners.delete(wait);
+        this.checkRender(made, session);
+      };
+      this.listeners.add(wait);
+      return;
+    }
+    this.items.push({ kind: "note", text: t("The render landed. Checking it.") });
+    this.win?.restore();
+    await this.run(async () => {
+      const outcome = await this.hand.checkRender(made);
+      if (!outcome) return;
+      if (!outcome.fix) { this.keptNews = outcome.report; return; }
+      this.resume();
+      await this.hand.send(outcome.report, [], { own: false });
+    }, { open: true });
+    // Said with the next message, which `run` would otherwise have cleared.
+    if (this.keptNews) this.news = this.keptNews;
+    this.keptNews = "";
   }
 
   /** Put the piece back as it was before the last message, on a surface with
@@ -584,6 +711,17 @@ export class Talk {
       return;
     }
     this.trying = null;
+    if (event.kind === "checking") {
+      this.status = t("checking {name}", { name: event.name });
+      this.bench?.paintAgent();
+      this.changed();
+      return;
+    }
+    if (event.kind === "checked") {
+      this.items.push({ kind: "review", name: event.name, file: event.file, found: event.found });
+      this.changed();
+      return;
+    }
     if (event.kind === "painting") {
       // A picture is a render: say how far along the call is, not "working".
       this.status = event.of > 1 ? t("making picture {n} of {of}", { n: event.done + 1, of: event.of }) : t("making a picture");
@@ -613,8 +751,15 @@ export class Talk {
         kind: "call", id: event.id, refused: event.refused, answer: text,
         line: lineOf(event.name, event.args, text, set),
         looks: event.name.startsWith("look_") && !event.refused,
-        pictures: typeof content === "string" ? [] : content.map((part) => part.image_url?.url).filter(Boolean),
+        pictures: shownIn(content),
       });
+      // A picture it made is a card of its own, from the file rather than the
+      // copy sent to the model.
+      if (!event.refused && PAINTS.has(event.name)) {
+        const names = /^Made ((?:p\d+(?:, )?)+)/.exec(text)?.[1]?.match(/p\d+/g) ?? [];
+        const made = this.hand.made.filter((one) => names.includes(one.name));
+        if (made.length) Object.assign(this.items.at(-1), { pictures: [], made: made.map((one) => ({ ...one })) });
+      }
       if (event.name === "ask_render" && !event.refused) this.offerRender();
       if (!event.refused && this.bench) {
         // The glass keeps the person's view, except to follow a change of set.
@@ -644,8 +789,6 @@ const ALLOW_TITLES = {
   render: "Offering a render card. Only you start a render either way.",
 };
 
-const PICTURE_ICON = "M2.5 3.5h13v11h-13z M3 13l3.5-3.5 3 3 2-2 3.5 3.5";
-
 function glyph(path, size = 18) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   for (const [key, value] of Object.entries({ width: size, height: size, viewBox: "0 0 18 18", fill: "none", stroke: "currentColor",
@@ -659,7 +802,7 @@ function glyph(path, size = 18) {
 /** Where the window's shape and place are kept: a preference of this browser,
  *  not part of any workflow. */
 const GEOMETRY_KEY = "continuity-stagehand-window";
-const SHAPES = ["float", "side", "wide"];
+const SHAPES = ["float", "side"];
 const MARGIN = 12;
 const TOP = 110;
 const STRIP = 200;
@@ -680,17 +823,13 @@ function storeGeometry(geometry) {
 }
 
 /** The window's box for a shape, inside the viewport. Float keeps what it was
- *  moved and sized to; Side and Wide are pinned to an edge and keep one size. */
+ *  moved and sized to; Side is pinned to an edge and keeps one size. */
 export function placed(geometry, viewport = { w: window.innerWidth, h: window.innerHeight }) {
   const { w: vw, h: vh } = viewport;
   const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
   if (geometry.shape === "side") {
     const w = clamp(geometry.sideW ?? 440, SMALLEST.w, vw - MARGIN * 2);
     return { x: vw - w, y: 0, w, h: vh };
-  }
-  if (geometry.shape === "wide") {
-    const h = clamp(geometry.wideH ?? 320, 220, vh - MARGIN * 2);
-    return { x: MARGIN, y: vh - h - MARGIN, w: vw - MARGIN * 2, h };
   }
   const w = clamp(geometry.w ?? 520, SMALLEST.w, vw - MARGIN * 2);
   // By default below the header row of a timeline or bench, so their own
@@ -705,10 +844,9 @@ export function placed(geometry, viewport = { w: window.innerWidth, h: window.in
 const SHAPE_ICONS = {
   float: "M5 4.5h8v9H5z",
   side: "M11 2.5h4.5v13H11z",
-  wide: "M2.5 10.5h13v5h-13z",
 };
 const SCREEN_NAMES = { blockout: "Blockout", timeline: "Timeline", shot: "Shot", prestage: "Pre-stage" };
-const SHAPE_NAMES = { float: "Float", side: "Dock to the side", wide: "Wide, along the bottom" };
+const SHAPE_NAMES = { float: "Float", side: "Dock to the side" };
 
 export class StagehandWindow {
   /** `talk`: the conversation it shows. One window per conversation, on the
@@ -719,32 +857,35 @@ export class StagehandWindow {
     this.minimised = false;
     this.geometry = storedGeometry();
     this.host = null;
-    this.modelName = el("b", {});
-    this.modelWhere = el("span", {});
-    this.changeButton = el("button", { class: "mmc-sh-btn", text: t("Change"),
-      title: t("Opens the refiner's settings. Stagehand runs on the model selected there."),
-      onclick: () => this.openSettings(this.changeButton) });
-    this.restartButton = el("button", { class: "mmc-sh-btn", text: t("New conversation"), title: t("Forget what was said. The piece is not changed."),
+    this.restartButton = el("button", { class: "mmc-sh-btn", text: t("New"), title: t("Start a new conversation. The piece is not changed."),
       onclick: () => this.talk.restart() });
     this.log = el("div", { class: "mmc-sh-log", role: "log", "aria-label": t("The conversation") });
+    // A card's picture or clip gets its height when it loads, after the log was
+    // drawn: scroll again, or what is under it (a question) is out of view.
+    for (const loaded of ["load", "loadedmetadata"]) {
+      this.log.addEventListener(loaded, () => { this.log.scrollTop = this.log.scrollHeight; }, true);
+    }
     this.transcript = new Transcript(this.log);
     this.chips = el("div", { class: "mmc-sh-chips", hidden: true });
-    // The pictures made in this conversation, newest last, each one press
-    // from going on the film.
-    this.shelf = el("div", { class: "mmc-sh-shelf", hidden: true, role: "list", "aria-label": t("Pictures made in this conversation") });
-    this.file = el("input", { type: "file", accept: "image/*", multiple: "", hidden: true,
-      onchange: () => { this.attach([...this.file.files]); this.file.value = ""; } });
-    this.pictureButton = el("button", { class: "mmc-sh-picture", "aria-label": t("Attach a picture"), onclick: () => this.file.click() }, [glyph(PICTURE_ICON)]);
+    this.addButton = el("button", { class: "mmc-sh-round", "aria-label": t("Attach a picture or a clip"),
+      title: t("Attach a picture or a clip: from your inputs or your renders"), onclick: () => this.browse() }, [icon("plus")]);
+    // What it may do here, behind one control: a chip per group of tools.
+    this.allows = el("div", { class: "mmc-sh-allows", role: "group", "aria-label": t("What Stagehand may do here"), hidden: true });
+    this.allowButton = el("button", { class: "mmc-sh-quietbtn", "aria-expanded": "false",
+      onclick: () => { this.allows.hidden = !this.allows.hidden; this.allowButton.setAttribute("aria-expanded", String(!this.allows.hidden)); } });
+    this.modelName = el("span", { class: "mmc-sh-model" });
+    this.changeButton = el("button", { class: "mmc-sh-quietbtn mmc-sh-modelbtn",
+      onclick: () => this.openSettings(this.changeButton) }, [this.modelName]);
     // The node's own prompt box, as the chat has it: `@` cites who is in the
     // piece's cast and offers the cast library, and somebody picked from there
     // is cast onto the piece, so the scene the model is told names them.
     this.box = new PromptBox({
       placeholder: t("Say what to build or change"),
       getState: () => ({ assets: [] }),
-      onInput: (text) => { this.talk.draft = text; },
+      onInput: (text) => { this.talk.draft = text; this.renderSend(); },
       onSubmit: () => this.send(),
-      // A picture out of the input folder rides the message, as a dropped one does.
-      onAttach: (row) => { this.attachRow(row); return null; },
+      // A file out of the input folder rides the message, as a picked one does.
+      onAttach: (row) => { this.attach([{ file: row.path, kind: row.kind }]); return null; },
       attachBlocked: () => null,
       getCast: () => this.talk.timeline.subjects ?? [],
       castFromLibrary: (member) => this.talk.bench?.castFromLibrary?.(member) ?? null,
@@ -752,37 +893,36 @@ export class StagehandWindow {
     this.box.root.classList.add("mmc-sh-box");
     this.box.root.setAttribute("aria-label", t("Message to Stagehand"));
     this.box.root.addEventListener("paste", (event) => {
-      const files = [...(event.clipboardData?.files ?? [])].filter(isPicture);
+      const files = [...(event.clipboardData?.files ?? [])].filter(isMedia);
       if (!files.length) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      this.attach(files);
+      this.take(files);
     }, true);
-    this.sendButton = el("button", { class: "mmc-sh-send", onclick: () => (this.talk.working ? this.talk.stop() : this.send()) });
+    this.sendButton = el("button", { class: "mmc-sh-send", onclick: () => this.press() });
     this.note = el("div", { class: "mmc-sh-note", hidden: true });
-    // What it may do here: a chip per group of tools, pressed while allowed.
-    this.allows = el("div", { class: "mmc-sh-allows", role: "group", "aria-label": t("What Stagehand may do here") });
     this.head = this.buildHead();
     this.node = el("section", {
       class: "mmc-sh", hidden: true, "aria-label": t("Stagehand"),
       ondragover: (event) => { if ([...(event.dataTransfer?.types ?? [])].includes("Files")) event.preventDefault(); },
       ondrop: (event) => {
-        const files = [...(event.dataTransfer?.files ?? [])].filter(isPicture);
+        const files = [...(event.dataTransfer?.files ?? [])].filter(isMedia);
         if (!files.length) return;
         event.preventDefault();
         event.stopPropagation();
-        this.attach(files);
+        this.take(files);
       },
     }, [
       this.head,
       this.history = el("nav", { class: "mmc-sh-history", hidden: true, "aria-label": t("Earlier conversations") }),
-      el("div", { class: "mmc-sh-row mmc-sh-modelrow", title: t("Designed for larger models, 27B and up.") }, [el("span", { class: "mmc-sh-model" }, [this.modelName, this.modelWhere]), this.changeButton]),
       this.log,
-      el("div", { class: "mmc-sh-composer" }, [
+      el("div", { class: "mmc-sh-foot" }, [
         this.allows,
-        this.shelf,
-        this.chips,
-        el("div", { class: "mmc-sh-row mmc-sh-write" }, [this.pictureButton, this.box.root, this.sendButton, this.file]),
+        el("div", { class: "mmc-sh-composer" }, [
+          this.chips,
+          this.box.root,
+          el("div", { class: "mmc-sh-row" }, [this.addButton, this.allowButton, this.changeButton, this.sendButton]),
+        ]),
         this.note,
       ]),
     ]);
@@ -808,23 +948,24 @@ export class StagehandWindow {
     window.addEventListener("resize", this.onViewport);
   }
 
-  /** The header: the title to move it by, the shape, minimise and close. */
+  /** The header: the title to move it by, which opens the earlier
+   *  conversations, then new, the shape, minimise and close. */
   buildHead() {
     // The conversation's name; a double click renames it.
     // On the handle, not the words: the drag captures the pointer, so the
     // double click lands on the handle.
     this.titleWords = el("span", { class: "mmc-sh-title", text: t("Stagehand") });
+    this.historyButton = el("button", { class: "mmc-sh-icon mmc-sh-down", "aria-label": t("Earlier conversations"), title: t("Earlier conversations"),
+      "aria-pressed": "false", onclick: () => this.toggleHistory() }, [icon("chevron")]);
     this.headTitle = el("div", { class: "mmc-sh-handle", title: t("Drag to move. Double-click to rename."), ondblclick: () => this.renaming() }, [
       this.titleWords,
+      this.historyButton,
       this.screenWords = el("span", { class: "mmc-sh-place" }),
     ]);
-    this.historyButton = el("button", { class: "mmc-sh-icon", "aria-label": t("Earlier conversations"), title: t("Earlier conversations"),
-      "aria-pressed": "false", onclick: () => this.toggleHistory() }, [glyph("M9 3a6 6 0 1 1 0 12A6 6 0 0 1 9 3z M9 6v3.2l2.2 1.6")]);
     this.shapeButtons = SHAPES.map((shape) => el("button", { class: "mmc-sh-icon", "aria-label": t(SHAPE_NAMES[shape]), title: t(SHAPE_NAMES[shape]),
       onclick: () => this.setShape(shape) }, [glyph(`M2.5 2.5h13v13h-13z ${SHAPE_ICONS[shape]}`)]));
     return el("div", { class: "mmc-sh-head" }, [
       this.headTitle,
-      this.historyButton,
       this.restartButton,
       el("div", { class: "mmc-sh-shapes", role: "group", "aria-label": t("Window shape") }, this.shapeButtons),
       el("button", { class: "mmc-sh-icon", "aria-label": t("Minimise"), title: t("Minimise. It goes on working."), onclick: () => this.minimise() }, [glyph("M4 13.5h10")]),
@@ -832,8 +973,8 @@ export class StagehandWindow {
     ]);
   }
 
-  /** Move the window by its title, or size it by its corner. Side and Wide
-   *  are pinned to an edge, so there only their one free size changes. */
+  /** Move the window by its title, or size it by its corner. Docked, it is
+   *  pinned to an edge, so only its width changes. */
   dragging(handle, kind) {
     handle.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || event.target.closest("button") || event.target.isContentEditable) return;
@@ -846,7 +987,6 @@ export class StagehandWindow {
         const { box } = start;
         if (kind === "move") Object.assign(this.geometry, { x: box.x + dx, y: box.y + dy });
         else if (this.geometry.shape === "side") this.geometry.sideW = box.w - dx;
-        else if (this.geometry.shape === "wide") this.geometry.wideH = box.h - dy;
         else Object.assign(this.geometry, { w: box.w + dx, h: box.h + dy });
         this.layout();
       };
@@ -985,10 +1125,14 @@ export class StagehandWindow {
     this.shapeButtons.forEach((button, at) => button.setAttribute("aria-pressed", String(SHAPES[at] === this.geometry.shape)));
   }
 
-  /** Above every overlay that is open, and under the popovers opened from it
-   *  (`floatAbove` puts those 5 over the overlays). */
+  /** Above the surfaces it works on (the timeline and the blockout, marked
+   *  `data-surface`), and under every other overlay: a file picker or a dialog
+   *  has to be reachable, whoever opened it. The popovers opened from the
+   *  window go over it (`floatAbove`). */
   raise() {
-    const z = String(1400 + document.querySelectorAll(".mmc-overlay").length * 10 + 3);
+    const open = [...document.querySelectorAll(".mmc-overlay")];
+    const dialog = open.findIndex((overlay) => !("surface" in overlay.dataset));
+    const z = String(dialog < 0 ? 1400 + open.length * 10 + 3 : 1400 + dialog * 10 - 7);
     this.node.style.zIndex = z;
     this.pill.style.zIndex = z;
   }
@@ -1008,6 +1152,7 @@ export class StagehandWindow {
   }
 
   restore() {
+    if (!this.minimised) return;
     this.minimised = false;
     this.pill.hidden = true;
     this.toggle(true);
@@ -1058,68 +1203,82 @@ export class StagehandWindow {
     focusEnd(this.box.root);
   }
 
-  /** The pictures made in this conversation. */
-  renderShelf() {
-    const made = this.talk.hand.made ?? [];
-    this.shelf.hidden = !made.length;
-    const key = made.map((item) => item.file).join("|");
-    if (this.shelf.dataset.key === key) return;
-    this.shelf.dataset.key = key;
-    this.shelf.replaceChildren(...made.map((item) => el("button", {
-      class: "mmc-sh-made", role: "listitem", title: t("{name}: put it on the film, or look closer", { name: item.name }),
-      "aria-label": t("{name}: put it on the film, or look closer", { name: item.name }),
-      onclick: (event) => this.offer(event.currentTarget, item),
-    }, [el("img", { src: viewUrl(item.file, { preview: true }), alt: "" }), el("span", { text: item.name })])));
-  }
-
-  /** Where one of the conversation's pictures can go, as a list to pick from. */
-  offer(anchor, item) {
-    const look = { label: t("Look closer"), look: true };
-    const spots = this.talk.bench?.pictureSpots?.() ?? [];
-    openChoicePopover(anchor, {
-      title: t("{name} on the film", { name: item.name }),
-      options: [...spots, look],
-      label: (option) => option.label,
-      sub: (option) => option.why ?? null,
-      onPick: (option) => {
-        if (option.look) { this.enlarge(viewUrl(item.file)); return; }
-        const together = this.talk.hand.made.filter((other) => other.batch === item.batch);
-        this.talk.bench?.putPicture(option.place, item.file, madeOf(item, together));
-      },
-    });
-  }
-
   openSettings(anchor) {
     openRefinerSettings(anchor, () => this.render(), S.pieceFamily(this.talk.timeline));
   }
 
-  async attachRow(row) {
-    if (row.kind !== "image") { this.said = t("Only a picture can go with a message."); this.render(); return; }
-    const blob = await (await fetch(viewUrl(row.path))).blob();
-    this.attach([new File([blob], row.path.split("/").pop(), { type: blob.type })]);
+  /** The pack's own file picker, over the inputs and the renders. */
+  async browse() {
+    const room = MOST_PICTURES - this.talk.files.length;
+    if (room <= 0) { this.say(t("A message carries up to {n} files.", { n: MOST_PICTURES })); return; }
+    const chosen = await openPicker({
+      kinds: ["image", "video", "renders"], kind: "image",
+      capacity: () => ({ used: this.talk.files.length, max: MOST_PICTURES, filesLeft: room }),
+    });
+    if (!chosen?.length) return;
+    this.attach(chosen.map((asset) => ({ file: asset.path, kind: asset.kind, trim: asset.trim ?? null, crop: asset.crop ?? null })));
   }
 
-  async attach(files) {
-    for (const file of files.filter(isPicture)) {
-      if (this.talk.pictures.length >= MOST_PICTURES) { this.said = t("A message carries up to {n} pictures.", { n: MOST_PICTURES }); break; }
-      try {
-        this.talk.pictures.push({ name: file.name || t("a picture"), url: await scaled(file) });
-      } catch {
-        this.said = t("{name} could not be read as a picture.", { name: file.name || t("That file") });
-      }
+  say(words) {
+    this.said = words;
+    this.render();
+  }
+
+  /** Put files on the message being written. */
+  attach(files) {
+    for (const item of files) {
+      if (item.kind !== "image" && item.kind !== "video") { this.said = t("Only a picture or a clip can go with a message."); continue; }
+      if (this.talk.files.length >= MOST_PICTURES) { this.said = t("A message carries up to {n} files.", { n: MOST_PICTURES }); break; }
+      this.talk.files.push({ ...item, name: item.file.replace(/ \[(input|output|temp)\]$/, "").split("/").pop() });
     }
     this.render();
   }
 
+  /** Files dropped or pasted from outside go into the inputs first, so that
+   *  everything a message carries is a file that can be put on the film. */
+  async take(files) {
+    for (const file of files) {
+      try {
+        const asset = await upload(file);
+        this.attach([{ file: asset.path, kind: asset.kind }]);
+      } catch (problem) {
+        this.say(t("{name} could not be attached: {why}", { name: file.name || t("That file"), why: problem.message }));
+      }
+    }
+  }
+
+  /** Send, answer the open question in words, or stop. */
+  press() {
+    if (this.talk.working && !(this.talk.pending && this.box.getValue().trim())) { this.talk.stop(); return; }
+    this.send();
+  }
+
   send() {
     const words = this.box.getValue().trim();
-    if (!words || this.talk.working || !refinerRequest().model) return;
-    const pictures = this.talk.pictures.map((picture) => picture.url);
+    const { pending } = this.talk;
+    if (!words || (this.talk.working && !pending) || !refinerRequest().model) return;
     this.talk.draft = "";
-    this.talk.pictures = [];
     this.said = "";
     this.box.setValue("");
-    this.talk.send(words, pictures);
+    if (pending) {
+      // Typed under a question: the answer to its first, in their own words.
+      pending.item.answers[0].typed = words;
+      this.talk.answerQuestion();
+      return;
+    }
+    const files = this.talk.files;
+    this.talk.files = [];
+    this.talk.send(words, files);
+  }
+
+  /** Ask for something about a picture in the conversation. */
+  request(words) {
+    if (this.talk.working) return;
+    this.talk.send(words);
+  }
+
+  look(file, kind = "image") {
+    openLoupe({ source: { path: file, kind } });
   }
 
   // ---- drawing ---------------------------------------------------------------------
@@ -1129,7 +1288,8 @@ export class StagehandWindow {
     let host = "";
     try { host = this.remote?.url ? new URL(this.remote.url).hostname : ""; } catch { /* not a URL: said without */ }
     this.modelName.textContent = model || t("No model selected");
-    this.modelWhere.textContent = !model ? "" : ` · ${backend !== "remote" ? t("in ComfyUI") : host ? t("on {host}", { host }) : t("on your server")}`;
+    const where = !model ? "" : backend !== "remote" ? t("in ComfyUI") : host ? t("on {host}", { host }) : t("on your server");
+    this.changeButton.title = [model && `${model} ${where}`, t("Stagehand runs on the model the refiner's settings have selected. Designed for larger models, 27B and up.")].filter(Boolean).join(". ");
     return { backend, model };
   }
 
@@ -1144,51 +1304,87 @@ export class StagehandWindow {
     this.wasWorking = working;
     this.pillWords.textContent = working ? `${t("Stagehand")} · ${this.talk.status || t("working")}` : t("Stagehand");
     this.pill.classList.toggle("working", working);
-    this.pictureButton.title = t("Attach a picture of what you have in mind");
     this.restartButton.disabled = working || !this.talk.items.length;
     this.renderLog();
-    this.renderShelf();
     this.renderAllows();
-    // The composer: free unless it is working, and shut only by having no model.
-    this.box.root.contentEditable = working || !model ? "false" : "true";
-    this.box.root.classList.toggle("off", working || !model);
-    this.box.root.dataset.placeholder = working ? t("Stagehand is working") : t("Say what to build or change");
+    // The composer: free unless it is working, and shut only by having no
+    // model. An open question can be answered by typing.
+    const writable = Boolean(model) && (!working || Boolean(this.talk.pending));
+    this.box.root.contentEditable = writable ? "true" : "false";
+    this.box.root.classList.toggle("off", !writable);
+    this.box.root.dataset.placeholder = this.talk.pending ? t("Choose above, or type your own answer")
+      : working ? t("Stagehand is working") : t("Say what to build or change");
     if (this.box.getValue() !== this.talk.draft && document.activeElement !== this.box.root) this.box.setValue(this.talk.draft);
-    this.pictureButton.disabled = working || !model;
-    this.sendButton.textContent = working ? t("Stop") : t("Send");
-    this.sendButton.classList.toggle("stop", working);
-    this.sendButton.disabled = !working && !model;
-    this.chips.hidden = !this.talk.pictures.length;
-    this.chips.replaceChildren(...this.talk.pictures.map((picture, at) => el("span", { class: "mmc-sh-chip" }, [
-      el("img", { src: picture.url, alt: "" }), el("span", { text: picture.name }),
-      el("button", { text: "×", "aria-label": t("Remove {name}", { name: picture.name }),
-        onclick: () => { this.talk.pictures.splice(at, 1); this.render(); } }),
+    this.addButton.disabled = working || !model;
+    this.renderSend();
+    this.chips.hidden = !this.talk.files.length;
+    this.chips.replaceChildren(...this.talk.files.map((item, at) => el("span", { class: "mmc-sh-chip" }, [
+      el("img", { src: attachmentUrl(item), alt: "" }),
+      el("span", { text: item.kind === "video" ? `▶ ${item.trim ? `${(item.trim.end - item.trim.start).toFixed(1)} s · ` : ""}${item.name}` : item.name }),
+      el("button", { text: "×", "aria-label": t("Remove {name}", { name: item.name }),
+        onclick: () => { this.talk.files.splice(at, 1); this.render(); } }),
     ])));
     const none = model ? "" : backend === "remote"
       ? t("No model chosen. Pick one of the server's models in the refiner's settings.")
       : t("No text encoder chosen. Put a Qwen3-VL or Qwen3.5 text encoder in models/text_encoders and pick it in the refiner's settings.");
     this.note.hidden = !none && !this.said;
     const link = el("button", { class: "mmc-sh-link", text: t("Open the refiner's settings"), onclick: () => this.openSettings(link) });
-    this.note.replaceChildren(el("span", { text: none || this.said || "" }), ...(none ? [link] : []));
+    this.note.replaceChildren(el("span", { text: this.said || none }), ...(none && !this.said ? [link] : []));
+  }
+
+  renderSend() {
+    const { working, pending } = this.talk;
+    const stop = working && !(pending && this.box.getValue().trim());
+    this.sendButton.textContent = stop ? "■" : "↑";
+    this.sendButton.classList.toggle("stop", stop);
+    const name = stop ? t("Stop") : t("Send");
+    this.sendButton.title = name;
+    this.sendButton.setAttribute("aria-label", name);
+    this.sendButton.disabled = !working && !refinerRequest().model;
+  }
+
+  /** The transcript's lines, with a finished run of quiet calls folded into
+   *  one: `{kind: "run", calls}`. */
+  folded() {
+    const { items, working } = this.talk;
+    const quiet = (item) => item.kind === "call" && !item.refused && !item.made && !item.pictures?.length;
+    const out = [];
+    for (let at = 0; at < items.length; ) {
+      let end = at;
+      while (end < items.length && quiet(items[end])) end += 1;
+      // The run still being worked on is shown line by line.
+      if (end - at > 1 && !(working && end === items.length)) {
+        this.runs ??= new WeakMap();
+        if (!this.runs.has(items[at])) this.runs.set(items[at], { kind: "run" });
+        out.push(Object.assign(this.runs.get(items[at]), { calls: items.slice(at, end) }));
+        at = end;
+      } else {
+        out.push(items[at]);
+        at += 1;
+      }
+    }
+    return out;
   }
 
   renderLog() {
-    const { items, working, trying } = this.talk;
+    const { working, trying } = this.talk;
+    const items = this.folded();
     const rows = items.map((item, at) => {
       if (item.redraw) { this.transcript.forget(item); item.redraw = false; }
       // A failure's doors are there only while nothing was said after it.
       const live = item.kind === "error" && at === items.length - 1 && !working;
       // A render card's doors wait while it works.
-      const key = live ? "live" : item.kind === "render" && item.state === "offered" ? `offer-${working}` : "";
+      const key = live ? "live" : item.kind === "render" && item.state === "offered" ? `offer-${working}`
+        : item.kind === "run" ? `run-${item.calls.length}` : "";
       return { of: item, key, draw: () => this.draw(item, live) };
     });
     if (working && this.paintLive(false)) rows.push(this.liveRow);
-    if (working) {
+    if (working && !this.talk.pending) {
       this.workingWords ??= el("span", {});
       this.workingLine ??= el("div", { class: "mmc-sh-working" }, [el("i", {}), this.workingWords]);
       // A picture takes long enough to be worth saying what is being waited for.
-      const painting = /^making /.test(this.talk.status) ? this.talk.status : "";
-      this.workingWords.textContent = trying ? againWords(trying) : painting ? painting.replace(/^m/, "M") : t("Working");
+      const painting = /^(making|checking) /.test(this.talk.status) ? this.talk.status : "";
+      this.workingWords.textContent = trying ? againWords(trying) : painting ? painting.replace(/^./, (first) => first.toUpperCase()) : t("Working");
       this.workingLine.title = trying?.text ?? "";
       rows.push(this.workingLine);
     }
@@ -1199,7 +1395,7 @@ export class StagehandWindow {
     }
     if (!rows.length) {
       this.empty ??= el("div", { class: "mmc-sh-empty" });
-      this.empty.textContent = t("Say what the film is, who is in it and what the shots are. Stagehand builds it while you watch, and never shoots it. Ask for a 3D scene and it stages one; ask for a picture and it makes one on the pre-stage.");
+      this.empty.textContent = t("Say what the film is, who is in it and what the shots are. Stagehand builds it while you watch, and never shoots it on its own. Attach a picture or a clip with +, ask for a picture and it makes one, or ask what is wrong with a render and it watches it.");
       rows.push(this.empty);
     }
     // The newest line stays in view.
@@ -1247,7 +1443,14 @@ export class StagehandWindow {
     const thumbs = (urls, name) => (urls.length ? [el("div", { class: "mmc-sh-pics" }, urls.map((url) => el("button", {
       class: "mmc-sh-pic", "aria-label": name, title: t("Enlarge"), onclick: () => this.enlarge(url) }, [el("img", { src: url, alt: "" })])))] : []);
     if (item.kind === "user") {
-      return el("div", { class: "mmc-sh-user" }, [...thumbs(item.pictures, t("A picture you sent")), el("div", { class: "mmc-sh-words", text: item.text })]);
+      const files = item.files?.length ? [el("div", { class: "mmc-sh-files" }, item.files.map((file) => el("button", {
+        class: "mmc-sh-file", title: `${file.handle} · ${file.name}`, "aria-label": t("Look at {name}", { name: file.name }),
+        onclick: () => this.look(file.file, file.kind) }, [
+        el("img", { src: attachmentUrl(file), alt: "" }),
+        el("span", { text: `${file.kind === "video" ? "▶ " : ""}@${file.handle}` }),
+      ])))] : [];
+      // A conversation saved before attachments were files kept their pictures.
+      return el("div", { class: "mmc-sh-user" }, [...files, ...thumbs(item.pictures ?? [], t("A picture you sent")), el("div", { class: "mmc-sh-words", text: item.text })]);
     }
     if (item.kind === "say") return el("div", { class: "mmc-sh-say mmc-md" }, markdown(item.text));
     if (item.kind === "thought") {
@@ -1258,6 +1461,15 @@ export class StagehandWindow {
     }
     if (item.kind === "note") return el("div", { class: "mmc-sh-quiet", text: item.text });
     if (item.kind === "render") return this.drawRender(item);
+    if (item.kind === "question") return this.drawQuestion(item);
+    if (item.kind === "review") return this.drawReview(item);
+    if (item.kind === "run") {
+      return el("details", { class: "mmc-sh-run" }, [
+        el("summary", { text: t(item.calls.length === 2 ? "{line}, and {n} more step" : "{line}, and {n} more steps",
+          { line: item.calls.at(-1).line, n: item.calls.length - 1 }) }),
+        ...item.calls.map((call) => this.draw(call)),
+      ]);
+    }
     if (item.kind === "error") {
       return failRow({
         text: item.text, cls: `mmc-sh-error${item.quiet ? " quiet" : ""}`, door: "mmc-sh-btn",
@@ -1274,7 +1486,103 @@ export class StagehandWindow {
           el("span", { text: item.refused ? t("Refused: {line}. {reason}", { line: item.line, reason }) : item.line })]),
         el("pre", { class: "mmc-sh-answer", text: item.answer || t("A picture.") }),
       ]),
-      ...thumbs(item.pictures, t("What Stagehand looked at")),
+      ...(item.made ? [el("div", { class: "mmc-sh-cards" }, item.made.map((made) => this.drawMade(made)))]
+        : thumbs(item.pictures, t("What Stagehand looked at"))),
+    ]);
+  }
+
+  /** A picture it made: where it can go, and what made it. */
+  drawMade(made) {
+    const button = (words, title, onclick) => el("button", { class: "mmc-sh-btn", text: words, title, onclick });
+    const place = (role, words) => button(words, t("Put {name} on the film", { name: made.name }), (event) => this.put(event.currentTarget, made, role));
+    const what = el("div", { class: "mmc-sh-what", hidden: true, text: [made.text, made.from?.length && t("Made from {names}", { names: made.from.join(", ") })].filter(Boolean).join("\n") });
+    return el("figure", { class: "mmc-sh-card" }, [
+      el("button", { class: "mmc-sh-plate", "aria-label": t("Look at {name}", { name: made.name }), onclick: () => this.look(made.file) },
+        [el("img", { src: viewUrl(made.file, { preview: true }), alt: made.text })]),
+      el("figcaption", { class: "mmc-sh-cardrow" }, [
+        el("b", { text: `@${made.name}` }),
+        place("first_frame", t("Start")), place("last_frame", t("End")), place("reference", t("Reference")),
+        el("button", { class: "mmc-sh-icon", "aria-label": t("Download"), title: t("Download"), onclick: () => download(made.file) }, [icon("download")]),
+        button(t("Retake"), t("Ask for another go at it"), () => this.request(t("Retake {name}.", { name: made.name }))),
+        button(t("What made this"), t("The words it was made from"), () => { what.hidden = !what.hidden; }),
+      ]),
+      what,
+    ]);
+  }
+
+  /** Put a made picture where `role` says: straight there where there is one
+   *  such place, or from a list of them. */
+  put(anchor, made, role) {
+    const spots = (this.talk.bench?.pictureSpots?.() ?? []).filter((spot) => spot.place.role === role);
+    const place = (spot) => {
+      const together = this.talk.hand.made.filter((other) => other.batch === made.batch);
+      const why = spot.why ?? this.talk.bench?.putPicture(spot.place, made.file, madeOf(made, together));
+      this.say(why || t("{name} is on the film: {where}.", { name: made.name, where: spot.label }));
+    };
+    if (!spots.length) { this.say(t("There is no such place for a picture on this screen.")); return; }
+    if (spots.length === 1) { place(spots[0]); return; }
+    openChoicePopover(anchor, { title: t("{name} on the film", { name: made.name }), options: spots,
+      label: (spot) => spot.label, sub: (spot) => spot.why ?? null, onPick: place });
+  }
+
+  /** A question: its choices, a line of their own, and the press that answers.
+   *  One question with one choice is answered by choosing. */
+  drawQuestion(item) {
+    const open = item.state === "open" && this.talk.pending?.item === item;
+    const direct = item.questions.length === 1 && !item.questions[0].several;
+    const blocks = item.questions.map((question, at) => {
+      const answer = item.answers[at];
+      const options = question.options.map((option) => {
+        const button = el("button", { class: "mmc-sh-option", "aria-pressed": String(answer.chosen.includes(option.label)), disabled: !open,
+          onclick: () => {
+            const has = answer.chosen.includes(option.label);
+            // Keeping it and fixing something are not both chosen.
+            answer.chosen = !question.several ? [option.label] : has ? answer.chosen.filter((label) => label !== option.label)
+              : [...(option.keep ? [] : answer.chosen.filter((label) => !question.options.some((other) => other.keep && other.label === label))), option.label];
+            if (direct) { this.talk.answerQuestion(); return; }
+            item.redraw = true;
+            this.render();
+          } }, [
+          ...(option.file ? [el("img", { src: viewUrl(option.file, { preview: true }), alt: "" })] : []),
+          el("span", { class: "mmc-sh-optwords" }, [el("b", { text: option.label }), ...(option.detail ? [el("small", { text: option.detail })] : [])]),
+        ]);
+        return button;
+      });
+      const own = el("input", { class: "mmc-sh-own", type: "text", value: answer.typed, placeholder: t("Something else"),
+        "aria-label": t("Something else"), disabled: !open,
+        oninput: (event) => { answer.typed = event.target.value; },
+        onkeydown: (event) => { event.stopPropagation(); if (event.key === "Enter" && event.target.value.trim()) this.talk.answerQuestion(); } });
+      return el("fieldset", { class: "mmc-sh-q" }, [el("legend", { text: question.question }), ...options, own]);
+    });
+    const said = item.state === "expired" ? t("No longer waiting for an answer.") : "";
+    return el("div", { class: `mmc-sh-ask${open ? "" : " done"}` }, [
+      el("div", { class: "mmc-sh-ask-head", text: t("Stagehand asks") }),
+      ...blocks,
+      ...(open ? [el("button", { class: "mmc-sh-btn primary", text: t("Answer"), onclick: () => this.talk.answerQuestion() })] : []),
+      ...(said ? [el("div", { class: "mmc-sh-quiet", text: said })] : []),
+    ]);
+  }
+
+  /** What a check found. */
+  drawReview(item) {
+    const { found, name } = item;
+    if (!found.checked) {
+      return el("div", { class: "mmc-sh-review" }, [el("div", { class: "mmc-sh-verdict", text: t("{name} was not checked: {why}", { name, why: found.why ?? "" }) })]);
+    }
+    const { ok, missing, unlike, faults, notes } = findingsOf(found);
+    const line = (mark, kind, words, where) => el("li", { class: kind }, [el("i", { "aria-hidden": "true", text: mark }),
+      el("span", { text: where ? `${words} (${where})` : words })]);
+    return el("div", { class: `mmc-sh-review${found.passed ? " passed" : ""}` }, [
+      el("div", { class: "mmc-sh-verdict" }, [el("span", { text: found.passed ? t("{name}: nothing found wrong.", { name }) : t("{name} is not good enough yet.", { name }) }),
+        ...(item.file ? [el("button", { class: "mmc-sh-link", text: t("Look"), onclick: () => this.look(item.file, /\.(mp4|webm|mov|mkv)( \[\w+\])?$/i.test(item.file) ? "video" : "image") })] : [])]),
+      el("ul", {}, [
+        ...missing.map((row) => line("✕", "bad", row.what, row.where)),
+        ...unlike.map((row) => line("✕", "bad", row.what)),
+        ...faults.map((row) => line("✕", "bad", row.what, row.where)),
+        ...ok.map((words) => line("✓", "good", words)),
+        ...notes.map((words) => line("?", "unsure", words)),
+      ]),
+      ...(found.frames ? [el("div", { class: "mmc-sh-quiet", text: t("Judged from frames, not from the video.") })] : []),
     ]);
   }
 
@@ -1282,13 +1590,14 @@ export class StagehandWindow {
    *  rest of the conversation. */
   renderAllows() {
     const groups = groupsOf();
-    this.allows.replaceChildren(el("span", { class: "mmc-sh-allows-label", text: t("May change") }),
-      ...groups.map((group) => {
-        const on = this.talk.allowed[group] !== false;
-        return el("button", { class: "mmc-sh-allow", "aria-pressed": String(on), "data-group": group,
-          text: t(ALLOW_NAMES[group]), title: t(ALLOW_TITLES[group]),
-          onclick: () => this.talk.allow(group, !on) });
-      }));
+    const on = groups.filter((group) => this.talk.allowed[group] !== false).length;
+    this.allowButton.textContent = on === groups.length ? t("Can change all") : t("Can change {n} of {of}", { n: on, of: groups.length });
+    this.allows.replaceChildren(...groups.map((group) => {
+      const allowed = this.talk.allowed[group] !== false;
+      return el("button", { class: "mmc-sh-allow", "aria-pressed": String(allowed), "data-group": group,
+        text: t(ALLOW_NAMES[group]), title: t(ALLOW_TITLES[group]),
+        onclick: () => this.talk.allow(group, !allowed) });
+    }));
   }
 
   /** A render Stagehand offered: what it would be, and the person's doors. */

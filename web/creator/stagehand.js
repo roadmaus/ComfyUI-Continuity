@@ -16,7 +16,9 @@
 // selected when the message is sent.
 
 import { api } from "../../../scripts/api.js";
-import { JSON_HEADERS, viewUrl, loadLoraPrefs, compiledPrompt } from "./api.js";
+import { JSON_HEADERS, viewUrl, loadLoraPrefs, compiledPrompt, probe } from "./api.js";
+import { t, language } from "./i18n.js";
+import { readQuestions, answeredText, checkedText, checkQuestion, checkChoice } from "./stagehandcheck.js";
 import { videoFamily } from "./manifest.js";
 import { keepSubject, leadWithStyle, styleLeadOf, listPresets, loadBody, savePreset, capturePiece, crossable as presetCrossable, applyToPiece, applyToShot, SECTION } from "./presets.js";
 import { WIDGET_ONLY } from "./sampling.js";
@@ -39,6 +41,8 @@ const MOST_CAST = 6;
 
 /** How many pictures a person's message carries. */
 export const MOST_PICTURES = 4;
+/** Most shots and joins of one render that are checked. */
+const MOST_SHOTS_CHECKED = 6, MOST_JOINS_CHECKED = 4;
 const LOOK_WIDE = 1024;
 const FAR = 40, BIG = 60, SMALL = 0.05, MOST_OBJECTS = 200, MOST_ID = 253;
 
@@ -169,7 +173,7 @@ function filmShotLine(timeline, segment, index) {
   const join = index ? `, ${joinWords(timeline, segment, index)}` : "";
   if (S.isClip(segment)) return `Shot ${index + 1}: a finished clip, ${round(segment.duration_s)} s${join}`;
   const set = S.setOf(timeline, segment);
-  const kept = S.takeOn(segment) ? ", has a kept take that a change to the shot releases" : "";
+  const kept = S.takeOn(segment) ? `, has a kept take that a change to the shot releases` : "";
   // Who the video model is sent with this shot: whoever its text or the film's names.
   const cast = timeline.subjects ?? [];
   const named = S.citedSubjects([segment.prompt, timeline.prompt], cast);
@@ -1491,11 +1495,13 @@ function painterIn(hand) {
   return painter;
 }
 
-/** A picture made earlier in the conversation, by its name. */
+/** A picture made earlier in the conversation, or one the person attached to
+ *  a message, by its name. */
 function madeIn(hand, name) {
   const key = String(name ?? "").trim().replace(/^@/, "").toLowerCase();
-  const found = hand.made.find((item) => item.name === key);
+  const found = hand.made.find((item) => item.name === key) ?? hand.attached.find((item) => item.name === key && !item.clip);
   if (!found) {
+    if (hand.attached.some((item) => item.name === key)) throw new Error(`${key} is a clip, not a picture: put_clip puts a clip on a shot`);
     throw new Error(hand.made.length ? `there is no picture ${name}: the pictures made so far are ${hand.made.map((item) => item.name).join(", ")}`
       : `there is no picture ${name}: none has been made yet`);
   }
@@ -1515,7 +1521,7 @@ function attachedPictures(timeline) {
 /** One entry of `from` as a file: `{name, file}`. */
 function sourceOf(hand, timeline, given) {
   const said = String(given ?? "").trim();
-  if (/^@?p\d+$/i.test(said)) {
+  if (/^@?[pa]\d+$/i.test(said)) {
     const made = madeIn(hand, said);
     return { name: made.name, file: made.file };
   }
@@ -1589,8 +1595,39 @@ async function paint(hand, args, { aspect = null, edit = false, sources = null }
   // At look_at's size, not a thumbnail's: this is what it judges its work by,
   // and at 320 px a broken hand or a wrong face does not show.
   const shown = await Promise.all(made.map((item) => attachedPicture({ file: item.file, clip: false, crop: null }, true)));
-  return { made, shown, note, label: painter.label };
+  // What the check compares against. The picture that was changed comes first:
+  // the check calls it by that letter.
+  const references = await referenceList([
+    ...from.map((item) => ({ label: edit ? "the picture before the change" : `${item.name}, a picture it was made from`, file: item.file })),
+    ...cast.map((member) => castReference(timeline, member.subject)),
+  ]);
+  return { made, shown, note, label: painter.label, words, edit, references };
 }
+
+/** The long edge of a reference the check is shown: smaller than the result. */
+const REFERENCE_EDGE = 768;
+/** Most results one call has checked, and most references each is held to. */
+const MOST_CHECKED = 4, MOST_REFERENCES = 4;
+
+function castReference(timeline, member) {
+  const asset = castFile(timeline, member);
+  return asset && { label: `@${member.handle}, a cast member`, file: asset.filename, crop: S.thumbCrop(asset) };
+}
+
+/** `[{label, file, crop, at}]` as the check takes them: `[{label, url}]`. */
+async function referenceList(wanted) {
+  const got = await Promise.all(wanted.filter(Boolean).slice(0, MOST_REFERENCES).map(async ({ label, file, crop = null, at = null }) => {
+    const url = sheet([await fetched(viewUrl(file, { crop, ...(at ? { at } : {}) }), REFERENCE_EDGE)], 1);
+    return url && { label, url };
+  }));
+  return got.filter(Boolean);
+}
+
+/** The pictures a call made, as things to check. */
+const madeThings = (hand, args, ready) => ready.made.slice(0, MOST_CHECKED).map((item, at) => ({
+  name: item.name, result: { url: ready.shown[at] }, file: item.file, references: ready.references,
+  made_from: ready.words, request: hand.lastWords, change: ready.edit,
+})).filter((thing) => thing.result.url);
 
 /** A tool's answer: what was said, then each picture small. */
 const withPictures = (said, shown) => [{ type: "text", text: said },
@@ -1610,6 +1647,7 @@ Returns:
     image: The pictures made, and their names.`,
     properties: { ...pictureArgs, aspect: { type: "string", enum: ASPECT_WORDS } },
     required: ["text"],
+    check: madeThings,
     ready: async (hand, args) => {
       const asked = args.aspect === undefined || args.aspect === null ? null : oneOf(args.aspect, ASPECT_WORDS, "aspect");
       const aspect = asked === "film" ? filmAspect(hand.timeline()) : asked;
@@ -1631,6 +1669,7 @@ Returns:
     image: The pictures made, their names, and where the first was put.`,
     properties: { ...pictureArgs, shot: whole, as: { type: "string", enum: PLACES_AS } },
     required: ["text", "as"],
+    check: madeThings,
     ready: async (hand, args) => {
       const place = stillPlace(hand.timeline(), args);
       return { place, ...(await paint(hand, args, { aspect: place.role === "reference" ? null : filmAspect(hand.timeline()) })) };
@@ -1659,8 +1698,9 @@ Returns:
     run: (hand, draft, args) => {
       const made = madeIn(hand, args.picture);
       const place = stillPlace(draft, args);
+      // A picture the person attached was not made here, and keeps no record.
       const together = hand.made.filter((item) => item.batch === made.batch);
-      const { asset, replaced } = S.placePicture(draft, place, made.file, madeOf(made, together));
+      const { asset, replaced } = S.placePicture(draft, place, made.file, made.batch ? madeOf(made, together) : null);
       return `${made.name} is ${place.where} now, as @${asset.handle}${replaced ? `, in place of @${replaced.handle}` : ""}.`;
     },
   },
@@ -1701,6 +1741,7 @@ Returns:
     image: The pictures made, and their names.`,
     properties: { picture: str, text: str, count: whole },
     required: ["picture", "text"],
+    check: madeThings,
     ready: async (hand, args) => {
       const painter = painterIn(hand);
       if (!painter.edits) throw new Error(`${painter.label}, the pre-stage's model, does not edit pictures. Make a new one with make_image, from the old one`);
@@ -1746,25 +1787,213 @@ function lookTarget(timeline, args) {
   throw new Error(`there is no @${handle}${shot === null ? " attached to the film" : ` on shot ${shot}`}`);
 }
 
-/** Looking at what is attached. */
+/** What a name stands for: `{label, items, shot}`. The names are the ones the
+ *  scene and the messages print, so the model copies them. */
+function seenTarget(hand, timeline, args) {
+  const given = text(args, "what", "", 80).trim();
+  // The two arguments this tool took before it took a name.
+  if (!given) return lookTarget(timeline, args);
+  const named = /^@?([pa]\d+)$/i.exec(given);
+  if (named) {
+    const key = named[1].toLowerCase();
+    const found = hand.made.find((item) => item.name === key) ?? hand.attached.find((item) => item.name === key);
+    if (!found) {
+      const there = [...hand.made, ...hand.attached].map((item) => item.name);
+      throw new Error(there.length ? `there is no ${key}: there are ${there.join(", ")}` : `there is no ${key}: nothing has been made or attached yet`);
+    }
+    return { label: key, items: [{ file: found.file, clip: Boolean(found.clip), crop: found.crop ?? null, trim: found.trim ?? null }] };
+  }
+  if (/^(the )?(finished )?film$/i.test(given)) {
+    if (!hand.film) throw new Error("no finished film is known here: the person can attach it to a message from their renders");
+    return { label: "the finished film", items: [{ file: hand.film, clip: true, crop: null, trim: null }] };
+  }
+  const shotNamed = /^shot (\d+)(?: take (\d+))?$/i.exec(given);
+  if (shotNamed) {
+    const number = Number(shotNamed[1]), segment = timeline.segments[number - 1];
+    if (!segment) throw new Error(`there is no shot ${number}: the film has ${timeline.segments.length}`);
+    const take = S.takeOn(segment);
+    if (shotNamed[2] && Number(shotNamed[2]) !== 1) throw new Error(`shot ${number} has one take kept: "shot ${number}"`);
+    if (take && !S.isClip(segment)) {
+      return { label: `shot ${number}'s take`, shot: number, items: [{ file: take.filename, clip: true, crop: take.crop ?? null, trim: take.trim ?? null }] };
+    }
+    return { ...lookTarget(timeline, { shot: number }), shot: number };
+  }
+  const handled = /^@?([\w-]+?)(?:,? (?:on )?shot (\d+))?$/i.exec(given);
+  if (!handled) throw new Error(`"${given}" is not a name of anything here: use a name the scene or a message gives, as @img-1, shot 2, p1 or a1`);
+  return lookTarget(timeline, { handle: handled[1], ...(handled[2] ? { shot: Number(handled[2]) } : {}) });
+}
+
+/** A clip as a message names it: the server cuts and encodes it. */
+const clipPart = (item, name) => ({ type: "clip", clip: { file: item.file, name,
+  ...(item.trim && item.trim.end > item.trim.start ? { start: item.trim.start, end: item.trim.end } : {}) } });
+
+/** The words a shot is rendered from: the film's, then its own. */
+const shotWords = (timeline, index) => [timeline.prompt, timeline.segments[index]?.prompt].filter(Boolean).join("\n");
+
+/** What a shot is held to: its cast, its start and end frames, and for one
+ *  that carries on, the last frame of the take before it. */
+async function shotReferences(timeline, index) {
+  const segment = timeline.segments[index];
+  if (!segment || S.isClip(segment)) return [];
+  const cast = timeline.subjects ?? [];
+  const named = S.citedSubjects([segment.prompt, timeline.prompt], cast);
+  const frames = (segment.assets ?? []).filter((asset) => isPicture(asset) && ["first_frame", "last_frame"].includes(S.roleOf(asset)))
+    .map((asset) => ({ label: `the frame the clip had to ${S.roleOf(asset) === "first_frame" ? "open" : "end"} on`, file: asset.filename, crop: S.thumbCrop(asset) }));
+  const before = index && S.continues(segment) ? timeline.segments[index - 1] : null;
+  const take = before && (S.isClip(before) ? before : S.takeOn(before));
+  return referenceList([
+    ...(take ? [{ label: "the last frame before it, which the clip had to carry on from", file: take.filename, at: { fraction: 0.99 } }] : []),
+    ...frames,
+    ...cast.filter((member) => named.has(member.handle)).map((member) => castReference(timeline, member)),
+  ]);
+}
+
+/** Looking at what is attached, made or rendered. */
 const look_at = {
-  doc: `Look closely at a file attached to the film: a shot's start or end frame, a reference picture or clip, a guide, a shot that is a finished clip, or a cast member's pictures. A clip is shown as four frames across what of it plays.
+  doc: `Look at a picture or watch a clip: anything on the film, a picture you made, something the person attached to a message, a shot's take, or the finished film. A clip comes as video without sound where the server plays video, and as frames with their times where it does not; the answer says which, and you speak only about what you were shown. Use it when the person asks about something or asks you to work from it, not after every change.
 
 Args:
-    handle (str, optional): Its @handle, or a cast member's handle for their pictures.
-    shot (int, optional): Number of the shot it is on. Alone, it looks at a shot that is a finished clip.
+    what (str): Its name as the scene or a message gives it: "@handle" (a file, or a cast member's pictures), "@handle shot 2" where a handle is on several shots, "shot 2" (its take), "film", "p3", "a1".
+    at (float, optional): For a long clip, the second to start watching from.
+    check (bool, optional): true when the person asks whether it is good or what is wrong with it: a second viewer checks it against its text, and what it found comes with the answer.
 
 Returns:
-    image: What it is.`,
-  properties: { handle: str, shot: whole },
+    image or video: What it is.`,
+  properties: { what: str, at: num, check: flag },
+  required: ["what"],
   ready: async (hand, args) => {
-    const { label, items } = lookTarget(hand.timeline(), args);
-    const pictures = (await Promise.all(items.map((item) => attachedPicture(item, true)))).filter(Boolean);
-    if (!pictures.length) throw new Error(`the file of ${label} could not be read`);
-    const clip = items.length === 1 && items[0].clip;
-    return { said: `${label}${clip ? `, as ${clipWords(true)}` : ""}${pictures.length > 1 ? `, ${pictures.length} pictures` : ""}.`, pictures };
+    const timeline = hand.timeline();
+    const { label, items, shot } = seenTarget(hand, timeline, args);
+    const from = args.at === undefined || args.at === null ? null : number(args, "at", 0, 36000);
+    const parts = (await Promise.all(items.map(async (item) => {
+      if (item.clip) {
+        const trim = from === null ? item.trim : { start: from, end: item.trim?.end > from ? item.trim.end : from + 60 };
+        return clipPart({ ...item, trim }, label);
+      }
+      const url = await attachedPicture(item, true);
+      return url && { type: "image_url", image_url: { url } };
+    }))).filter(Boolean);
+    if (!parts.length) throw new Error(`the file of ${label} could not be read`);
+    let thing = null;
+    if (args.check === true) {
+      const [first] = parts;
+      const made = hand.made.find((item) => item.name === label);
+      thing = {
+        name: label, file: items[0].file, request: hand.lastWords,
+        result: first.type === "clip" ? { clip: first.clip } : { url: first.image_url.url },
+        made_from: made?.text ?? (shot ? shotWords(timeline, shot - 1) : timeline.prompt),
+        references: shot ? await shotReferences(timeline, shot - 1) : [],
+      };
+    }
+    return { said: `${label}${parts.length > 1 ? `, ${parts.length} of them` : ""}.`, parts, thing };
   },
-  run: (hand, draft, args, ready) => [{ type: "text", text: ready.said }, ...ready.pictures.map((url) => ({ type: "image_url", image_url: { url } }))],
+  run: (hand, draft, args, ready) => [{ type: "text", text: ready.said }, ...ready.parts],
+  check: (hand, args, ready) => (ready.thing ? [ready.thing] : []),
+};
+
+/** Putting a clip there is on a shot. */
+const put_clip = {
+  doc: `Put a clip on a shot: one the person attached, a take of a shot, or the finished film. Only when the person asks. As "continue" the clip goes in front of the shot and the shot carries on from its last frames. As "reference" the video model is shown the clip, and the shot's text says what to keep and what to change, for example the same action with another cast member. Another clip put in the same place replaces the one there.
+
+Args:
+    clip (str): Its name, as look_at takes it: "a1", "shot 1", "film".
+    shot (int): Number of the shot, from 1.
+    as (str): "continue" or "reference".
+    start (float, optional): Second of the clip to begin at.
+    end (float, optional): Second to stop at.
+
+Returns:
+    str: Where it is now.`,
+  properties: { clip: str, shot: whole, as: { type: "string", enum: ["continue", "reference"] }, start: num, end: num },
+  required: ["clip", "shot", "as"],
+  ready: async (hand, args) => {
+    const { label, items } = seenTarget(hand, hand.timeline(), { what: args.clip });
+    if (items.length !== 1 || !items[0].clip) throw new Error(`${label} is not one clip`);
+    const [item] = items;
+    const found = await probe(item.file).catch(() => ({}));
+    let trim = item.trim ?? null;
+    if ((args.start ?? args.end) !== undefined && (args.start ?? args.end) !== null) {
+      const start = number(args, "start", 0, 36000, 0);
+      trim = { start, end: number(args, "end", start, 36000, found.duration ?? start + 5) };
+    }
+    return { label, file: item.file, trim, found };
+  },
+  run: (hand, draft, args, ready) => {
+    const as = oneOf(args.as, ["continue", "reference"], "as");
+    const { segment, index } = shotIn(draft, args);
+    if (as === "reference") {
+      segment.assets ??= [];
+      const cast = castHandles(draft);
+      const before = segment.assets.find((asset) => asset.kind === "video" && asset.role === "reference" && !cast.has(asset.handle));
+      const asset = { handle: before?.handle ?? S.nextHandle(segment, "video"), kind: "video", role: "reference",
+        filename: ready.file, track: "picture", ...(ready.trim ? { trim: ready.trim } : {}) };
+      segment.assets = [...segment.assets.filter((entry) => entry !== before), asset];
+      const problem = S.overflow(segment, draft);
+      if (problem) throw new Error(problem);
+      return `${ready.label} is a reference of shot ${index + 1}, as @${asset.handle}${before ? ", in place of the clip that was there" : ""}. Cite @${asset.handle} in the shot's text and say what to keep of it and what to change. ${filmShotLine(draft, segment, index)}`;
+    }
+    const { found } = ready;
+    const card = S.clipSegment({ filename: ready.file, duration: found.duration ?? 0, width: found.width ?? 0, height: found.height ?? 0, hasAudio: found.hasAudio !== false });
+    if (ready.trim) card.trim = ready.trim;
+    if (!card.duration_s) throw new Error(`how long ${ready.label} is could not be read`);
+    const why = S.blockedReason(segment, "continue");
+    if (why) throw new Error(why);
+    const prior = index ? draft.segments[index - 1] : null;
+    let at = index;
+    if (prior && S.isClip(prior)) {
+      for (const key of ["continue", "continue_audio"]) card[key] = prior[key] ?? card[key];
+      draft.segments[index - 1] = card;
+    } else {
+      const refusal = S.addSegmentRefusal(draft, S.clipSeconds(card));
+      if (refusal) throw new Error(refusal);
+      draft.segments.splice(index, 0, card);
+      S.remapContinueFrom(draft, (n) => (n > index ? n + 1 : n));
+      at = index + 1;
+    }
+    segment.continue = true;
+    delete segment.continue_from;
+    S.syncTimeline(draft);
+    return `${ready.label} is shot ${at} now, a finished clip, and shot ${at + 1} carries on from it. ${filmShotLine(draft, segment, at)}`;
+  },
+};
+
+/** A choice that is the person's. */
+const ask_person = {
+  doc: `Ask the person a question with choices and wait for the answer. For a choice that is theirs and changes what you do next: which of two readings they meant, which of several pictures to use. Not for what the scene or a tool can tell you, not to confirm what they just asked for, not to ask whether they like what you did. Almost always one question. Put this call last in your reply: nothing after it runs until they answer. They can always type an answer of their own, so add no option for that.
+
+Args:
+    questions (list): 1 to 4 questions, each an object with:
+        question (str): One sentence.
+        options (list): 2 to 4 choices, each an object with label (str, a few words), detail (str, optional, one line on what choosing it does) and picture (str, optional, a name look_at takes, such as p2).
+        several (bool, optional): true when they may choose more than one.
+
+Example: {"questions": [{"question": "Which frame opens shot 2?", "options": [{"label": "The wide one", "picture": "p1"}, {"label": "The close one", "picture": "p2"}]}]}
+
+Returns:
+    str: What they chose or wrote, and the film as it stands if they changed it meanwhile. An option they choose is them asking for it.`,
+  properties: { questions: { type: "array", minItems: 1, maxItems: 4, items: { type: "object", properties: {
+    question: str,
+    options: { type: "array", minItems: 2, maxItems: 4, items: { type: "object", properties: { label: str, detail: str, picture: str }, required: ["label"] } },
+    several: flag,
+  }, required: ["question", "options"] } } },
+  required: ["questions"],
+  ready: async (hand, args) => {
+    const questions = readQuestions(args);
+    // An option's picture is a name; the card draws the file behind it.
+    const timeline = hand.timeline();
+    for (const option of questions.flatMap((one) => one.options)) {
+      if (!option.picture) continue;
+      try {
+        const [item] = seenTarget(hand, timeline, { what: option.picture }).items;
+        Object.assign(option, { file: item.file, clip: Boolean(item.clip) });
+      } catch { /* a name that stands for nothing is a choice without a picture */ }
+    }
+    const before = hand.scene();
+    const answers = await hand.askPerson(questions);
+    const after = hand.scene();
+    return { said: answeredText(questions, answers) + (after !== before ? `\n\nThe film has changed since you asked:\n${after}` : "") };
+  },
+  run: (hand, draft, args, ready) => ready.said,
 };
 
 /** Keeping somebody past this film. */
@@ -2153,7 +2382,7 @@ Returns:
  *  staging in 3D, then the rest. One list wherever the conversation is held:
  *  a tool works on the piece, never on a screen, so none waits for one to be
  *  open. */
-const ALL_TOOLS = { ...FILM_TOOLS, ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS,
+const ALL_TOOLS = { ...FILM_TOOLS, ...TOOLS, look_at, put_clip, ask_person, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS,
   ...SETTINGS_TOOLS, ...READ_TOOLS, ...PRESET_TOOLS, ...RENDER_TOOLS };
 
 /**
@@ -2172,7 +2401,7 @@ const ALL_TOOLS = { ...FILM_TOOLS, ...TOOLS, look_at, keep_cast, ...LORA_TOOLS, 
 export const GROUPS = {
   film: ["add_objects", "move_object", "resize_object", "describe_object", "copy_object", "remove_objects", "use_set",
     "add_cast", "change_cast", "keep_cast", "write_film_text", "add_shot", "change_shot", "move_shot", "remove_shot",
-    "set_join", "move_camera", "keep_camera_on", "shake_camera", "walk", "set_seed", "use_preset", "save_preset"],
+    "set_join", "move_camera", "keep_camera_on", "shake_camera", "walk", "set_seed", "use_preset", "save_preset", "put_clip"],
   frame: ["set_frame"],
   model: ["set_model", "set_route"],
   pictures: ["make_image", "make_still", "put_picture", "take_off", "change_picture"],
@@ -2182,7 +2411,7 @@ export const GROUPS = {
 
 /** The tools that only read, in no group. */
 export const READ_ONLY = ["see_scene", "see_set", "look_overview", "look_from", "look_through_camera", "look_at", "find_loras", "read_lora",
-  "find_styles", "read_settings", "read_prompt", "read_sampling", "find_presets"];
+  "find_styles", "read_settings", "read_prompt", "read_sampling", "find_presets", "ask_person"];
 
 const GROUP_OF = Object.fromEntries(Object.entries(GROUPS).flatMap(([group, names]) => names.map((name) => [name, group])));
 
@@ -2312,9 +2541,14 @@ export function streamed(was, change) {
 
 export class Stagehand {
   constructor({ timeline, apply, request = refinerRequest, windowState = () => "", told = () => {}, library = LIBRARY, styles = STYLES,
-    painter = () => null, seed = () => null, allowed = () => ({}), presets = PRESETS }) {
+    painter = () => null, seed = () => null, allowed = () => ({}), presets = PRESETS, question = null }) {
+    // `question(questions)`: put them to the person and wait; null where there
+    // is nobody to ask.
     // `allowed()`: the conversation's groups, `{group: false}` for one refused.
-    Object.assign(this, { timeline, apply, request, windowState, told, library, styles, painter, seed, allowed, presets });
+    Object.assign(this, { timeline, apply, request, windowState, told, library, styles, painter, seed, allowed, presets, question });
+    this.attached = [];     // what the person attached to messages: {name, file, clip, trim, crop}
+    this.film = "";         // the finished film of the last render started here
+    this.lastWords = "";    // the person's last message, which a check holds a result to
     this.made = [];         // the pictures made in this conversation: {name, file, text, from, batch}
     this.session = `${new Date().toISOString().slice(0, 19).replace(/[^0-9]/g, "-")}-${Math.random().toString(36).slice(2, 8)}`;
     this.messages = [];
@@ -2412,27 +2646,48 @@ export class Stagehand {
     return picture(timeline, objects, wholeSet(objects, above, lookSize(timeline)));
   }
 
-  /** Say something, with up to `MOST_PICTURES` pictures as `data:` URLs, and let
-   *  the model work until it has nothing left to call. -> its last words. */
-  async send(words, pictures = []) {
+  /** A file the person attached, kept under the next name. */
+  hold({ file, kind, trim = null, crop = null }) {
+    const held = { name: `a${this.attached.length + 1}`, file, clip: kind === "video", trim, crop };
+    this.attached.push(held);
+    return held;
+  }
+
+  /** Say something, with up to `MOST_PICTURES` attachments, and let the model
+   *  work until it has nothing left to call. -> its last words. An attachment
+   *  is `{file, kind: "image" | "video", trim?, crop?}`, or a `data:` URL.
+   *  `own` is false for words the app wrote, which no check holds a result to. */
+  async send(words, attachments = [], { own = true } = {}) {
     if (this.abort) throw new Error("it is still working");
     this.abort = new AbortController();
     // A change of model applies from the next message, never under this one.
     this.asking = this.request();
     const scene = this.scene();
+    if (own) this.lastWords = words;
     try {
-      const attached = pictures.slice(0, MOST_PICTURES);
+      const attached = [], clips = [], named = [];
+      for (const item of attachments.slice(0, MOST_PICTURES)) {
+        if (typeof item === "string") { attached.push(item); continue; }
+        const held = this.hold(item);
+        if (held.clip) {
+          clips.push(clipPart(held, `${held.name}, a clip the person attached`));
+          named.push(`${held.name} (a clip)`);
+          continue;
+        }
+        const url = await attachedPicture(held, true);
+        if (url) { attached.push(url); named.push(`${held.name} (a picture)`); }
+      }
       const cast = await this.castPictures();
       const files = await this.attachedPictures();
-      const beside = [this.windowState(), scene !== this.known ? scene : "",
+      const beside = [named.length && `Attached to this message: ${named.join(", ")}.`, this.windowState(), scene !== this.known ? scene : "",
         cast.length && `${attached.length ? "After those pictures, s" : "S"}mall pictures of the cast are attached, in this order: ${cast.map(({ handle }) => `@${handle}`).join(", ")}.`,
         files.shown.length && `${attached.length || cast.length ? "After those, s" : "S"}mall pictures of what is attached to the film are attached, in this order: ${files.shown.map(({ label, clip }) => (clip ? `${label} (${clipWords(false)})` : label)).join("; ")}.`
           + (files.left ? ` ${files.left} more come with the next message; look_at shows any of them now.` : "")].filter(Boolean);
       const said = [words, ...beside].join("\n\n");
       attached.push(...cast.map(({ url }) => url), ...files.shown.map(({ url }) => url));
       // A plain string where nothing is attached: the one shape every server reads.
-      this.messages.push({ role: "user", content: !attached.length ? said
-        : [...attached.map((url) => ({ type: "image_url", image_url: { url } })), { type: "text", text: said }] });
+      this.messages.push({ role: "user", content: !attached.length && !clips.length ? said
+        : [...attached.map((url) => ({ type: "image_url", image_url: { url } })), ...clips, { type: "text", text: said }] });
       this.known = scene;
       return await this.work();
     } catch (exc) {
@@ -2471,7 +2726,15 @@ export class Stagehand {
       this.told({ kind: "reply", message, thinking: this.thought ?? "" });
       if (!message.tool_calls?.length) return message.content;
       let dressed = null;
-      for (const call of message.tool_calls) if (await this.answer(call)) dressed = this.messages.at(-1);
+      this.waited = false;
+      for (const call of message.tool_calls) {
+        // Written before the person answered, so not what they chose.
+        if (this.waited) {
+          this.messages.push({ role: "tool", tool_call_id: call.id, content: "Not run: it came before the person had answered. Call it again if it still holds." });
+          continue;
+        }
+        if (await this.answer(call)) dressed = this.messages.at(-1);
+      }
       // One picture for all the changes of a reply, on the last of them.
       if (dressed) {
         const shown = this.overview();
@@ -2538,12 +2801,116 @@ export class Stagehand {
     return { ...message, role: "assistant", content: message.content ?? "" };
   }
 
+  /** Put questions to the person and wait. -> their answers, one each. */
+  async askPerson(questions) {
+    if (!this.question) throw new Error("there is nobody here to ask: say what you would ask, and stop");
+    const { signal } = this.abort;
+    signal.throwIfAborted();
+    const stopped = new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    const answers = await Promise.race([this.question(questions), stopped]);
+    this.waited = true;
+    return answers;
+  }
+
+  /** One thing checked by a second viewer (`creator/stagehand_review.py`). */
+  async review(thing) {
+    const { signal } = this.abort;
+    signal.throwIfAborted();
+    const { name, file, ...task } = thing;
+    this.queued = null;
+    try {
+      const asked = runJob(`${ROUTE}/review`, { session: this.session, ...this.asking, task: { ...task, language: language() } },
+        { onQueued: (id) => { this.queued = id; } });
+      asked.catch(() => {});
+      return await Promise.race([asked, new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      })]);
+    } catch (exc) {
+      if (signal.aborted) throw signal.reason;
+      return { checked: false, why: String(exc.message ?? exc) };
+    } finally {
+      this.queued = null;
+    }
+  }
+
+  /** Check things one after another, and where something is wrong ask the
+   *  person what to do. -> `{text, fix, results}`. */
+  async judge(things) {
+    const results = [];
+    for (const thing of things) {
+      this.told({ kind: "checking", name: thing.name });
+      const found = await this.review(thing);
+      results.push({ name: thing.name, found });
+      this.told({ kind: "checked", name: thing.name, file: thing.file ?? "", found });
+    }
+    const lines = results.map(({ name, found }) => checkedText(name, found));
+    const lead = "Checked by a second viewer, which saw each at full size beside what was asked.";
+    const question = checkQuestion(results, t);
+    if (!question) {
+      const all = results.every(({ found }) => found.checked);
+      return { fix: false, results, text: [lead, ...lines, all ? "Say in a sentence what you made; the person judges it." : ""].filter(Boolean).join("\n") };
+    }
+    if (!this.question) {
+      return { fix: false, results, text: [lead, ...lines, "Do not make it again on your own. Ask the person what to do with ask_person."].join("\n") };
+    }
+    const [answer] = await this.askPerson([question]);
+    const choice = checkChoice(question, answer);
+    return { fix: choice.fix, results, text: [lead, ...lines, choice.text].join("\n") };
+  }
+
+  /**
+   * Check what a render started from the card made: each shot's take, and the
+   * joins where one shot carries into the next. -> `{fix, report}`: `report`
+   * is the message the model is given when the person chose to change
+   * something, and is the news of the next message otherwise.
+   *
+   * `render` is `{takes: [{segment, file, seconds}], film: file or ""}`.
+   */
+  async checkRender({ takes = [], film = "" }) {
+    if (this.abort) throw new Error("it is still working");
+    this.abort = new AbortController();
+    this.asking = this.request();
+    if (film) this.film = film;
+    try {
+      const timeline = this.timeline();
+      const things = [];
+      for (const take of takes.slice(0, MOST_SHOTS_CHECKED)) {
+        const index = take.segment - 1;
+        things.push({ name: `shot ${take.segment}`, file: take.file, result: { clip: { file: take.file, name: `shot ${take.segment}` } },
+          references: await shotReferences(timeline, index), made_from: shotWords(timeline, index), request: "" });
+      }
+      // The joins, two seconds either side: a whole film at once is more than
+      // a model reads closely. A cut is meant to jump, so only what carries on.
+      if (film && takes.length === timeline.segments.length && takes.length > 1) {
+        let at = 0;
+        for (const [index, take] of takes.entries()) {
+          if (index && index <= MOST_JOINS_CHECKED && S.continues(timeline.segments[index])) {
+            things.push({ name: `the join between shot ${index} and shot ${index + 1}`, file: film,
+              result: { clip: { file: film, start: Math.max(0, at - 2), end: at + 2, name: "a join of the film" } }, references: [],
+              made_from: `Shot ${index} carries on into shot ${index + 1} with no cut.\n${shotWords(timeline, index - 1)}\n${timeline.segments[index].prompt ?? ""}`, request: "" });
+          }
+          at += take.seconds;
+        }
+      }
+      if (!things.length && film) {
+        things.push({ name: "the film", file: film, result: { clip: { file: film, name: "the film" } },
+          references: await shotReferences(timeline, 0), made_from: [timeline.prompt, ...timeline.segments.map((segment) => segment.prompt)].filter(Boolean).join("\n"), request: "" });
+      }
+      if (!things.length) return null;
+      const { fix, text: found } = await this.judge(things);
+      const report = `[From the app, not from the person. The render started from your card finished and was checked.]\n${found}`;
+      return { fix, report: fix ? `${report}\nMake that change to the film and offer a render card. Change nothing else; this message asks for no pictures.` : report };
+    } finally {
+      this.abort = null;
+    }
+  }
+
   /** Answer one call. -> whether the set stands differently now. */
   async answer(call) {
     this.abort.signal.throwIfAborted();
     const { name } = call.function;
     const tool = Object.hasOwn(ALL_TOOLS, name) ? ALL_TOOLS[name] : null;
-    let content, changed = false, refused = false, args = {};
+    let content, changed = false, refused = false, args = {}, ready;
     try {
       if (!tool) throw new Error(`there is no tool ${name}`);
       args = JSON.parse(call.function.arguments || "{}");
@@ -2551,11 +2918,11 @@ export class Stagehand {
       this.told({ kind: "call", id: call.id, name, args });
       const group = groupOf(name);
       if (group && this.allowed()[group] === false) {
-        throw new Error(`the person has not allowed ${GROUP_WORDS[group]} in this conversation. Say what you would do, and that they can allow it above the message box`);
+        throw new Error(`the person has not allowed ${GROUP_WORDS[group]} in this conversation. Say what you would do, and that they can allow it in the message box`);
       }
       // What a tool needs to ask somebody else is asked before the piece is
       // copied, so a change made meanwhile by hand is not written over.
-      const ready = tool.ready ? await tool.ready(this, args) : undefined;
+      ready = tool.ready ? await tool.ready(this, args) : undefined;
       this.abort.signal.throwIfAborted();
       const draft = S.parseTimeline(S.serializeTimeline(this.timeline()));
       content = tool.run(this, draft, args, ready);
@@ -2567,8 +2934,19 @@ export class Stagehand {
       content = `Error: ${exc.message ?? exc}`;
       refused = true;
     }
-    this.messages.push({ role: "tool", tool_call_id: call.id, content });
+    const answered = { role: "tool", tool_call_id: call.id, content };
+    this.messages.push(answered);
     this.told({ kind: "result", id: call.id, name, args, content, refused, changed });
+    // Checked after the person can see it, and the findings put at the end of
+    // the answer, which is where a small model reads most closely.
+    if (!refused && tool.check) {
+      const things = tool.check(this, args, ready);
+      if (things.length) {
+        const { text: found } = await this.judge(things);
+        if (typeof answered.content === "string") answered.content = `${answered.content}\n\n${found}`;
+        else answered.content = answered.content.map((part, at) => (at ? part : { ...part, text: `${part.text}\n\n${found}` }));
+      }
+    }
     // Let the window draw what was done before the next is.
     await new Promise((resolve) => setTimeout(resolve));
     return changed && Boolean(tool.set);

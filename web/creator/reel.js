@@ -552,7 +552,7 @@ export class Reel {
 
   /** Whether an agent is working on this piece: looking stays, editing waits. */
   get locked() {
-    return Boolean(this.agent?.working);
+    return Boolean(this.agent?.busy);
   }
 
   /** Put a changed piece in place of this one, as a step back does, and commit

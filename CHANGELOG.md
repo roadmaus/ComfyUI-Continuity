@@ -6,6 +6,28 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stagehand watches clips.** Attach a clip to a message, or point it at a take or the finished
+film, and a model on llama.cpp or vLLM watches it as video: encoded again at 8 frames a second,
+small, without sound, with a time counter under the picture (`creator/stagehand_clip.py`). A
+server is asked once to read digits off a test clip; one that cannot, and a model in ComfyUI,
+get eight frames. `put_clip` puts a clip on a shot, to continue from or as a reference.
+
+**Stagehand has its work checked, and asks before making anything again.** Every picture, and
+every shot rendered from its render card, goes to a second request that has none of the
+conversation: it describes the result before it is told what was wanted, then lists what is
+missing, what differs from the references and what is broken. The verdict is worked out in code
+(`creator/stagehand_review.py`), and only an obvious fault fails one. Where one fails, the app
+asks which faults to fix, or whether to keep it.
+
+**Stagehand can ask you questions with choices.** `ask_person` draws up to four questions as
+cards, with "Something else" always there. The film stays unlocked while they wait.
+
+**Stagehand's window is rebuilt around one message box.** **+** opens the pack's own file picker
+over inputs and renders, made pictures are cards with their actions on them, runs of small steps
+fold into one line, and the permission chips sit behind **Can change all**. The **Wide** shape
+and the row of pictures above the box are gone. The window no longer covers the file picker or
+other dialogs.
+
 **Stagehand sees the pictures it makes at a size it can judge.** It was shown each one as the
 file picker's 320 px thumbnail, where a broken hand or a wrong face does not show. It now gets
 the size `look_at` gets, 1024 px on the long side.

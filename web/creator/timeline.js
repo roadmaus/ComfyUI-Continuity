@@ -92,6 +92,7 @@ export class Timeline extends Reel {
       class: "mmc-overlay",
       onpointerdown: (event) => { if (event.target === this.overlay) this.close(); },
     }, [this.modal]);
+    this.overlay.dataset.surface = "";   // Stagehand's window floats over this
 
     // Escape closes Stagehand's list of the cast, then its window, then this one.
     this.unmount = mountOverlay(this.overlay, () => (this.handWindow.mentioning ? null

@@ -487,13 +487,45 @@ same Stagehand as in the [timeline](timeline.md#stagehand) and the
   message.
 - Editing the node waits while it works. **Stop** ends it at once.
 
-The window floats over everything. Drag it by its title, size it from its
-corner, or pick a shape in its header: **Float**, **Dock to the side** (full
-height on the right) or **Wide** (a band along the bottom). **Minimise**
+The window floats over the node, the timeline and the blockout bench, and
+stays under the file picker and other dialogs. Drag it by its title, size it
+from its corner, or pick a shape in its header: **Float** or **Dock to the
+side** (full height on the right). **Minimise**
 folds it into a pill in the corner that says whether it is working; **Close**
 hides it and it keeps working. The shape and place are remembered by this
 browser, not saved in the workflow. Only one Stagehand window is open at a
 time: opening another piece's closes this one.
+
+### Pictures and clips
+
+**+** in the message box opens the pack's file picker over your inputs and
+renders; a file can also be dropped on the window or pasted, which uploads it
+first. A message carries up to four pictures or clips. They are named a1, a2
+and on, so you can say "swap the man in a1" or "continue from a2".
+
+A model on llama.cpp or vLLM watches a clip as video, a few frames a second
+and without sound. Elsewhere, including a model in ComfyUI, it is given eight
+frames of it. Ask it to watch a take of a shot or the finished film and it
+does. It can put a clip on a shot, to continue from or as a reference.
+
+A picture it makes is a card: **Start**, **End** and **Reference** put it on
+the film, and **Retake** asks for another.
+
+### Checking its work
+
+Every picture Stagehand makes is checked by a separate request that sees only
+the result, the references and what you asked for. It lists what is missing
+or wrong. Where something fails you are asked what to fix, or to keep it;
+nothing is made again unless you choose it. After a render started from its
+render card, the new shots and the joins that continue are checked the same
+way. A render you start with Shoot is checked only if you ask. The check can
+be wrong in both directions, so look for yourself.
+
+### Questions
+
+Where a choice is yours, Stagehand asks it as a card with options. Pick one,
+several where it says so, or type your own answer. The film is not locked
+while a question waits.
 
 ### What it can change
 
@@ -522,9 +554,8 @@ film and it keeps it as a piece preset. Presets never carry the node's seed.
 
 ### What it may change
 
-Above the message box is a row of chips: **Film**, **Frame**, **Model**,
-**Pictures**, **LoRAs** and **Render** (the pre-stage shows only Film and
-Pictures). All start on. Turn one off and Stagehand cannot do that for the rest
+**Can change all** in the message box opens a row of chips: **Film**,
+**Frame**, **Model**, **Pictures**, **LoRAs** and **Render**. All start on. Turn one off and Stagehand cannot do that for the rest
 of the conversation: it says what it would have done and asks you to allow it.
 Reading is never refused, and looking through LoRAs and styles counts as
 reading. With Render off it does not offer render cards. The chips are saved

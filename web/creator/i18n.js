@@ -61,6 +61,13 @@ function dictionary() {
   return DICTIONARIES[locale] ?? DICTIONARIES[locale.split("-")[0]] ?? null;
 }
 
+/** The language the UI is in, as a model is told to write it, or "" for
+ *  English and for a language there is no dictionary of. */
+export function language() {
+  const spoken = dictionary();
+  return spoken === ja ? "Japanese" : spoken === ko ? "Korean" : spoken === zh ? "Chinese" : "";
+}
+
 /**
  * The one gate every user-facing string walks through.
  *

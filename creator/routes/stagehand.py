@@ -9,7 +9,7 @@ import json
 from aiohttp import web
 from server import PromptServer
 
-from .. import jobs, models as core_models, refine_local, stagehand
+from .. import jobs, models as core_models, refine_local, stagehand, stagehand_review
 from ..families import refine
 from ..guard import same_origin
 
@@ -29,26 +29,34 @@ def _heard(session, client_id):
     return stagehand.Heard(session, send)
 
 
-def _local(body):
-    """One exchange on the model in ComfyUI. -> the reply, as a server gives one.
+def _writer(body, temperature, heard=None):
+    """`write(system, turns)` for the model in ComfyUI.
 
     The device is followed, and refused in the chat's words when it is gone.
-    The seed is new every exchange and the temperature the chat's cold one.
-    What it writes is told to the tab as it is written.
+    The seed is new every exchange.
     """
     device = str(body.get("device") or "").strip()
     if device and device not in core_models.device_options():
         raise refine.RefineError(f"the selected local LLM device '{device}' is no longer available")
 
-    heard = _heard(body["session"], body.get("client_id"))
-
     def write(system, turns):
         return refine_local.converse(
             body["model"], system, [(turn["role"], turn["text"], len(turn["images"])) for turn in turns],
             [_picture(url) for turn in turns for url in turn["images"]],
-            temperature=stagehand.FENCED_TEMPERATURE, seed=-1, max_tokens=stagehand.FENCED_TOKENS,
-            heard=heard.whole, **({"device": device} if device else {}))
+            temperature=temperature, seed=-1, max_tokens=stagehand.FENCED_TOKENS,
+            **({"heard": heard.whole} if heard else {}), **({"device": device} if device else {}))
 
+    return write
+
+
+def _local(body):
+    """One exchange on the model in ComfyUI. -> the reply, as a server gives one.
+
+    At the chat's cold temperature. What it writes is told to the tab as it is
+    written.
+    """
+    heard = _heard(body["session"], body.get("client_id"))
+    write = _writer(body, stagehand.FENCED_TEMPERATURE, heard)
     return stagehand.turn(body["session"], body["model"], body["messages"], body["tools"], int(body["seen"]),
                           backend="local", write=write, heard=heard)
 
@@ -63,6 +71,49 @@ def _job(body):
 
 
 jobs.register("stagehand", _job)
+
+
+def _review_job(body):
+    """A check of something made, on the model in ComfyUI."""
+    try:
+        return stagehand_review.review(body["session"], body["model"], body["task"], backend="local",
+                                       write=_writer(body, stagehand_review.TEMPERATURE))
+    except (refine.RefineError, ValueError) as problem:
+        raise jobs.JobError(str(problem)) from problem
+
+
+jobs.register("stagehand_review", _review_job)
+
+
+@PromptServer.instance.routes.post("/continuity/stagehand/review")
+@same_origin
+async def review(request):
+    """`{session, backend, model, device, task, client_id}` -> an id, and what
+    was found on the socket, as a turn's reply comes. See `stagehand_review`."""
+    try:
+        body = await request.json()
+        session, model = str(body["session"]), str(body.get("model") or "")
+        backend = "remote" if body.get("backend") == "remote" else "local"
+        task = body["task"]
+        if not isinstance(task, dict):
+            raise TypeError
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+        return web.json_response({"error": "expected a JSON body"}, status=400)
+    refused = "" if stagehand.SESSION.fullmatch(session) else "bad session id"
+    refused = refused or stagehand.refusal(backend, model)
+    if refused:
+        return web.json_response({"error": refused}, status=400)
+    if backend != "remote":
+        try:
+            prompt_id = await jobs.submit("stagehand_review", {**body, "session": session, "model": model},
+                                          body.get("client_id"))
+        except jobs.JobError as problem:
+            return web.json_response({"error": str(problem)}, status=500)
+        return web.json_response({"prompt_id": prompt_id})
+    answer_id = jobs.answer_later(
+        lambda: stagehand_review.review(session, model, task),
+        body.get("client_id"), (refine.RefineError, ValueError))
+    return web.json_response({"answer_id": answer_id})
 
 
 @PromptServer.instance.routes.post("/continuity/stagehand")

@@ -123,9 +123,9 @@ made from and the others made with it, any of which takes its place in one
 click. **Used as** turns it into the end frame or a reference instead. On the
 selected card an empty corner, and **Ask Stagehand for one** in the
 inspector, open Stagehand with the message begun ("Make an end frame for shot
-2: "); you finish it and send it. The pictures made in the conversation sit
-in a row above its message box: click one to put it on the selected shot's
-start, end or references, or on the whole film's, or to look closer.
+2: "); you finish it and send it. A picture made in the conversation is a card
+there, with **Start**, **End** and **Reference** to put it on the selected
+shot, or on the whole film, and the picture opens larger.
 
 ![Stagehand in the timeline: the message, one line for each thing it did, and the three shots it wrote in the script and on the reel](img/timeline-stagehand.png)
 
@@ -137,7 +137,7 @@ not the bench's, and **Open the timeline** brings you back when it is done.
 The conversation is the piece's, so the reel and the bench show the same one,
 and it is told where you are with each message. Everything else is as in the
 bench: the model is the refiner's, it sees what is attached to the film and
-its shots, a message can carry up to four pictures,
+its shots, a message can carry up to four pictures or clips,
 `@` lists the cast and the cast library, editing and Shoot wait while it works,
 **Stop** ends it at once, and everything one message did is one Undo. See
 [Stagehand](tools.md#stagehand) for the whole of it.

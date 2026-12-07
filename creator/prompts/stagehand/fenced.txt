@@ -9,7 +9,7 @@ Reply with one line saying what you are about to do, then one JSON object in a
 {"calls": [{"tool": "add_shot", "args": {"text": "A door opens.", "seconds": 4}}]}
 ```
 
-When you are done, or cannot go on without an answer from the person:
+When you are done, or need an answer in the person's own words:
 
 ```json
 {"say": "what you did, or your question"}

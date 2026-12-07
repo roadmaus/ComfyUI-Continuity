@@ -32,6 +32,7 @@ let browser, requests = 0, media = 0, guideFrames = 0;
 const writes = [];
 const sweeps = [];
 let uploads = 0;
+let viewed = null;   // the picture /view answers with, once a check puts one there
 const results = [];
 async function check(name, fn) { await fn(); results.push({ name, passed: true }); }
 // Stagehand's model: a script of replies, each a list of `[tool, arguments]`,
@@ -63,6 +64,9 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
         objects: [{ kind: 'block', x: 0, z: 5, w: 0.52, h: 1.74, d: 0.42, plays: 'anna' }, { kind: 'wall', x: 0, z: 7.6, w: 6.2, h: 2.9 }],
         marks: [{ x: 0, y: 1.6, z: 1.1, yaw: 0, pitch: 0, mm: 50 }, { x: 0, y: 1.58, z: 2.7, yaw: 0, pitch: 0, mm: 50 }],
         duration: 4, aspect: '16:9', pass: 'depth' } }) });
+    }
+    if (url.origin === ORIGIN && url.pathname === '/view' && viewed) {
+      return route.fulfill({ contentType: 'image/png', body: viewed });
     }
     if (url.origin === ORIGIN && (url.pathname === '/view' || url.pathname === '/continuity/thumb')) {
       media++;
@@ -856,8 +860,8 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     // The window is on the page only while it is open.
     const win = bench.handWindow.node;
     return { open: win.isConnected && !win.hidden, pressed: document.querySelector('.mmc-st-handbtn').getAttribute('aria-pressed'),
-      model: win.querySelector('.mmc-sh-model').textContent, size: win.querySelector('.mmc-sh-modelrow').title,
-      box: win.querySelector('.mmc-sh-box').contentEditable === 'false', send: [win.querySelector('.mmc-sh-send').textContent, win.querySelector('.mmc-sh-send').disabled],
+      model: win.querySelector('.mmc-sh-model').textContent, about: win.querySelector('.mmc-sh-modelbtn').title,
+      box: win.querySelector('.mmc-sh-box').contentEditable === 'false', send: [win.querySelector('.mmc-sh-send').getAttribute('aria-label'), win.querySelector('.mmc-sh-send').disabled],
       note: win.querySelector('.mmc-sh-note').hidden ? '' : win.querySelector('.mmc-sh-note').textContent };
   });
   const lines = () => page.evaluate(() => [...bench.handWindow.node.querySelector('.mmc-sh-log').children].map((node) =>
@@ -894,8 +898,8 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     await page.waitForTimeout(100);
     const shown = await handState();
     assert.deepEqual([shown.open, shown.pressed, shown.box, shown.send, shown.note], [true, 'true', false, ['Send', false], '']);
-    assert.equal(shown.model, 'Bonsai-27B · on 192.168.1.20');
-    assert.equal(shown.size, 'Designed for larger models, 27B and up.');
+    assert.equal(shown.model, 'Bonsai-27B');
+    assert.match(shown.about, /^Bonsai-27B on 192\.168\.1\.20\. .*27B and up\.$/);
     const over = await page.evaluate(() => {
       const node = document.querySelector('.mmc-sh'), win = node.getBoundingClientRect();
       const overlay = document.querySelector('.mmc-overlay');
@@ -964,12 +968,12 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     await page.locator('.mmc-st-handbtn').click();
   });
 
-  await check('Its header names the refiner\'s model on either backend, and Change opens the refiner\'s settings', async () => {
+  await check('The composer names the refiner\'s model on either backend, and pressing it opens the refiner\'s settings', async () => {
     await refiner({ backend: 'local', model: 'qwen35_27b' });
     await page.locator('.mmc-st-handbtn').click();
-    assert.equal((await handState()).model, 'qwen35_27b · in ComfyUI');
+    assert.match((await handState()).about, /^qwen35_27b in ComfyUI\./);
     const before = await page.evaluate(() => document.querySelectorAll('.mmc-refine-pop').length);
-    await page.locator('.mmc-sh-row .mmc-sh-btn', { hasText: 'Change' }).click();
+    await page.locator('.mmc-sh-modelbtn').click();
     await page.waitForTimeout(150);
     assert.equal(await page.evaluate(() => document.querySelectorAll('.mmc-refine-pop').length), before + 1);
     await page.keyboard.press('Escape');
@@ -1054,7 +1058,7 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
       [6, false, '3 shots · 14.8 s']);
     assert.notEqual(before.meta, '3 shots · 14.8 s', 'the header follows');
     assert.equal(before.kept, true);
-    assert.deepEqual((await lines()).slice(-3, -1), ['call: ✓Shot 1 is 6 s now', 'call refused: ✕Refused: Moved #99. there is no object #99 in the set "Kitchen"']);
+    assert.deepEqual((await lines()).slice(-3, -1), ['run: Shot 1 is 6 s now, and 1 more step', 'call refused: ✕Refused: Moved #99. there is no object #99 in the set "Kitchen"']);
     // The fourth: what it looked at is in the transcript, and can be enlarged.
     await step();
     assert.equal((await lines()).at(-2), 'call looks: ◉Looked through the camera of shot 1 [1]');
@@ -1116,10 +1120,10 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
       context.fillStyle = '#356'; context.fillRect(0, 0, 2400, 1200); context.fillStyle = '#fc8'; context.fillRect(300, 200, 900, 500);
       return canvas.toDataURL('image/png').split(',')[1];
     }), 'base64');
-    const files = [1, 2, 3, 4, 5].map((n) => ({ name: `kitchen-${n}.png`, mimeType: 'image/png', buffer: png }));
-    await page.locator('.mmc-sh input[type=file]').setInputFiles(files);
+    viewed = png;
+    await page.evaluate(() => bench.handWindow.attach([1, 2, 3, 4, 5].map((n) => ({ file: `kitchen-${n}.png`, kind: 'image' }))));
     await page.waitForFunction(() => document.querySelectorAll('.mmc-sh-chip').length === 4);
-    assert.match((await handState()).note, /^A message carries up to 4 pictures\./);
+    assert.match((await handState()).note, /^A message carries up to 4 files\./);
     await page.locator('.mmc-sh-chip button').nth(3).click();
     await page.locator('.mmc-sh-chip button').nth(2).click();
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.mmc-sh-chip span')].map((n) => n.textContent)), ['kitchen-1.png', 'kitchen-2.png']);
@@ -1138,13 +1142,13 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     while (!hand.sent.length) await page.waitForTimeout(10);
     const { content } = hand.sent[0].messages.at(-1);
     assert.deepEqual(content.map((part) => part.type), ['image_url', 'image_url', 'image_url', 'text']);
-    assert.match(content[3].text, /^Like this\.\n\nThe bench has /);
+    assert.match(content[3].text, /^Like this\.\n\nAttached to this message: a1 \(a picture\), a2 \(a picture\), a3 \(a picture\)\.\n\nThe bench has /);
     const sizes = await page.evaluate(async (urls) => Promise.all(urls.map(async (url) => {
       const picture = new Image(); picture.src = url; await picture.decode(); return [url.slice(0, 23), picture.naturalWidth, picture.naturalHeight];
     })), content.slice(0, 3).map((part) => part.image_url.url));
-    assert.deepEqual(sizes, [['data:image/jpeg;base64,', 1024, 512], ['data:image/jpeg;base64,', 1024, 512], ['data:image/jpeg;base64,', 1024, 512]]);
+    assert.deepEqual(sizes, [['data:image/png;base64,i', 1024, 512], ['data:image/png;base64,i', 1024, 512], ['data:image/png;base64,i', 1024, 512]]);
     assert.equal(await page.locator('.mmc-sh-chip').count(), 0);
-    assert.equal((await lines()).at(-2), 'user: Like this. [3]');
+    assert.equal((await lines()).at(-2), 'user: @a1@a2@a3Like this.');
     await step();
     assert.equal(await page.evaluate(() => (tl.assets ?? []).length + tl.segments.reduce((n, card) => n + (card.assets?.length ?? 0), 0)), 0, 'a picture said is not a reference of the piece');
   });
@@ -1156,7 +1160,7 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     await say('Put up signs.');
     await step();
     assert.equal((await locks()).working, true);
-    await page.locator('.mmc-sh-send', { hasText: 'Stop' }).click();
+    await page.locator('.mmc-sh-send.stop').click();
     await page.waitForFunction(() => !bench.locked);
     const after = await locks();
     assert.deepEqual([after.modal, after.inert, after.shoot[0], after.pill], [false, [false, false, false], false, '']);
