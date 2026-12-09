@@ -449,6 +449,11 @@ from it across a join, or that is shown it on a storyboard sheet, was made from
 film that is about to be replaced. A shot after a hard cut keeps its take. The
 Reshoot button says beforehand which shots will follow.
 
+Kept takes only apply while the strip is in view. When the node shows a single
+shot on its face and no timeline window is open, Run always renders that shot,
+even if it has a kept or locked take. The take stays on the shot, so the
+timeline still shows it kept when you open it.
+
 A shot being reshot keeps its old take until the new one lands. **Keep this
 take** puts it back, unless the shot it continues from is itself being reshot.
 **Forget take** drops it from the shot; the file stays under `takes/`. If a

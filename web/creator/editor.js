@@ -18,6 +18,7 @@ import { castFamilies, keepAsMod } from "./refmod.js";
 import { t } from "./i18n.js";
 import { settingsHome } from "./slate.js";
 import { openPicker } from "./picker.js";
+import { openFrameGrab } from "./framegrab.js";
 import { screenChips, screenTool, screenMentions, uncitedScreens } from "./screens.js";
 import { openLoras, loraBlock, settlePins, watchPins } from "./loras.js";
 import { openSettings } from "./settings.js";
@@ -1456,10 +1457,21 @@ export class CreatorEditor {
     const blocked = S.blockedReason(this.state, role);
     if (blocked) return this.flash(blocked);
     const existing = S.frameAsset(this.state, role);
-    const chosen = await openPicker({ kinds: ["image"], kind: "image", single: true, capacity: () => ({ used: 0, max: 1, filesLeft: 1 }),
-                                      aspect: this.pickerAspect() });
-    if (!chosen) return;
-    const asset = chosen[0];
+    // The same tabs a reference gets. The frame you want is often in a clip or
+    // a render, not in a still. A clip comes back as one frame, chosen on the
+    // frame grabber, because a start or end frame is a picture.
+    const chosen = await openPicker({
+      kinds: ["image", "video", "renders", "refmods"], kind: "image", single: true,
+      capacity: () => ({ used: 0, max: 1, filesLeft: 1 }), rendersBucket: "image",
+      aspect: this.pickerAspect(),
+    });
+    if (!chosen?.length) return;
+    let asset = chosen[0];
+    if (asset.kind === "video") {
+      const grabbed = await openFrameGrab({ path: asset.path });
+      if (!grabbed) return;
+      asset = { path: grabbed.path };
+    }
     if (existing) this.remove(existing.handle, { silent: true });
     this.state.assets.push(applyPick({
       handle: S.nextHandle(this.state, "image"),

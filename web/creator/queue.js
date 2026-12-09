@@ -68,6 +68,19 @@ function applyOverrides(output, targets) {
   }
 }
 
+// Functions that may rewrite a prompt on its way out, on every submission, for
+// a body that decides what its node sends from what is on screen when the
+// press is made (`TimelineBody`'s shot face). Run after the overrides and
+// before any snapshot, so what is remembered of a render is what was sent.
+const shapers = new Set();
+
+/** Register `shape(output, targets)`, run on each prompt before it is sent.
+ *  -> a function that unregisters it. */
+export function shapeSubmitted(shape) {
+  shapers.add(shape);
+  return () => shapers.delete(shape);
+}
+
 const listeners = new Set();
 
 // promptQueued is a batch notification ({number, batchCount, requestId}) in
@@ -142,6 +155,10 @@ if (typeof api.queuePrompt === "function") {
     const output = args[1]?.output;
     const targets = (args[2]?.partialExecutionTargets ?? []).map(String);
     applyOverrides(output, targets);
+    for (const shape of shapers) {
+      try { shape(output, targets); }
+      catch (error) { console.warn("[Continuity] could not shape a submitted prompt", error); }
+    }
     const snapshots = [];
     for (const listener of submissions) {
       try {

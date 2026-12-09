@@ -2726,6 +2726,36 @@ export function shootEntries(timeline, picks, busy = new Set()) {
 }
 
 /**
+ * A submitted blob with every hold and lock taken off, so it samples every
+ * card. -> the text unchanged when nothing was held, else the rewritten text.
+ *
+ * For the render a node queues while it shows one shot on its face and no
+ * timeline window is open. Keeping a take only pays where the strip is
+ * visible: there you can see which shots are kept, and keeping one means the
+ * other shots can be shot around it. On the shot face a kept take is just the
+ * last render played back. A changed seed does not release it (the seed is
+ * not in the stamp), and nothing on the face shows that it is kept. So Run
+ * there always renders. The take stays on the card in the widget, which is
+ * what the strip shows when it is opened; only the outgoing prompt changes.
+ *
+ * Works on the raw text, not on `parseTimeline`, so a blob with nothing held
+ * goes out byte for byte as it was written.
+ */
+export function unheldBlob(raw) {
+  let blob;
+  try { blob = JSON.parse(raw); } catch { return raw; }
+  const cards = Array.isArray(blob?.segments) ? blob.segments : blob && typeof blob === "object" ? [blob] : [];
+  let changed = false;
+  for (const card of cards) {
+    if (!card || typeof card !== "object") continue;
+    for (const key of ["hold", "lock"]) {
+      if (key in card) { delete card[key]; changed = true; }
+    }
+  }
+  return changed ? JSON.stringify(blob) : raw;
+}
+
+/**
  * The blob that shoots only `wanted` (pass indices) of the piece. -> a string,
  * as the node's widget would hold it.
  *

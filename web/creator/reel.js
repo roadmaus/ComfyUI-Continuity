@@ -3249,7 +3249,7 @@ export class Reel {
       this.irow(t("Opens on"), this.frameSlot(index, "first_frame")),
       this.irow(t("Ends on"), this.frameSlot(index, "last_frame")),
       this.irow(t("Pictures"), this.thumbs(pictures.filter((asset) => !(segment.assets ?? []).includes(asset)
-        || !["first_frame", "last_frame"].includes(S.roleOf(asset))), () => this.edit(index), (asset) => {
+        || !["first_frame", "last_frame"].includes(S.roleOf(asset))), () => this.addShotReferences(index), (asset) => {
         const remove = this.removerFor(segment, asset);
         const member = bringer(asset);
         return { remove, from: remove ? null : member ? t("from @{handle}", { handle: member.handle }) : t("from the scene") };
@@ -3262,7 +3262,8 @@ export class Reel {
             onclick: () => { segment.loras = segment.loras.filter((own) => own.name !== entry.name); this.commit(); } })] : []),
         ]))
                          : [el("span", { class: "mmc-reel-note", text: t("the piece's look") })]),
-        el("button", { class: "mmc-reel-link", text: t("Add a LoRA"), onclick: () => this.edit(index) }),
+        el("button", { class: "mmc-reel-link", text: t("Add a LoRA"),
+          onclick: () => this.throughShot(index, (editor) => editor.manageLoras()) }),
       ])),
       this.seedRow(index),
     ];
@@ -3426,7 +3427,8 @@ export class Reel {
     }
     return el("div", { class: "mmc-reel-inline" }, [
       ...(this.canAsk() ? [el("button", { class: "mmc-reel-link", text: t("Ask Stagehand for one"), onclick: () => this.askFor(index, role) })] : []),
-      el("button", { class: "mmc-reel-link", text: t("Choose a picture"), onclick: () => this.edit(index) }),
+      el("button", { class: "mmc-reel-link", text: t("Choose a picture"),
+        onclick: () => this.throughShot(index, (editor) => editor.setFrame(role)) }),
     ]);
   }
 
@@ -4215,8 +4217,73 @@ export class Reel {
 
   /** The segment editor: the node's own body, over the strip. */
   edit(index) {
+    const editor = this.shotEditor(index);
+    // A card sharing a pass is a shot of it; a card generated alone is a
+    // segment. The two words mean different things in this node and the header
+    // is where the user finds out which one they are editing.
+    const shared = S.passOf(this.timeline, index).segments.length > 1;
+    // The same window the Creator's face opens: one shot's body over whatever
+    // it was opened from. It was already this window in all but the code.
+    openEditorSheet({
+      title: t(shared ? "Shot {n}" : "Segment {n}", { n: index + 1 }),
+      subtitle: t("of {count}", { count: this.timeline.segments.length }),
+      content: [editor.root],
+      onClose: () => this.render(),
+    });
+  }
+
+  /**
+   * One of the shot editor's own doors, used from the inspector without
+   * opening the editor: the picker for a reference, a start or an end frame,
+   * the LoRA manager.
+   *
+   * The editor is built and never mounted, so the attach rules (slot caps,
+   * sheets, a clip's sound) are the editor's own and not a copy of them. What
+   * it would have said on its face is said in the header instead.
+   */
+  async throughShot(index, act) {
+    const editor = this.shotEditor(index);
+    let said = null;
+    editor.flash = (message) => { said = message; };
+    try {
+      await act(editor);
+    } finally {
+      editor.destroy();
+    }
+    this.commit();
+    if (said) this.say(said);
+  }
+
+  /** A short line in the header, gone after a few seconds. */
+  say(message) {
+    this.refusal = message;
+    this.renderHead();
+    clearTimeout(this.sayTimer);
+    this.sayTimer = setTimeout(() => {
+      if (this.refusal !== message) return;
+      this.refusal = null;
+      this.renderHead();
+    }, 6000);
+  }
+
+  /** The picker for a shot's references, opened on the first kind that still
+   *  has room. All the tabs are there whichever it opens on. */
+  addShotReferences(index) {
+    return this.throughShot(index, (editor) => {
+      const segment = this.timeline.segments[index];
+      const kind = ["image", "video", "audio"].find((k) => {
+        const { used, max, filesLeft } = S.capacity(segment, k, this.timeline);
+        return used < max && filesLeft > 0;
+      }) ?? "image";
+      return editor.addReferences(kind);
+    });
+  }
+
+  /** The editor of the card at `index`, wired to this window. */
+  shotEditor(index) {
     const segment = this.timeline.segments[index];
-    const editor = new CreatorEditor({
+    const shared = S.passOf(this.timeline, index).segments.length > 1;
+    return new CreatorEditor({
       state: segment,
       // Which piece this card belongs to — the same answer the lone shot's
       // editor gets (`faceBody`). Without it the editor fell back to the card
@@ -4307,19 +4374,6 @@ export class Reel {
       // callback's own: the editor's fired before it, so what it wrote out still
       // had the timeline's audio fields in it.
       onReverted: () => { this.dropTimelineRewrite(); this.onCommit?.(); },
-    });
-
-    // A card sharing a pass is a shot of it; a card generated alone is a
-    // segment. The two words mean different things in this node and the header
-    // is where the user finds out which one they are editing.
-    const shared = S.passOf(this.timeline, index).segments.length > 1;
-    // The same window the Creator's face opens: one shot's body over whatever
-    // it was opened from. It was already this window in all but the code.
-    openEditorSheet({
-      title: t(shared ? "Shot {n}" : "Segment {n}", { n: index + 1 }),
-      subtitle: t("of {count}", { count: this.timeline.segments.length }),
-      content: [editor.root],
-      onClose: () => this.render(),
     });
   }
 }

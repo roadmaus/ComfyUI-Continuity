@@ -24,7 +24,7 @@ import { openSettings } from "./settings.js";
 import { facesPill, neuralPill, guideLoraPill } from "./pills.js";
 import { adopted, blobIO, samplingBar } from "./sampling.js";
 import { Stage, stageSource } from "./stage.js";
-import { watchSubmittedPrompts, submittedPrompt, queueNode, dropQueued, promptQueueState } from "./queue.js";
+import { watchSubmittedPrompts, shapeSubmitted, submittedPrompt, queueNode, dropQueued, promptQueueState } from "./queue.js";
 import { familyPill, weightsPill, loadCatalog, adoptWeights, rememberedWeights } from "./models.js";
 import * as S from "./state.js";
 import * as Turbo from "./turbo.js";
@@ -395,6 +395,15 @@ export class TimelineBody {
         this.runs.set(String(promptId), "queued");
         this.reel?.accepted();
       });
+    // A Run made while the face shows one shot and no strip window is open
+    // samples that shot, kept take or not. See `S.unheldBlob`.
+    this.offShape = shapeSubmitted((output) => {
+      if (this.reel || this.showsStrip()) return;
+      const inputs = output?.[String(this.nodeId())]?.inputs;
+      const key = typeof inputs?.creator_data === "string" ? "creator_data"
+        : typeof inputs?.timeline_data === "string" ? "timeline_data" : null;
+      if (key) inputs[key] = S.unheldBlob(inputs[key]);
+    });
     // Where this node's prompts are on the queue, which the stage does not say
     // until a sampler runs: the reel has loading and waiting to report too.
     this.runs = new Map();
@@ -457,6 +466,7 @@ export class TimelineBody {
   destroy() {
     this.destroyed = true;
     this.offSubmitted?.();
+    this.offShape?.();
     api.removeEventListener("mmc_refused", this.onRefused);
     for (const name of RUN_EVENTS) api.removeEventListener(name, this.onRun);
     this.stage?.destroy();

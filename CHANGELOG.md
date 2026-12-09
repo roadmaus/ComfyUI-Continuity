@@ -6,6 +6,20 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Run on a single shot always renders.** When the node shows one shot on its face and no
+timeline window is open, Run sends the shot with its hold and lock taken off
+(`state.unheldBlob`, applied as the prompt goes out through `queue.shapeSubmitted`). Before, a
+shot rendered once was kept, and Run played that take back even after the seed or the model had
+changed. The take stays on the card, so the timeline still shows it kept.
+
+**References, start frames, end frames and LoRAs open their pickers directly from the
+timeline.** The + under a shot's pictures, the "Choose a picture" of its start and end frames
+and its "Add a LoRA" open the picker or the LoRA manager straight away. Before, they opened the shot editor and you chose a slot from there. The editor
+does the attaching without being shown (`Reel.throughShot`), so slot caps, sheets and a clip's
+sound work as they do in the editor. The start/end frame picker now has the same tabs as the
+reference picker (pictures, clips, renders, saved references). A clip or render is opened in
+the frame grabber so you can choose the frame.
+
 **Stagehand watches clips.** Attach a clip to a message, or point it at a take or the finished
 film, and a model on llama.cpp or vLLM watches it as video: encoded again at 8 frames a second,
 small, without sound, with a time counter under the picture (`creator/stagehand_clip.py`). A
