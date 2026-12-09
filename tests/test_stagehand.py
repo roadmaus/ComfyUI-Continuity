@@ -410,6 +410,22 @@ class Server(http.server.BaseHTTPRequestHandler):
             except OSError:
                 pass
             return
+        if payload["model"] == "trickle":
+            # A server streaming a long reply: the headers at once, then a
+            # word now and then until the client is gone.
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.end_headers()
+            hang.set()
+            try:
+                for _ in range(100):
+                    self.wfile.write(f"data: {json.dumps(piece({'content': 'x'}))}\n\n".encode())
+                    self.wfile.flush()
+                    time.sleep(0.1)
+                self.wfile.write(b"data: [DONE]\n\n")
+            except OSError:
+                gone.set()
+            return
         if payload.get("stream"):
             # A server streaming: reasoning, words, then a call in pieces, and the usage last.
             if payload["model"] == "plain" and "stream_options" in payload:
@@ -510,6 +526,26 @@ with tempfile.TemporaryDirectory() as root:
     assert entries(root, "wire-a")[-1]["kind"] == "stopped"
     assert dropped[count:] == ["slow"], "a stopped message drops the model once"
     stagehand.turn("wire-a", "m", talk, [], 0, reasoning=False, root=root)   # and the conversation can go on
+
+    # A Stop under a streamed reply. urllib takes the socket off the
+    # connection once the headers are in, which a stream sends at once: the
+    # Stop has to reach the socket, or the model writes on to the end.
+    ended, hang, gone = [], threading.Event(), threading.Event()
+    heard_ = stagehand.Heard("wire-a", lambda _: None, every=0)
+
+    def streamed():
+        ended.append(refused(lambda: stagehand.turn("wire-a", "trickle", talk, [], 0, reasoning=False,
+                                                    root=root, heard=heard_), stagehand.Stopped))
+
+    worker = threading.Thread(target=streamed)
+    worker.start()
+    assert hang.wait(5), "the stream never started"
+    time.sleep(0.3)
+    started = time.time()
+    assert stagehand.stop("wire-a") is True
+    worker.join(5)
+    assert ended == ["Stopped."] and time.time() - started < 3, "a Stop ends a streamed reply at once"
+    assert gone.wait(5), "the server streaming was not told the client had gone"
 
     # A Stop that lands before the connection is open still closes it.
     held = remote.Held()

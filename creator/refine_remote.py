@@ -247,16 +247,22 @@ class Held:
     building a scene takes minutes over one: a Stop has to reach the socket
     itself. Closing it is also what stops a server on the LAN generating:
     llama.cpp and LM Studio both give up on a request whose client has gone.
+
+    It keeps the socket, not the connection: once the headers are in, urllib
+    takes the socket off the connection (`do_open` sets `h.sock = None` and
+    leaves the response reading it). A streamed reply has its headers at once,
+    so a Stop that looked at the connection found nothing to close and the
+    model wrote on to the end.
     """
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._connection = None
+        self._socket = None
         self.closed = False
 
-    def took(self, connection):
+    def took(self, sock):
         with self._lock:
-            self._connection = connection
+            self._socket = sock
             # Closed before it was open: a Stop that came in while connecting.
             if self.closed:
                 self._shut()
@@ -267,10 +273,9 @@ class Held:
             self._shut()
 
     def _shut(self):
-        sock = getattr(self._connection, "sock", None)
-        if sock is not None:
+        if self._socket is not None:
             try:
-                sock.shutdown(socket.SHUT_RDWR)
+                self._socket.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
 
@@ -283,7 +288,7 @@ def _opener(held):
             class Connection(http_class):
                 def connect(self):
                     super().connect()
-                    held.took(self)
+                    held.took(self.sock)
             return super().do_open(Connection, req, **http_conn_args)
 
     class Plain(Holding, urllib.request.HTTPHandler):

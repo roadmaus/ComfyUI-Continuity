@@ -6,6 +6,13 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stop ends a Stagehand reply that is being streamed.** Stop closed the connection to the model
+server, but `Held` kept the connection object, and urllib takes the socket off it as soon as the
+reply's headers arrive. A streamed reply sends its headers at once, so Stop found nothing to close
+and the model wrote to the end. `Held` now keeps the socket from the moment it connects, and
+shuts that down. This covered every server, not one in particular. `test_stagehand.py` has a case
+with a server that streams slowly.
+
 **Ideogram 4.6 is a stills family: it reads pictures, edits the first one in place, and runs
 its own magic prompt.** A new family, `ideogram46` (`creator/families/ideogram46/`), on core's
 ComfyUI v0.48 support. Pictures are chained onto the conditioning as reference latents and cited
