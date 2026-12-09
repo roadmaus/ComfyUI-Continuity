@@ -65,6 +65,9 @@ FOLDERS = {
     # A model patch rather than a ControlNet: core's `ModelPatchLoader` browses
     # this folder, and the Fun branches for the image DiTs load through it.
     "control": "model_patches",
+    # A LoRA over the text encoder, read by a node in the graph rather than
+    # patched on the DiT: Ideogram 4.6's magic prompt.
+    "magic_lora": "loras",
 }
 
 # The core loader each field is emitted through, before `loader_for` swaps it
@@ -79,6 +82,7 @@ LOADERS = {
     "clip": "CLIPLoader",
     "vae": "VAELoader",
     "control": "ModelPatchLoader",
+    "magic_lora": "LoraLoader",
 }
 
 LABEL = {
@@ -88,6 +92,7 @@ LABEL = {
     "clip": "the text encoder",
     "vae": "the VAE",
     "control": "the ControlNet branch",
+    "magic_lora": "the magic-prompt LoRA",
 }
 
 @dataclass(frozen=True)
@@ -193,6 +198,15 @@ def check(weights, payload, family):
     if check_clip:
         check_clip(folder_paths.get_full_path(FOLDERS["clip"], weights.get("clip")),
                    weights.get("clip"))
+    # And a family whose checkpoint shares its filename shape with another
+    # family's weights says which is which off the file's table — the two
+    # Ideograms, where the wrong file renders without a word
+    # (`ideogram4/checkpoint.py`).
+    check_model = getattr(family, "check_model", None)
+    if check_model:
+        name = payload.checkpoint_field
+        check_model(folder_paths.get_full_path(FOLDERS[name], weights.get(name)),
+                    weights.get(name))
 
 
 def check_vision(weights, payload, family):
@@ -447,7 +461,8 @@ def screened(graph, image, screens, unique_id):
         graph, image, [screen_spec.Screen.from_json(s) for s in screens], 0, unique_id)
 
 
-def emit_tail(graph, samples, vae, unique_id, filename_prefix, request=None, screens=()):
+def emit_tail(graph, samples, vae, unique_id, filename_prefix, request=None, screens=(),
+              post_decode=None, caption=None):
     """Decode, refine if asked, and save — reported against the node the user
     is looking at.
 
@@ -463,10 +478,24 @@ def emit_tail(graph, samples, vae, unique_id, filename_prefix, request=None, scr
 
     `screens` is the payload's screens, replaced after the refiner for the
     reason the video pass runs last: the refiner would re-draw their text.
+
+    `post_decode(graph, image) -> image` is the family's own pass over the
+    decoded picture, before anything else sees it — Ideogram 4.6's snapback,
+    which puts back the pixels an edit did not change. First, so the refiner
+    and the screens work on the picture the family meant. None, the default,
+    is every other family's graph exactly as it was.
+
+    `caption` is a socket carrying the text the render was drawn from, where
+    the graph wrote it itself (Ideogram 4.6's magic prompt): the save node
+    files it beside the picture so it can be read back and frozen. None adds
+    no input.
     """
     image = graph.node("VAEDecode", samples=samples, vae=vae).out(0)
+    if post_decode is not None:
+        image = post_decode(graph, image)
     image = refined(graph, image, request)
     image = screened(graph, image, screens, unique_id)
-    save = graph.node(SAVE_NODE, images=image, filename_prefix=filename_prefix)
+    extra = {"caption": caption} if caption is not None else {}
+    save = graph.node(SAVE_NODE, images=image, filename_prefix=filename_prefix, **extra)
     save.set_override_display_id(unique_id)
     return save

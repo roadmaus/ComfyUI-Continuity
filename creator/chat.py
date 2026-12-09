@@ -1919,6 +1919,9 @@ def still_piece(action, ledger, rail, base=None, cast=None):
         # is what the model reads; the prose it was written from stays the
         # action's, for the conversation and the card.
         "prompt": action.get("caption") or prompt,
+        # Ideogram 4.6's magic prompt runs in the render: the flag, and the
+        # prose stays the prompt it expands (`ideogram46/magic.py`).
+        **({"magic": True} if action.get("magic") is True else {}),
         "init": None,
         "refs": refs + guides,
         # The stack, then what the cited members wear on this family — the

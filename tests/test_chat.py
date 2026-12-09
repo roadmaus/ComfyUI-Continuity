@@ -724,6 +724,14 @@ check("an older rail's one short edge is read for both",
                        LEDGER, {**RAIL, "still_edge": None, "short_edge": 896})["short_edge"], 896)
 check("a cited handle becomes a reference carrying its file",
       still["refs"], [{"handle": "img-1", "filename": "continuity/chat/fox.png"}])
+# Ideogram 4.6's magic prompt runs in the render: an action stamped with the
+# flag (`routes/chat._stamp`) is a blob with the switch on and the prose as its
+# prompt, and one without is a blob without the field at all.
+magic_action = {**chat.validate({"act": "render", "kind": "still", "prompt": "a fox"}, LEDGER),
+                "magic": True}
+magic_still = chat.still_piece(magic_action, LEDGER, RAIL)
+check("an in-graph magic flag rides into the blob beside the prose",
+      (magic_still.get("magic"), magic_still["prompt"], "magic" in still), (True, "a fox", False))
 # The promotion of a first reference to the thing being edited is
 # `compile_image.compile_prestage`'s, on the families that declare
 # `EDITS_FIRST_REF`, and citing in order is the whole of what this side has to

@@ -11,6 +11,7 @@ same node on all of them; the model pill picks which one a render lands on.
 | LTX 2.5 | video with sound | up to nine stills, composited into one reference sheet |
 | Krea 2 | stills | up to three |
 | Ideogram 4.0 | stills | none, prose only |
+| Ideogram 4.6 | stills | several, up to ~21 MP in all; click the first to edit it in place |
 | Qwen Image Edit | stills | up to three; click the first to edit it in place |
 | Flux 2 Klein | stills | up to three; click the first to edit it in place |
 | Flux 3 Klein | stills | up to ten; click the first to edit it in place |
@@ -85,7 +86,7 @@ Stills from prose alone.
 
 - **No references.** The model reads none, and a render with references
   attached is refused with a message rather than silently ignoring them.
-  Switch the model pill to another stills family, or clear the references.
+  Switch the model pill to Ideogram 4.6, or clear the references.
 - Prompts are plain natural language, wrapped into the JSON caption the
   model was trained on; a caption you write or paste yourself is used as
   written. In the chat, the *Magic prompt* switch has Ideogram's own magic
@@ -93,6 +94,53 @@ Stills from prose alone.
   speed axis is the official preset ladder (48, 20 or 18 steps) rather than
   a turbo file.
 - The unconditional checkpoint is optional and enables proper CFG.
+- An Ideogram 4.6 checkpoint picked here is refused: it would sample on 4.0's
+  schedule and guider. Use the Ideogram 4.6 pill for it.
+
+## Ideogram 4.6
+
+Stills, drawn from prose or edited from pictures. Ideogram 4.6 Dev is the
+same 9.3B DiT as 4.0, with the same text encoder and VAE files, retrained to
+read reference pictures.
+
+- **Pictures are references**, cited as `image 1`, `image 2` in the prompt
+  (the `@` handles are rewritten for you). Click the first picture's label so
+  it reads "editing" to change it in place: the render is drawn at that
+  picture's own size, rounded down to a multiple of 32, and saved at its
+  exact size.
+- **The cap is a budget, not a count.** Each picture is scaled down (never
+  up) to at most 4096×4096 pixels, and every 32×32 tile of it costs one
+  token, 20,480 tokens per render, about 21 MP in all. One 4096² picture is
+  16,384 tokens; five 2048² pictures use the budget exactly. A render past it
+  is refused before it is queued, with how many of the pictures fit. Each
+  picture must be 256 to 8192 px a side and no wider than 6:1.
+- **Snapback** (the pill shown while editing in place, on by default) puts
+  back the pixels the edit did not change, so they do not drift over a chain
+  of edits. Turn it off for a restyle of the whole picture: snapback partly
+  undoes subtle changes that cover everything.
+- **12 steps, no CFG.** One model and one pass per step on the model's own
+  schedule. The steps can be raised; cfg is 1 and only worth raising as an
+  experiment. There is no turbo pill and no quality preset.
+- **Prompts:** prose works. Without the magic prompt it is wrapped into the
+  JSON caption the model was trained on (the edit schema when pictures are
+  attached); a caption you paste yourself is used as written.
+- **Magic prompt** (the pill beside the sampler row, and the chat's switch):
+  Ideogram's magic-prompt LoRA over the text encoder rewrites your prose into
+  a full caption inside the render, looking at the pictures. It needs
+  `qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16` picked in the weights
+  pill. The same prose and pictures write the same caption on every seed, so
+  a retake changes the picture and not the caption. The caption comes back
+  with the picture: **caption → prompt** on the stage card puts it in the
+  prompt box and turns the switch off, so it is kept.
+- An Ideogram 4.0 checkpoint picked here is refused by its header: it would
+  ignore every picture without saying so.
+- Works as an editor for a shot's frames through the pre-stage: attach the
+  last frame of a shot, click it, write the change.
+- **Licence:** the weights are non-commercial, with commercial use allowed
+  under US$1M annual revenue (counting affiliates and the client you work
+  for). A hosted service needs a separate agreement. Read it on the model
+  page.
+- Needs ComfyUI v0.48 (9 December 2026) or newer.
 
 ## Qwen Image Edit
 
@@ -294,8 +342,8 @@ your shots.
 
 ## Editing a picture you just rendered
 
-On the edit families (Qwen Image Edit, Flux 2 Klein, Flux 3 Klein, Qwen Image 2.1, MiniMax
-H3 Image, MiniMax H3 Still) the
+On the edit families (Ideogram 4.6, Qwen Image Edit, Flux 2 Klein, Flux 3 Klein, Qwen
+Image 2.1, MiniMax H3 Image, MiniMax H3 Still) the
 seed the sampler uses is derived from the seed widget *and* the attached
 pictures. Reusing the seed that made a picture would otherwise start the edit
 from that picture's own noise, and the model then reproduces the picture

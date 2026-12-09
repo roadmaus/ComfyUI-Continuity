@@ -20,9 +20,7 @@ at its own weight (`emit_graph`).
 """
 
 import json
-import math
 import sys
-from statistics import NormalDist
 
 from . import magic
 
@@ -45,7 +43,8 @@ CLIP_TYPE = "ideogram4"
 TAKES_REFS = False
 REFS_REFUSAL = (
     "Ideogram 4.0 has no local reference conditioning — switch the "
-    "model pill to Krea 2 or Qwen Image Edit, or clear the style references"
+    "model pill to Ideogram 4.6, Krea 2 or Qwen Image Edit, or clear the "
+    "style references"
 )
 
 # Ideogram's official preset table (V4_QUALITY_48 / V4_DEFAULT_20 /
@@ -107,39 +106,9 @@ TURBO_NEEDS_LORA = (
     "quality pill to the Turbo preset instead"
 )
 
-# `Ideogram4Scheduler`'s logSNR clamp, mirrored from core's `nodes_ideogram4`
-# so the schedule can be reasoned about (and tested) without a ComfyUI to
-# import.
-_LOGSNR_MIN = -15.0
-_LOGSNR_MAX = 18.0
-_NORMAL = NormalDist()
-
-
-def sigmas(steps, width, height, mu, std):
-    """The descending sigmas `Ideogram4Scheduler` will hand the sampler.
-
-    `core.nodes_ideogram4.ideogram4_sigmas` in plain Python: a logit-normal
-    schedule whose mean carries a resolution term, which is why the same preset
-    lands its steps somewhere else on a 2K canvas than on a 1K one.
-    """
-    mean = mu + 0.5 * math.log((width * height) / (512 * 512))
-    t_min = 1.0 / (1.0 + math.exp(0.5 * _LOGSNR_MAX))
-    t_max = 1.0 / (1.0 + math.exp(0.5 * _LOGSNR_MIN))
-    out = []
-    for i in range(steps + 1):
-        u = (steps - i) / steps
-        # The quantile blows up at the ends; the clamp below is where both
-        # infinities land anyway, so they are taken there directly.
-        if u <= 0.0:
-            t = t_max
-        elif u >= 1.0:
-            t = t_min
-        else:
-            t = 1.0 / (1.0 + math.exp(mean + std * _NORMAL.inv_cdf(u)))
-            t = min(max(t, t_min), t_max)
-        out.append(1.0 - t)
-    out[-1] = 0.0                       # core forces the last sigma to zero
-    return out
+# The schedule is shared with Ideogram 4.6, which added a resolution weight;
+# re-exported here under the names the 4.0 tests and callers always used.
+from .schedule import _LOGSNR_MAX, _LOGSNR_MIN, sigmas  # noqa: E402,F401
 
 
 def format_prompt(prompt):
@@ -216,6 +185,13 @@ def require_support():
             "This ComfyUI does not know Ideogram 4 yet (no Ideogram4Scheduler "
             "node). Update ComfyUI and restart."
         )
+
+
+def check_model(path, filename):
+    """Refuse an Ideogram 4.6 checkpoint here — see `checkpoint.py`."""
+    from . import checkpoint
+
+    checkpoint.check(path, filename, want_46=False)
 
 
 def emit_graph(graph, payload, sampling, weights, clip, vae, model, unique_id,

@@ -516,6 +516,7 @@ async def chat_render(request):
         base = _base(body.get("base"), still)
         rail = _rail({**(body.get("rail") or {}), **_families_of(base[0], still)})
         action = _with_caption(action, (body.get("action") or {}).get("caption"), base[0], still)
+        action = _with_magic(action, body.get("action"), base[0], still)
         # A run clip made again from its card keeps its hard cut.
         action = chat.with_seam(action, body.get("action"))
     except chat.ActionError as problem:
@@ -628,6 +629,23 @@ def _magic_module(arch):
     return importlib.import_module(f"..families.{family}.magic", __package__)
 
 
+def _in_graph(module):
+    """Whether a family's magic prompt runs in its own render's graph rather
+    than as a second generation on the turn — Ideogram 4.6's does."""
+    return getattr(module, "IN_GRAPH", False) is True
+
+
+def _with_magic(action, sent, piece, still):
+    """The action with the in-graph magic flag the turn stamped on it, or as it
+    was — `_with_caption`'s twin for a family whose render writes its own
+    caption. Dropped, not refused, on a family that does not: the flag asks
+    for nothing a render could get wrong."""
+    if not (isinstance(sent, dict) and sent.get("magic") is True and still):
+        return action
+    module = _magic_module(piece.get("arch"))
+    return {**action, "magic": True} if module is not None and _in_graph(module) else action
+
+
 def _magic(block, action, ledger, rail, cast):
     """The caption a family's own magic prompt writes from this still's prose,
     or None where the still is not drawn on a family that has one.
@@ -650,7 +668,7 @@ def _magic(block, action, ledger, rail, cast):
     against them, as BFL's upsampler is.
     """
     module = _magic_module(action.get("arch"))
-    if module is None:
+    if module is None or _in_graph(module):
         return None
     try:
         prose = chat.still_prose(action, ledger, rail, cast)
@@ -859,7 +877,8 @@ def _owes_caption(block, action, held):
     caption written for this same arch: a retake reads the caption its first
     take read, so "another one" is the same picture asked for again.
     """
-    if not block.get("magic") or _magic_module(action.get("arch")) is None:
+    module = _magic_module(action.get("arch"))
+    if not block.get("magic") or module is None or _in_graph(module):
         return False
     return not (held.get("arch") == action.get("arch") and held.get("caption"))
 
@@ -887,8 +906,13 @@ def _stamp(block, action, ledger, rail, cast, held=None):
     held = held or {}
     action = {key: value for key, value in action.items() if key != "caption"}
     action["arch"] = chat.still_arch_for(action, ledger, rail, cast)
-    if not block.get("magic") or _magic_module(action["arch"]) is None:
+    module = _magic_module(action["arch"])
+    if not block.get("magic") or module is None:
         return action
+    if _in_graph(module):
+        # Ideogram 4.6: the render expands the prose itself, so the action
+        # carries the switch rather than a caption (`ideogram46/magic.py`).
+        return {**action, "magic": True}
     caption = (held["caption"] if not _owes_caption(block, action, held)
                else _magic(block, action, ledger, rail, cast))
     return {**action, "caption": caption} if caption else action

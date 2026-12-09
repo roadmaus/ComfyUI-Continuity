@@ -1,0 +1,199 @@
+{
+  "1": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_8b_bf16.safetensors",
+      "type": "ideogram4"
+    }
+  },
+  "10": {
+    "class_type": "BasicGuider",
+    "inputs": {
+      "conditioning": [
+        "9",
+        0
+      ],
+      "model": [
+        "4",
+        0
+      ]
+    }
+  },
+  "11": {
+    "class_type": "Ideogram4Scheduler",
+    "inputs": {
+      "alpha": 0.25,
+      "height": 736,
+      "mu": 1.25,
+      "std": 2.25,
+      "steps": 12,
+      "width": 992
+    }
+  },
+  "12": {
+    "class_type": "EmptyFlux2LatentImage",
+    "inputs": {
+      "batch_size": 1,
+      "height": 736,
+      "width": 992
+    }
+  },
+  "13": {
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 13394756279929800316
+    }
+  },
+  "14": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "euler"
+    }
+  },
+  "15": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "guider": [
+        "10",
+        0
+      ],
+      "latent_image": [
+        "12",
+        0
+      ],
+      "noise": [
+        "13",
+        0
+      ],
+      "sampler": [
+        "14",
+        0
+      ],
+      "sigmas": [
+        "11",
+        0
+      ]
+    }
+  },
+  "16": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "15",
+        0
+      ],
+      "vae": [
+        "2",
+        0
+      ]
+    }
+  },
+  "17": {
+    "class_type": "Ideogram46Snapback",
+    "inputs": {
+      "blur": 8.0,
+      "change_threshold": 15.0,
+      "feather": 60.0,
+      "image": [
+        "16",
+        0
+      ],
+      "reference": [
+        "5",
+        0
+      ],
+      "shade_match": true
+    }
+  },
+  "18": {
+    "class_type": "MiniMaxH3SaveImage",
+    "inputs": {
+      "filename_prefix": "continuity/stills/ideogram46/Ideogram46",
+      "images": [
+        "17",
+        0
+      ]
+    }
+  },
+  "2": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "flux2-vae.safetensors"
+    }
+  },
+  "3": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "ideogram_4.6_bf16.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "4": {
+    "class_type": "ContinuityPreview",
+    "inputs": {
+      "fps": 24.0,
+      "max_frames": 1024,
+      "max_resolution": 640,
+      "model": [
+        "3",
+        0
+      ],
+      "quality": 80
+    }
+  },
+  "5": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "room.png"
+    }
+  },
+  "6": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "1",
+        0
+      ],
+      "text": "{\"instruction_caption\":{\"high_level_instruction\":\"make it night\",\"content_change_instructions\":[{\"type\":\"general_edits\",\"desc\":\"make it night\"}],\"content_that_stay_the_same\":[],\"style_change_instructions\":[],\"style_that_stay_the_same\":[]}}"
+    }
+  },
+  "7": {
+    "class_type": "ImageScale",
+    "inputs": {
+      "crop": "disabled",
+      "height": 736,
+      "image": [
+        "5",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "width": 992
+    }
+  },
+  "8": {
+    "class_type": "VAEEncode",
+    "inputs": {
+      "pixels": [
+        "7",
+        0
+      ],
+      "vae": [
+        "2",
+        0
+      ]
+    }
+  },
+  "9": {
+    "class_type": "ReferenceLatent",
+    "inputs": {
+      "conditioning": [
+        "6",
+        0
+      ],
+      "latent": [
+        "8",
+        0
+      ]
+    }
+  }
+}

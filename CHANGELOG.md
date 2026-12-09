@@ -6,6 +6,27 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Ideogram 4.6 is a stills family: it reads pictures, edits the first one in place, and runs
+its own magic prompt.** A new family, `ideogram46` (`creator/families/ideogram46/`), on core's
+ComfyUI v0.48 support. Pictures are chained onto the conditioning as reference latents and cited
+as `image N`. The cap is upstream's token budget rather than a count: each picture is scaled down
+to at most 4096² and floored to the 32 px grid, every 32×32 tile is a token, and a render past
+20,480 tokens is refused before queueing with how many pictures fit. Editing in place draws at
+the first picture's /32 floor and runs core's `Ideogram46Snapback` after the decode (a pill turns
+it off for restyles); `render_image.emit_tail` gained a `post_decode` step for it. Sampling is 12
+steps with no CFG on `Ideogram4Scheduler` at mu 1.25, std 2.25 and alpha 0.25; the schedule
+moved to `ideogram4/schedule.py` with an `alpha` parameter that defaults to 4.0's. Prose is
+wrapped into the t2i caption, or into the edit schema's instruction caption when pictures are
+attached. With the magic prompt switched on (a pill on the pre-stage, or the chat's switch),
+core's `Ideogram46MagicPrompt` writes the caption inside the render over the magic-prompt LoRA.
+Its seed comes from the prose and the pictures, so a reseed keeps the caption. The save node
+files the caption in the PNG and on the stage card, where **caption → prompt** copies it back
+into the prompt box. Both Ideogram families read the checkpoint's header
+(`ideogram4/checkpoint.py`) and refuse the other's file, which would otherwise ignore pictures or
+sample on the wrong schedule. Ideogram 4.0's refusal of references now points at 4.6. The
+pre-stage hides the steps and scheduler pills on any family that does not declare them, which
+also takes the unused scheduler pill off Flux 2 Klein.
+
 **Checkpoints can be browsed with their sidecars, and the weights rows show the start of a
 filename.** The LoRA manager has a Checkpoints tab that lists diffusion models, checkpoints, text
 encoders and VAEs as cards. Each card shows the title, version and base model from whatever

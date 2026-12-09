@@ -247,6 +247,10 @@ class MiniMaxH3PreStage(io.ComfyNode):
         return loop.expanded(graph)
 
 
+# The PNG text chunk a still's in-graph caption is filed under.
+CAPTION_KEY = "continuity_caption"
+
+
 class MiniMaxH3SaveImage(io.ComfyNode):
     """The last node of an image render: the still, written under output/.
 
@@ -274,6 +278,11 @@ class MiniMaxH3SaveImage(io.ComfyNode):
                 # prefix explicitly — see `render_image.default_prefix`.
                 io.String.Input("filename_prefix", default=render_image.default_prefix(
                     registry.STILL_ARCHES[registry.DEFAULT_STILL_ARCH])),
+                # The caption the graph wrote for itself, where it did — Ideogram
+                # 4.6's magic prompt runs in the render, so the words the model
+                # actually read exist nowhere else. Filed in the PNG and on the
+                # report, so the stage card can hand them back to the prompt box.
+                io.String.Input("caption", optional=True, force_input=True),
             ],
             # Never wired to anything: `core.emit.expanded` exports it so the
             # node that expanded this graph waits for the file (#97).
@@ -282,7 +291,7 @@ class MiniMaxH3SaveImage(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, images, filename_prefix) -> io.NodeOutput:
+    def execute(cls, images, filename_prefix, caption=None) -> io.NodeOutput:
         import os
 
         import numpy as np
@@ -318,11 +327,14 @@ class MiniMaxH3SaveImage(io.ComfyNode):
                 tags = {**collected, **({neuraltwin.PRODUCER_KEY: producer} if producer else {})}
                 for key, value in tags.items():
                     metadata.add_text(key, json.dumps(value))
+                if caption:
+                    metadata.add_text(CAPTION_KEY, caption)
             array = (image.cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8)
             filename = f"{name}_{counter:05}_.png"
             Image.fromarray(array).save(os.path.join(directory, filename),
                                         pnginfo=metadata, compress_level=4)
-            results.append({"filename": filename, "subfolder": subfolder, "type": "output"})
+            results.append({"filename": filename, "subfolder": subfolder, "type": "output",
+                            **({"caption": caption} if caption else {})})
             counter += 1
 
         return io.NodeOutput(True, ui={"mmc_image": results})

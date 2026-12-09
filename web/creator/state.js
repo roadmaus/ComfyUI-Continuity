@@ -5049,6 +5049,34 @@ const widgetDefaults = (family, ids) => Object.fromEntries(
  *  null on the families that keep the shared /16 canvas. */
 export const PRESTAGE_ENCODER_FIT = Object.fromEntries(
   PRESTAGE_IMAGE_ARCHES.map((arch) => [arch, IMAGE_FAMILY[arch].canvas?.encoder_fit ?? null]));
+/** The edit canvas of a family that draws an edit at its picture's own size
+ *  floored to a grid (`canvas.edit_fit`: `{grid, max_pixels}`) — Ideogram
+ *  4.6's `still.fit_reference` — and null on the rest. */
+export const PRESTAGE_EDIT_FIT = Object.fromEntries(
+  PRESTAGE_IMAGE_ARCHES.map((arch) => [arch, IMAGE_FAMILY[arch].canvas?.edit_fit ?? null]));
+
+/** A picture's size on an `edit_fit` family: downscaled (never up) to the
+ *  pixel cap, then floored to the grid. Mirrors `ideogram46.still.fit_reference`. */
+export function editFitSize(fit, width, height) {
+  if (width * height > fit.max_pixels) {
+    const scale = Math.sqrt(fit.max_pixels / (width * height));
+    width = Math.trunc(width * scale);
+    height = Math.trunc(height * scale);
+  }
+  return [Math.floor(width / fit.grid) * fit.grid, Math.floor(height / fit.grid) * fit.grid];
+}
+
+/** The pre-stage switches a family declares beside its sampler row, by arch:
+ *  the snapback pill on an edit in place, and a magic prompt that runs in the
+ *  render (`capabilities.snapback` / `capabilities.magic.in_graph`). */
+export const PRESTAGE_SNAPBACK = Object.fromEntries(
+  PRESTAGE_IMAGE_ARCHES.map((arch) => [arch, IMAGE_FAMILY[arch].capabilities.snapback ?? null]));
+export const PRESTAGE_MAGIC = Object.fromEntries(
+  PRESTAGE_IMAGE_ARCHES.map((arch) => {
+    const magic = IMAGE_FAMILY[arch].capabilities.magic;
+    return [arch, magic?.in_graph ? magic : null];
+  }));
+
 /** What an arch that declares no reference cap of its own falls back to: the
  *  Qwen-edit encoder's three image slots, `compile_image.MAX_STYLE_REFS`. Not
  *  Krea 2's any more — its edit LoRAs read a scene and a subject. */
@@ -5353,6 +5381,13 @@ export function emptyPreStage() {
     edition: PRESTAGE_DEFAULT_EDITION,
     // Ideogram's speed axis: which official preset shapes the schedule.
     quality: PRESTAGE_DEFAULT_QUALITY,
+    // Put back what an edit in place did not change, on the family with a
+    // snapback pass. On unless switched off.
+    snapback: true,
+    // The magic prompt, on a family whose render runs it itself; and its seed
+    // where one is pinned, null for the one derived from the prose.
+    magic: false,
+    magic_seed: null,
     // The rows dialled for the arches this node is not on — `{arch: row}`,
     // the piece's `sampling_spare` on the still side. See `PreStageRow.setArch`.
     sampling_spare: {},
@@ -5578,6 +5613,10 @@ export function parsePreStage(raw) {
       // The old `start_blank` field, the same switch upside down, is not read:
       // a blob that carried it wanted the default this now is.
       state.edit_first = state.edit_first === true;
+      state.snapback = state.snapback !== false;
+      state.magic = state.magic === true;
+      state.magic_seed = Number.isInteger(state.magic_seed) && state.magic_seed >= 0
+        ? state.magic_seed : null;
       if (!Object.keys(PRESTAGE_EDITIONS).includes(state.edition)) {
         state.edition = PRESTAGE_DEFAULT_EDITION;
       }
@@ -5673,6 +5712,11 @@ export function serializePreStage(state) {
     // Only where the arch can do it now: Krea 2's switch stays set across an
     // adapter change, and the compile would honour it on Identity Edit.
     ...(state.edit_first && preStageEditable(state) ? { edit_first: true } : {}),
+    // Written only off their defaults, so every other family's blob is the
+    // bytes it was.
+    ...(state.snapback === false ? { snapback: false } : {}),
+    ...(state.magic === true ? { magic: true } : {}),
+    ...(Number.isInteger(state.magic_seed) ? { magic_seed: state.magic_seed } : {}),
     ...(state.guide && state.guide.strength !== PRESTAGE_GUIDE_STRENGTH
       ? { guide: { strength: state.guide.strength } } : {}),
     ...(state.edition !== PRESTAGE_DEFAULT_EDITION ? { edition: state.edition } : {}),
@@ -5929,6 +5973,12 @@ export function resolvedPreStage(state, initSize = null) {
       }
       resolution -= step;
     }
+  }
+  // On a family that draws an edit at its picture's own size, floored to its
+  // grid — `ideogram46.still.compile_still` — the slider does not reach it.
+  const fit = PRESTAGE_EDIT_FIT[state?.arch];
+  if (fit && fromImage && !state.init && preStageEditsFirst(state)) {
+    [width, height] = editFitSize(fit, initSize.width, initSize.height);
   }
   return { width, height, ratio, fromImage };
 }

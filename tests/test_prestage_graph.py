@@ -657,7 +657,7 @@ check("the mirrored schedule matches core's own",
       [round(v, 6) for v in i4.sigmas(12, 1024, 1024, 0.5, 1.75)],
       [round(float(v), 6) for v in
        importlib.import_module("comfy_extras.nodes_ideogram4")
-       .ideogram4_sigmas(12, 1024, 1024, 0.5, 1.75)])
+       .ideogram4_sigmas(12, 1024, 1024, 0.5, 1.75, 0.5)])
 
 # ---- turbo as a LoRA (Ideogram 4) --------------------------------------------
 #
@@ -1433,7 +1433,7 @@ else:
 
 expect_error("Ideogram with references is refused with directions",
              lambda: build(blob(arch="ideogram4", refs=["a.png"])),
-             "switch the model pill to Krea 2 or Qwen Image Edit")
+             "switch the model pill to Ideogram 4.6")
 expect_error("an empty prompt is refused",
              lambda: build(blob(prompt="  ")),
              "prompt is empty")

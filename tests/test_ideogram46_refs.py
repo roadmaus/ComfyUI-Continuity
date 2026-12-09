@@ -1,0 +1,93 @@
+"""Ideogram 4.6's reference arithmetic, without ComfyUI.
+
+Each picture is downscaled (never up) to 4096x4096 pixels, floored to the
+32 px grid, held to 256-8192 a side and 6:1, and costs one token per 32x32
+tile against a budget of 20,480 — upstream's `docs/inference.md`. The compile
+works all of it out before queueing, so a picture core would raise on
+mid-render is refused first, by name; and an edit in place is drawn at the
+first picture's floored size.
+
+    python3 tests/test_ideogram46_refs.py
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import layout  # noqa: E402
+from harness import FAILURES, check  # noqa: E402
+
+_pkg = layout.load("compile_image", "ideogram46_still")
+st, ci = _pkg.ideogram46_still, _pkg.compile_image
+
+
+def raises(label, call, *fragments):
+    try:
+        call()
+    except Exception as problem:  # noqa: BLE001
+        for fragment in fragments:
+            if fragment not in str(problem):
+                FAILURES.append(f"{label}: said {str(problem)!r}, want {fragment!r} in it")
+    else:
+        FAILURES.append(f"{label}: did not raise")
+
+
+# ---- one picture's size ------------------------------------------------------
+
+check("a picture under the cap is only floored to the grid", st.fit_reference(1000, 750), (992, 736))
+check("on the grid already, it is left alone", st.fit_reference(2048, 1024), (2048, 1024))
+check("never upscaled", st.fit_reference(300, 300), (288, 288))
+w, h = st.fit_reference(8000, 6000)
+check("past 4096x4096 it comes down to the cap, aspect kept, on the grid",
+      (w * h <= st.REF_MAX_PIXELS, w % 32, h % 32, abs(w / h - 4 / 3) < 0.02), (True, 0, 0, True))
+check("a token is a 32x32 tile", (st.tokens(4096, 4096), st.tokens(2048, 2048)), (16384, 4096))
+
+raises("a picture under 256 a side is refused by name",
+       lambda: st.check_reference(2, (300, 200), st.fit_reference(300, 200)), "picture 2", "256")
+raises("past 6:1 is refused by name",
+       lambda: st.check_reference(1, (7000, 1000), st.fit_reference(7000, 1000)), "picture 1", "6:1")
+st.check_reference(1, (6000, 1000), st.fit_reference(6000, 1000))
+
+# ---- the budget ------------------------------------------------------------------
+
+check("five 2048-square pictures are exactly the budget", st.budget([(2048, 2048)] * 5), 20480)
+raises("a sixth is refused with the budget and how many fit",
+       lambda: st.budget([(2048, 2048)] * 6), "20,480", "24,576", "The first 5 fit")
+raises("two 4096-square pictures: the first fits",
+       lambda: st.budget([(4096, 4096)] * 2), "The first 1 fit")
+
+# ---- through the compile -----------------------------------------------------------
+
+SIZES = {"room.png": (1000, 750), "big.png": (8000, 6000), "tiny.png": (200, 200),
+         "sq.png": (2048, 2048)}
+
+
+def compile_(**data):
+    blob = {"arch": "ideogram46", "prompt": "a room", "aspect": "16:9", "short_edge": 1024}
+    blob.update(data)
+    return st.compile_still(blob, lambda name: SIZES[name])
+
+
+edit = compile_(refs=["room.png"], edit_first=True)
+check("an edit is drawn at Picture 1's /32 floor", (edit.width, edit.height), (992, 736))
+check("...and the payload carries every picture's fitted size",
+      edit.schedule["refs"], [[992, 736]])
+check("snapback is on by default on an edit", edit.schedule.get("snapback"), True)
+check("...off when the blob says so",
+      compile_(refs=["room.png"], edit_first=True, snapback=False).schedule["snapback"], False)
+big = compile_(refs=["big.png"], edit_first=True)
+check("a huge Picture 1 is edited at its capped size",
+      (big.width, big.height) == tuple(big.schedule["refs"][0]), True)
+refs_only = compile_(refs=["room.png"])
+check("pictures without the switch are references on the aspect pill's canvas",
+      (refs_only.width, refs_only.height, "edit" in refs_only.schedule), (1824, 1024, False))
+raises("a picture the model refuses is refused before queueing",
+       lambda: compile_(refs=["tiny.png"]), "picture 1", "256")
+raises("past the budget through the compile",
+       lambda: compile_(refs=["sq.png"] * 6), "The first 5 fit")
+crop = compile_(refs=[{"filename": "room.png", "handle": "img-1",
+                       "crop": {"x": 0, "y": 0, "w": 0.5, "h": 1}}], edit_first=True)
+check("a framed picture is sized by its crop", crop.schedule["refs"][0][0] < 992, True)
+check("the canvas allows up to 4096 a short edge and 6:1",
+      (ci.canvas_of(st)["max_short_edge"], ci.canvas_of(st)["max_ratio"]), (4096, 6.0))

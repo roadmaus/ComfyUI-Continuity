@@ -174,6 +174,24 @@ From [Comfy-Org/Ideogram-4](https://huggingface.co/Comfy-Org/Ideogram-4):
 | Text encoder | `qwen3vl_8b_*.safetensors` | `text_encoders` |
 | VAE | `flux2-vae.safetensors` | `vae` |
 
+## Ideogram 4.6 (stills, drawn or edited from pictures)
+
+From [ideogram-ai/Ideogram-4.6-dev-Comfy](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy)
+(gated: accept the licence on the page first):
+
+| Slot | File | Folder |
+|---|---|---|
+| Checkpoint | `ideogram_4.6_bf16.safetensors` or `ideogram_4.6_int8_convrot.safetensors` | `diffusion_models` |
+| Text encoder | `qwen3vl_8b_bf16.safetensors` or `qwen3vl_8b_int8_convrot.safetensors` | `text_encoders` |
+| VAE | `flux2-vae.safetensors` | `vae` |
+| Magic-prompt LoRA (optional) | `qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors` | `loras` |
+
+The text encoder and the VAE are the same files Ideogram 4.0 loads. The
+magic-prompt LoRA is only read with the magic prompt switched on. Community
+fp8, nf4 and GGUF builds of the checkpoint work in the same slot. The
+checkpoint is checked by its header: an Ideogram 4.0 file here is refused,
+and so is a 4.6 file in the Ideogram 4.0 slot. Needs ComfyUI v0.48 or newer.
+
 ## Qwen Image Edit (stills, edited from a picture)
 
 From [Comfy-Org/Qwen-Image-Edit_ComfyUI](https://huggingface.co/Comfy-Org/Qwen-Image-Edit_ComfyUI):

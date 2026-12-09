@@ -180,6 +180,7 @@ for a render in plain words.
 | LTX 2.5 | video with sound | [Lightricks/LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) |
 | Krea 2 | stills | [Comfy-Org/Krea-2](https://huggingface.co/Comfy-Org/Krea-2) |
 | Ideogram 4.0 | stills | [Comfy-Org/Ideogram-4](https://huggingface.co/Comfy-Org/Ideogram-4) |
+| Ideogram 4.6 | stills, drawn or edited from pictures | [ideogram-ai/Ideogram-4.6-dev-Comfy](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy) |
 | Qwen Image Edit | stills, edited from a picture | [Comfy-Org/Qwen-Image-Edit_ComfyUI](https://huggingface.co/Comfy-Org/Qwen-Image-Edit_ComfyUI) |
 | Flux 2 Klein | stills, edited from a picture | [Black Forest Labs](https://huggingface.co/black-forest-labs) |
 | Flux 3 Klein | stills, drawn or edited from pictures | [black-forest-labs/flux-3-image-klein](https://huggingface.co/black-forest-labs/flux-3-image-klein) |
@@ -233,7 +234,7 @@ This pack is glue. The work underneath it belongs to other people:
 - [ComfyUI-MMH3Tools](https://github.com/ckinpdx/ComfyUI-MMH3Tools) by ckinpdx - Carry Attention, the idea keystone attention grew from
 - [ComfyUI-MiniMaxH3-Context-Loop](https://github.com/ethanfel/ComfyUI-MiniMaxH3-Context-Loop) by ethanfel (Lumifel) - the context noise on a carried run
 - MiniMax - H3 itself, and the reference guide this pack's prompts are written to
-- Krea, Ideogram, Black Forest Labs and the Qwen team - the four still families beside H3 and LTX 2.5
+- Krea, Ideogram, Black Forest Labs and the Qwen team - the still families beside H3 and LTX 2.5
 - Meta - SAM 3, behind click-to-select cutouts, the faces pass and the Matte tracing
 - ByteDance - SeedVR2, the Restore backend on the upscale bench
 - Depth Anything 3 and SDPose - the two model-backed tracings, both loaded through core

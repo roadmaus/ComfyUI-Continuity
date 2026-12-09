@@ -19,7 +19,7 @@ MIRROR = layout.js("state.js")
 
 _pkg = layout.load("canvas", "contextir", "compile", "compile_image", "h3image_still",
                    "h3still_still",
-                   "krea2_still", "ideogram4_still", "qwenedit_still",
+                   "krea2_still", "ideogram4_still", "ideogram46_still", "qwenedit_still",
                    "flux2klein_still", "flux3klein_still", "qwen21_still", "registry")
 ci = _pkg.compile_image
 h3i = _pkg.h3image_still
@@ -27,6 +27,7 @@ h3s = _pkg.h3still_still
 registry = _pkg.registry
 k2 = _pkg.krea2_still
 i4 = _pkg.ideogram4_still
+i46 = _pkg.ideogram46_still
 qe = _pkg.qwenedit_still
 kl = _pkg.flux2klein_still
 f3 = _pkg.flux3klein_still
@@ -164,6 +165,32 @@ out.ref_edit = {
     return [blob.ref_boost, blob.ref_place];
   })(),
 };
+// Ideogram 4.6: the edit canvas is Picture 1's own size floored to /32, and
+// the switches round-trip written only off their defaults.
+const i46 = (extra) => ({ arch: "ideogram46", aspect: "16:9", short_edge: 1024, init: null,
+                          refs: [{ handle: "img-1", filename: "room.png" }], ...extra });
+out.i46 = {
+  edit: [1000, 750, 8000, 6000, 640, 480].reduce((acc, _, i, a) => i % 2 ? acc : [...acc, (() => {
+    const g = s.resolvedPreStage(i46({ edit_first: true }), { width: a[i], height: a[i + 1] });
+    return [g.width, g.height];
+  })()], []),
+  refs_only: (() => {
+    // No source: `preStageSource` names none when nothing is edited in place.
+    const g = s.resolvedPreStage(i46({}), s.preStageSource(i46({})) ? { width: 1000, height: 750 } : null);
+    return [g.width, g.height];
+  })(),
+  defaults: (() => {
+    const blob = JSON.parse(s.serializePreStage(s.parsePreStage(JSON.stringify(i46({})))));
+    return ["snapback" in blob, "magic" in blob, "magic_seed" in blob];
+  })(),
+  set: (() => {
+    const state = s.parsePreStage(JSON.stringify(i46({ snapback: false, magic: true, magic_seed: 7 })));
+    const blob = JSON.parse(s.serializePreStage(state));
+    return [state.snapback, state.magic, blob.snapback, blob.magic, blob.magic_seed];
+  })(),
+  switches: [s.PRESTAGE_SNAPBACK.ideogram46?.field, s.PRESTAGE_MAGIC.ideogram46?.field,
+             s.PRESTAGE_MAGIC.ideogram4],
+};
 console.log(JSON.stringify(out));
 """
 
@@ -292,6 +319,16 @@ check("what a reference is on each arch", reflected["refs"],
                      "editions": None, "defaultEdition": None, "editionHints": [],
                      # Reads none, and says so as a cap too.
                      "max": 0, "control": None},
+       # Ideogram 4.6 reads them natively and edits the first in place; the
+       # count is a ceiling, the token budget the real cap.
+       "ideogram46": {"reads": True, "methods": [],
+                      "needsLora": False, "editsFirst": True,
+                      "noun": list(i46.REFS_NOUN),
+                      "editFirst": ci.EDIT_FIRST_FIELD,
+                      "nativeControl": [], "controlEditions": [],
+                      "adapter": None, "adapterHints": [], "edit": None,
+                      "editions": None, "defaultEdition": None,
+                      "editionHints": [], "max": i46.REFS_LIMIT, "control": None},
        "qwenedit": {"reads": True, "methods": [],
                     "needsLora": False, "editsFirst": True,
                     "noun": list(qe.REFS_NOUN),
@@ -389,10 +426,13 @@ check("which renders read a guide as one of their pictures",
 # Both halves have to agree about which, or the pill offers a route the compiler
 # will refuse. MOSS-Image has none: its distillations need a sampler loop core
 # does not have (`moss.still.FIELDS`). Flux 3 Klein has none either: its one
-# checkpoint is already the distillation.
+# checkpoint is already the distillation, and neither has Ideogram 4.6: it
+# already samples 12 steps without CFG.
 
-check("every image arch but MOSS-Image, Flux 3 Klein and MiniMax H3 Image has a turbo pill",
-      reflected["turbo_arches"], sorted(set(ci.ARCHES) - {"moss", "flux3klein", "h3image"}))
+check("every image arch but MOSS-Image, Flux 3 Klein, Ideogram 4.6 and MiniMax H3 Image "
+      "has a turbo pill",
+      reflected["turbo_arches"],
+      sorted(set(ci.ARCHES) - {"moss", "flux3klein", "ideogram46", "h3image"}))
 check("which routes each arch offers",
       reflected["turbo_routes"], {"krea2": [True, True], "ideogram4": [False, True],
                                   "qwenedit": [False, True],
@@ -500,3 +540,23 @@ else:
     FAILURES.append("references on Ideogram were not refused")
 
 passed(f"state.js mirrors compile_image.py across {len(reflected['canvases'])} canvases")
+
+# ---- Ideogram 4.6 -------------------------------------------------------------
+#
+# The readout of an edit in place agrees with the compile's canvas, which is
+# Picture 1's own size floored to the reference grid, not the slider's.
+
+_i46_sizes = {"a.png": (1000, 750), "b.png": (8000, 6000), "c.png": (640, 480)}
+check("an Ideogram 4.6 edit reads out at the size the compile draws it",
+      reflected["i46"]["edit"],
+      [list(i46.fit_reference(*_i46_sizes[name])) for name in ("a.png", "b.png", "c.png")])
+_i46_refs = i46.compile_still({"arch": "ideogram46", "prompt": "p", "aspect": "16:9",
+                               "short_edge": 1024, "refs": ["a.png"]},
+                              lambda name: _i46_sizes[name])
+check("...and pictures that are only references leave the aspect pill's canvas",
+      reflected["i46"]["refs_only"], [_i46_refs.width, _i46_refs.height])
+check("its switches are written only off their defaults",
+      reflected["i46"]["defaults"], [False, False, False])
+check("...and read back as written", reflected["i46"]["set"], [False, True, False, True, 7])
+check("the switches are the family's declared fields, and 4.0 has no in-graph magic",
+      reflected["i46"]["switches"], [i46.SNAPBACK_FIELD, i46.MAGIC_FIELD, None])

@@ -446,6 +446,28 @@ try:
 finally:
     route._stamp_rail = _real_stamp_rail
 
+# Ideogram 4.6's magic prompt runs in its own render: the switch puts a flag on
+# the action and asks the backend nothing, and the still's blob carries the
+# flag with the prose as its prompt.
+I46_STAMP = {**route._rail({"still_family": "ideogram46"}), "edit_arch": None}
+try:
+    route.refine_routes._backend = stand_in()
+    stamped = route._stamp(magic_on, on_krea, [], I46_STAMP, [], held=on_krea)
+    check("on Ideogram 4.6 the switch is a flag, and no caption is written",
+          (stamped["arch"], stamped.get("magic"), "caption" in stamped, asked),
+          ("ideogram46", True, False, []))
+    check("...nothing is owed, so a retake answers inline",
+          route._owes_caption(magic_on, stamped, {}), False)
+    check("with the switch off there is no flag",
+          "magic" in route._stamp(block, on_krea, [], I46_STAMP, [], held=on_krea), False)
+    check("the flag survives the trip back to the render on 4.6 only",
+          (route._with_magic(fox, {"magic": True}, {"arch": "ideogram46"}, True).get("magic"),
+           "magic" in route._with_magic(fox, {"magic": True}, {"arch": "ideogram4"}, True)),
+          (True, False))
+finally:
+    route.refine_routes._backend = _real_backend
+    asked.clear()
+
 # A fresh clip longer than one shot holds well is *offered* as a piece, by
 # code and on the model's own reading of the request (`director.wants_plan`):
 # the clip still renders, and the turn answers `plan` with why. With the Plan

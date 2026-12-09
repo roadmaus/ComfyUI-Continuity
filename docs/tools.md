@@ -803,6 +803,12 @@ What is the room's own is in the composer's foot and behind the gear:
   sentence becomes the full scene caption Klein was trained on, and with
   pictures in the still the upsampler sees them and writes the edit against
   them. Its caption is plain prose, and Keep boxes does nothing there.
+  On Ideogram 4.6 the switch writes nothing on the turn: the model ships its
+  own magic prompt, a LoRA over the text encoder the render already loads,
+  so the still is sent with the prose and the render writes the caption
+  itself, looking at the pictures. The caption comes back with the picture
+  rather than on the back of the card, and Keep boxes does nothing there.
+  Pick the magic-prompt LoRA in the pre-stage's weights pill first.
 
 The families, the shape, the seed, the sizes and any pinned row are
 remembered per machine; the cast and everything made are the chat's, saved

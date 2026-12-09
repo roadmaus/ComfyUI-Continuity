@@ -1024,12 +1024,16 @@ export class PreStageEditor {
     // into is a second editor over the same state with no node behind it, and
     // the sampler row belongs to the node. `samplingBar` reads `widgets.seed`
     // on the way in, so an absent set is a throw rather than an empty row.
-    // Ideogram's steps are the preset pill's and its schedule is its own, so
-    // neither a steps stepper nor a scheduler pill is drawn for it: a control
-    // the render does not read is a control that lies.
-    const widgets = this.state.arch === "ideogram4"
-      ? { ...this.samplingWidgets, steps: undefined, scheduler: undefined }
-      : this.samplingWidgets;
+    // A steps stepper or a scheduler pill is drawn only where the family
+    // declares the widget: Ideogram's steps are the preset pill's, and the
+    // Ideograms and Flux 2 Klein own their schedules — a control the render
+    // does not read is a control that lies.
+    const declared = new Set(stillFamily(this.state.arch).widgets.map((w) => w.id));
+    const widgets = this.samplingWidgets && {
+      ...this.samplingWidgets,
+      ...(declared.has("steps") ? {} : { steps: undefined }),
+      ...(declared.has("scheduler") ? {} : { scheduler: undefined }),
+    };
     this.samplingHost.replaceChildren(...(this.samplingWidgets ? [samplingBar({
       widgets,
       ...this.widgetIO(),
@@ -1690,6 +1694,37 @@ export class PreStageEditor {
     // The seed, for the simple view, where the sampler row is folded away —
     // the same pill the video face draws, off the same node widget. See
     // `CreatorEditor.renderPills`.
+    // Snapback, on the family with the pass, and only while the render edits
+    // its first picture in place — it compares the render with that picture.
+    if (S.PRESTAGE_SNAPBACK[state.arch] && S.preStageEditsFirst(state)) {
+      const on = state.snapback !== false;
+      pills.push(el("button", {
+        class: `mmc-pill${on ? " mmc-guide-on" : ""}`,
+        title: t("Snapback puts back the pixels the edit did not change, so they do not "
+               + "drift over repeated edits. Turn it off for a restyle of the whole "
+               + "picture, which it would partly undo."),
+        onclick: () => { state.snapback = !on; this.commit(); },
+      }, [icon("lock", 16), el("span", { text: t(on ? "snapback" : "no snapback") })]));
+    }
+
+    // The magic prompt, on a family whose render runs it: Ideogram's own LoRA
+    // over the encoder expands the prose into the caption the model reads.
+    const magic = S.PRESTAGE_MAGIC[state.arch];
+    if (magic) {
+      const on = state.magic === true;
+      const missing = on && !state.models?.[state.arch]?.[magic.weight];
+      pills.push(el("button", {
+        class: `mmc-pill${on ? " mmc-guide-on" : ""}${missing ? " missing" : ""}`,
+        title: missing
+          ? t("The magic prompt needs its LoRA — pick it in the weights popover.")
+          : t("Magic prompt: the model's own LoRA over the text encoder rewrites the "
+            + "prose into the caption the model reads, in the render. The same prose "
+            + "and pictures write the same caption on every seed; the caption comes "
+            + "back with the picture, to copy into the prompt and keep."),
+        onclick: () => { state.magic = !on; this.commit(); },
+      }, [icon("wand", 16), el("span", { text: t(on ? "magic prompt" : "no magic prompt") })]));
+    }
+
     if (this.samplingWidgets?.seed) pills.push(...seedPill({
       widgets: this.samplingWidgets,
       ...this.widgetIO(),
@@ -2459,6 +2494,24 @@ export class PreStageBody {
   renderResultChips(saved) {
     const filename = `${saved.subfolder ? `${saved.subfolder}/` : ""}${saved.filename} [output]`;
     const chips = [this.renderAgainChip(filename)];
+    // The caption the render wrote for itself (Ideogram 4.6's magic prompt):
+    // into the prompt box, with the switch off, so it is the prompt from now
+    // on and a retake reads exactly it.
+    if (saved.caption) {
+      chips.push(el("button", {
+        class: "mmc-stage-chip",
+        text: t("caption → prompt"),
+        title: t("The caption the magic prompt wrote for this picture. Put it in the "
+               + "prompt box and turn the magic prompt off, to keep it."),
+        onpointerdown: (event) => event.stopPropagation(),
+        onclick: () => {
+          this.state.prompt = saved.caption;
+          this.state.magic = false;
+          this.mount();
+          this.commit();
+        },
+      }));
+    }
     const target = this.peer?.();
     if (!target) return chips;
     const chip = (role, label, title) => el("button", {

@@ -69,6 +69,19 @@ def has_vision(path):
     return any(VISION_KEY in name for name in names)
 
 
+def tensor_names(path):
+    """Every tensor name in the weights file at `path`, or None where the file
+    is not a safetensors or GGUF file this module can read. Raises what
+    `has_vision` catches. For a caller asking another question of the same
+    table — `families/ideogram4/checkpoint.py` asks which Ideogram it is."""
+    suffix = os.path.splitext(path)[1].lower()
+    if suffix == ".gguf":
+        return _gguf_tensor_names(path)
+    if suffix in (".safetensors", ".sft"):
+        return _safetensors_tensor_names(path)
+    return None
+
+
 def safetensors_header(path):
     """`{tensor name: {"dtype", "shape", "data_offsets"}}`, or None when the
     front of the file is not a safetensors header. Metadata stripped: a caller

@@ -1,0 +1,241 @@
+{
+  "1": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_8b_bf16.safetensors",
+      "type": "ideogram4"
+    }
+  },
+  "10": {
+    "class_type": "VAEEncode",
+    "inputs": {
+      "pixels": [
+        "9",
+        0
+      ],
+      "vae": [
+        "2",
+        0
+      ]
+    }
+  },
+  "11": {
+    "class_type": "ReferenceLatent",
+    "inputs": {
+      "conditioning": [
+        "8",
+        0
+      ],
+      "latent": [
+        "10",
+        0
+      ]
+    }
+  },
+  "12": {
+    "class_type": "BasicGuider",
+    "inputs": {
+      "conditioning": [
+        "11",
+        0
+      ],
+      "model": [
+        "4",
+        0
+      ]
+    }
+  },
+  "13": {
+    "class_type": "Ideogram4Scheduler",
+    "inputs": {
+      "alpha": 0.25,
+      "height": 736,
+      "mu": 1.25,
+      "std": 2.25,
+      "steps": 12,
+      "width": 992
+    }
+  },
+  "14": {
+    "class_type": "EmptyFlux2LatentImage",
+    "inputs": {
+      "batch_size": 1,
+      "height": 736,
+      "width": 992
+    }
+  },
+  "15": {
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 13394756279929800316
+    }
+  },
+  "16": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "euler"
+    }
+  },
+  "17": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "guider": [
+        "12",
+        0
+      ],
+      "latent_image": [
+        "14",
+        0
+      ],
+      "noise": [
+        "15",
+        0
+      ],
+      "sampler": [
+        "16",
+        0
+      ],
+      "sigmas": [
+        "13",
+        0
+      ]
+    }
+  },
+  "18": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "17",
+        0
+      ],
+      "vae": [
+        "2",
+        0
+      ]
+    }
+  },
+  "19": {
+    "class_type": "Ideogram46Snapback",
+    "inputs": {
+      "blur": 8.0,
+      "change_threshold": 15.0,
+      "feather": 60.0,
+      "image": [
+        "18",
+        0
+      ],
+      "reference": [
+        "5",
+        0
+      ],
+      "shade_match": true
+    }
+  },
+  "2": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "flux2-vae.safetensors"
+    }
+  },
+  "20": {
+    "class_type": "MiniMaxH3SaveImage",
+    "inputs": {
+      "caption": [
+        "7",
+        0
+      ],
+      "filename_prefix": "continuity/stills/ideogram46/Ideogram46",
+      "images": [
+        "19",
+        0
+      ]
+    }
+  },
+  "3": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "ideogram_4.6_bf16.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "4": {
+    "class_type": "ContinuityPreview",
+    "inputs": {
+      "fps": 24.0,
+      "max_frames": 1024,
+      "max_resolution": 640,
+      "model": [
+        "3",
+        0
+      ],
+      "quality": 80
+    }
+  },
+  "5": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "room.png"
+    }
+  },
+  "6": {
+    "class_type": "LoraLoader",
+    "inputs": {
+      "clip": [
+        "1",
+        0
+      ],
+      "lora_name": "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+      "model": [
+        "4",
+        0
+      ],
+      "strength_clip": 1.0,
+      "strength_model": 0.0
+    }
+  },
+  "7": {
+    "class_type": "Ideogram46MagicPrompt",
+    "inputs": {
+      "clip": [
+        "6",
+        1
+      ],
+      "images.image1": [
+        "5",
+        0
+      ],
+      "max_length": 2048,
+      "prompt": "make it night",
+      "seed": 173156533458191,
+      "temperature": 0.7,
+      "top_k": 20,
+      "top_p": 0.8
+    }
+  },
+  "8": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "1",
+        0
+      ],
+      "text": [
+        "7",
+        0
+      ]
+    }
+  },
+  "9": {
+    "class_type": "ImageScale",
+    "inputs": {
+      "crop": "disabled",
+      "height": 736,
+      "image": [
+        "5",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "width": 992
+    }
+  }
+}
