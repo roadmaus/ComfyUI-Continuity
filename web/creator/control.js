@@ -35,7 +35,7 @@
 // than wiring it owns.
 
 import { el, icon, mark, spinner, heldNote, drawFrame, dragsFiles, mountOverlay,
-         keepScroll, placeNear, dismissable } from "./dom.js";
+         keepScroll, placeNear, dismissable, fileFace } from "./dom.js";
 import { controlPreviewUrl, controlRun, download, controlTracings, probe, viewUrl, upload,
          uiSetting, patchSettings, primeSettings } from "./api.js";
 import { openChoicePopover } from "./pills.js";
@@ -1076,7 +1076,7 @@ class Bench {
         el("button", {
           class: `mmc-weight-file${held ? "" : " empty"}`,
           title: t(spec.note),
-          text: held || (options.length ? t("not set") : t("nothing installed")),
+          text: held ? null : (options.length ? t("not set") : t("nothing installed")),
           disabled: options.length ? null : true,
           onclick: (event) => openChoicePopover(event.currentTarget, {
             title: t(spec.label),
@@ -1085,7 +1085,7 @@ class Bench {
             value: held,
             onPick: (picked) => { this.setModel(spec.key, picked); render(); },
           }),
-        }),
+        }, fileFace(held)),
       ]);
     }));
 

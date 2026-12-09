@@ -240,14 +240,18 @@ export const css = `
   text-align: left; cursor: pointer;
 }
 .mmc-weight-file:hover, .mmc-weight-device:hover { background: var(--mmc-surface-2); }
-/* Names run to a folder-qualified minimax/h3_ref2va_fp8.safetensors, and the end
-   of one is the part that identifies it — so this ellipsises from the *left*
-   and keeps the filename rather than the folder. */
+/* Names run to a folder-qualified minimax/minimaxh3_test_convrot_int8.safetensors.
+   The start of the filename names the model and the tail is precision and
+   extension, which the whole list shares — so the folder (dim) gives way first
+   and the filename is cut at its end. fileFace in dom.js makes the two spans. */
 .mmc-weight-file {
   flex: 1; min-width: 0; overflow: hidden; white-space: nowrap;
-  text-overflow: ellipsis; direction: rtl;
+  text-overflow: ellipsis; display: flex;
 }
-.mmc-weight-file.empty { color: var(--mmc-off); direction: ltr; }
+.mmc-weight-dir, .mmc-weight-base { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mmc-weight-dir { flex: 0 1000 auto; color: var(--mmc-dim); }
+.mmc-weight-base { flex: 0 1 auto; }
+.mmc-weight-file.empty { color: var(--mmc-off); }
 .mmc-weight-row.missing .mmc-weight-file { color: var(--mmc-warn); }
 /* The device this field's weights load on. Quiet at "auto", which is the answer
    on every single-GPU machine and most multi-GPU ones; lit once it is a decision

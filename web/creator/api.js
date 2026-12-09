@@ -495,6 +495,43 @@ export async function listLoras({ folder = "", force = false } = {}) {
   return body;
 }
 
+// Keyed by kind and folder, on the same terms as the LoRA cache above.
+const weightsCache = new Map();   // kind:folder -> {at, body}
+
+/**
+ * One folder of a weights directory other than loras — `kind` is the model
+ * folder (`diffusion_models`, `checkpoints`, `text_encoders`, ...) — read by
+ * the same sidecar reader, so a checkpoint CiviMeta downloaded has its title,
+ * version, base model and preview here exactly as a LoRA does.
+ *
+ * @returns {Promise<{rows: object[], folders: {path: string, count: number}[],
+ *                    folder: string, kind: string, matched: number, truncated: boolean}>}
+ */
+export async function listWeights({ kind, folder = "", force = false }) {
+  const key = `${kind}:${folder}`;
+  const hit = weightsCache.get(key);
+  if (!force && hit && Date.now() - hit.at < CACHE_MS) return hit.body;
+  const query = new URLSearchParams({ kind, folder });
+  if (force) query.set("refresh", "1");
+  const response = await api.fetchApi(`/continuity/weights?${query}`);
+  if (!response.ok) throw new Error(t("Model listing failed ({status})", { status: response.status }));
+  const body = await response.json();
+  if (force) weightsCache.clear();
+  weightsCache.set(key, { at: Date.now(), body });
+  return body;
+}
+
+/** The rows already fetched for one kind, by name, without asking again: what
+ *  the weights popover reads its second lines from while it is open. */
+export function weightsKnown(kind) {
+  const rows = new Map();
+  for (const [key, { body }] of weightsCache) {
+    if (!key.startsWith(`${kind}:`)) continue;
+    for (const row of body.rows ?? []) rows.set(row.name, row);
+  }
+  return rows;
+}
+
 /**
  * The same rows, for an explicit list of names rather than a folder.
  *
@@ -711,11 +748,13 @@ export async function loraPrefsHeld() {
 /** The card's image or clip, from wherever the server found one — a sidecar's
  *  gallery, a `.preview.png` beside the file, or a thumbnail embedded in the
  *  safetensors header. 404s into the card's fallback when there is nothing. */
-export function loraPreviewUrl(name) {
-  return api.apiURL(`/continuity/lora_preview?name=${encodeURIComponent(name)}`);
+export function loraPreviewUrl(name, kind = "loras") {
+  const params = new URLSearchParams({ name });
+  if (kind !== "loras") params.set("kind", kind);
+  return api.apiURL(`/continuity/lora_preview?${params}`);
 }
 
-const detailCache = new Map();   // name -> {at, detail}
+const detailCache = new Map();   // kind:name -> {at, detail}
 
 /**
  * Everything the detail sheet shows for one LoRA: the merged sidecar record
@@ -723,21 +762,25 @@ const detailCache = new Map();   // name -> {at, detail}
  * way. Cached briefly — closing and reopening the same sheet is a normal way
  * to read, and nothing in it changes at that cadence.
  */
-export async function loraDetail(name) {
-  const hit = detailCache.get(name);
+export async function loraDetail(name, kind = "loras") {
+  const key = `${kind}:${name}`;
+  const hit = detailCache.get(key);
   if (hit && Date.now() - hit.at < 60000) return hit.detail;
-  const response = await api.fetchApi(`/continuity/lora_detail?name=${encodeURIComponent(name)}`);
+  const params = new URLSearchParams({ name });
+  if (kind !== "loras") params.set("kind", kind);
+  const response = await api.fetchApi(`/continuity/lora_detail?${params}`);
   if (!response.ok) throw new Error(t("detail failed ({status})", { status: response.status }));
   const detail = await response.json();
-  detailCache.set(name, { at: Date.now(), detail });
+  detailCache.set(key, { at: Date.now(), detail });
   return detail;
 }
 
 /** One showcase file by its index in the detail's list; `thumb` asks for the
  *  filmstrip-sized WebP, which falls back to the media file server-side. */
-export function loraShowcaseUrl(name, item, { thumb = false } = {}) {
+export function loraShowcaseUrl(name, item, { thumb = false, kind = "loras" } = {}) {
   const params = new URLSearchParams({ name, item: String(item) });
   if (thumb) params.set("thumb", "1");
+  if (kind !== "loras") params.set("kind", kind);
   return api.apiURL(`/continuity/lora_showcase?${params}`);
 }
 

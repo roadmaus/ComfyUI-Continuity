@@ -323,6 +323,8 @@ def read_header(path, deep=False):
     lora_A/lora_down shapes, which is the ground truth the metadata's
     ss_network_dim merely repeats.
     """
+    if path.lower().endswith(".gguf"):
+        return read_gguf(path)
     cap = MAX_HEADER if deep else MAX_HEADER_SHALLOW
     try:
         with open(path, "rb") as handle:
@@ -346,21 +348,169 @@ def read_header(path, deep=False):
     metadata = header.pop("__metadata__", None)
     dtypes = {}
     ranks = set()
+    params = 0
     for key, tensor in header.items():
         if not isinstance(tensor, dict):
             continue
         dtype = tensor.get("dtype")
         if dtype:
             dtypes[dtype] = dtypes.get(dtype, 0) + 1
-        if key.endswith(("lora_A.weight", "lora_down.weight")):
-            shape = tensor.get("shape") or []
-            if shape:
-                ranks.add(shape[0])
+        shape = tensor.get("shape") or []
+        params += _elements(shape)
+        if key.endswith(("lora_A.weight", "lora_down.weight")) and shape:
+            ranks.add(shape[0])
     return {
+        "format": "safetensors",
         "metadata": metadata if isinstance(metadata, dict) else {},
         "tensors": len(header),
         "dtypes": dtypes,
         "ranks": sorted(ranks),
+        "params": params,
+        "parts": _parts(header),
+    }
+
+
+def _elements(shape):
+    count = 1
+    for dim in shape:
+        if not isinstance(dim, int):
+            return 0
+        count *= dim
+    return count
+
+
+# What a checkpoint carries besides the diffusion model, read off its key
+# prefixes. A single-file checkpoint that bundles its VAE and text encoder is
+# picked differently from a bare transformer — the bundled one needs nothing
+# else in the VAE and text encoder rows — and the file says which it is in its
+# key names. Packed int8 and scaled-fp8 files keep the same names, so the
+# census holds for quantized weights too.
+_PART_PREFIXES = (
+    ("diffusion model", ("model.diffusion_model.",)),
+    ("VAE", ("first_stage_model.", "vae.")),
+    ("text encoder", ("cond_stage_model.", "conditioner.", "text_encoders.", "text_encoder.")),
+)
+
+
+def _parts(names):
+    found = []
+    for label, prefixes in _PART_PREFIXES:
+        if any(name.startswith(prefixes) for name in names):
+            found.append(label)
+    return found
+
+
+# ---------------------------------------------------------------------------
+# GGUF
+# ---------------------------------------------------------------------------
+
+# ggml's tensor types by id, as far as diffusion GGUFs use them. An unknown id
+# is reported as its number rather than dropped: a census that silently lost a
+# type would understate what the file is quantized to.
+_GGML_TYPES = {
+    0: "F32", 1: "F16", 2: "Q4_0", 3: "Q4_1", 6: "Q5_0", 7: "Q5_1", 8: "Q8_0",
+    9: "Q8_1", 10: "Q2_K", 11: "Q3_K", 12: "Q4_K", 13: "Q5_K", 14: "Q6_K",
+    15: "Q8_K", 16: "IQ2_XXS", 17: "IQ2_XS", 18: "IQ3_XXS", 19: "IQ1_S",
+    20: "IQ4_NL", 21: "IQ3_S", 22: "IQ2_S", 23: "IQ4_XS", 24: "I8", 25: "I16",
+    26: "I32", 27: "I64", 28: "F64", 29: "IQ1_M", 30: "BF16",
+}
+
+# GGUF metadata value types -> struct format, for the fixed-size ones.
+_GGUF_SCALAR = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i",
+                6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d"}
+_GGUF_STRING, _GGUF_ARRAY = 8, 9
+
+# Array values are skipped rather than kept: an LLM-derived GGUF carries a
+# tokenizer vocabulary of a hundred thousand strings here, and nothing on a
+# model card wants it. Strings past this length are dropped for the same reason.
+_GGUF_TEXT_LIMIT = 4096
+
+
+class _GgufReader:
+    def __init__(self, handle):
+        self.handle = handle
+        self.read = 0
+
+    def take(self, size):
+        data = self.handle.read(size)
+        if len(data) < size:
+            raise ValueError("truncated GGUF")
+        self.read += size
+        if self.read > MAX_HEADER:
+            raise ValueError("GGUF header too large")
+        return data
+
+    def scalar(self, fmt):
+        return struct.unpack(fmt, self.take(struct.calcsize(fmt)))[0]
+
+    def string(self):
+        length = self.scalar("<Q")
+        if length > MAX_HEADER:
+            raise ValueError("GGUF string too long")
+        return self.take(length).decode("utf-8", "replace")
+
+    def value(self, kind):
+        if kind in _GGUF_SCALAR:
+            return self.scalar(_GGUF_SCALAR[kind])
+        if kind == _GGUF_STRING:
+            return self.string()
+        if kind == _GGUF_ARRAY:
+            inner = self.scalar("<I")
+            count = self.scalar("<Q")
+            for _ in range(count):
+                self.value(inner)
+            return None
+        raise ValueError(f"unknown GGUF value type {kind}")
+
+
+def read_gguf(path):
+    """A GGUF file's key/value metadata and tensor census, in `read_header`'s shape.
+
+    City96's ComfyUI-GGUF files say less about themselves than a safetensors
+    header does — usually an architecture and the quantization the tensors were
+    written at — but the census of tensor types *is* the precision, which is the
+    one thing a GGUF filename is most often wrong about.
+    """
+    try:
+        with open(path, "rb") as handle:
+            reader = _GgufReader(handle)
+            if reader.take(4) != b"GGUF":
+                return {"error": "not a GGUF file"}
+            version = reader.scalar("<I")
+            if version < 2:
+                return {"error": f"GGUF version {version} is not read"}
+            tensors = reader.scalar("<Q")
+            pairs = reader.scalar("<Q")
+            metadata = {}
+            for _ in range(pairs):
+                key = reader.string()
+                value = reader.value(reader.scalar("<I"))
+                if value is None or (isinstance(value, str) and len(value) > _GGUF_TEXT_LIMIT):
+                    continue
+                metadata[key] = value if isinstance(value, str) else str(value)
+            dtypes = {}
+            names = []
+            params = 0
+            for _ in range(tensors):
+                name = reader.string()
+                dims = reader.scalar("<I")
+                shape = [reader.scalar("<Q") for _ in range(dims)]
+                kind = reader.scalar("<I")
+                reader.scalar("<Q")   # offset into the data section
+                label = _GGML_TYPES.get(kind, str(kind))
+                dtypes[label] = dtypes.get(label, 0) + 1
+                names.append(name)
+                params += _elements(shape)
+    except (OSError, ValueError, struct.error) as exc:
+        return {"error": str(exc)}
+    return {
+        "format": "gguf",
+        "metadata": metadata,
+        "tensors": tensors,
+        "dtypes": dtypes,
+        "ranks": [],
+        "params": params,
+        "parts": _parts(names),
     }
 
 
@@ -1367,7 +1517,9 @@ def row(name, path):
     """One card's worth of a LoRA, cached against everything beside it."""
     probe = Probe(path)
     signature = probe.signature()
-    cached = _ROWS.get(name)
+    # Keyed by path rather than name: a LoRA and a checkpoint can share a
+    # relative name, and one folder's row must not answer for the other's.
+    cached = _ROWS.get(path)
     if cached and cached[0] == signature:
         return cached[1]
 
@@ -1396,7 +1548,7 @@ def row(name, path):
 
     while len(_ROWS) >= MAX_ROWS:
         _ROWS.pop(next(iter(_ROWS)))
-    _ROWS[name] = (signature, built)
+    _ROWS[path] = (signature, built)
     return built
 
 

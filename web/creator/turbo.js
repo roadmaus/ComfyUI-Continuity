@@ -12,7 +12,7 @@
 // half of that bargain: when the entry is removed or disabled anywhere else,
 // the switch notices on the next commit and gives the sampler row back.
 
-import { el, icon } from "./dom.js";
+import { el, icon, fileFace } from "./dom.js";
 import { openChoicePopover, openNotePopover, stepperPill } from "./pills.js";
 import { listLoraNames, uiSetting, patchSettings } from "./api.js";
 import * as S from "./state.js";
@@ -508,7 +508,7 @@ export function turboRow({ container, widgetIO, onChange }) {
            + "'none' also fits a checkpoint with the distillation merged into the weights: "
            + "the pill then only drops the steps and swaps the sampler, and the schedule "
            + "stays whatever the row says."),
-      text: turbo.lora || (turbo.merged ? t("no LoRA · merged checkpoint") : t("not set")),
+      text: turbo.lora ? null : (turbo.merged ? t("no LoRA · merged checkpoint") : t("not set")),
       onclick: (event) => openTurboChoice(event.currentTarget, {
         includeNone: true,
         value: turbo.lora || t(NONE),
@@ -517,7 +517,7 @@ export function turboRow({ container, widgetIO, onChange }) {
           setTurboLora(container, picked === t(NONE) ? "" : picked, widgetIO);
           onChange();
         },
-      }),
+      }, fileFace(turbo.lora)),
     }),
   ]);
 }

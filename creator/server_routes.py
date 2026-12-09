@@ -298,6 +298,72 @@ def _lora_names():
     return [name.replace(os.sep, "/") for name in folder_paths.get_filename_list("loras")]
 
 
+# ---------------------------------------------------------------------------
+# weights folders other than loras
+# ---------------------------------------------------------------------------
+#
+# The sidecars a LoRA has, a checkpoint has too: CiviMeta, Civitai Helper and
+# the rest write the same companions beside whatever they downloaded, and
+# `lorameta` reads a path, not a LoRA. So the LoRA routes below take a `kind` —
+# the model folder the name is relative to — and the manager's Checkpoints tab
+# and the weights popover read checkpoints through them.
+#
+# `kind` is held to the folders the pack itself loads from, never any key
+# `folder_paths` happens to know: those include `custom_nodes` and the like, and
+# these routes serve files.
+
+_BROWSE_EXTRA = ("checkpoints",)
+
+
+def _kinds():
+    """Every folder the routes may serve from: loras, and every weights slot's."""
+    from . import render_image
+
+    kinds = {"loras", *_BROWSE_EXTRA, *models.every_slot().values(), *render_image.FOLDERS.values()}
+    return kinds
+
+
+def _kind(request):
+    kind = request.query.get("kind", "loras") or "loras"
+    return kind if kind in _kinds() else None
+
+
+def _names(kind):
+    """`_lora_names` for any allowed folder, GGUF files included.
+
+    Core's listing filters GGUF out; ComfyUI-GGUF registers its own keys over
+    the same directories, so they are merged the way `models.available` merges
+    them, and `get_full_path` on the plain key still finds a `.gguf` because it
+    checks the file rather than the extension.
+    """
+    if kind == "loras":
+        return _lora_names()
+    # Only weights. A folder key registered without an extension filter — a
+    # pack's GGUF key on an install where it was added by hand — lists every
+    # file under the directory, CiviMeta's `meta.json` and the previews included.
+    extensions = {*folder_paths.supported_pt_extensions, ".gguf"}
+    names = set()
+    for folder in (kind, models.GGUF_FOLDERS.get(kind)):
+        if not folder:
+            continue
+        try:
+            names.update(folder_paths.get_filename_list(folder))
+        except Exception:  # noqa: BLE001 — an unconfigured folder is an empty one
+            continue
+    return sorted(name.replace(os.sep, "/") for name in names
+                  if os.path.splitext(name)[1].lower() in extensions)
+
+
+def _full_path(kind, name):
+    path = folder_paths.get_full_path(kind, name)
+    if path is None and kind in models.GGUF_FOLDERS:
+        try:
+            path = folder_paths.get_full_path(models.GGUF_FOLDERS[kind], name)
+        except Exception:  # noqa: BLE001 — no ComfyUI-GGUF, no key
+            path = None
+    return path
+
+
 def _folder_counts(names):
     """Every folder that holds LoRAs, with how many are under it.
 
@@ -317,7 +383,7 @@ def _in_folder(name, folder):
     return not folder or name.startswith(folder + "/")
 
 
-def _collect_loras(folder, refresh=False):
+def _collect_loras(folder, refresh=False, kind="loras"):
     """The rows for one folder, newest first, capped at MAX_LORAS.
 
     Two passes on purpose. Stat-ing every candidate is cheap and is the only way
@@ -330,12 +396,12 @@ def _collect_loras(folder, refresh=False):
         # between them cannot notice a sidecar edited in place — so the button
         # that exists to say "look again" has to actually mean it.
         lorameta.forget()
-    names = _lora_names()
+    names = _names(kind)
     found = []
     for name in names:
         if not _in_folder(name, folder):
             continue
-        path = folder_paths.get_full_path("loras", name)
+        path = _full_path(kind, name)
         if path is None:
             continue
         try:
@@ -379,6 +445,24 @@ async def list_loras(request):
     return web.json_response(await loop.run_in_executor(None, _collect_loras, folder, refresh))
 
 
+@PromptServer.instance.routes.get("/continuity/weights")
+async def list_weights(request):
+    """`/continuity/loras` for another weights folder: the Checkpoints tab's grid.
+
+    Same rows, same cap, same folder counts, under `rows` rather than `loras`.
+    """
+    kind = _kind(request)
+    if kind is None or kind == "loras":
+        return web.json_response({"error": "no such model folder"}, status=404)
+    folder = request.query.get("folder", "").strip("/")
+    refresh = request.query.get("refresh") == "1"
+    loop = asyncio.get_running_loop()
+    body = await loop.run_in_executor(None, _collect_loras, folder, refresh, kind)
+    body["rows"] = body.pop("loras")
+    body["kind"] = kind
+    return web.json_response(body)
+
+
 def _collect_named(names):
     """The rows for an explicit list of names, in the order asked for.
 
@@ -418,12 +502,16 @@ async def loras_named(request):
 
 
 def _lora_path(request):
-    """The absolute path behind a `?name=`, or None.
+    """The absolute path behind a `?name=` (and `?kind=`, loras by default), or None.
 
-    `get_full_path` normalises the name against the registered lora folders,
-    which is also what keeps a crafted name inside them.
+    `get_full_path` normalises the name against the registered folders, which is
+    also what keeps a crafted name inside them; `_kind` keeps a crafted kind
+    inside the pack's own model folders.
     """
-    return folder_paths.get_full_path("loras", request.query.get("name", ""))
+    kind = _kind(request)
+    if kind is None:
+        return None
+    return _full_path(kind, request.query.get("name", ""))
 
 
 def _serve(path, data):
@@ -463,9 +551,9 @@ async def lora_detail(request):
     the safetensors header itself says either way.
     """
     name = request.query.get("name", "")
-    path = folder_paths.get_full_path("loras", name)
+    path = _lora_path(request)
     if path is None:
-        return web.json_response({"error": "no such LoRA"}, status=404)
+        return web.json_response({"error": "no such file"}, status=404)
     # Reading a header on a network share, plus a handful of sidecars, is I/O
     # the event loop must not sit on.
     loop = asyncio.get_running_loop()

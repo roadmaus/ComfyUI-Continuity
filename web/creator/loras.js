@@ -31,6 +31,7 @@ import { el, ICONS, svg, drawFrame, releaseVideo, mountOverlay } from "./dom.js"
 import { listLoras, listLorasNamed, loraPreviewUrl, loadLoraPrefs, loraPrefsNow, saveLoraPrefs,
          primeSettings, uiSetting } from "./api.js";
 import { openLoraDetail } from "./loradetail.js";
+import { WeightsPane } from "./weights.js";
 import { forgetLoraNames } from "./turbo.js";
 import { listPresets, loadBody, savePreset, deletePreset } from "./presets.js";
 import { t } from "./i18n.js";
@@ -864,6 +865,14 @@ class LoraManager {
             title: t("Whole stacks you have saved, kept with your presets."),
             onclick: () => this.setTab("stacks"),
           }),
+          // Browsing only: which weights field a checkpoint goes in is the
+          // weights panel's question, and its rows open this same grid with a
+          // Use button when you come at it from there (`weights.js`).
+          this.weightsTab = el("button", {
+            class: "mmc-tab", "aria-selected": false, text: t("Checkpoints"),
+            title: t("The model files themselves, with whatever their sidecars say about them."),
+            onclick: () => this.setTab("weights"),
+          }),
         ];
 
     this.modal = el("div", { class: "mmc-modal" }, [
@@ -874,6 +883,7 @@ class LoraManager {
       this.bar,
       this.grid,
       this.stacksPane,
+      this.weightsSlot = el("div", { class: "mmc-weights", style: { display: "none" } }),
       this.foot,
     ]);
     this.modal.style.position = "relative";
@@ -2036,10 +2046,20 @@ class LoraManager {
     this.tab = tab;
     this.loraTab?.setAttribute("aria-selected", String(tab === "loras"));
     this.stackTab?.setAttribute("aria-selected", String(tab === "stacks"));
+    this.weightsTab?.setAttribute("aria-selected", String(tab === "weights"));
     const stacks = tab === "stacks";
-    this.bar.style.display = stacks ? "none" : "";
-    this.grid.style.display = stacks ? "none" : "";
+    const weights = tab === "weights";
+    this.bar.style.display = tab === "loras" ? "" : "none";
+    this.grid.style.display = tab === "loras" ? "" : "none";
     this.stacksPane.style.display = stacks ? "" : "none";
+    this.weightsSlot.style.display = weights ? "" : "none";
+    // Built the first time it is asked for: most visits to this window are for
+    // LoRAs, and the pane's first act is a folder listing.
+    if (weights && !this.weights) {
+      this.weights = new WeightsPane();
+      this.weightsSlot.replaceChildren(this.weights.mount());
+    }
+    if (weights) this.weights.focus();
     this.renderFoot();
     if (stacks) this.loadStacks();
   }
@@ -2224,6 +2244,7 @@ class LoraManager {
     // a still left loaded holds its player until the collector gets to it.
     this.stillWatch.disconnect();
     for (const video of this.grid.querySelectorAll("video")) releaseVideo(video);
+    this.weights?.dispose();
     this.unmount();
     this.resolve();
   }

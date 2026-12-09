@@ -5294,7 +5294,7 @@ const PRESTAGE_AVOID = Object.fromEntries(
  *  Read rather than written out per field, so a field a family adds (Qwen
  *  Image 2.1's ControlNet branch, in model_patches) is a row that lists its
  *  own folder instead of one that throws. */
-const PRESTAGE_FIELD_FOLDER = Object.fromEntries(
+export const PRESTAGE_FIELD_FOLDER = Object.fromEntries(
   PRESTAGE_IMAGE_ARCHES.map((arch) => [arch,
     Object.fromEntries(IMAGE_FAMILY[arch].weights.map((w) => [w.id, w.folder]))]));
 

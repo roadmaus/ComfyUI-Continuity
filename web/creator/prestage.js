@@ -27,13 +27,14 @@
 // family's own widget defaults, and the turbo pill means a different thing on
 // each (a checkpoint on Krea, a distillation LoRA on the other two).
 
-import { el, icon, ICONS, svg, dismissable, keepScroll, placeNear, swappable } from "./dom.js";
+import { el, icon, ICONS, svg, dismissable, keepScroll, placeNear, swappable, fileFace } from "./dom.js";
 import { DEFAULT_STILL_ARCH, stillFamily } from "./manifest.js";
 import { openPicker } from "./picker.js";
 import { screenChips, screenTool, screenMentions, uncitedScreens } from "./screens.js";
 import { openLoras, loraBlock, loraBase, settlePins, watchPins } from "./loras.js";
 import { openFrameGrab } from "./framegrab.js";
 import { openContactSheet } from "./contact.js";
+import { openWeightChoice } from "./weights.js";
 import { openChoicePopover, stepperPill, aspectGlyph, aspectGrid, edgeSlider, PILL_GLYPH,
          neuralPill } from "./pills.js";
 import { revealPreStage } from "./fullscreen.js";
@@ -2105,10 +2106,11 @@ export class PreStageRow {
         el("button", {
           class: `mmc-weight-file${side[field] ? "" : " empty"}`,
           title: t(S.PRESTAGE_FIELD_HINT[state.arch][field]),
-          text: side[field] || t("not set"),
-          onclick: (event) => openChoicePopover(event.currentTarget, {
+          text: side[field] ? null : t("not set"),
+          onclick: (event) => openWeightChoice(event.currentTarget, {
+            kind: S.PRESTAGE_FIELD_FOLDER[state.arch]?.[field],
+            none: NONE,
             title: t(S.PRESTAGE_FIELD_LABEL[field]),
-            find: true,
             options: [NONE, ...S.preStageFieldFiles(state.arch, field, byFolder)],
             value: side[field] || NONE,
             onPick: (picked) => {
@@ -2120,7 +2122,7 @@ export class PreStageRow {
               render();
             },
           }),
-        }),
+        }, fileFace(side[field])),
         // The Creator's own device pill, over this side's pins: the same
         // control, the same ComfyUI-MultiGPU swap at render
         // (`render_image.emit_loader`).

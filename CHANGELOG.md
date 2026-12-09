@@ -6,6 +6,19 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Checkpoints can be browsed with their sidecars, and the weights rows show the start of a
+filename.** The LoRA manager has a Checkpoints tab that lists diffusion models, checkpoints, text
+encoders and VAEs as cards. Each card shows the title, version and base model from whatever
+sidecar sits beside the file (CiviMeta, `.civitai.info`, Lora Manager, a preview image), and
+opens the same detail sheet LoRAs use. For a checkpoint the sheet lists its parameter count, the
+precision of its tensors, whether a VAE or text encoder is bundled, and for GGUF files the
+quantization read from the GGUF header. In the Creator's and the pre-stage's weights panels, each
+file in the popover has the sidecar's name on a second line (searchable), a details mark that
+opens the sheet with a "Use as" button, and "Browse with previews…" to pick from cards. The LoRA
+routes take a `kind` (the model folder) and `/continuity/weights` lists any of those folders. The
+file buttons used to cut a name from the left and keep the extension; they now show the folder
+dimmed, shrink it first and cut the filename at its end.
+
 **Run on a single shot always renders.** When the node shows one shot on its face and no
 timeline window is open, Run sends the shot with its hold and lock taken off
 (`state.unheldBlob`, applied as the prompt goes out through `queue.shapeSubmitted`). Before, a

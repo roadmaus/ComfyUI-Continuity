@@ -552,3 +552,17 @@ export function copyDoor(label, text) {
   });
   return button;
 }
+
+/** A model filename as the weights rows show it: the folder and the file as two
+ *  spans, so the folder gives up its width first and the file is cut at its
+ *  *end*. The start of a filename is what names the model
+ *  (`minimaxh3_test_conv…`); the tail is the precision and the extension, which
+ *  every file in the list shares. Not a name -> the plain text, unchanged. */
+export function fileFace(name) {
+  if (!name) return [];
+  const cut = name.lastIndexOf("/");
+  return [
+    ...(cut > 0 ? [el("span", { class: "mmc-weight-dir", text: name.slice(0, cut + 1) })] : []),
+    el("span", { class: "mmc-weight-base", text: name.slice(cut + 1) }),
+  ];
+}

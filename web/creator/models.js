@@ -13,12 +13,13 @@
 // difference between finding out here and finding out at queue time is a minute
 // of your life.
 
-import { el, icon, dismissable, placeNear } from "./dom.js";
+import { el, icon, dismissable, placeNear, fileFace } from "./dom.js";
 import { t } from "./i18n.js";
 import { openChoicePopover } from "./pills.js";
 import { listModels, uiSetting, patchSettings } from "./api.js";
 import * as S from "./state.js";
 import { turboRow, loadLoraNames } from "./turbo.js";
+import { openWeightChoice } from "./weights.js";
 
 // The two "not a filename" entries in the choice lists. Spelled out rather than
 // left as an empty row, because a list whose first entry is blank reads as a
@@ -462,10 +463,15 @@ export function openWeightsPopover(anchor, { piece, models, checkpoints, onChang
               + "through this file. Without the pack the live preview is the rougher "
               + "latent2rgb one; the render is unaffected either way.")
             : t(hint_[field]),
-          // The tail of a folder-qualified name is the part that identifies it;
-          // the button ellipsises from the left so that is what survives.
-          text: chosen || (unavailable ? t("unavailable") : t("not set")),
-          onclick: (event) => openChoicePopover(event.currentTarget, {
+          // The start of the filename is what names the model, so the folder
+          // gives way first and the filename is cut at its end (`fileFace`).
+          text: chosen ? null : (unavailable ? t("unavailable") : t("not set")),
+          // The sidecar's name for each file under it, a details mark per row
+          // and a card view of the folder (`weights.js`), wherever the
+          // listing says which folder the field browses.
+          onclick: (event) => openWeightChoice(event.currentTarget, {
+            kind: catalog?.folders?.[field],
+            none: t(NONE),
             title: t(label_[field]),
             find: true,
             // "none" is a real answer for the optional fields and for a
@@ -479,7 +485,7 @@ export function openWeightsPopover(anchor, { piece, models, checkpoints, onChang
               render();
             },
           }),
-        }),
+        }, fileFace(chosen)),
         devicePill(field),
       ]);
     });

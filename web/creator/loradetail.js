@@ -9,6 +9,13 @@
 // training run, and (for kohya-trained files) the dataset's tag frequency,
 // which is the closest thing such a file has to trigger words.
 //
+// Checkpoints open here too (`kind`), from the manager's Checkpoints tab and
+// the weights popover. A sidecar is a sidecar whichever folder the file sits
+// in; what changes is the spec — a checkpoint's facts are its parameter count,
+// what precision its tensors are stored at and whether a VAE or text encoder is
+// bundled, not a rank and a training run. `use` puts a button at the top that
+// picks the file for the field the sheet was opened from.
+//
 // Which tool wrote what is not this file's business. `lorameta.py` merges every
 // sidecar it found into one record under this pack's own field names, and names
 // its sources at the bottom of the sheet — which is the one place it matters,
@@ -37,10 +44,14 @@ import { t } from "./i18n.js";
  * @param {(name: string) => void} siblings.onPick      switch to one
  * @param {(name: string) => string|null} siblings.onPin toggle the pin, giving
  *        back what is pinned now
+ * @param {object} [options]
+ * @param {string} [options.kind]  the model folder `row.name` is relative to
+ * @param {{label: string, onUse: () => void}} [options.use] a button that picks
+ *        this file, for a sheet opened from a weights field
  */
-export function openLoraDetail(row, siblings = null) {
+export function openLoraDetail(row, siblings = null, { kind = "loras", use = null } = {}) {
   return new Promise((resolve) => {
-    new LoraDetailSheet(row, siblings, resolve).mount();
+    new LoraDetailSheet(row, siblings, resolve, { kind, use }).mount();
   });
 }
 
@@ -62,6 +73,13 @@ function fmtBytes(size) {
   if (!Number.isFinite(size) || size <= 0) return null;
   if (size >= 1024 ** 3) return `${(size / 1024 ** 3).toFixed(2)} GB`;
   return `${Math.round(size / 1024 ** 2)} MB`;
+}
+
+function fmtParams(value) {
+  if (!Number.isFinite(value) || value <= 0) return null;
+  if (value >= 1e9) return `${(value / 1e9).toFixed(1)}B`;
+  if (value >= 1e6) return `${Math.round(value / 1e6)}M`;
+  return fmtCount(value);
 }
 
 function fmtCount(value) {
@@ -162,8 +180,17 @@ function headerFacts(header, size) {
   const rank = header?.ranks?.length ? header.ranks.join(" / ") : md.ss_network_dim;
   const alpha = md.ss_network_alpha;
   push("Rank", rank && (alpha ? `${rank} · α ${alpha}` : String(rank)));
-  const dtypes = Object.keys(header?.dtypes || {});
-  push("Precision", dtypes.join(" + "));
+  // Most-used first, counted when there is more than one: a quantized
+  // checkpoint is int8 or fp8 in its big matrices and bf16 in its norms, and
+  // "I8 + BF16" alone does not say which one the file mostly is.
+  const dtypes = Object.entries(header?.dtypes || {}).sort((a, b) => b[1] - a[1]);
+  push("Precision", dtypes.length > 1
+    ? dtypes.map(([dtype, count]) => `${dtype} (${count})`).join(" + ")
+    : dtypes.map(([dtype]) => dtype).join(""));
+  push("Format", header?.format === "gguf" ? "GGUF" : null);
+  push("Architecture", md["modelspec.architecture"] || md["general.architecture"]);
+  push("Parameters", fmtParams(header?.params));
+  push("Contains", header?.parts?.length ? header.parts.map((part) => t(part)).join(" + ") : null);
   push("Tensors", header?.tensors);
   const steps = training?.step ?? md.ss_steps ?? md.ss_max_train_steps;
   const epoch = training?.epoch ?? md.ss_epoch ?? md.ss_num_epochs;
@@ -201,8 +228,10 @@ function tagFrequency(metadata) {
 // ---- the sheet --------------------------------------------------------------
 
 class LoraDetailSheet {
-  constructor(row, siblings, resolve) {
+  constructor(row, siblings, resolve, { kind = "loras", use = null } = {}) {
     this.row = row;
+    this.kind = kind;
+    this.use = use;
     this.siblings = siblings;
     this.pinned = siblings?.pinned ?? null;
     this.resolve = resolve;
@@ -245,7 +274,7 @@ class LoraDetailSheet {
 
   async load() {
     try {
-      this.detail = await loraDetail(this.row.name);
+      this.detail = await loraDetail(this.row.name, this.kind);
     } catch (error) {
       this.detail = { error: error.message };
     }
@@ -271,7 +300,9 @@ class LoraDetailSheet {
     if (detail.error) {
       this.sheet.replaceChildren(el("div", { class: "mmc-sheet-info" }, [
         this.closeButton(),
-        el("div", { class: "mmc-empty", text: t("Could not read this LoRA: {error}", { error: detail.error }) }),
+        el("div", { class: "mmc-empty", text: this.kind === "loras"
+          ? t("Could not read this LoRA: {error}", { error: detail.error })
+          : t("Could not read this file: {error}", { error: detail.error }) }),
       ]));
       return;
     }
@@ -286,6 +317,17 @@ class LoraDetailSheet {
 
   closeButton() {
     return el("button", { class: "mmc-close mmc-sheet-close", text: "✕", onclick: () => this.close() });
+  }
+
+  /** The sheet's one action when it was opened from a weights field. Closes
+   *  first: the field it writes to is under the sheet, and the pick redraws it. */
+  useButton() {
+    if (!this.use) return null;
+    return el("button", {
+      class: "mmc-add mmc-sheet-use",
+      text: this.use.label,
+      onclick: () => { this.close(); this.use.onUse(); },
+    });
   }
 
   // ---- left pane: showcase -------------------------------------------------
@@ -311,11 +353,11 @@ class LoraDetailSheet {
       // A video showcase has no generated thumbnail; the media-fragment trick
       // the manager's cards use paints its first usable frame instead.
       const video = el("video", { muted: true, playsInline: true, preload: "metadata" });
-      video.src = `${loraShowcaseUrl(this.row.name, item.index)}#t=0.12`;
+      video.src = `${loraShowcaseUrl(this.row.name, item.index, { kind: this.kind })}#t=0.12`;
       cell.appendChild(video);
     } else {
       cell.appendChild(el("img", {
-        src: loraShowcaseUrl(this.row.name, item.index, { thumb: true }),
+        src: loraShowcaseUrl(this.row.name, item.index, { thumb: true, kind: this.kind }),
         loading: "lazy", alt: "",
       }));
     }
@@ -327,7 +369,7 @@ class LoraDetailSheet {
     if (!item) return;
     this.current = index;
     this.stripCells.forEach((cell, at) => cell.setAttribute("aria-selected", String(at === index)));
-    const source = loraShowcaseUrl(this.row.name, item.index);
+    const source = loraShowcaseUrl(this.row.name, item.index, { kind: this.kind });
     for (const video of this.stageMedia.querySelectorAll("video")) releaseVideo(video);
     this.stageMedia.replaceChildren(item.kind === "video"
       ? el("video", { src: source, controls: true, loop: true, muted: true, autoplay: true, playsInline: true })
@@ -445,6 +487,7 @@ class LoraDetailSheet {
 
     return el("div", { class: "mmc-sheet-info" }, [
       this.closeButton(),
+      this.useButton(),
       el("div", { class: "mmc-sheet-eyebrow" }, [
         eyebrow,
         meta.nsfw ? el("span", { class: "mmc-sheet-nsfw", text: t("NSFW") }) : null,
@@ -564,7 +607,8 @@ class LoraDetailSheet {
   fileFacts(meta) {
     const header = this.detail.header || {};
     const facts = headerFacts(header, this.detail.size)
-      .filter(([label]) => ["Rank", "Precision", "Tensors", "File size"].includes(label));
+      .filter(([label]) => ["Rank", "Format", "Parameters", "Contains", "Precision", "Tensors",
+                            "File size"].includes(label));
     const sources = (meta.sources || []).map((key) => (SOURCE_LABEL[key] ? t(SOURCE_LABEL[key]) : key));
     return el("div", { class: "mmc-sheet-file" }, [
       el("div", { class: "mmc-sheet-path", text: this.row.name, title: this.row.name }),
@@ -619,13 +663,16 @@ class LoraDetailSheet {
       })),
     ]) : null;
 
+    const format = header.format === "gguf" ? "GGUF" : "safetensors";
     return el("div", { class: "mmc-sheet-info" }, [
       this.closeButton(),
+      this.useButton(),
       el("div", { class: "mmc-sheet-eyebrow" }, [
         el("span", { class: "mmc-sheet-mono-mark" }, [svg(ICONS.effect, 13)]),
-        header.error ? "safetensors" : t("safetensors header"),
+        header.error ? format : header.format === "gguf" ? t("GGUF header") : t("safetensors header"),
       ]),
-      el("div", { class: "mmc-sheet-title", text: metadata.name || metadata.ss_output_name || this.row.base }),
+      el("div", { class: "mmc-sheet-title", text: metadata.name || metadata.ss_output_name
+        || metadata["general.name"] || this.row.base }),
       el("div", {
         class: "mmc-sheet-byline",
         text: t("No sidecar anywhere beside this file — everything below was read from the file itself."),

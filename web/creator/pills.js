@@ -142,8 +142,13 @@ function lit(text, ranges) {
   return parts;
 }
 
+/** `info(option)`, when given, puts a details mark at the end of every row it
+ *  answers true for (`hasInfo`, every row by default): the weights rows use it
+ *  to open a file's detail sheet without picking it. A span with a button role
+ *  rather than a button, because the row is already one. */
 export function openChoicePopover(anchor, { title, options, value, onPick, extra,
                                             label = String, sub = () => null,
+                                            info = null, hasInfo = () => true,
                                             find = options.length >= FILTER_FROM }) {
   // Capturing the wheel is the frontend's contract for a DOM widget holding
   // focus (see creator.js): with the find line focused, a scroll over the
@@ -159,6 +164,7 @@ export function openChoicePopover(anchor, { title, options, value, onPick, extra
   let cursor = -1;
 
   const pick = (option) => { close(); onPick(option); };
+  let typed = () => "";
   const draw = (query = "") => {
     const words = terms(query);
     shown = words.length
@@ -183,6 +189,10 @@ export function openChoicePopover(anchor, { title, options, value, onPick, extra
           el("span", {}, lit(text, hits(text, words))),
           ...(second ? [el("span", { class: "mmc-opt-sub" }, lit(second, hits(second, words)))] : []),
         ]),
+        info && hasInfo(option) ? el("span", {
+          class: "mmc-opt-info", role: "button", text: "ⓘ", title: t("Details"),
+          onclick: (event) => { event.stopPropagation(); close(); info(option); },
+        }) : null,
         el("span", { class: "mmc-radio" }),
       ]);
     }), ...(shown.length ? [] : [
@@ -200,6 +210,7 @@ export function openChoicePopover(anchor, { title, options, value, onPick, extra
       placeholder: title ? t("{title} — type to find", { title }) : t("Type to find"),
     });
     const count = el("span", { class: "mmc-pop-count", text: String(options.length) });
+    typed = () => field.value;
     const move = (step) => {
       if (!shown.length) return;
       cursor = (cursor + step + shown.length) % shown.length;
@@ -254,9 +265,11 @@ export function openChoicePopover(anchor, { title, options, value, onPick, extra
   }
   pop.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "center" });
   // For a caller whose list can change under it — a picker over a folder
-  // that is re-asked while it is open: whether it is still up, and how to
-  // take it down before drawing the new one.
-  return { open: () => pop.isConnected, close: () => close() };
+  // that is re-asked while it is open: whether it is still up, how to take it
+  // down before drawing the new one, and what has been typed into its find
+  // line, so a caller redrawing it with more to show can leave it alone while
+  // somebody is searching it.
+  return { open: () => pop.isConnected, close: () => close(), query: () => typed() };
 }
 
 /** A popover that only says something — "scanning…", a reason nothing opened
