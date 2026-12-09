@@ -69,7 +69,10 @@ function loraWhere(args) {
 export function statusOf(name, args = {}) {
   const shot = { n: args.shot };
   return ({
-    see_scene: () => t("reading the scene"),
+    load_tools: () => t("loading tools"),
+    see_film: () => t("reading the film"),
+    see_shot: () => t("reading shot {n}", shot),
+    check: () => t("checking {what}", { what: lookedAt(args) }),
     add_objects: () => t("building the set"),
     move_object: () => t("moving #{id}", args),
     resize_object: () => t("resizing #{id}", args),
@@ -103,8 +106,7 @@ export function statusOf(name, args = {}) {
     find_styles: () => t("looking through the styles"),
     use_style: () => t("styling {where}", { where: loraWhere(args) }),
     remove_style: () => t("taking the style off {where}", { where: loraWhere(args) }),
-    make_image: () => t("making a picture"),
-    make_still: () => t("making a picture for {where}", { where: stillWhere(args) }),
+    make_picture: () => t("making a picture"),
     put_picture: () => t("putting {name} on {where}", { name: args.picture ?? "", where: stillWhere(args) }),
     take_off: () => t("taking @{handle} off", { handle: String(args.handle ?? "").replace(/^@/, "") }),
     change_picture: () => t("changing {name}", { name: args.picture ?? "" }),
@@ -149,7 +151,10 @@ export function lineOf(name, args = {}, content = "", set = "") {
   const shot = { n: args.shot };
   const added = count(content, "Added");
   return ({
-    see_scene: () => t("Read the scene"),
+    load_tools: () => t("Loaded {names}", { names: (Array.isArray(args.names) ? args.names : [args.names]).filter(Boolean).join(", ") }),
+    see_film: () => t("Read the film"),
+    see_shot: () => t("Read shot {n}", shot),
+    check: () => t("Had {what} checked", { what: lookedAt(args) }),
     add_objects: () => t(added === 1 ? "Added {n} object to the set {set}" : "Added {n} objects to the set {set}", { n: added, set }),
     move_object: () => t("Moved #{id}", args),
     resize_object: () => t("Resized #{id}", args),
@@ -183,8 +188,7 @@ export function lineOf(name, args = {}, content = "", set = "") {
     find_styles: () => (args.query ? t("Looked for styles: {query}", { query: args.query }) : t("Looked through the styles")),
     use_style: () => t("Style {style} on {where}", { style: String(args.style ?? "").replace(/^style\./, ""), where: loraWhere(args) }),
     remove_style: () => t("Took the style off {where}", { where: loraWhere(args) }),
-    make_image: () => t("Made {names}", { names: madeNames(content) }),
-    make_still: () => t("Made {names} for {where}", { names: madeNames(content), where: stillWhere(args) }),
+    make_picture: () => t("Made {names}", { names: madeNames(content) }),
     put_picture: () => t("Put {name} on {where}", { name: args.picture ?? "", where: stillWhere(args) }),
     take_off: () => t("Took @{handle} off", { handle: String(args.handle ?? "").replace(/^@/, "") }),
     change_picture: () => t("Made {names} from {name}", { names: madeNames(content), name: args.picture ?? "" }),
@@ -238,7 +242,7 @@ const attachmentUrl = (item) => viewUrl(item.file, { preview: true, ...(item.cro
 const isMedia = (file) => /^(image|video)\//.test(file?.type ?? "");
 
 /** The calls that write a picture's request into the pre-stage. */
-const PAINTS = new Set(["make_image", "make_still", "change_picture"]);
+const PAINTS = new Set(["make_picture", "change_picture"]);
 
 // ---- one conversation -------------------------------------------------------------
 
@@ -346,7 +350,9 @@ export class Talk {
     return new Stagehand({
       timeline: () => this.timeline,
       apply: (next) => this.land(next),
-      windowState: () => [this.news, this.refusedLine(), this.bench?.agentSees() ?? ""].filter(Boolean).join(" "),
+      windowState: () => [this.news, this.refusedLine()].filter(Boolean).join(" "),
+      screen: () => this.bench?.agentScreen?.() ?? null,
+      checking: () => checkingOn(),
       allowed: () => this.allowed,
       told: (event) => this.heard(event),
       painter: () => this.painter?.() ?? null,
@@ -644,7 +650,7 @@ export class Talk {
    *  person wants something changed, let the model change it. Waits for
    *  whatever is being worked on; a conversation left behind is not checked. */
   async checkRender(made, session) {
-    if (this.hand.session !== session || !refinerRequest().model) return;
+    if (this.hand.session !== session || !refinerRequest().model || !checkingOn()) return;
     if (this.working) {
       const wait = () => {
         if (this.working) return;
@@ -780,6 +786,17 @@ export class Talk {
 
 /** The chips' names and what each covers. */
 const ALLOW_NAMES = { film: "Film", frame: "Frame", model: "Model", pictures: "Pictures", loras: "LoRAs", render: "Render" };
+
+/** Whether what Stagehand makes is checked by a second viewer without being
+ *  asked: every picture, and a render started from its card. Off unless the
+ *  person turns it on; a machine preference, kept the way the window's place is. */
+const CHECKING_KEY = "mmc.stagehand.checking";
+export function checkingOn() {
+  try { return localStorage.getItem(CHECKING_KEY) === "on"; } catch { return false; }
+}
+function setChecking(on) {
+  try { localStorage.setItem(CHECKING_KEY, on ? "on" : "off"); } catch { /* not kept, and that is all */ }
+}
 const ALLOW_TITLES = {
   film: "The film's text, cast, shots and sets.",
   frame: "The frame's shape and size.",
@@ -1597,7 +1614,9 @@ export class StagehandWindow {
       return el("button", { class: "mmc-sh-allow", "aria-pressed": String(allowed), "data-group": group,
         text: t(ALLOW_NAMES[group]), title: t(ALLOW_TITLES[group]),
         onclick: () => this.talk.allow(group, !allowed) });
-    }));
+    }), el("button", { class: "mmc-sh-allow", "aria-pressed": String(checkingOn()), "data-group": "checking",
+      text: t("Check its work"), title: t("A second viewer checks every picture it makes, and a render started from its card. Off, it checks only when you ask."),
+      onclick: () => { setChecking(!checkingOn()); this.renderAllows(); } }));
   }
 
   /** A render Stagehand offered: what it would be, and the person's doors. */

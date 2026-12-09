@@ -57,9 +57,14 @@ def entries(root, session):
 
 
 system = {"role": "system", "content": stagehand.system()}
-assert system["content"].startswith("You build and change a film with the person")
-for said_in_it in ("You cannot render it.", "make_image", "make_still", "Stage a shot in 3D only when", "Every tool works from every\nscreen"):
+# A node assistant, not a film-maker: pictures are worth as much as films, and
+# the model is told only the screen the person is on.
+assert system["content"].startswith("You are Stagehand, an assistant inside a ComfyUI node.")
+for said_in_it in ("None of\nthese matters more than the others", "You are told nothing else about the node", "load_tools", "ask_person"):
     assert said_in_it in system["content"], said_in_it
+for not_in_it in ("You build and change a film", "make_image", "make_still", "see_scene"):
+    assert not_in_it not in system["content"], not_in_it
+assert len(system["content"].split()) < 300, "the rules live in the tools' descriptions, not here"
 
 # One prompt, wherever the person is talking from. The tools are written down
 # once, and again only when the list changes (the render chip takes one out).

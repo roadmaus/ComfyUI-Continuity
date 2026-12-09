@@ -52,7 +52,9 @@ const outputName = (saved) => `${saved.subfolder ? `${saved.subfolder}/` : ""}${
  *
  * `label` is its model's name; `maxPictures` how many pictures it reads beside
  * the words, 0 on one that reads none; `edits` whether it can change a picture
- * in place; `prompt` what its prompt reads now. `make({text, pictures, cast,
+ * in place; `prompt` what its prompt reads now; `refs` the pictures loaded into
+ * it and `subjects` its cast; `picture` the file of the picture it shows, or
+ * "". `make({text, pictures, cast,
  * aspect, edit, signal})` writes the request into the node, renders one
  * picture and resolves the file it saved. `snapshot()` is the node's blob as
  * text and `restore(text)` puts one back; `lock(on)` makes the node wait or
@@ -71,6 +73,9 @@ export function painterOf(node) {
     get edits() { return Boolean(S.PRESTAGE_REFS[own().arch]?.editFirst) && reads() > 0; },
     get aspect() { return own().aspect; },
     get prompt() { return own().prompt ?? ""; },
+    get refs() { return own().refs ?? []; },
+    get subjects() { return own().subjects ?? []; },
+    get picture() { return shownPicture(body.stage?.result); },
     node,
     make: (request) => {
       const blob = blobFor(own(), request);
@@ -95,6 +100,14 @@ export function write(body, blob) {
   Object.assign(state, next);
   body.onCommit?.();
   body.mount?.();
+}
+
+/** The file of the still a stage shows, as the pack names files
+ *  ("name.png [output]"), or "". A clip is not a picture. */
+function shownPicture(result) {
+  const saved = result?.saved;
+  if (!saved?.filename || !result.isImage) return "";
+  return `${saved.subfolder ? `${saved.subfolder}/` : ""}${saved.filename} [${saved.type || "output"}]`;
 }
 
 /** The pre-stage's prompt, marked for a moment: Stagehand wrote it. */

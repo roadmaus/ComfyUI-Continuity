@@ -1023,8 +1023,11 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     assert.deepEqual([(await handState()).send, (await handState()).box], [['Stop', false], true]);
     const { session, messages, tools, seen, client_id, ...asked } = hand.sent[0];
     assert.deepEqual(asked, { backend: 'remote', model: 'Bonsai-27B', device: '', eject: true });
-    assert.match(messages[0].content, /^Add a crate and make shot 1 longer\.\n\nThe bench has shot 1 open, at 0 s\. The glass shows the set "Kitchen"\. Nothing is selected\. The frame is \d+ by \d+\. The longest shot this film's model renders is 60 s\.\n\nFilm: /);
-    assert.match(messages[0].content, /\nShot 1: 5 s, staged in 3D on set "Kitchen", has a kept take that a change to the shot releases\. Text: /);
+    // The bench says what it has open: the shot in full and the set on the
+    // glass, and nothing of the rest of the film.
+    assert.match(messages[0].content, /^Add a crate and make shot 1 longer\.\n\nThe person is on the blockout bench, where shots are staged in 3D\.\nIt has shot 1 open, at 0 s\. The glass shows the set "Kitchen"\. Nothing is selected\. The frame is \d+ by \d+\. The longest shot this film's model renders is 60 s\.\nShot 1: 5 s, staged in 3D on set "Kitchen", has a kept take that a change to the shot releases\. Text: /);
+    assert.match(messages[0].content, /\n  camera: 0 s [^]*\nSet "Kitchen", 8 objects:\n#1 wall /);
+    assert.ok(!messages[0].content.includes('\nFilm: '), 'not the film\'s text');
     // A hand on the glass turns the view and moves nothing; keys that write wait.
     const box = await page.locator('.mmc-st > canvas').boundingBox();
     const spot = await page.evaluate(() => { const at = bench.raster && null; const p = tl.sets[0].objects.find((o) => o.id === 5); return [p.x, p.z]; });
@@ -1087,13 +1090,13 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     assert.deepEqual(await page.evaluate(() => [S.serializeTimeline(tl), bench.done.length, tl.sets[0].objects.length]), [before.text, before.steps, before.objects]);
     await page.locator('.mmc-reel-step.redo').click();
     assert.deepEqual(await page.evaluate(() => [tl.sets[0].objects.at(-1).word, tl.segments[0].duration_s, tl.prompt]), ['crate', 6, 'A kitchen at night, one lamp.']);
-    // The conversation is not rewound by a step back: the next message carries the scene as it stands.
+    // The conversation is not rewound by a step back: the next message carries the screen as it stands.
     await page.locator('.mmc-reel-step:not(.redo)').click();
     hand.script = ['Nothing to do.'];
     hand.sent.length = 0;
     await say('And now?');
     await step();
-    assert.match(hand.sent[0].messages.at(-1).content, /\nSets: "Kitchen" \(8 objects, /);
+    assert.match(hand.sent[0].messages.at(-1).content, /\nSet "Kitchen", 8 objects:\n/);
     assert.equal(hand.sent[0].messages.length > 8, true);
   });
 
@@ -1142,7 +1145,7 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     while (!hand.sent.length) await page.waitForTimeout(10);
     const { content } = hand.sent[0].messages.at(-1);
     assert.deepEqual(content.map((part) => part.type), ['image_url', 'image_url', 'image_url', 'text']);
-    assert.match(content[3].text, /^Like this\.\n\nAttached to this message: a1 \(a picture\), a2 \(a picture\), a3 \(a picture\)\.\n\nThe bench has /);
+    assert.match(content[3].text, /^Like this\.\n\nAttached to this message: a1 \(a picture\), a2 \(a picture\), a3 \(a picture\)\.\n\nThe person is on the blockout bench, /);
     const sizes = await page.evaluate(async (urls) => Promise.all(urls.map(async (url) => {
       const picture = new Image(); picture.src = url; await picture.decode(); return [url.slice(0, 23), picture.naturalWidth, picture.naturalHeight];
     })), content.slice(0, 3).map((part) => part.image_url.url));

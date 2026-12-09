@@ -227,14 +227,15 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     // The window follows the host it was opened from: move it to this piece's Pre-stage tab.
     await page.click('#pre1');
     if (!(await state()).open) await page.click('#pre1');
-    script = [[['make_image', { text: 'a gull over the pier' }]]];
+    script = [[['make_picture', { text: 'a gull over the pier' }]]];
     await page.locator('.mmc-sh-box').fill('Make me a picture of a gull.');
     await page.locator('.mmc-sh-box').press('Enter');
     await page.waitForFunction(() => !talk.working && document.querySelector('.mmc-sh-undo'));
     const told = sent.at(-1).messages.filter((message) => message.role === 'user').at(-1).content;
     const during = await page.evaluate(() => ({ ...pre }));
-    assert.equal(typeof told === 'string' ? told.includes('the person\'s still') : JSON.stringify(told).includes('the person\'s still'), true,
-      'on the Pre-stage tab Stagehand is told what its prompt reads');
+    const toldText = typeof told === 'string' ? told : JSON.stringify(told);
+    assert.equal(toldText.includes('the person\'s still'), true, 'on the Pre-stage tab Stagehand is told what its prompt reads');
+    assert.ok(toldText.includes('The person moved to the pre-stage.') && !toldText.includes('Shot 1:'), `on the Pre-stage tab, nothing of the film: ${toldText}`);
     assert.deepEqual([during.text, during.locksDuring, during.locks, during.lit], ['a gull over the pier', [true], [true, false], 1]);
     await page.click('.mmc-sh-undo button');
     assert.equal(await page.evaluate(() => pre.text), 'the person\'s still');
@@ -260,8 +261,8 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
       calls: document.querySelector('.mmc-sh-live .mmc-sh-live-calls').hidden,
       working: Boolean(document.querySelector('.mmc-sh-working')) }));
     assert.deepEqual(live, { thinking: 'The film has rain in its text.', calls: true, working: true });
-    await say({ calls: [0, 'see_scene {}'] });
-    await page.waitForFunction(() => document.querySelector('.mmc-sh-live .mmc-sh-live-calls')?.textContent === 'see_scene {}');
+    await say({ calls: [0, 'see_film {}'] });
+    await page.waitForFunction(() => document.querySelector('.mmc-sh-live .mmc-sh-live-calls')?.textContent === 'see_film {}');
     release({ choices: [{ message: { role: 'assistant', content: 'Yes, it rains.', reasoning_content: 'The film has rain in its text.' }, finish_reason: 'stop' }] });
     await page.waitForFunction(() => !talk.working);
     const after = await page.evaluate(() => ({
@@ -325,7 +326,7 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
 
   await check('The chips allow or refuse a group for this conversation, and the model is told', async () => {
     const chips = () => page.evaluate(() => [...document.querySelectorAll('.mmc-sh-allow')].map((chip) => `${chip.dataset.group}:${chip.getAttribute('aria-pressed')}`));
-    assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'render:true']);
+    assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'render:true', 'checking:false']);
     await page.click('.mmc-sh-quietbtn[aria-expanded]');
     await page.click('.mmc-sh-allow[data-group="model"]');
     assert.deepEqual((await chips())[2], 'model:false');
@@ -340,9 +341,15 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     assert.equal(await page.evaluate(() => talk.pack().permissions.model), false);
     await page.click('.mmc-sh-allow[data-group="model"]');
     assert.deepEqual(await page.evaluate(() => talk.pack().permissions), {});
+    // Checking is off until turned on, and is the machine's, not the conversation's.
+    await page.click('.mmc-sh-allow[data-group="checking"]');
+    assert.deepEqual([(await chips()).at(-1), await page.evaluate(() => localStorage.getItem('mmc.stagehand.checking'))], ['checking:true', 'on']);
+    assert.equal(await page.evaluate(() => talk.hand.checking()), true);
+    await page.click('.mmc-sh-allow[data-group="checking"]');
+    assert.equal(await page.evaluate(() => talk.hand.checking()), false);
     // The pre-stage has the same tools, so the same chips.
     await page.click('#pre1');
-    assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'render:true']);
+    assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'render:true', 'checking:false']);
     await page.click('#shot1');
     if (!(await state()).open) await page.click('#shot1');
   });

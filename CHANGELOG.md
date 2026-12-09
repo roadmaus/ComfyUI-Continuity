@@ -6,6 +6,24 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stagehand is told only what is on the person's screen, starts with a few tools and loads the
+rest from an index, and treats a picture as worth as much as a film.** Asked for a still on the
+pre-stage, it used to tie the picture to whatever shot was loaded: every message carried the
+whole film, small pictures of the cast and of every attached frame, and one sentence about where
+the person was, and the prompt opened with "You build and change a film". Now each host says what
+it shows (`agentScreen`, built by `preStageScreen`, `shotScreen`, `timelineScreen` and
+`benchScreen` in `stagehand.js`), sent only when it changed, and a move between screens is one
+line. The pre-stage says its prompt, model, loaded pictures and the picture it shows, and nothing
+of the film; those pictures are named `prestage` and `prestage/@img-1`. `see_scene` became
+`see_film` (one line a shot) and `see_shot` (one shot in full). The model starts with eight tools
+(`CORE`); `load_tools`' description indexes every tool in a line, and which are loaded is read off
+the conversation (`loadedIn`), so saved conversations need no new state. `make_image` and
+`make_still` became `make_picture`, which only makes; `put_picture` places, and can place the
+pre-stage's picture. The second viewer runs when asked, through the new `check` tool, or on
+everything when **Check its work** is on (off by default, kept in this browser). The system
+prompt went from about 1,500 words to under 300; the rules it held moved into the descriptions of
+the tools they apply to. Spec: `specs/stagehand-lean-context-spec.md`.
+
 **Stop ends a Stagehand reply that is being streamed.** Stop closed the connection to the model
 server, but `Held` kept the connection object, and urllib takes the socket off it as soon as the
 reply's headers arrive. A streamed reply sends its headers at once, so Stop found nothing to close

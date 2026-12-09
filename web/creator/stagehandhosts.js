@@ -26,6 +26,7 @@ import * as P from "./presets.js";
 import { syncStagingWords, guidesWanted, deriveGuides } from "./blockout.js";
 import { rulesFor } from "./canvas.js";
 import { talkOf } from "./stagehandwindow.js";
+import { preStageScreen, shotScreen } from "./stagehand.js";
 
 export class NodeHost {
   /** `body`: the piece's `TimelineBody`. `screen`: "shot" or "prestage". */
@@ -102,21 +103,13 @@ export class NodeHost {
     }
   }
 
-  agentSees() {
+  /** What the person sees on this tab, for the agent (`stagehand.js`'s
+   *  `*Screen`): on the pre-stage only the pre-stage, nothing of the film. */
+  agentScreen() {
+    if (this.screen === "prestage") return preStageScreen(this.painter());
     const timeline = this.timeline;
     const { width, height } = this.body.frame?.() ?? {};
-    const shots = timeline.segments.length;
-    const where = this.screen === "prestage"
-      ? "The person is on the pre-stage, the image node beside the film."
-      : `The node is open on its Shot tab, showing ${shots === 1 ? "the film's only shot" : `the strip of ${shots} shots`}.`;
-    const painter = this.painter();
-    const preWords = this.screen === "prestage" ? String(painter?.prompt ?? "").trim() : "";
-    return [
-      where,
-      preWords ? `The pre-stage's prompt reads: "${preWords.length > 400 ? `${preWords.slice(0, 400)}…` : preWords}".` : "",
-      `${width && height ? `The film's frame is ${width} by ${height}. ` : ""}The longest shot this film's model renders is ${rulesFor(S.pieceFamily(timeline)).maxSeconds} s.`,
-      painter ? `The pre-stage makes pictures with ${painter.label}, ${painter.aspect || "its own shape"}.` : "There is no pre-stage beside this film, so no picture can be made.",
-    ].filter(Boolean).join(" ");
+    return shotScreen(timeline, `${width && height ? `The film's frame is ${width} by ${height}. ` : ""}The longest shot this film's model renders is ${rulesFor(S.pieceFamily(timeline)).maxSeconds} s.`);
   }
 
   castFromLibrary(member) {

@@ -96,13 +96,12 @@ text or a shot's. It touches LoRAs and styles only when you ask it to. It never
 shoots the film: Shoot stays yours.
 
 It makes pictures on the [pre-stage](the-node.md#the-pre-stage), with whatever
-model and settings the pre-stage has, and only when you ask for one. Ask for an
-image and that is all it is: it is shown in the conversation and saved with
-your renders, and the film does not change. Ask for a frame a shot opens or
-ends on, or for a reference of a shot or of the whole film, and it makes the
-picture and puts it there. A frame is drawn the shape of the film. Ask for
-several and the first goes in; the others are kept, and "use the second one"
-puts that one in its place. A picture whose words name somebody in the cast
+model and settings the pre-stage has, and only when you ask for one. A picture
+stays on the pre-stage, is shown in the conversation and is saved with your
+renders; the film does not change. Ask for a frame a shot opens or ends on, or
+for a reference of a shot or of the whole film, and it makes the picture in the
+film's shape and then puts it there. Ask for several and it puts the one you
+name; the others are kept, and "use the second one" puts that one in its place. A picture whose words name somebody in the cast
 is made from their picture and description, the way the pre-stage reads its
 own cast. Each picture it made has a name, p1, p2 and on, so
 "make the next one from p2" or "put p3 on shot 4's end" works. On a pre-stage

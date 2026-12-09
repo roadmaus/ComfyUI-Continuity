@@ -33,6 +33,7 @@ import { describeRatio, rulesFor } from "./canvas.js";
 import { openStaging } from "./staging.js";
 import { Reel, probeAspectSizes, timelineGeometry, fitText, compiledFor } from "./reel.js";
 import { talkOf, forgetTalk } from "./stagehandwindow.js";
+import { timelineScreen } from "./stagehand.js";
 import { stagehandTool, keepNodeUnder } from "./stagehandhosts.js";
 
 export function openTimeline(options) {
@@ -127,19 +128,17 @@ export class Timeline extends Reel {
     this.handButton.setAttribute("aria-pressed", String(this.handWindow.open));
   }
 
-  /** What the timeline has selected, said beside each message, so that "this
-   *  shot" means the one the person is looking at. */
-  agentSees() {
+  /** What the timeline shows, for the agent: the whole film, and what is
+   *  selected, so that "this shot" means the one the person is looking at. */
+  agentScreen() {
     const sel = this.sel;
     const { width, height } = timelineGeometry(this.timeline);
-    return [
-      "The timeline is open.",
-      sel?.kind === "shot" ? `Selected: shot ${sel.index + 1}.`
-        : sel?.kind === "join" ? `Selected: the join between shot ${sel.index} and shot ${sel.index + 1}.`
-        : sel?.kind === "cast" || sel?.kind === "ref" ? `Selected: @${sel.handle}.`
-        : sel?.kind === "picture" ? `Selected: @${sel.handle} on shot ${sel.index + 1}.` : "Nothing is selected.",
-      `The frame is ${width} by ${height}. The longest shot this film's model renders is ${rulesFor(S.pieceFamily(this.timeline)).maxSeconds} s.`,
-    ].join(" ");
+    const selected = sel?.kind === "shot" ? `Selected: shot ${sel.index + 1}.`
+      : sel?.kind === "join" ? `Selected: the join between shot ${sel.index} and shot ${sel.index + 1}.`
+      : sel?.kind === "cast" || sel?.kind === "ref" ? `Selected: @${sel.handle}.`
+      : sel?.kind === "picture" ? `Selected: @${sel.handle} on shot ${sel.index + 1}.` : "Nothing is selected.";
+    return timelineScreen(this.timeline, selected,
+      `The frame is ${width} by ${height}. The longest shot this film's model renders is ${rulesFor(S.pieceFamily(this.timeline)).maxSeconds} s.`);
   }
 
   /** The dot on the button: it is working. */

@@ -473,15 +473,23 @@ re-render.
 ## Stagehand
 
 **Stagehand** at the right end of the rail opens a conversation about the
-piece: say what you want and it changes the film while you watch. It is the
-same Stagehand as in the [timeline](timeline.md#stagehand) and the
-[blockout bench](tools.md#stagehand), with the same conversation.
+piece: say what you want and it makes it while you watch, a picture as much as
+a film. It is the same Stagehand as in the [timeline](timeline.md#stagehand)
+and the [blockout bench](tools.md#stagehand), with the same conversation.
 
 - On the **Shot** rail it works on the film: the shot's text, its length, the
   cast, the film's text, LoRAs and styles, and more shots if you ask for them.
-- On the **Pre-stage** rail it makes stills and puts them where you say: on
-  the cast, or as a shot's start frame, end frame or reference. A pre-stage
-  with no Shot beside it has the button greyed out.
+- On the **Pre-stage** rail it makes pictures there. A picture stays on the
+  pre-stage; it goes on the cast, or becomes a shot's start frame, end frame
+  or reference, only when you ask for that. A pre-stage with no Shot beside it
+  has the button greyed out.
+
+Stagehand is told only what is on the screen you are on: on the pre-stage, its
+prompt, model, the pictures loaded into it and the picture it shows; on the
+Shot step and the timeline, the film; on the blockout bench, the open shot and
+its set. A film you left loaded is not mentioned while you ask for a picture
+on the pre-stage. It reads the rest of the node when you refer to it ("put it
+on shot 2", "what is the film about?").
 - The node has no undo of its own, so after a message the window offers
   **Undo what it did**, which puts the piece back as it was before that
   message.
@@ -513,13 +521,14 @@ the film, and **Retake** asks for another.
 
 ### Checking its work
 
-Every picture Stagehand makes is checked by a separate request that sees only
-the result, the references and what you asked for. It lists what is missing
-or wrong. Where something fails you are asked what to fix, or to keep it;
-nothing is made again unless you choose it. After a render started from its
-render card, the new shots and the joins that continue are checked the same
-way. A render you start with Shoot is checked only if you ask. The check can
-be wrong in both directions, so look for yourself.
+Ask Stagehand to check a picture or a take ("is p2 right?") and a separate
+request that sees only the result, the references and what you asked for lists
+what is missing or wrong. Where something fails you are asked what to fix, or
+to keep it; nothing is made again unless you choose it. **Check its work**
+among the chips (see below) has every picture it makes checked without asking,
+and the new shots and the joins that continue after a render started from its
+render card. It is off until you turn it on, and this browser remembers it.
+The check can be wrong in both directions, so look for yourself.
 
 ### Questions
 
@@ -559,7 +568,8 @@ film and it keeps it as a piece preset. Presets never carry the node's seed.
 of the conversation: it says what it would have done and asks you to allow it.
 Reading is never refused, and looking through LoRAs and styles counts as
 reading. With Render off it does not offer render cards. The chips are saved
-with the conversation.
+with the conversation. The last chip, **Check its work**, is not a permission:
+see [Checking its work](#checking-its-work).
 
 ### Earlier conversations
 

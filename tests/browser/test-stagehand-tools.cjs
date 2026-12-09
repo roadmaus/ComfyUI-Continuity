@@ -31,16 +31,18 @@ const apiStub = "const ok = (body) => new Response(JSON.stringify(body), { statu
   + "};\n";
 const appStub = `export const app = { graph: { _nodes: [] }, extensionManager: { setting: { get() {} } }, ui: { settings: { getSettingValue() {} } } }; globalThis.app = app;`;
 
-// Every tool, in the order the model is sent them: one list wherever the
-// conversation is held.
-const NAMES = ['see_scene', 'add_cast', 'change_cast', 'write_film_text', 'add_shot', 'change_shot', 'move_shot', 'remove_shot', 'set_join',
+// Every tool, in the order the model is sent them once loaded: one list
+// wherever the conversation is held.
+const NAMES = ['load_tools', 'see_film', 'see_shot', 'add_cast', 'change_cast', 'write_film_text', 'add_shot', 'change_shot', 'move_shot', 'remove_shot', 'set_join',
   'add_objects', 'move_object', 'resize_object', 'describe_object', 'copy_object', 'remove_objects', 'use_set', 'see_set',
   'look_overview', 'look_from', 'look_through_camera', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk',
-  'look_at', 'put_clip', 'ask_person', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
-  'find_styles', 'use_style', 'remove_style', 'make_image', 'make_still', 'put_picture', 'take_off', 'change_picture',
+  'look_at', 'check', 'put_clip', 'ask_person', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
+  'find_styles', 'use_style', 'remove_style', 'make_picture', 'put_picture', 'take_off', 'change_picture',
   'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'find_presets', 'use_preset', 'save_preset', 'ask_render'];
+// What a conversation starts with, in that order; the rest are loaded.
+const CORE = ['load_tools', 'see_film', 'see_shot', 'add_shot', 'change_shot', 'look_at', 'ask_person', 'make_picture'];
 
-const PICTURE_NAMES = ['make_image', 'make_still', 'put_picture', 'take_off', 'change_picture'];
+const PICTURE_NAMES = ['make_picture', 'put_picture', 'take_off', 'change_picture'];
 const SETTINGS_NAMES = ['read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'find_presets', 'use_preset', 'save_preset', 'ask_render'];
 
 let browser, requests = 0;
@@ -135,9 +137,10 @@ async function stopped(count) {
     const H = await import('/ext/web/creator/stagehand.js');
     let tl = S.parseTimeline(JSON.stringify(piece));
     S.syncTimeline(tl);
-    Object.assign(window, { S, H, applied: 0, told: [], request, open: 'Open: nothing is selected.', piece: () => tl });
+    Object.assign(window, { S, H, applied: 0, told: [], request, open: 'Open: nothing is selected.', piece: () => tl, screenNow: null, checking: false });
     window.put = (next) => { tl = next; };
     window.hand = new H.Stagehand({ request: () => window.request, timeline: () => tl, windowState: () => window.open,
+      screen: () => (typeof window.screenNow === 'function' ? window.screenNow() : window.screenNow), checking: () => window.checking,
       apply: (next) => { tl = next; window.applied += 1; }, told: (event) => window.told.push(event),
       painter: () => window.painter ?? null, seed: () => window.seed ?? null, allowed: () => window.allowed ?? {},
       presets: { rows: async () => window.presetRows ?? [], body: async (row) => row.data ?? null,
@@ -179,7 +182,7 @@ async function stopped(count) {
   await open();
 
   await check('each tool has a docstring that says what it takes and answers', async () => {
-    const tools = await page.evaluate(() => window.H.tools());
+    const tools = await page.evaluate(() => window.H.tools({}, new Set(window.H.toolNames())));
     assert.deepEqual(tools.map((tool) => tool.function.name), NAMES);
     for (const { type, function: { name, description, parameters } } of tools) {
       assert.equal(type, 'function');
@@ -189,8 +192,26 @@ async function stopped(count) {
     }
   });
 
+  await check('the model starts with the core tools, and load_tools indexes every tool once', async () => {
+    const [core, index, withoutRender] = await page.evaluate(() => {
+      const H = window.H, all = H.tools({}, new Set(H.toolNames()));
+      return [H.tools().map((tool) => tool.function.name), all.find((tool) => tool.function.name === 'load_tools').function.description,
+        H.tools({ render: false }).find((tool) => tool.function.name === 'load_tools').function.description];
+    });
+    assert.deepEqual(core, CORE);
+    const listed = [...index.split('\nArgs:\n')[0].matchAll(/^    ([a-z_]+): /gm)].map((match) => match[1]);
+    assert.deepEqual([...listed].sort(), [...NAMES].sort(), 'each tool once');
+    assert.ok(!withoutRender.includes('ask_render'), 'with render refused the card is not even listed');
+    // Read off the conversation: the core, what was called, what was loaded.
+    const loaded = await page.evaluate(() => [...window.H.loadedIn([
+      { role: 'assistant', tool_calls: [{ function: { name: 'load_tools', arguments: '{"names": ["use_set", "gone_tool"]}' } }] },
+      { role: 'assistant', tool_calls: [{ function: { name: 'read_settings', arguments: '{}' } }, { function: { name: 'make_image', arguments: '{}' } }] },
+      { role: 'assistant', tool_calls: [{ function: { name: 'load_tools', arguments: '{not json' } }] }])]);
+    assert.deepEqual(loaded.sort(), [...CORE, 'use_set', 'read_settings'].sort(), 'a name that is no tool now is passed over');
+  });
+
   await check('an empty piece reads as empty, and nothing can be looked at or changed in it', async () => {
-    assert.equal((await one('see_scene')).text, 'There are no shots yet.');
+    assert.equal((await one('see_film')).text, 'There are no shots yet.');
     refusedWith(await one('see_set'), 'there is no set yet');
     refusedWith(await one('look_overview'), 'there is no set yet');
     refusedWith(await one('look_from', { x: 0, y: 1.6, z: -4, at_x: 0, at_y: 1, at_z: 0 }), 'there is no set yet');
@@ -212,7 +233,7 @@ async function stopped(count) {
     refusedWith(await one('use_set', { name: '  ' }), 'name is empty');
     refusedWith(await one('use_set', {}), 'name is missing');
     assert.equal((await one('use_set', { name: 'Street' })).text, 'Set "Street", 0 objects:');
-    assert.equal((await one('see_scene')).text, 'Sets: "Kitchen" (0 objects, no shots), "Street" (0 objects, no shots, the one you are working on)\nThere are no shots yet.');
+    assert.equal((await one('see_film')).text, 'Sets: "Kitchen" (0 objects, no shots), "Street" (0 objects, no shots, the one you are working on)\nThere are no shots yet.');
     assert.match((await one('use_set', { name: 'Kitchen' })).text, /Set "Kitchen", 0 objects:/);
     assert.deepEqual((await piece()).sets.map((set) => [set.id, set.name]), [['set-1', 'Kitchen'], ['set-2', 'Street']]);
   });
@@ -445,7 +466,7 @@ async function stopped(count) {
     refusedWith(await one('set_lora', { name: 'neon_rain_v2', strength: 40 }), 'strength has to be between -25 and 25, and was 40');
     refusedWith(await one('set_lora', { name: 'fog' }), 'there is no LoRA "fog"');
     refusedWith(await one('set_lora', { name: 'neon_rain_v2', cast: 'ivo' }), 'there is no @ivo in the cast');
-    const scene = (await one('see_scene')).text;
+    const scene = (await one('see_film')).text;
     assert.ok(scene.includes('On the whole film: LoRA style/neon_rain_v2.safetensors at 0.8, trigger words "neonrain, glow"'), scene);
     assert.ok(scene.includes('@anna (a woman in a grey coat; no pictures; wears LoRA people/anna_face.safetensors at 0.9, trigger words "annaface")'), scene);
     assert.ok(scene.includes('On this shot: LoRA style/neon_rain_v2.safetensors at 1.2, switched off.'), scene);
@@ -518,13 +539,17 @@ async function stopped(count) {
     const [shot] = film.segments;
     assert.deepEqual([film.segments.length, shot.prompt, shot.duration_s, shot.set, shot.staging.camera.length, shot.staging.camera[0].mm],
       [1, '@ben comes in, wet.', 6, 'set-1', 2, 50]);
-    assert.deepEqual((await one('see_scene')).text.split('\n'), [
+    // The film in outline, one line a shot; the shot in full, with its camera.
+    assert.deepEqual((await one('see_film')).text.split('\n'), [
       'Film: A small kitchen, early.', 'Sound: Rain on glass.', 'Music: None.',
       'Cast: @anna (a woman in a grey coat; no pictures); @ben (a tall man; no pictures)',
       'Sets: "Kitchen" (5 objects, shot 1, the one you are working on), "Street" (0 objects, no shots)',
       'Shot 1: 6 s, staged in 3D on set "Kitchen". Text: @ben comes in, wet. Cast in it: @ben.',
-      '  camera: 0 s (-2, 1.5, -3) 22/-5 50 mm -> 6 s (2, 1.5, -3) -22/-5 50 mm',
       'The film is 5.88 s long.']);
+    assert.deepEqual((await one('see_shot', { shot: 1 })).text.split('\n'), [
+      'Shot 1: 6 s, staged in 3D on set "Kitchen". Text: @ben comes in, wet. Cast in it: @ben.',
+      '  camera: 0 s (-2, 1.5, -3) 22/-5 50 mm -> 6 s (2, 1.5, -3) -22/-5 50 mm']);
+    refusedWith(await one('see_shot', { shot: 4 }), 'shot has to be between 1 and 1');
     const lines = (await one('see_set')).text.split('\n');
     assert.deepEqual([...lines.slice(0, 3), lines[5]], ['Set "Kitchen", 5 objects:',
       '#1 wall "far wall", at x 0, z 4, facing 0, 8 wide, 3 tall, 0.2 deep',
@@ -552,13 +577,13 @@ async function stopped(count) {
       return Boolean(window.S.takeOn(tl.segments[0])) && !window.S.takeOn(tl.segments[1]);
     });
     assert.ok(hasClip, 'the fixture has one take');
-    const lines = (await one('see_scene')).text.split('\n');
+    const lines = (await one('see_film')).text.split('\n');
     assert.deepEqual(lines.slice(0, 3), ['Sets: "Yard" (1 object, shots 1, 2, the one you are working on)',
       'Shot 1: 5 s, staged in 3D on set "Yard", has a kept take that a change to the shot releases. Text: A yard.',
       'Shot 2: 4 s, the picture cuts, the sound starts fresh, staged in 3D on set "Yard". Text: Still the yard.']);
   });
 
-  await check('a message carries what is open and the scene, and the scene only when it has changed', async () => {
+  await check('a message carries what is open, and the screen only when it has changed', async () => {
     await open();
     sent.length = 0;
     const first = await say('Build a street.', [['use_set', { name: 'Street' }]]);
@@ -567,25 +592,31 @@ async function stopped(count) {
     const { session, messages, tools, ...asked } = sent[0];
     assert.match(session, /^[a-z0-9-]{4,64}$/);
     assert.deepEqual(asked, { backend: 'remote', model: 'big', device: '', eject: true, seen: 0, client_id: 'tab-1' });
-    assert.equal(tools.length, NAMES.length);
-    assert.deepEqual(messages, [{ role: 'user', content: 'Build a street.\n\nOpen: nothing is selected.\n\nThere are no shots yet.' }]);
+    assert.deepEqual(tools.map((tool) => tool.function.name), CORE);
+    // No screen: nothing of the piece is pushed, however much is in it.
+    assert.deepEqual(messages, [{ role: 'user', content: 'Build a street.\n\nOpen: nothing is selected.' }]);
     assert.deepEqual([sent[1].seen, sent[1].messages.length, sent[1].messages[2].role, sent[1].messages[2].tool_call_id], [2, 3, 'tool', 'c1-0']);
     assert.ok(!sent[1].messages.some((message) => message.role === 'system'), 'the prompt is the server\'s to put in front');
-    // Nothing changed since the model last read it: the scene is not said again.
-    await page.evaluate(() => { window.open = 'Open: the set Street.'; });
+    // A screen is said once, and again only when it changed; a move is one line.
+    await page.evaluate(() => { window.open = ''; window.screenNow = { name: 'timeline', text: 'The person is on the timeline.\nA street.', pictures: [] }; });
     await say('And now?', []);
-    assert.deepEqual([sent[2].seen, sent[2].messages.at(-1).content], [4, 'And now?\n\nOpen: the set Street.']);
-    // Changed by hand in between, it is.
-    await page.evaluate(() => { const tl = window.piece(); tl.sets[0].objects.push({ id: 1, kind: 'block', x: 0, z: 2, w: 1, h: 1, d: 1 }); });
-    await say('I added a block.', []);
-    assert.equal(sent[3].messages.at(-1).content, 'I added a block.\n\nOpen: the set Street.\n\nSets: "Street" (1 object, no shots, the one you are working on)\nThere are no shots yet.');
+    assert.deepEqual([sent[2].seen, sent[2].messages.at(-1).content], [4, 'And now?\n\nThe person is on the timeline.\nA street.']);
+    await say('Again?', []);
+    assert.equal(sent[3].messages.at(-1).content, 'Again?');
+    await page.evaluate(() => { window.screenNow = { name: 'prestage', text: 'The person is on the pre-stage.', pictures: [] }; });
+    await say('Here?', []);
+    assert.equal(sent[4].messages.at(-1).content, 'Here?\n\nThe person moved to the pre-stage.\n\nThe person is on the pre-stage.');
+    await page.evaluate(() => { window.screenNow = { name: 'prestage', text: 'The person is on the pre-stage. Its prompt reads: "a gull".', pictures: [] }; });
+    await say('Now?', []);
+    assert.equal(sent[5].messages.at(-1).content, 'Now?\n\nThe person is on the pre-stage. Its prompt reads: "a gull".');
+    await page.evaluate(() => { window.screenNow = null; window.open = 'Open: nothing is selected.'; });
     assert.deepEqual(stops, [], 'a message that ends in the model\'s own words asks for no Stop');
   });
 
   await check('a change of model applies from the next message, not under the one that is working', async () => {
     sent.length = 0;
     hold = new Promise((resolve) => { page.exposeFunction('letGo', resolve); });
-    script = [[['see_scene', {}]]];
+    script = [[['see_film', {}]]];
     const working = page.evaluate(() => window.hand.send('Look.'));
     await page.waitForFunction(() => window.hand.abort !== null);
     assert.equal(await page.evaluate(() => window.hand.send('Too soon.').catch((exc) => exc.message)), 'it is still working');
@@ -679,7 +710,7 @@ async function stopped(count) {
   await check('a message that never ends is ended after 60 exchanges', async () => {
     stops.length = 0; sent.length = 0;
     const most = await page.evaluate(() => window.H.MOST_TURNS);
-    const { failed } = await say('Round and round.', Array.from({ length: most + 5 }, () => ['see_scene', {}]));
+    const { failed } = await say('Round and round.', Array.from({ length: most + 5 }, () => ['see_film', {}]));
     assert.equal(most, 60);
     assert.deepEqual([failed, sent.length], ['stopped after 60 turns', 60]);
     await stopped(1);
@@ -699,10 +730,21 @@ async function stopped(count) {
 
   await open();
 
-  await check('the tools sent are one list, the same wherever the person is, with no place', async () => {
+  await check('the tools sent are the core, wherever the person is, and grow with what is loaded or called', async () => {
     sent.length = 0;
-    assert.equal((await one('see_scene')).text, 'There are no shots yet.');
-    assert.deepEqual([sent[0].place, sent[0].tools.map((tool) => tool.function.name)], [undefined, NAMES]);
+    assert.equal((await one('see_film')).text, 'There are no shots yet.');
+    assert.deepEqual([sent[0].place, sent[0].tools.map((tool) => tool.function.name)], [undefined, CORE]);
+    sent.length = 0;
+    const loaded = await say('Stage it later.', [['load_tools', { names: ['move_camera', 'use_set', 'nonsense'] }], ['see_film', {}]]);
+    assert.equal(loaded.answers[0].text, 'Loaded move_camera, use_set. Call them from your next reply on. There is no nonsense.');
+    assert.deepEqual(sent[1].tools.map((tool) => tool.function.name),
+      ['load_tools', 'see_film', 'see_shot', 'add_shot', 'change_shot', 'use_set', 'move_camera', 'look_at', 'ask_person', 'make_picture']);
+    refusedWith(await one('load_tools', { names: ['fly'] }), 'there is no tool fly');
+    refusedWith(await one('load_tools', { names: [] }), 'names is empty');
+    // A tool called without being loaded runs, and is sent from then on.
+    sent.length = 0;
+    assert.ok((await one('read_settings')).text.startsWith('Model: '));
+    assert.ok(sent[1].tools.some((tool) => tool.function.name === 'read_settings'));
   });
 
   await check('add_shot makes no set, joins as asked and goes where asked', async () => {
@@ -731,7 +773,7 @@ async function stopped(count) {
     await one('add_cast', { handle: 'mara', description: 'a courier in a yellow raincoat' });
     assert.equal((await one('change_cast', { handle: '@mara', description: 'a courier in a red raincoat' })).text, '@mara (a courier in a red raincoat; no pictures)');
     refusedWith(await one('change_cast', { handle: 'ivo', description: 'x' }), 'there is no @ivo in the cast');
-    assert.match((await one('see_scene')).text, /^Cast: @mara \(a courier in a red raincoat; no pictures\)\nShot 1: 4 s\. Text: Wide of the harbour\. Cast in it: nobody, since the text names no @handle\.\n[^]*\nThe film is [\d.]+ s long\.$/);
+    assert.match((await one('see_film')).text, /^Cast: @mara \(a courier in a red raincoat; no pictures\)\nShot 1: 4 s\. Text: Wide of the harbour\. Cast in it: nobody, since the text names no @handle\.\n[^]*\nThe film is [\d.]+ s long\.$/);
   });
 
   await check('change_cast takes a whole new list of looks, and leaves a change on its row', async () => {
@@ -740,7 +782,7 @@ async function stopped(count) {
     assert.equal((await one('change_cast', { handle: 'nell', looks: ['hair: a grey crop', 'a navy peacoat'] })).text,
       '@nell (a ferry pilot; looks ["hair: a grey crop","a navy peacoat"]; no pictures)');
     refusedWith(await one('change_cast', { handle: 'nell' }), 'say what changes: a description, looks, pictures');
-    assert.match((await one('see_scene')).text, /@nell \(a ferry pilot; looks \["hair: a grey crop","a navy peacoat"\]; no pictures\)/);
+    assert.match((await one('see_film')).text, /@nell \(a ferry pilot; looks \["hair: a grey crop","a navy peacoat"\]; no pictures\)/);
     await page.evaluate((kept) => window.put(window.S.parseTimeline(kept)), kept);
   });
 
@@ -753,9 +795,10 @@ async function stopped(count) {
     const made = await piece();
     assert.deepEqual([made.sets.map((set) => set.name), made.segments[1].set, made.segments[1].staging.camera.length, made.segments[1].continue === true],
       [['Quay'], made.sets[0].id, 1, false]);
-    const scene = (await one('see_scene')).text;
+    const scene = (await one('see_film')).text;
     assert.ok(scene.includes('Sets: "Quay" (1 object, shot 2, the one you are working on)'), scene);
-    assert.ok(/Shot 2: .*, staged in 3D on set "Quay"\. .*\n  camera: 0 s \(0, 1\.5, -4\)/.test(scene), scene);
+    assert.ok(/Shot 2: .*, staged in 3D on set "Quay"\. /.test(scene), scene);
+    assert.match((await one('see_shot', { shot: 2 })).text, /^Shot 2: .*, staged in 3D on set "Quay"\. .*\n  camera: 0 s \(0, 1\.5, -4\)/);
     assert.match((await one('see_set')).text, /^Set "Quay", 1 objects:\n#1 table at x 0, z 2/);
     assert.match((await one('see_set', { name: 'Quay' })).text, /^Set "Quay", 1 objects:/);
     refusedWith(await one('see_set', { name: 'Hall' }), 'there is no set "Hall": the sets are "Quay"');
@@ -764,7 +807,7 @@ async function stopped(count) {
     refusedWith(await one('open_blockout', { shot: 2 }), 'there is no tool open_blockout');
   });
 
-  await check('the cast is shown once, a small picture each, and the film says the video model is given them', async () => {
+  await check('nothing of the film is pushed: with no screen a message carries no cast, no shots and no pictures', async () => {
     await open({ version: 2, prompt: '', models: {},
       assets: [{ handle: 'ref-1', kind: 'image', role: 'reference', filename: 'count.png' },
         { handle: 'ref-2', kind: 'image', role: 'reference', filename: 'cat.png' }],
@@ -772,50 +815,99 @@ async function stopped(count) {
         { handle: 'mara', from: [], takes: 'person', description: 'a courier' }],
       segments: [{ prompt: '@count waits.', assets: [], loras: [], duration_s: 5 }, { prompt: '@cat sleeps.', assets: [], loras: [], duration_s: 5 }] });
     sent.length = 0; thumbs.length = 0;
-    await say('Write a third shot.', []);
-    const [pictures, words] = [sent[0].messages[0].content.filter((part) => part.type === 'image_url'), sent[0].messages[0].content.at(-1).text];
-    assert.deepEqual([thumbs, pictures.length, pictures.every((part) => part.image_url.url.startsWith('data:image/png;base64,'))], [['count.png', 'cat.png'], 2, true]);
-    assert.ok(words.includes('Cast: @count (has pictures, which go with every shot and picture that names them); @cat (has pictures, which go with every shot and picture that names them); @mara (a courier; no pictures)'));
-    assert.ok(words.endsWith('Small pictures of the cast are attached, in this order: @count, @cat.'));
-    // Seen once, they stay in the conversation and are not sent again.
-    await say('And a fourth.', []);
-    assert.deepEqual([thumbs.length, typeof sent[1].messages.at(-1).content], [2, 'string']);
+    await say('Make me a picture of a gull.', []);
+    assert.deepEqual([thumbs, sent[0].messages[0].content], [[], 'Make me a picture of a gull.\n\nOpen: nothing is selected.']);
   });
 
-  await check('what is attached is named in the film, shown once a small picture each, and look_at looks closer', async () => {
+  await check('the pre-stage says only the pre-stage: its prompt, what is loaded, its picture shown once, and they can be named', async () => {
+    await open({ version: 2, prompt: '', models: {},
+      assets: [{ handle: 'ref-1', kind: 'image', role: 'reference', filename: 'count.png' },
+        { handle: 'ref-2', kind: 'image', role: 'reference', filename: 'cat.png' }],
+      subjects: [{ handle: 'count', from: ['ref-1'], takes: 'person' }, { handle: 'cat', from: ['ref-2'], takes: 'person' },
+        { handle: 'mara', from: [], takes: 'person', description: 'a courier' }],
+      segments: [{ prompt: '@count waits.', assets: [], loras: [], duration_s: 5 }, { prompt: '@cat sleeps.', assets: [], loras: [], duration_s: 5 }] });
+    await page.evaluate(() => {
+      window.painter = { label: 'Krea 2', aspect: '4:5', prompt: 'a gull over the pier', refs: [{ handle: 'img-1', filename: 'gull.png' }], subjects: [],
+        picture: 'pier.png [output]', maxPictures: 2, edits: true, asked: [],
+        async make(request) { this.asked.push({ ...request, signal: undefined }); return 'stagehand/pre-1.png [output]'; } };
+      window.screenNow = () => window.H.preStageScreen(window.painter);
+    });
+    sent.length = 0; thumbs.length = 0;
+    await say('Make a still of a woman on the pier.', []);
+    const content = sent[0].messages[0].content;
+    const words = content.at(-1).text;
+    assert.ok(words.startsWith('Make a still of a woman on the pier.\n\nOpen: nothing is selected.\n\nThe person is on the pre-stage, where pictures are made with Krea 2, 4:5. '
+      + 'Its prompt reads: "a gull over the pier". Loaded into it: prestage/@img-1.'), words);
+    assert.ok(!/@count|@cat|@mara|Shot 1|waits/.test(words), `nothing of the film: ${words}`);
+    assert.ok(words.endsWith('Small pictures of what is on the screen are attached, in this order: prestage, the picture the pre-stage shows now; prestage/@img-1, loaded into the pre-stage.'), words);
+    assert.equal(content.filter((part) => part.type === 'image_url').length, 2);
+    assert.equal(thumbs.length, 2, thumbs.join(' '));
+    // Shown once: the next message carries neither the text nor the pictures again.
+    thumbs.length = 0;
+    await say('Again.', []);
+    assert.deepEqual([thumbs, sent[1].messages.at(-1).content], [[], 'Again.\n\nOpen: nothing is selected.']);
+    // Its pictures have names: looked at, made from, put on the film.
+    assert.equal((await one('look_at', { what: 'prestage' })).text, 'prestage.');
+    refusedWith(await one('look_at', { what: 'prestage/@img-9' }), 'nothing is loaded into the pre-stage as @img-9');
+    const made = await say('A woman on it.', [['make_picture', { text: 'A woman on the pier', from: ['prestage/@img-1'] }]]);
+    assert.deepEqual([made.answers[0].text, made.applied], ['Made p1 with Krea 2. It is on the pre-stage, not on the film.', 0]);
+    assert.deepEqual(await page.evaluate(() => window.painter.asked.at(-1).pictures), ['gull.png']);
+    // The pre-stage shows what it made now: that is p1, and not sent again.
+    await page.evaluate(() => { window.painter.picture = 'stagehand/pre-1.png [output]'; });
+    thumbs.length = 0;
+    await say('Nice.', []);
+    assert.deepEqual(thumbs, []);
+    assert.equal((await one('put_picture', { picture: 'prestage', shot: 1, as: 'reference' })).text, 'prestage is a reference of shot 1 now, as @img-1.');
+    await page.evaluate(() => { window.painter.picture = ''; });
+    refusedWith(await one('look_at', { what: 'prestage' }), 'the pre-stage shows no picture yet');
+    await page.evaluate(() => { window.painter = null; window.screenNow = null; });
+  });
+
+  await check('what is attached is named on the screens that show it, a lone shot\'s pictures shown once, and look_at looks closer', async () => {
+    const lone = { version: 2, prompt: '', models: {}, assets: [{ handle: 'ref-9', kind: 'image', role: 'reference', filename: 'street.png' }],
+      segments: [{ prompt: 'A door.', duration_s: 5, loras: [], assets: [
+        { handle: 'img-1', kind: 'image', role: 'first_frame', filename: 'door.png' },
+        { handle: 'vid-1', kind: 'video', role: 'reference', filename: 'walk.mp4', track: 'picture', trim: { start: 1, end: 3 } }] }] };
+    await open(lone);
+    await page.evaluate(() => { window.screenNow = () => window.H.shotScreen(window.piece(), 'The frame is 1280 by 720.'); });
+    sent.length = 0; thumbs.length = 0;
+    await say('Look at it.', []);
+    let words = sent[0].messages[0].content.at(-1).text;
+    assert.ok(words.includes('The person is on the Shot step, writing the film\'s only shot.\nThe frame is 1280 by 720.\nReferences: @ref-9 (a reference picture)'), words);
+    // The pictures, not the clip: look_at watches that.
+    assert.ok(words.endsWith('Small pictures of what is on the screen are attached, in this order: @ref-9, a reference of the film; shot 1 @img-1, the start frame, a picture the shot opens on.'), words);
+    assert.deepEqual(thumbs, ['street.png', 'door.png']);
+    thumbs.length = 0;
+    await say('Again.', []);
+    assert.deepEqual([thumbs.length, sent[1].messages.at(-1).content], [0, 'Again.\n\nOpen: nothing is selected.']);
+    // A file that changes is shown again, with the screen's new text.
+    await page.evaluate(() => { window.piece().segments[0].assets[0].filename = 'door2.png'; });
+    await say('And now.', []);
+    assert.deepEqual(thumbs, ['door2.png']);
+
+    // The timeline names every file on the film and sends no pictures.
     await open({ version: 2, prompt: '', models: {},
       assets: [{ handle: 'ref-1', kind: 'image', role: 'reference', filename: 'count.png' },
         { handle: 'ref-9', kind: 'image', role: 'reference', filename: 'street.png' }],
       subjects: [{ handle: 'count', from: ['ref-1'], takes: 'person' }],
       segments: [
         { prompt: '@count waits.', duration_s: 5, loras: [], assets: [
-          { handle: 'img-1', kind: 'image', role: 'first_frame', filename: 'door.png' },
+          { handle: 'img-1', kind: 'image', role: 'first_frame', filename: 'door2.png' },
           { handle: 'vid-1', kind: 'video', role: 'reference', filename: 'walk.mp4', track: 'picture', trim: { start: 1, end: 3 } },
           { handle: 'aud-1', kind: 'audio', role: 'reference', filename: 'rain.wav' }] },
         { prompt: 'Rain.', duration_s: 5, loras: [], assets: [{ handle: 'img-1', kind: 'image', role: 'last_frame', filename: 'gone.png' }] },
         { kind: 'clip', filename: 'finished.mp4', duration_s: 4 }] });
+    await page.evaluate(() => { window.screenNow = () => window.H.timelineScreen(window.piece(), 'Selected: shot 2.'); });
     sent.length = 0; thumbs.length = 0;
     await say('Look at the shots.', []);
-    const content = sent[0].messages[0].content;
-    const words = content.at(-1).text;
+    words = sent[0].messages[0].content;
+    assert.equal(typeof words, 'string');
+    assert.ok(words.includes('The person is on the timeline.\nSelected: shot 2.\n'), words);
     assert.ok(words.includes('References: @ref-1 (a picture of @count), @ref-9 (a reference picture)'), words);
     assert.ok(words.includes('Attached: @img-1, the start frame, a picture the shot opens on; @vid-1, a reference clip, its picture only; @aud-1, a reference sound.'), words);
     assert.ok(words.includes('Attached: @img-1, the end frame, a picture the shot ends on.'), words);
-    // The cast first, then the film's references, then each shot's in order;
-    // the sound has no picture, the gone file none either, a clip three frames.
-    assert.ok(words.endsWith('After those, small pictures of what is attached to the film are attached, in this order: @ref-9, a reference of the film; '
-      + 'shot 1 @img-1, the start frame, a picture the shot opens on; shot 1 @vid-1, a reference clip, its picture only (three frames across it, left to right: start, middle, end); '
-      + 'shot 3, the finished clip (three frames across it, left to right: start, middle, end).'), words);
-    assert.equal(content.filter((part) => part.type === 'image_url').length, 5);
-    assert.deepEqual(thumbs, ['count.png', 'street.png', 'door.png', 'walk.mp4@0.05,1,3', 'walk.mp4@0.5,1,3', 'walk.mp4@0.95,1,3',
-      'finished.mp4@0.05', 'finished.mp4@0.5', 'finished.mp4@0.95']);
-    // Seen once, not sent again; a file that changes is.
-    thumbs.length = 0;
-    await say('Again.', []);
-    assert.deepEqual([thumbs.length, typeof sent[1].messages.at(-1).content], [0, 'string']);
-    await page.evaluate(() => { window.piece().segments[0].assets[0].filename = 'door2.png'; });
-    await say('And now.', []);
-    assert.deepEqual(thumbs, ['door2.png']);
+    assert.deepEqual(thumbs, []);
+    await page.evaluate(() => { window.screenNow = null; });
     // Closer: a picture, a clip as the clip itself, a cast member's pictures.
     thumbs.length = 0;
     const still = await one('look_at', { handle: '@img-1', shot: 1 });
@@ -935,12 +1027,15 @@ async function stopped(count) {
     refusedWith(await one('set_frame', { aspect: '9:16' }), 'the person has not allowed the frame in this conversation');
     assert.equal((await piece()).aspect, '16:9');
     assert.ok((await one('read_settings')).text.startsWith('Model: '), 'reading is never refused');
-    assert.ok(!sent.at(-1).tools.some((tool) => tool.function.name === 'ask_render'));
-    assert.ok(sent.at(-1).tools.some((tool) => tool.function.name === 'set_frame'), 'a refused tool is still listed, so it can be explained');
+    const index = () => sent.at(-1).tools.find((tool) => tool.function.name === 'load_tools').function.description;
+    // Render off: not in the index, and not sent even once loaded.
+    await one('load_tools', { names: ['ask_render'] });
+    assert.ok(!index().includes('ask_render') && !sent.at(-1).tools.some((tool) => tool.function.name === 'ask_render'));
+    assert.ok(sent.at(-1).tools.some((tool) => tool.function.name === 'set_frame'), 'a refused tool is still sent, so it can be explained');
     await page.evaluate(() => { window.allowed = {}; });
     await one('set_frame', { aspect: '9:16' });
     assert.equal((await piece()).aspect, '9:16');
-    assert.ok(sent.at(-1).tools.some((tool) => tool.function.name === 'ask_render'));
+    assert.ok(index().includes('ask_render') && sent.at(-1).tools.some((tool) => tool.function.name === 'ask_render'));
   });
 
   await check('presets are found, applied by section to the film or a shot, and the film is kept as one', async () => {
@@ -1068,9 +1163,10 @@ async function stopped(count) {
     assert.deepEqual(out.back, ['what the person wrote', '4:3', true]);
   });
 
-  await check('a made picture is checked by a second viewer, and what fails is put to the person before anything else runs', async () => {
+  await check('with checking on, a made picture is checked by a second viewer, and what fails is put to the person before anything else runs', async () => {
     await open();
     await page.evaluate(() => {
+      window.checking = true;
       window.painter = { label: 'Krea 2', maxPictures: 2, edits: true, async make() { return 'stagehand/check.png [output]'; } };
       window.questions = [];
       window.hand.question = async (questions) => { window.questions.push(questions); return [{ chosen: [questions[0].options[0].label], typed: '' }]; };
@@ -1078,7 +1174,7 @@ async function stopped(count) {
     reviews.length = 0;
     verdicts.push({ checked: true, passed: false, asked: [{ what: 'a red umbrella', found: 'no', where: 'her hand' }], same: [],
       faults: [{ what: 'two thumbs', where: 'lower left', obvious: true }] });
-    const made = await say('A woman with a red umbrella.', [[['make_image', { text: 'A woman in the rain' }], ['add_shot', { text: 'x', seconds: 3 }]]]);
+    const made = await say('A woman with a red umbrella.', [[['make_picture', { text: 'A woman in the rain' }], ['add_shot', { text: 'x', seconds: 3 }]]]);
     assert.deepEqual([reviews[0].request, reviews[0].made_from, reviews[0].result.url.slice(0, 22)],
       ['A woman with a red umbrella.', 'A woman in the rain', 'data:image/png;base64,']);
     assert.deepEqual(await page.evaluate(() => window.questions[0][0].options.map((option) => option.label)),
@@ -1088,18 +1184,25 @@ async function stopped(count) {
     assert.ok(made.answers[1].text.startsWith('Not run: it came before the person had answered.'), made.answers[1].text);
     assert.ok(!(await piece()).segments.some((segment) => segment.prompt === 'x'), 'the call after the question did not run');
     // A pass asks nothing.
-    const fine = await say('Another.', [['make_image', { text: 'A gull' }]]);
+    const fine = await say('Another.', [['make_picture', { text: 'A gull' }]]);
     assert.ok(fine.answers[0].full.endsWith('p2: everything asked for is there, no faults found.\nSay in a sentence what you made; the person judges it.'), fine.answers[0].full);
     assert.equal(await page.evaluate(() => window.questions.length), 1);
-    const asked = await say('Which?', [['ask_person', { questions: [{ question: 'Which one?', options: ['The first', 'The second', 'Other'] }] }]]);
-    assert.equal(asked.answers[0].text, 'Which one? They chose "The first".');
+    // Off, which is how it starts: nothing is checked unless asked for with check.
+    await page.evaluate(() => { window.checking = false; });
+    reviews.length = 0;
+    const unchecked = await say('A boat.', [['make_picture', { text: 'A boat' }]]);
+    assert.deepEqual([reviews.length, unchecked.answers[0].full.includes('Checked by a second viewer')], [0, false]);
+    const asked = await one('check', { what: 'p3' });
+    assert.deepEqual([reviews.length, reviews[0].made_from, asked.full.includes('p3: everything asked for is there, no faults found.')], [1, 'A boat', true]);
+    const chose = await say('Which?', [['ask_person', { questions: [{ question: 'Which one?', options: ['The first', 'The second', 'Other'] }] }]]);
+    assert.equal(chose.answers[0].text, 'Which one? They chose "The first".');
     refusedWith(await one('ask_person', { questions: [{ question: 'Which?', options: ['Only this'] }] }), 'needs 2 to 4 options');
   });
 
-  await check('pictures are made on the pre-stage only through their tools, and only a still goes on the film', async () => {
+  await check('pictures are made on the pre-stage only through their tools, and go on the film only with put_picture', async () => {
     await open();
     await page.evaluate(() => { window.painter = null; });
-    refusedWith(await one('make_image', { text: 'a lighthouse' }), 'there is no pre-stage beside this timeline');
+    refusedWith(await one('make_picture', { text: 'a lighthouse' }), 'there is no pre-stage beside this timeline');
     // A pre-stage that is a script: each picture is a file of its own, and
     // what it was asked for is kept to be read back.
     await page.evaluate(() => {
@@ -1116,8 +1219,8 @@ async function stopped(count) {
     }
     const before = await piece();
 
-    const image = await say('Make me two images of the lamp room at night.', [['make_image', { text: 'The lamp room at night', count: 2, aspect: '1:1' }]]);
-    assert.equal(image.answers[0].text, 'Made p1, p2 with Krea 2. They are only pictures, not on the film.');
+    const image = await say('Make me two images of the lamp room at night.', [['make_picture', { text: 'The lamp room at night', count: 2, aspect: '1:1' }]]);
+    assert.equal(image.answers[0].text, 'Made p1, p2 with Krea 2. They are on the pre-stage, not on the film.');
     assert.equal(image.applied, 0, 'an image changes nothing in the film');
     assert.deepEqual(await piece(), before);
     assert.deepEqual((await asked()).map((one) => [one.text, one.aspect, one.pictures.length, one.edit]),
@@ -1126,31 +1229,29 @@ async function stopped(count) {
     assert.equal(shown.filter((part) => part.type === 'image_url').length, 2, 'each picture is shown to the model');
 
     // From what it was made from, within what the model reads.
-    assert.equal((await one('make_image', { text: 'The same room by day', from: ['p1'] })).text, 'Made p3 with Krea 2. It is only a picture, not on the film.');
+    assert.equal((await one('make_picture', { text: 'The same room by day', from: ['p1'] })).text, 'Made p3 with Krea 2. It is on the pre-stage, not on the film.');
     assert.deepEqual((await asked()).at(-1).pictures, ['stagehand/pic-1.png [output]']);
-    refusedWith(await one('make_image', { text: 'x', from: ['p1', 'p2', 'p3'] }), 'reads at most 2 pictures beside the words');
-    refusedWith(await one('make_image', { text: 'x', from: ['p9'] }), 'there is no picture p9: the pictures made so far are p1, p2, p3');
-    refusedWith(await one('make_image', { text: 'x', from: ['@nobody'] }), 'there is no picture @nobody to make it from');
-    refusedWith(await one('make_image', { text: '  ' }), 'text is empty');
-    refusedWith(await one('make_image', { text: 'x', count: 9 }), 'count has to be between 1 and 4');
+    refusedWith(await one('make_picture', { text: 'x', from: ['p1', 'p2', 'p3'] }), 'reads at most 2 pictures beside the words');
+    refusedWith(await one('make_picture', { text: 'x', from: ['p9'] }), 'there is no picture p9: the pictures made so far are p1, p2, p3');
+    refusedWith(await one('make_picture', { text: 'x', from: ['@nobody'] }), 'there is no picture @nobody to make it from');
+    refusedWith(await one('make_picture', { text: '  ' }), 'text is empty');
+    refusedWith(await one('make_picture', { text: 'x', count: 9 }), 'count has to be between 1 and 4');
 
-    // Where a still goes is checked before anything is rendered.
-    const made = (await asked()).length;
-    refusedWith(await one('make_still', { text: 'Mara on the stairs', shot: 2, as: 'start' }), "start frame is an earlier segment's last frame");
-    refusedWith(await one('make_still', { text: 'x', as: 'start' }), 'a start frame is a shot\'s: say which shot');
-    refusedWith(await one('make_still', { text: 'x', shot: 9, as: 'end' }), 'shot has to be between 1 and 3');
-    assert.equal((await asked()).length, made, 'a refused still renders nothing');
-
-    const still = await say('Open shot 1 on the lighthouse, two to pick from.', [['make_still', { text: 'The lighthouse at dusk', count: 2, shot: 1, as: 'start' }]]);
-    assert.equal(still.answers[0].text, 'Made p4, p5 with Krea 2 and put p4 as the frame shot 1 opens on, as @img-1. p5 is kept, not on the film.');
-    assert.equal(still.applied, 1);
+    // Made on the pre-stage in the film's shape, and put on the film only by put_picture.
+    const still = await say('Two of the lighthouse, film-shaped.', [['make_picture', { text: 'The lighthouse at dusk', count: 2, aspect: 'film' }]]);
+    assert.deepEqual([still.answers[0].text, still.applied], ['Made p4, p5 with Krea 2. They are on the pre-stage, not on the film.', 0]);
+    assert.ok(/^\d+:\d+$/.test((await asked()).at(-1).aspect), 'film is the film\'s shape');
+    refusedWith(await one('put_picture', { picture: 'p4', shot: 2, as: 'start' }), "start frame is an earlier segment's last frame");
+    refusedWith(await one('put_picture', { picture: 'p4', as: 'start' }), 'a start frame is a shot\'s: say which shot');
+    refusedWith(await one('put_picture', { picture: 'p4', shot: 9, as: 'end' }), 'shot has to be between 1 and 3');
+    assert.equal((await one('put_picture', { picture: 'p4', shot: 1, as: 'start' })).text, 'p4 is the frame shot 1 opens on now, as @img-1.');
     const frame = (await piece()).segments[0].assets.find((asset) => asset.role === 'first_frame');
     assert.deepEqual(frame, { handle: 'img-1', kind: 'image', role: 'first_frame', filename: 'stagehand/pic-4.png [output]',
       made: { text: 'The lighthouse at dusk', variants: ['stagehand/pic-4.png [output]', 'stagehand/pic-5.png [output]'] } });
-    // A frame is drawn the shape of the film; a reference the pre-stage's.
-    assert.ok(/^\d+:\d+$/.test((await asked()).at(-1).aspect), 'a frame has the film\'s shape');
-    await one('make_still', { text: 'Grey sea', as: 'reference' });
+    // Left out, the pre-stage's own shape.
+    await one('make_picture', { text: 'Grey sea' });
     assert.equal((await asked()).at(-1).aspect, null);
+    assert.equal((await one('put_picture', { picture: 'p6', as: 'reference' })).text, 'p6 is a reference of the whole film now, as @img-2.');
     assert.deepEqual((await piece()).assets.map((asset) => [asset.handle, asset.role, asset.filename]), [['img-2', 'reference', 'stagehand/pic-6.png [output]']]);
 
     // Another of the pictures in its place, and off again.
@@ -1173,9 +1274,9 @@ async function stopped(count) {
 
     // A failure after the first keeps what was made; before it, says why.
     await page.evaluate(() => { window.painter.fail = window.painter.asked.length + 2; });
-    assert.equal((await one('make_image', { text: 'Gulls', count: 3 })).text,
-      'Made p9 with Krea 2. It is only a picture, not on the film. The rest were not made: out of memory.');
-    refusedWith(await one('make_image', { text: 'Gulls' }), 'out of memory');
+    assert.equal((await one('make_picture', { text: 'Gulls', count: 3 })).text,
+      'Made p9 with Krea 2. It is on the pre-stage, not on the film. The rest were not made: out of memory.');
+    refusedWith(await one('make_picture', { text: 'Gulls' }), 'out of memory');
 
     // Somebody in the cast is shown by pictures made before, and goes with the words that name them.
     await page.evaluate(() => { window.painter.fail = 0; });
@@ -1188,12 +1289,12 @@ async function stopped(count) {
     const keeper = cast.subjects.find((member) => member.handle === 'keeper');
     assert.deepEqual(keeper.from.map((handle) => cast.assets.find((asset) => asset.handle === handle).filename),
       ['stagehand/pic-1.png [output]', 'stagehand/pic-3.png [output]']);
-    refusedWith(await one('make_image', { text: 'x', from: ['@keeper'] }), '@keeper is in the cast: name them as @keeper in the text');
-    await one('make_image', { text: '@keeper on the stairs' });
+    refusedWith(await one('make_picture', { text: 'x', from: ['@keeper'] }), '@keeper is in the cast: name them as @keeper in the text');
+    await one('make_picture', { text: '@keeper on the stairs' });
     assert.deepEqual((await asked()).at(-1).cast.map((member) => [member.subject.handle, member.pictures.map((asset) => asset.filename)]),
       [['keeper', ['stagehand/pic-1.png [output]', 'stagehand/pic-3.png [output]']]]);
     assert.deepEqual((await asked()).at(-1).pictures, []);
-    refusedWith(await one('make_image', { text: '@keeper', from: ['p1', 'p2'] }), 'reads at most 2 pictures beside the words, and a cast member named with a picture is one');
+    refusedWith(await one('make_picture', { text: '@keeper', from: ['p1', 'p2'] }), 'reads at most 2 pictures beside the words, and a cast member named with a picture is one');
     await page.evaluate(() => { window.painter = null; });
     assert.deepEqual(PICTURE_NAMES.filter((name) => !called.has(name)), [], 'every picture tool was called');
   });

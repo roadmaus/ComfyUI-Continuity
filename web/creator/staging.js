@@ -36,6 +36,7 @@ import {
 } from "./blockout.js";
 import { rulesFor } from "./canvas.js";
 import { talkOf } from "./stagehandwindow.js";
+import { benchScreen } from "./stagehand.js";
 
 /** The four views of the glass. Still is drawn and not yet built (spec 7). */
 const VIEWS = ["stage", "guide", "still", "take"];
@@ -424,20 +425,22 @@ class Blockout extends Reel {
     this.syncDrawer();
   }
 
-  /** What the bench has open and selected, said beside each message, so that
-   *  "this" and "here" mean what the person is looking at. */
-  agentSees() {
+  /** What the bench has open and selected, for the agent, so that "this"
+   *  and "here" mean what the person is looking at: the open shot in full and
+   *  the set on the glass (`benchScreen`). */
+  agentScreen() {
     const set = this.set(), index = this.index(), segment = this.segment();
     const piece = this.selectedThing();
     const { w, h } = guideSize(this.timeline);
-    return [
-      segment && !S.isClip(segment) ? `The bench has shot ${index + 1} open, at ${Math.round(this.at.t * 100) / 100} s.` : "",
+    const said = [
+      segment && !S.isClip(segment) ? `It has shot ${index + 1} open, at ${Math.round(this.at.t * 100) / 100} s.` : "",
       set ? `The glass shows the set "${set.name}".` : "The glass shows no set.",
       piece ? `Selected: #${piece.id} ${piece.model || piece.kind}${piece.word ? ` "${piece.word}"` : ""}.`
         : this.sel?.kind === "shot" ? `Selected: shot ${this.sel.index + 1}.`
         : this.sel?.kind === "set" ? "Selected: the set." : "Nothing is selected.",
       `The frame is ${w} by ${h}. The longest shot this film's model renders is ${rulesFor(S.pieceFamily(this.timeline)).maxSeconds} s.`,
     ].filter(Boolean).join(" ");
+    return benchScreen(this.timeline, { said, index: segment ? index : null, setId: set?.id ?? null });
   }
 
   /** The pill on the glass and the dot on the button: what it is doing. */

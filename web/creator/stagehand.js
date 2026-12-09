@@ -1,16 +1,29 @@
 // Stagehand: a conversation with the user's own chat model, and the tools it
-// builds a piece with. It is one agent with one prompt and one list of tools,
-// wherever the conversation is held: the node's Shot and Pre-stage, the
-// timeline, the blockout bench. Every tool works on the piece and none needs a
-// screen open, so the 3D tools stage a shot with the bench shut and the film
-// tools add a shot from the pre-stage. Where the person is comes with each
-// message as something to know (`windowState`), never as a limit.
+// works on the node with: pictures on the pre-stage, shots, the film, 3D sets.
+// It is one agent with one prompt wherever the conversation is held: the node's
+// Shot and Pre-stage, the timeline, the blockout bench. Every tool works on the
+// piece and none needs a screen open.
 //
-// The system prompt is the server's (`creator/prompts/stagehand/stagehand.txt`). Each tool's docstring says what it does, what it takes and what it
-// answers, and none says how a scene should look. A tool does one small thing,
-// checks it, and answers with what now stands there or why it does not; nothing
-// is put right behind the model's back. When the calls of one reply have changed
-// the set, the last of them is answered with a picture of it.
+// What the model is told is kept small on purpose (specs/stagehand-lean-context-spec.md):
+//
+// - Context: each message carries the person's words, what they attached, and
+//   what is on their screen (`screen()`, built by the host with the
+//   `*Screen` functions below), only when that changed since the model was
+//   last told. Nothing else in the node is pushed: a film left loaded from
+//   earlier must not leak into a request for a picture. The model reads the
+//   rest with `see_film`, `see_shot` and `look_at` when the person refers to it.
+// - Tools: the model starts with `CORE`, and `load_tools`' description is an
+//   index of all the others, one line each. Which tools are loaded is read off
+//   the conversation itself (`loadedIn`), so a saved conversation needs no
+//   extra state. A call to a tool that is not loaded yet runs anyway.
+// - Rules live in the description of the tool they apply to, not in the
+//   system prompt (`creator/prompts/stagehand/stagehand.txt`).
+//
+// Each tool's docstring says what it does, what it takes and what it answers.
+// A tool does one small thing, checks it, and answers with what now stands
+// there or why it does not; nothing is put right behind the model's back. When
+// the calls of one reply have changed the set, the last of them is answered
+// with a picture of it.
 //
 // The model is the refiner's: each message asks whatever its settings have
 // selected when the message is sent.
@@ -36,8 +49,6 @@ import { Raster, DEG, stagedAt, filmAt, project, cornersOf, forwardOf, rightOf, 
 
 /** Where a loop that never ends is ended. */
 export const MOST_TURNS = 60;
-/** How many of the cast a message shows, a small picture each. */
-const MOST_CAST = 6;
 
 /** How many pictures a person's message carries. */
 export const MOST_PICTURES = 4;
@@ -134,7 +145,7 @@ function untouched({ segments }) {
  *  line each, and the shots with their joins and staging. `setId` is the set
  *  being worked on, which the sets line marks. The objects of a set are
  *  `setText`'s. */
-export function sceneText(timeline, setId = null) {
+export function sceneText(timeline, setId = null, staged = true) {
   return [
     timeline.prompt && `Film: ${timeline.prompt}`,
     timeline.soundscape && `Sound: ${timeline.soundscape}`,
@@ -144,7 +155,8 @@ export function sceneText(timeline, setId = null) {
     timeline.loras?.length && `On the whole film: ${loraList(timeline.loras)}`,
     timeline.sets?.length && `Sets: ${timeline.sets.map((set) => setWords(timeline, set, setId)).join(", ")}`,
     ...(untouched(timeline) ? ["There are no shots yet."]
-      : [...timeline.segments.flatMap((segment, index) => shotLines(timeline, segment, index)), `The film is ${round(S.timelineSeconds(timeline))} s long.`]),
+      : [...timeline.segments.flatMap((segment, index) => (staged ? shotLines(timeline, segment, index) : [filmShotLine(timeline, segment, index)])),
+        `The film is ${round(S.timelineSeconds(timeline))} s long.`]),
   ].filter(Boolean).join("\n");
 }
 
@@ -160,6 +172,72 @@ export function setText(timeline, setId) {
   const set = (timeline.sets ?? []).find((item) => item.id === setId);
   if (!set) return "There is no set yet.";
   return [`Set "${set.name}", ${set.objects.length} objects:`, ...set.objects.map(objectLine)].join("\n");
+}
+
+// ---- what is on the person's screen ----------------------------------------------
+//
+// Each host says what it shows as `{name, text, pictures}`, built here so the
+// wording is in one place. `text` opens with where the person is; `pictures`
+// are `{key, label, file, crop}`, sent once each, by key. Only what that screen
+// shows: the pre-stage says nothing about the film.
+
+/** The words of a screen's name, for "The person moved to …". */
+export const SCREEN_WORDS = { prestage: "the pre-stage", shot: "the Shot step", timeline: "the timeline", blockout: "the blockout bench" };
+
+/** One shot as `see_shot` reads it. */
+export const shotText = (timeline, index) => shotLines(timeline, timeline.segments[index], index).join("\n");
+
+/** The prompt as a screen quotes it: long ones cut. */
+const quoted = (words, most = 600) => (words.length > most ? `${words.slice(0, most)}…` : words);
+
+/** The pre-stage: its model, prompt, the pictures loaded into it, the cast it
+ *  names, and the picture it shows. Nothing about the film. */
+export function preStageScreen(painter) {
+  if (!painter) return { name: "prestage", text: "The person is on the pre-stage, but there is no pre-stage node beside this film, so no picture can be made.", pictures: [] };
+  const prompt = String(painter.prompt ?? "").trim();
+  const refs = (painter.refs ?? []).filter((ref) => ref?.filename);
+  const cast = (painter.subjects ?? []).map((member) => castWords(member));
+  const pictures = [];
+  if (painter.picture) pictures.push({ key: `pre|${painter.picture}`, label: "prestage, the picture the pre-stage shows now", file: painter.picture, crop: null });
+  for (const ref of refs) pictures.push({ key: `pre|${ref.handle}|${ref.filename}`, label: `prestage/@${ref.handle}, loaded into the pre-stage`, file: ref.filename, crop: ref.crop ?? null });
+  return {
+    name: "prestage",
+    text: [
+      `The person is on the pre-stage, where pictures are made with ${painter.label}, ${painter.aspect || "its own shape"}.`,
+      prompt ? `Its prompt reads: "${quoted(prompt)}".` : "Its prompt is empty.",
+      refs.length ? `Loaded into it: ${refs.map((ref) => `prestage/@${ref.handle}`).join(", ")}.` : "",
+      cast.length ? `Cast in it: ${cast.join("; ")}.` : "",
+      painter.picture ? "" : "It shows no picture yet.",
+    ].filter(Boolean).join(" "),
+    pictures,
+  };
+}
+
+/** The node's Shot step: the lone shot with the film's text, or the strip.
+ *  `facts` is the frame line the host measures. A lone shot's files come as
+ *  pictures; the strip's are named and look_at shows them. */
+export function shotScreen(timeline, facts = "") {
+  const shots = timeline.segments.length;
+  const lead = shots === 1 ? "The person is on the Shot step, writing the film's only shot." : `The person is on the Shot step, which shows the strip of ${shots} shots.`;
+  const pictures = shots === 1 ? attachments(timeline).filter((item) => !item.clip).map((item) => ({ key: item.key, label: item.label, file: item.file, crop: item.crop })) : [];
+  return { name: "shot", text: [lead, facts, sceneText(timeline)].filter(Boolean).join("\n"), pictures };
+}
+
+/** The timeline: the whole film, and what is selected. */
+export function timelineScreen(timeline, selected = "", facts = "") {
+  return { name: "timeline", text: ["The person is on the timeline.", selected, facts, sceneText(timeline)].filter(Boolean).join("\n"), pictures: [] };
+}
+
+/** The blockout bench: what the host says it has open, the open shot in
+ *  full, and the set on the glass. */
+export function benchScreen(timeline, { said = "", index = null, setId = null } = {}) {
+  const segment = index === null ? null : timeline.segments[index];
+  return {
+    name: "blockout",
+    text: ["The person is on the blockout bench, where shots are staged in 3D.", said,
+      segment && !S.isClip(segment) ? shotText(timeline, index) : "", setId ? setText(timeline, setId) : ""].filter(Boolean).join("\n"),
+    pictures: [],
+  };
 }
 
 /** The join in front of a shot, in the words the tools take. */
@@ -376,28 +454,17 @@ function castFile(timeline, member) {
   return S.castAssets(timeline).find((asset) => member.from?.includes(asset.handle) && (asset.kind === "image" || S.isRefMod(asset))) ?? null;
 }
 
-/** That picture, small: the thumbnail the windows show, as a PNG `data:` URL,
- *  since not every server reads the WebP it is kept as. Null where the file is gone. */
-async function smallPicture(asset) {
-  const answer = await fetch(viewUrl(asset.filename, { preview: true, crop: S.thumbCrop(asset) }));
-  if (!answer.ok) return null;
-  const drawn = await createImageBitmap(await answer.blob());
-  const canvas = Object.assign(document.createElement("canvas"), { width: drawn.width, height: drawn.height });
-  canvas.getContext("2d").drawImage(drawn, 0, 0);
-  return canvas.toDataURL("image/png");
-}
-
 // ---- what is attached ---------------------------------------------------------------
 //
 // Stagehand was told a shot's text and length and nothing of the files on it, so
 // a shot that opens on a picture, or follows a clip, was a shot it could not see:
-// it wrote over a start frame it had never looked at. Each file is now named in
-// the scene by what it does there, a small picture of each goes with the first
-// message after it is attached, and `look_at` looks at any of them closer. A
-// clip is read as a few frames across what of it plays, not by one.
+// it wrote over a start frame it had never looked at. Each file is named by what
+// it does there, in `see_shot` and in a screen that shows it; a screen that
+// shows it sends a small picture of it once, and `look_at` looks at any of them
+// closer. A clip is read as a few frames across what of it plays, not by one.
 
-/** How many attached files a message shows, a small picture each. The rest go
- *  with the next message, and `look_at` shows any of them at once. */
+/** How many of a screen's pictures a message shows, a small picture each. The
+ *  rest go with the next message, and `look_at` shows any of them at once. */
 const MOST_ATTACHED = 6;
 /** Where a clip is read, as fractions of what of it plays: a small strip with
  *  a message, a grid of four for `look_at`. */
@@ -450,7 +517,7 @@ function referenceWords(timeline, asset) {
  * `{key, label, file, clip, crop, trim, handle, shot}`. The key changes when
  * the file, its handle, its role or a clip's trim does, so a changed
  * attachment is shown again; not when shots are reordered, since the scene
- * says where each is. The cast's pictures are `castPictures`'s, not in here.
+ * says where each is. The cast's pictures are not in here; look_at shows them.
  */
 export function attachments(timeline) {
   const cast = castHandles(timeline), out = [];
@@ -516,9 +583,6 @@ async function attachedPicture(item, close = false) {
     fetched(viewUrl(item.file, { preview: !close, crop: item.crop, at: { fraction, ...span } }), close ? CLOSE_FRAME : Infinity)));
   return sheet(frames, close ? 2 : CLIP_STRIP.length);
 }
-
-/** How a clip's picture is laid out, in words. */
-const clipWords = (close) => (close ? "four frames across it, left to right and then the row below" : "three frames across it, left to right: start, middle, end");
 
 // ---- pictures ------------------------------------------------------------------------
 
@@ -797,7 +861,7 @@ Returns:
   },
 
   use_set: {
-    doc: `Choose the set the other tools work on, or start a new one. A set is a place, and several shots can share it. Without this call there is one set.
+    doc: `Choose the set the other tools work on, or start a new one. A set is a rough 3D place of plain shapes and ready models, with a camera and the paths of whatever moves in it; the video model is given it as a guide for a shot, with the shot's text. Several shots can share a set. Stage in 3D only when the person asks for a blockout, a 3D scene or a staged shot; most shots are text alone. Without this call there is one set.
 
 Args:
     name (str): Name of the set. If no set has that name, an empty one is made.
@@ -838,7 +902,7 @@ Returns:
   },
 
   look_overview: {
-    doc: `Look at the whole set, with each object's number written above it and each object in a colour of its own. The colours are only to tell them apart.
+    doc: `Look at the whole set, with each object's number written above it and each object in a colour of its own. The colours are only to tell them apart. Look at what you built before you say it is done: a picture shows what a number does not.
 
 Args:
     above (bool, optional): true looks straight down, with +x to the right and +z to the top. false looks from a corner. Default false.
@@ -892,7 +956,7 @@ Returns:
   },
 
   move_camera: {
-    doc: `Set where a shot's camera is and what it points at. With one point it stands still. With more it travels through them in order. This replaces the camera the shot had.
+    doc: `Set where a shot's camera is and what it points at. With one point it stands still. With more it travels through them in order. This replaces the camera the shot had. A shot that opens or ends on a picture is staged so that it matches it.
 
 Args:
     shot (int): Number of the shot, from 1.
@@ -1008,19 +1072,32 @@ const JOINS = ["continues", "cuts"], SOUNDS = ["carries", "fresh"];
 
 /** The tools of the film: its text, its cast and its shots. */
 const FILM_TOOLS = {
-  see_scene: {
-    doc: `Read everything that is there now: the film's text, the cast, the references, the sets, and the shots with their joins and how each staged shot is staged. The objects of a set are see_set's.
+  see_film: {
+    doc: `Read the film: its text, sound and music, the cast, its references and LoRAs, its sets, and every shot in one line with its length, its join to the shot before and its text. Read it when the person talks about the film, its shots or its cast and you do not know them yet. see_shot reads one shot in full.
 
 Args:
     None.
 
 Returns:
-    str: One line for each shot, and for each staged shot its camera and paths.`,
-    run: (hand) => hand.scene(),
+    str: The film in outline.`,
+    run: (hand, draft) => sceneText(draft, draft.sets?.length ? hand.setIn(draft).id : null, false),
+  },
+
+  see_shot: {
+    doc: `Read one shot in full: its length, its join, its text, the cast it sends, what is attached to it, its LoRAs, and where it is staged in 3D its set, camera and paths.
+
+Args:
+    shot (int): Number of the shot, from 1.
+
+Returns:
+    str: The shot.`,
+    properties: { shot: whole },
+    required: ["shot"],
+    run: (hand, draft, args) => shotText(draft, shotIn(draft, args).index),
   },
 
   add_cast: {
-    doc: `Add somebody to the cast, so that texts can name them as @handle. Their pictures, description and looks go with every shot and picture that names them. A person in a set can play them.
+    doc: `Add somebody to the cast, so that texts can name them as @handle. Their pictures, description and looks go with every shot and picture that names them. A person in a set can play them. Somebody with no pictures is known by their description and looks alone, so give them looks that leave nothing about how they look open; a model fills what is left open differently every time.
 
 Args:
     handle (str): A short name in lowercase letters, digits and underscores.
@@ -1090,14 +1167,14 @@ Returns:
   },
 
   add_shot: {
-    doc: `Add a shot to the film.
+    doc: `Add a shot to the film. A video model renders the film later, shot by shot; the person starts that, never you. The shot's text, with the film's text, is all the video model reads about the shot.
 
 Args:
-    text (str): What happens in the shot. A cast member is sent with the shot only when the text names them as @handle.
+    text (str): What happens in the shot. A cast member is sent with the shot only when the text names them as @handle; somebody named who has pictures is not described again.
     seconds (float): How long it lasts, from 1 to the longest shot the film's model renders.
     after (int, optional): Number of the shot it comes after, or 0 to put it first. Left out, it goes at the end.
-    join (str, optional): How it joins the shot before it: "continues" or "cuts". Left out, it continues. The sound does as the picture does.
-    set (str, optional): Name of a set to stage the shot on in 3D. Only for a shot that is to be staged; it becomes the set you are working on.
+    join (str, optional): How it joins the shot before it. "continues": it starts from the last frames of the shot before, the same place and people carrying on. "cuts": it starts fresh and sees nothing of the shot before. Left out, it continues. The sound does as the picture does.
+    set (str, optional): Name of a set to stage the shot on in 3D. Only when the person asks for a blockout, a 3D scene or a staged shot; it becomes the set you are working on.
 
 Returns:
     str: The shot and its number.`,
@@ -1188,7 +1265,7 @@ Returns:
   },
 
   set_join: {
-    doc: `Change the join between a shot and the one before it. What is left out stays as it is.
+    doc: `Change the join between a shot and the one before it. Where the picture continues, the shot starts from the last frames of the one before: the same place and people, carrying on. Where it cuts, it starts fresh and sees nothing of the one before. The sound has a join of its own. What is left out stays as it is.
 
 Args:
     shot (int): Number of the shot the join is in front of, from 2.
@@ -1232,7 +1309,7 @@ const WHERE = `    shot (int, optional): Number of the shot, from 1, for a LoRA 
  *  its shots and its cast. */
 const LORA_TOOLS = {
   find_loras: {
-    doc: `Search the LoRAs on this machine. A LoRA is a small file of extra weights for the video model that gives it a look, a style, a kind of motion, an effect or a person. A LoRA works only with the base model it was trained for, and the answer says which video model the film renders with. Only when the person has asked for a LoRA.
+    doc: `Search the LoRAs on this machine. A LoRA is a small file of extra weights for the video model that gives it a look, a style, a kind of motion, an effect or a person. A LoRA works only with the base model it was trained for, and the answer says which video model the film renders with. Only when the person has asked for a LoRA in so many words; never reach for one on your own to get a look. Say which you chose.
 
 Args:
     query (str, optional): Words to look for in the names, titles, trigger words and tags. Left out, the newest LoRAs.
@@ -1355,7 +1432,7 @@ const STYLE_WHERE = `    shot (int, optional): Number of the shot, from 1, for t
 /** The style library's tools. */
 const STYLE_TOOLS = {
   find_styles: {
-    doc: `Search the style library: looks written as a few words each, such as a medium, a technique, a film stock or a kind of light, made for MiniMax H3 and read by every video model. Only when the person has asked for a style.
+    doc: `Search the style library: looks written as a few words each, such as a medium, a technique, a film stock or a kind of light, made for MiniMax H3 and read by every video model. Only when the person has asked for a style from the library; a look asked for in their own words you write yourself.
 
 Args:
     query (str, optional): Words to look for in the styles. Left out, with no category, the categories and how many styles each has.
@@ -1442,12 +1519,12 @@ Returns:
 //
 // Stagehand makes pictures on the pre-stage, the image node beside the timeline
 // (`painter.js`), and only when it is asked to in words: a picture is a render,
-// and a render is the person's to ask for. Two kinds of asking, two tools. An
-// image is only a picture: it is shown in the conversation and saved with the
-// person's renders, and the film does not change. A still is a picture for the
-// film, put where it was asked for: the frame a shot opens or ends on, or a
-// reference. The film keeps, beside the file, the words it was made from and
-// the other pictures made with it (`made`), so it can be made again.
+// and a render is the person's to ask for. Making a picture and putting it on
+// the film are two calls: `make_picture` only makes it, and `put_picture` puts
+// it on a shot or the film when the person asks for that. One tool that did
+// both made "a still" on the pre-stage land on whatever shot was loaded. The
+// film keeps, beside a placed file, the words it was made from and the other
+// pictures made with it (`made`), so it can be made again.
 //
 // Every picture made in a conversation has a name, p1, p2 and on, which is how
 // the model puts one on the film later or builds the next on it. The render is
@@ -1466,7 +1543,7 @@ const pictureArgs = {
 };
 const PICTURE_ARGS_DOC = `    text (str): What the picture shows, written for an image model: who and what is in it, where, the light, the framing. A cast member is named as @handle, and their picture and description go with it, so the text does not describe them; somebody or something named in from is named, not described again.
     count (int, optional): How many to make, 1 to ${MOST_MADE}, each from a new seed. Default 1.
-    from (list[str], optional): Other pictures to make it from: an attached file's @handle (as 3/@img-1 for the one on shot 3 where two shots have one), or a picture made before, as p2. The model reads only so many, a cast member named with a picture among them; the answer says when it reads none.`;
+    from (list[str], optional): Other pictures to make it from: "prestage" for the picture the pre-stage shows, "prestage/@img-1" for one loaded into it, a picture made before or attached to a message, as p2 or a1, or a file on the film by its @handle (as 3/@img-1 for the one on shot 3 where two shots have one). The model reads only so many, a cast member named with a picture among them; the answer says when it reads none.`;
 
 /** Hang pictures made before on a cast member, where the cast shelf's "+" puts
  *  a picture: the lone shot's row, or the pool. */
@@ -1518,9 +1595,27 @@ function attachedPictures(timeline) {
   return out.filter(({ asset }) => isPicture(asset) && asset.filename);
 }
 
+/** A picture on the pre-stage by the name its screen gives it: "prestage" for
+ *  the picture it shows, "prestage/@img-1" for one loaded into it.
+ *  -> `{name, file, crop}`, or null for a name that is not one of those. */
+function preStageItem(hand, said) {
+  const named = /^prestage(?:\s*\/\s*@?([\w-]+))?$/i.exec(String(said ?? "").trim());
+  if (!named) return null;
+  const painter = painterIn(hand);
+  if (!named[1]) {
+    if (!painter.picture) throw new Error("the pre-stage shows no picture yet");
+    return { name: "prestage", file: painter.picture, crop: null };
+  }
+  const ref = (painter.refs ?? []).find((item) => item.handle === named[1]);
+  if (!ref?.filename) throw new Error(`nothing is loaded into the pre-stage as @${named[1]}`);
+  return { name: `prestage/@${ref.handle}`, file: ref.filename, crop: ref.crop ?? null };
+}
+
 /** One entry of `from` as a file: `{name, file}`. */
 function sourceOf(hand, timeline, given) {
   const said = String(given ?? "").trim();
+  const pre = preStageItem(hand, said);
+  if (pre) return { name: pre.name, file: pre.file };
   if (/^@?[pa]\d+$/i.test(said)) {
     const made = madeIn(hand, said);
     return { name: made.name, file: made.file };
@@ -1623,11 +1718,12 @@ async function referenceList(wanted) {
   return got.filter(Boolean);
 }
 
-/** The pictures a call made, as things to check. */
-const madeThings = (hand, args, ready) => ready.made.slice(0, MOST_CHECKED).map((item, at) => ({
+/** The pictures a call made, as things to check: only where the person has
+ *  switched checking on. Otherwise `check` is a tool they ask for. */
+const madeThings = (hand, args, ready) => (!hand.checking() ? [] : ready.made.slice(0, MOST_CHECKED).map((item, at) => ({
   name: item.name, result: { url: ready.shown[at] }, file: item.file, references: ready.references,
   made_from: ready.words, request: hand.lastWords, change: ready.edit,
-})).filter((thing) => thing.result.url);
+})).filter((thing) => thing.result.url));
 
 /** A tool's answer: what was said, then each picture small. */
 const withPictures = (said, shown) => [{ type: "text", text: said },
@@ -1636,8 +1732,8 @@ const withPictures = (said, shown) => [{ type: "text", text: said },
 const names = (made) => made.map((item) => item.name).join(", ");
 
 const PICTURE_TOOLS = {
-  make_image: {
-    doc: `Make pictures with the image model of the pre-stage, the image node beside the timeline. Only when the person asks you for a picture, an image or a still in so many words; never on your own. These are only pictures: nothing in the film changes, and they are saved with the person's renders. The words, cast and pictures they are made from are written into the pre-stage, where the person sees them, and stay there after. Each picture is named p1, p2 and so on, and you are shown it.
+  make_picture: {
+    doc: `Make pictures with the pre-stage's image model. Only when the person asks for a picture, an image or a still in so many words; never on your own to try something out. The words, the cast they name and the pictures it is made from are written into the pre-stage, where the person sees them, and it renders there. Nothing else changes: the picture is not put on any shot or on the film. Each picture is named p1, p2 and so on, and you are shown it. put_picture puts one on a shot or the film, only when the person asks for that.
 
 Args:
 ${PICTURE_ARGS_DOC}
@@ -1654,40 +1750,14 @@ Returns:
       return paint(hand, args, { aspect });
     },
     run: (hand, draft, args, ready) => withPictures(
-      `Made ${names(ready.made)} with ${ready.label}. ${ready.made.length === 1 ? "It is only a picture" : "They are only pictures"}, not on the film.${ready.note}`, ready.shown),
-  },
-
-  make_still: {
-    doc: `Make pictures for the film with the pre-stage's image model and put the first of them where the person asked: as the frame a shot opens or ends on, or as a reference of a shot or of the whole film. Only when the person asks for that. A frame is drawn the shape of the film. A frame put where one was replaces it. A shot that continues from the one before opens on that shot's last frame, so it cannot have a start frame of its own. The pictures made beside the first are kept by their names, and put_picture puts one in its place.
-
-Args:
-${PICTURE_ARGS_DOC}
-    shot (int, optional): Number of the shot it goes on, from 1. Left out, it is a reference of the whole film.
-    as (str): "start" for the frame the shot opens on, "end" for the one it ends on, or "reference".
-
-Returns:
-    image: The pictures made, their names, and where the first was put.`,
-    properties: { ...pictureArgs, shot: whole, as: { type: "string", enum: PLACES_AS } },
-    required: ["text", "as"],
-    check: madeThings,
-    ready: async (hand, args) => {
-      const place = stillPlace(hand.timeline(), args);
-      return { place, ...(await paint(hand, args, { aspect: place.role === "reference" ? null : filmAspect(hand.timeline()) })) };
-    },
-    run: (hand, draft, args, ready) => {
-      const [first] = ready.made;
-      const { asset, replaced } = S.placePicture(draft, ready.place, first.file, madeOf(first, ready.made));
-      const others = ready.made.slice(1);
-      return withPictures([`Made ${names(ready.made)} with ${ready.label} and put ${first.name} as ${ready.place.where}, as @${asset.handle}${replaced ? `, in place of @${replaced.handle}` : ""}.`,
-        others.length ? `${names(others)} ${others.length === 1 ? "is" : "are"} kept, not on the film.` : "", ready.note].filter(Boolean).join(" "), ready.shown);
-    },
+      `Made ${names(ready.made)} with ${ready.label}. ${ready.made.length === 1 ? "It is" : "They are"} on the pre-stage, not on the film.${ready.note}`, ready.shown),
   },
 
   put_picture: {
-    doc: `Put a picture made before on the film: as the frame a shot opens or ends on, or as a reference of a shot or of the whole film. A frame put where one was replaces it. Only when the person asks for it.
+    doc: `Put a picture on the film: as the frame a shot opens or ends on, or as a reference of a shot or of the whole film. Only when the person asks for it. A frame put where one was replaces it. A shot that continues from the one before opens on that shot's last frame, so it cannot have a start frame of its own. A shot that opens or ends on a picture is that picture there: its text says what happens from it or towards it, and does not describe it again. A picture meant as a frame is best made the shape of the film, as a still of that moment: who is where, the light, the framing.
 
 Args:
-    picture (str): Its name, such as p2.
+    picture (str): Its name: a picture made before or attached to a message, as p2 or a1, or "prestage" for the one the pre-stage shows.
     shot (int, optional): Number of the shot it goes on, from 1. Left out, it is a reference of the whole film.
     as (str): "start", "end" or "reference".
 
@@ -1696,7 +1766,8 @@ Returns:
     properties: { picture: str, shot: whole, as: { type: "string", enum: PLACES_AS } },
     required: ["picture", "as"],
     run: (hand, draft, args) => {
-      const made = madeIn(hand, args.picture);
+      const pre = preStageItem(hand, args.picture);
+      const made = pre ? { name: pre.name, file: pre.file, batch: 0 } : madeIn(hand, args.picture);
       const place = stillPlace(draft, args);
       // A picture the person attached was not made here, and keeps no record.
       const together = hand.made.filter((item) => item.batch === made.batch);
@@ -1733,7 +1804,7 @@ Returns:
     doc: `Make a changed picture from one there is, with the pre-stage's image model, when it is one that edits pictures: the same picture with what the words say changed. Only when the person asks for it. The new pictures are named like any other and are not on the film; put_picture puts one there.
 
 Args:
-    picture (str): The picture to change: a picture made before, as p2, or an attached file's @handle (as 3/@img-1 where two shots have one).
+    picture (str): The picture to change: "prestage" for the one the pre-stage shows, a picture made before, as p2, or a file on the film by its @handle (as 3/@img-1 where two shots have one).
     text (str): What to change, as an instruction: "make it night", "she looks to the left".
     count (int, optional): How many to make, 1 to ${MOST_MADE}. Default 1.
 
@@ -1744,7 +1815,7 @@ Returns:
     check: madeThings,
     ready: async (hand, args) => {
       const painter = painterIn(hand);
-      if (!painter.edits) throw new Error(`${painter.label}, the pre-stage's model, does not edit pictures. Make a new one with make_image, from the old one`);
+      if (!painter.edits) throw new Error(`${painter.label}, the pre-stage's model, does not edit pictures. Make a new one with make_picture, from the old one`);
       const source = sourceOf(hand, hand.timeline(), args.picture);
       return paint(hand, args, { edit: true, sources: [source] });
     },
@@ -1793,6 +1864,8 @@ function seenTarget(hand, timeline, args) {
   const given = text(args, "what", "", 80).trim();
   // The two arguments this tool took before it took a name.
   if (!given) return lookTarget(timeline, args);
+  const pre = preStageItem(hand, given);
+  if (pre) return { label: pre.name, items: [{ file: pre.file, clip: false, crop: pre.crop, trim: null }] };
   const named = /^@?([pa]\d+)$/i.exec(given);
   if (named) {
     const key = named[1].toLowerCase();
@@ -1819,7 +1892,7 @@ function seenTarget(hand, timeline, args) {
     return { ...lookTarget(timeline, { shot: number }), shot: number };
   }
   const handled = /^@?([\w-]+?)(?:,? (?:on )?shot (\d+))?$/i.exec(given);
-  if (!handled) throw new Error(`"${given}" is not a name of anything here: use a name the scene or a message gives, as @img-1, shot 2, p1 or a1`);
+  if (!handled) throw new Error(`"${given}" is not a name of anything here: use a name a message or a tool gives, as @img-1, shot 2, p1, a1 or prestage`);
   return lookTarget(timeline, { handle: handled[1], ...(handled[2] ? { shot: Number(handled[2]) } : {}) });
 }
 
@@ -1850,16 +1923,15 @@ async function shotReferences(timeline, index) {
 
 /** Looking at what is attached, made or rendered. */
 const look_at = {
-  doc: `Look at a picture or watch a clip: anything on the film, a picture you made, something the person attached to a message, a shot's take, or the finished film. A clip comes as video without sound where the server plays video, and as frames with their times where it does not; the answer says which, and you speak only about what you were shown. Use it when the person asks about something or asks you to work from it, not after every change.
+  doc: `Look at a picture or watch a clip: the pre-stage's picture or one loaded into it, anything on the film, a picture you made, something the person attached to a message, a shot's take, or the finished film. A clip comes as video without sound where the server plays video, and as frames with their times where it does not; the answer says which. You are given no sound, so say nothing about sound, speech, lip movement or flicker; asked about them, say you were not given them. Use it when the person asks about something or asks you to work from it, not after every change.
 
 Args:
-    what (str): Its name as the scene or a message gives it: "@handle" (a file, or a cast member's pictures), "@handle shot 2" where a handle is on several shots, "shot 2" (its take), "film", "p3", "a1".
+    what (str): Its name as a message or a tool gives it: "prestage", "prestage/@img-1", "@handle" (a file on the film, or a cast member's pictures), "@handle shot 2" where a handle is on several shots, "shot 2" (its take), "film", "p3", "a1".
     at (float, optional): For a long clip, the second to start watching from.
-    check (bool, optional): true when the person asks whether it is good or what is wrong with it: a second viewer checks it against its text, and what it found comes with the answer.
 
 Returns:
     image or video: What it is.`,
-  properties: { what: str, at: num, check: flag },
+  properties: { what: str, at: num },
   required: ["what"],
   ready: async (hand, args) => {
     const timeline = hand.timeline();
@@ -1889,6 +1961,23 @@ Returns:
   },
   run: (hand, draft, args, ready) => [{ type: "text", text: ready.said }, ...ready.parts],
   check: (hand, args, ready) => (ready.thing ? [ready.thing] : []),
+};
+
+/** A second viewer, when the person asks for one. With checking switched on
+ *  in the window, what is made is checked without asking. */
+const check = {
+  doc: `Have a second viewer check a picture or a clip against what it was made from, and say what it found. Only when the person asks whether something came out right or what is wrong with it. Where it finds a fault, the person is asked what to do; make it again only when they chose that.
+
+Args:
+    what (str): Its name, as look_at takes it.
+
+Returns:
+    image or video: What it is, and what the second viewer found.`,
+  properties: { what: str },
+  required: ["what"],
+  ready: (hand, args) => look_at.ready(hand, { what: args.what, check: true }),
+  run: (hand, draft, args, ready) => look_at.run(hand, draft, args, ready),
+  check: (hand, args, ready) => look_at.check(hand, args, ready),
 };
 
 /** Putting a clip there is on a shot. */
@@ -1988,10 +2077,12 @@ Returns:
         Object.assign(option, { file: item.file, clip: Boolean(item.clip) });
       } catch { /* a name that stands for nothing is a choice without a picture */ }
     }
-    const before = hand.scene();
+    const before = hand.timeline() && S.serializeTimeline(hand.timeline());
     const answers = await hand.askPerson(questions);
-    const after = hand.scene();
-    return { said: answeredText(questions, answers) + (after !== before ? `\n\nThe film has changed since you asked:\n${after}` : "") };
+    const changed = S.serializeTimeline(hand.timeline()) !== before;
+    const screen = changed ? hand.screenText() : "";
+    if (screen) hand.known = screen;
+    return { said: answeredText(questions, answers) + (changed ? `\n\nThe person changed things while you waited.${screen ? ` Their screen now:\n${screen}` : ""}` : "") };
   },
   run: (hand, draft, args, ready) => ready.said,
 };
@@ -2362,7 +2453,7 @@ export function renderSummary(timeline) {
 
 const RENDER_TOOLS = {
   ask_render: {
-    doc: `Offer the person a render of the film as it stands now: a card in the conversation with Render and Not yet. You never start a render yourself; the person presses Render or does not. Offer one when the film is ready and they have said they want to see it, or when they ask. Not after every change.
+    doc: `Offer the person a render of the film as it stands now: a card in the conversation with Render and Not yet. You never start a render yourself; the person presses Render or does not. Offer one when the film is ready and they have said they want to see it, or when they ask. Not after every change, and at most once a message. When a render from your card lands, you may be told what a check found, in a message marked as from the app; do what the person chose there and nothing more.
 
 Args:
     None.
@@ -2378,25 +2469,22 @@ Returns:
   },
 };
 
-/** Every tool, in the order the model is sent them: the film first, then
- *  staging in 3D, then the rest. One list wherever the conversation is held:
- *  a tool works on the piece, never on a screen, so none waits for one to be
- *  open. */
-const ALL_TOOLS = { ...FILM_TOOLS, ...TOOLS, look_at, put_clip, ask_person, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS, ...PICTURE_TOOLS,
-  ...SETTINGS_TOOLS, ...READ_TOOLS, ...PRESET_TOOLS, ...RENDER_TOOLS };
+/** Every tool, by name. The order is the order they are listed and sent in. */
+const ALL_TOOLS = { load_tools: null, ...FILM_TOOLS, ...TOOLS, look_at, check, put_clip, ask_person, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS,
+  ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, ...PRESET_TOOLS, ...RENDER_TOOLS };
 
 /**
  * What the person can allow or refuse in one conversation, and the tools each
  * covers. A tool in no group only reads, and is always allowed: seeing the
- * scene, looking at pictures, reading settings, prompts and the libraries.
+ * film, looking at pictures, reading settings, prompts and the libraries.
  * `test-stagehand-tools.cjs` holds every tool to a group or to `READ_ONLY`, so
  * a new tool cannot slip past the chips unnoticed.
  *
- * A refused group's tools stay in the list the model is sent, and a call to
- * one is answered with why: the model can then tell the person what to turn
- * on, which it could not do for a tool it never saw. Render is the exception:
- * with it off, `ask_render` is not offered at all, since a card nobody wants
- * is all it would make.
+ * A refused group's tools stay in the index, and a call to one is answered
+ * with why: the model can then tell the person what to turn on, which it could
+ * not do for a tool it never heard of. Render is the exception: with it off,
+ * `ask_render` is not offered at all, since a card nobody wants is all it
+ * would make.
  */
 export const GROUPS = {
   film: ["add_objects", "move_object", "resize_object", "describe_object", "copy_object", "remove_objects", "use_set",
@@ -2404,14 +2492,14 @@ export const GROUPS = {
     "set_join", "move_camera", "keep_camera_on", "shake_camera", "walk", "set_seed", "use_preset", "save_preset", "put_clip"],
   frame: ["set_frame"],
   model: ["set_model", "set_route"],
-  pictures: ["make_image", "make_still", "put_picture", "take_off", "change_picture"],
+  pictures: ["make_picture", "put_picture", "take_off", "change_picture"],
   loras: ["set_lora", "remove_lora", "use_style", "remove_style"],
   render: ["ask_render"],
 };
 
 /** The tools that only read, in no group. */
-export const READ_ONLY = ["see_scene", "see_set", "look_overview", "look_from", "look_through_camera", "look_at", "find_loras", "read_lora",
-  "find_styles", "read_settings", "read_prompt", "read_sampling", "find_presets", "ask_person"];
+export const READ_ONLY = ["load_tools", "see_film", "see_shot", "see_set", "look_overview", "look_from", "look_through_camera", "look_at", "check",
+  "find_loras", "read_lora", "find_styles", "read_settings", "read_prompt", "read_sampling", "find_presets", "ask_person"];
 
 const GROUP_OF = Object.fromEntries(Object.entries(GROUPS).flatMap(([group, names]) => names.map((name) => [name, group])));
 
@@ -2425,12 +2513,143 @@ export const GROUP_WORDS = { film: "changes to the film", frame: "the frame", mo
 /** The groups, in the order the chips show them. */
 export const groupsOf = () => Object.keys(GROUPS);
 
-/** The tools as the model is sent them. With render refused, `ask_render` is
- *  left out (see `GROUPS`). */
-export const tools = (off = {}) => Object.entries(ALL_TOOLS)
-  .filter(([name]) => !(groupOf(name) === "render" && off.render === false))
+// ---- the index, and which tools are loaded ----------------------------------------
+//
+// The model starts with `CORE`, sent with full descriptions. Every tool is in
+// the index in `load_tools`' description, one line each, and `load_tools`
+// loads others by name for the rest of the conversation. The index does not
+// change as tools load, so the description stays the same from message to
+// message.
+
+/** The tools every conversation starts with. */
+export const CORE = ["load_tools", "see_film", "see_shot", "look_at", "ask_person", "make_picture", "add_shot", "change_shot"];
+
+/** The index: each tool in one line, by section. */
+const INDEX = [
+  ["The film", {
+    see_film: "read the film in outline: its text, cast, references, sets and every shot in a line",
+    see_shot: "read one shot in full, with its attachments and 3D staging",
+    write_film_text: "write the film's text: its look and setting, sound and music",
+    add_cast: "add somebody to the cast, named in texts as @handle",
+    change_cast: "change a cast member's description, looks or pictures",
+    keep_cast: "keep a cast member in the person's cast library for other films",
+    add_shot: "add a shot with its text, length and join",
+    change_shot: "change a shot's text or length",
+    move_shot: "move a shot to another place",
+    remove_shot: "take a shot out",
+    set_join: "change how a shot joins the one before: picture and sound",
+  }],
+  ["Pictures and clips", {
+    make_picture: "make pictures on the pre-stage; they go nowhere else",
+    change_picture: "make an edited version of a picture, on a pre-stage model that edits",
+    put_picture: "put a picture on a shot (start frame, end frame, reference) or on the film",
+    take_off: "take a picture or a clip off a shot or the film",
+    look_at: "look at a picture or watch a clip",
+    check: "have a second viewer check a picture or a clip against what it was made from",
+    put_clip: "put a clip on a shot, to continue from or as a reference",
+  }],
+  ["Staging a shot in 3D", {
+    use_set: "choose or start the set the 3D tools work on",
+    see_set: "read a set's objects",
+    add_objects: "put objects into the set",
+    move_object: "move or turn an object",
+    resize_object: "change an object's size",
+    describe_object: "change what an object is called, who it plays, how it is drawn",
+    copy_object: "copy an object to other places",
+    remove_objects: "take objects out of the set",
+    look_overview: "look at the whole set",
+    look_from: "look at the set from any point",
+    look_through_camera: "look through a shot's camera at one moment",
+    move_camera: "place a shot's camera and its moves",
+    keep_camera_on: "keep a shot's camera turned to one object",
+    shake_camera: "make a shot's camera shake as if held",
+    walk: "move an object along a path during a shot",
+  }],
+  ["LoRAs and styles", {
+    find_loras: "search the LoRAs on this machine",
+    read_lora: "read about one LoRA",
+    set_lora: "attach or change a LoRA on the film, a shot or a cast member",
+    remove_lora: "take a LoRA off",
+    find_styles: "search the style library",
+    use_style: "put a library style at the front of a text",
+    remove_style: "take a library style off a text",
+  }],
+  ["Settings, presets and renders", {
+    read_settings: "read the video model, frame, checkpoint route and seeds",
+    set_frame: "change the film's frame shape or size",
+    set_model: "render the film with another video model",
+    set_route: "choose which of the model's checkpoints the shots run on",
+    set_seed: "give a shot a seed of its own, or take it away",
+    read_prompt: "read the finished prompt the video model is given",
+    read_sampling: "read the sampler row and the node's seed",
+    find_presets: "look through the person's presets",
+    use_preset: "apply a preset to the film or a shot",
+    save_preset: "keep the film's settings as a preset",
+    ask_render: "offer the person a card to render the film",
+  }],
+  ["Other", {
+    ask_person: "ask the person a question with choices and wait",
+    load_tools: "load tools from this index",
+  }],
+];
+
+/** Whether a tool is offered at all: with render refused, `ask_render` is not. */
+const offered = (name, off) => !(groupOf(name) === "render" && off.render === false);
+
+function indexDoc(off) {
+  const sections = INDEX.map(([title, entries]) => [`${title}:`,
+    ...Object.entries(entries).filter(([name]) => offered(name, off)).map(([name, line]) => `    ${name}: ${line}`)].join("\n"));
+  return `Load tools by name, so that you can call them. You start with ${CORE.filter((name) => name !== "load_tools").join(", ")}. Every tool is listed here; load the ones the request needs, and call them from your next reply on. Loading changes nothing in the node.
+
+${sections.join("\n\n")}
+
+Args:
+    names (list[str]): The tools to load, as named here.
+
+Returns:
+    str: Which were loaded.`;
+}
+
+ALL_TOOLS.load_tools = {
+  properties: { names: strings },
+  required: ["names"],
+  run: (hand, draft, args) => {
+    const asked = (Array.isArray(args.names) ? args.names : [args.names]).map((name) => String(name ?? "").trim()).filter(Boolean);
+    if (!asked.length) throw new Error("names is empty: name the tools to load");
+    const known = asked.filter((name) => Object.hasOwn(ALL_TOOLS, name));
+    const unknown = asked.filter((name) => !known.includes(name));
+    if (!known.length) throw new Error(`there is no tool ${unknown.join(", ")}: the index names them all`);
+    return `Loaded ${known.join(", ")}. Call ${known.length === 1 ? "it" : "them"} from your next reply on.${unknown.length ? ` There is no ${unknown.join(", ")}.` : ""}`;
+  },
+};
+
+/** The tools a conversation has loaded: the core, every tool it has called,
+ *  and every one `load_tools` named. Read off the messages, so a saved
+ *  conversation loads what it had; a name that is no tool now is passed over. */
+export function loadedIn(messages) {
+  const names = new Set(CORE);
+  for (const message of messages ?? []) {
+    for (const call of message?.tool_calls ?? []) {
+      const name = call?.function?.name;
+      if (name !== "load_tools") { if (name) names.add(name); continue; }
+      try {
+        const asked = JSON.parse(call.function.arguments || "{}").names;
+        for (const one of Array.isArray(asked) ? asked : [asked]) names.add(String(one ?? "").trim());
+      } catch { /* a call that could not be read loads nothing */ }
+    }
+  }
+  return new Set([...names].filter((name) => Object.hasOwn(ALL_TOOLS, name)));
+}
+
+/** The tools as the model is sent them: those loaded, in the index's order.
+ *  With render refused, `ask_render` is left out (see `GROUPS`). */
+export const tools = (off = {}, loaded = new Set(CORE)) => Object.entries(ALL_TOOLS)
+  .filter(([name]) => loaded.has(name) && offered(name, off))
   .map(([name, { doc, properties = {}, required = [] }]) =>
-    ({ type: "function", function: { name, description: doc, parameters: { type: "object", properties, required } } }));
+    ({ type: "function", function: { name, description: name === "load_tools" ? indexDoc(off) : doc, parameters: { type: "object", properties, required } } }));
+
+/** Every tool's name, in the order the index lists its sections. */
+export const toolNames = () => Object.keys(ALL_TOOLS);
 
 /** The longest shot the piece's family renders, in seconds. */
 export const longestShot = (timeline) => rulesFor(S.pieceFamily(timeline)).maxSeconds;
@@ -2505,11 +2724,12 @@ function stagedIn(hand, draft, args) {
 /**
  * One conversation about one piece. The caller owns the piece and the window:
  * `timeline()` is the piece, `apply(next)` puts a changed one in its place,
- * `windowState()` is what the user has open and selected, or "", and
+ * `screen()` is what the person has open, `windowState()` is news to say with
+ * the next message (a render card pressed, a group refused), or "", and
  * `told(event)` hears what happens. `request()` is which model to ask, and is
  * the refiner's own answer unless the caller has another. Every exchange has
- * the same prompt and the same tools, wherever the person is: where that is
- * comes in `windowState()`, as something to know, not as a limit.
+ * the same prompt, wherever the person is: where that is comes with a message
+ * when it changed, and the tools sent are the ones loaded (`loadedIn`).
  *
  * What is told, in order: `{kind: "call", id, name, args}` before a call is
  * answered; `{kind: "result", id, name, args, content, refused, changed}` once
@@ -2540,12 +2760,15 @@ export function streamed(was, change) {
 }
 
 export class Stagehand {
-  constructor({ timeline, apply, request = refinerRequest, windowState = () => "", told = () => {}, library = LIBRARY, styles = STYLES,
-    painter = () => null, seed = () => null, allowed = () => ({}), presets = PRESETS, question = null }) {
+  constructor({ timeline, apply, request = refinerRequest, windowState = () => "", screen = () => null, told = () => {}, library = LIBRARY, styles = STYLES,
+    painter = () => null, seed = () => null, allowed = () => ({}), presets = PRESETS, question = null, checking = () => false }) {
     // `question(questions)`: put them to the person and wait; null where there
     // is nobody to ask.
     // `allowed()`: the conversation's groups, `{group: false}` for one refused.
-    Object.assign(this, { timeline, apply, request, windowState, told, library, styles, painter, seed, allowed, presets, question });
+    // `screen()`: what the person has open, `{name, text, pictures}` (the
+    // `*Screen` functions), or null.
+    // `checking()`: whether what is made is checked without being asked.
+    Object.assign(this, { timeline, apply, request, windowState, screen, told, library, styles, painter, seed, allowed, presets, question, checking });
     this.attached = [];     // what the person attached to messages: {name, file, clip, trim, crop}
     this.film = "";         // the finished film of the last render started here
     this.lastWords = "";    // the person's last message, which a check holds a result to
@@ -2553,9 +2776,9 @@ export class Stagehand {
     this.session = `${new Date().toISOString().slice(0, 19).replace(/[^0-9]/g, "-")}-${Math.random().toString(36).slice(2, 8)}`;
     this.messages = [];
     this.logged = 0;
-    this.known = null;      // the scene as the model last knew it
-    this.shown = new Map(); // the cast it has seen: handle -> the file it was shown
-    this.seen = new Set();  // the attachments it has seen, by `attachments`' key
+    this.where = "";        // the screen the model was last told the person is on
+    this.known = "";        // that screen's text, as the model last knew it
+    this.seen = new Set();  // the screens' pictures it has been shown, by key
     this.setId = null;      // the set it is working on
     this.abort = null;
     this.asking = null;     // the backend and model of the message being worked on
@@ -2600,44 +2823,36 @@ export class Stagehand {
     return piece;
   }
 
-  scene() {
-    const timeline = this.timeline();
-    return sceneText(timeline, timeline.sets?.length ? this.setIn(timeline).id : null);
-  }
-
-  /** The cast the model has not seen as they are now, a small picture each.
-   *  -> `[{handle, url}]`. Pictures in a person's message are never thinned
-   *  out of the conversation, so once is enough. */
-  async castPictures() {
-    const timeline = this.timeline(), out = [];
-    for (const member of timeline.subjects ?? []) {
-      const asset = castFile(timeline, member);
-      if (!asset || this.shown.get(member.handle) === asset.filename || out.length === MOST_CAST) continue;
-      const url = await smallPicture(asset);
-      if (!url) continue;
-      this.shown.set(member.handle, asset.filename);
-      out.push({ handle: member.handle, url });
-    }
-    return out;
-  }
-
-  /** The attached files the model has not seen as they are now, a small
-   *  picture each, at most `MOST_ATTACHED` a message. -> `{shown: [{label,
-   *  url, clip}], left}`, `left` counting those kept for the next message.
-   *  Like the cast, once is enough. */
-  async attachedPictures() {
-    const cast = new Set(this.shown.values());
-    const unseen = attachments(this.timeline()).filter((item) => !this.seen.has(item.key) && !cast.has(item.file));
-    const shown = [];
-    let left = 0;
-    for (const item of unseen) {
-      if (shown.length === MOST_ATTACHED) { left += 1; continue; }
-      const url = await attachedPicture(item);
+  /** What is on the person's screen, as far as the model has not been told:
+   *  `{lines, pictures: [{label, url}]}`. A move to another screen is one
+   *  line, then that screen's text; a screen whose text has not changed
+   *  since is not said again. Pictures are shown once each, at most
+   *  `MOST_ATTACHED` a message. */
+  async screenNews() {
+    const now = this.screen?.() ?? null;
+    if (!now) return { lines: [], pictures: [] };
+    const lines = [];
+    if (this.where && now.name && now.name !== this.where) lines.push(`The person moved to ${SCREEN_WORDS[now.name] ?? now.name}.`);
+    if (now.text && now.text !== this.known) lines.push(now.text);
+    this.where = now.name || this.where;
+    this.known = now.text || this.known;
+    const pictures = [];
+    // A picture it made it has been shown already, as p1 and on.
+    const made = new Set(this.made.map((item) => item.file));
+    for (const item of now.pictures ?? []) {
+      if (this.seen.has(item.key) || made.has(item.file) || pictures.length === MOST_ATTACHED) continue;
+      const url = await attachedPicture({ file: item.file, clip: false, crop: item.crop ?? null });
       // A file that is gone is not asked for again until it changes.
       this.seen.add(item.key);
-      if (url) shown.push({ label: item.label, url, clip: item.clip });
+      if (url) pictures.push({ label: item.label, url });
     }
-    return { shown, left };
+    return { lines, pictures };
+  }
+
+  /** The screen's text as it is now, or "": what a tool's answer compares
+   *  against when the person may have changed something meanwhile. */
+  screenText() {
+    return this.screen?.()?.text ?? "";
   }
 
   overview(above = false) {
@@ -2662,7 +2877,6 @@ export class Stagehand {
     this.abort = new AbortController();
     // A change of model applies from the next message, never under this one.
     this.asking = this.request();
-    const scene = this.scene();
     if (own) this.lastWords = words;
     try {
       const attached = [], clips = [], named = [];
@@ -2677,18 +2891,14 @@ export class Stagehand {
         const url = await attachedPicture(held, true);
         if (url) { attached.push(url); named.push(`${held.name} (a picture)`); }
       }
-      const cast = await this.castPictures();
-      const files = await this.attachedPictures();
-      const beside = [named.length && `Attached to this message: ${named.join(", ")}.`, this.windowState(), scene !== this.known ? scene : "",
-        cast.length && `${attached.length ? "After those pictures, s" : "S"}mall pictures of the cast are attached, in this order: ${cast.map(({ handle }) => `@${handle}`).join(", ")}.`,
-        files.shown.length && `${attached.length || cast.length ? "After those, s" : "S"}mall pictures of what is attached to the film are attached, in this order: ${files.shown.map(({ label, clip }) => (clip ? `${label} (${clipWords(false)})` : label)).join("; ")}.`
-          + (files.left ? ` ${files.left} more come with the next message; look_at shows any of them now.` : "")].filter(Boolean);
+      const screen = await this.screenNews();
+      const beside = [named.length && `Attached to this message: ${named.join(", ")}.`, this.windowState(), ...screen.lines,
+        screen.pictures.length && `${attached.length ? "After those, s" : "S"}mall pictures of what is on the screen are attached, in this order: ${screen.pictures.map(({ label }) => label).join("; ")}.`].filter(Boolean);
       const said = [words, ...beside].join("\n\n");
-      attached.push(...cast.map(({ url }) => url), ...files.shown.map(({ url }) => url));
+      attached.push(...screen.pictures.map(({ url }) => url));
       // A plain string where nothing is attached: the one shape every server reads.
       this.messages.push({ role: "user", content: !attached.length && !clips.length ? said
         : [...attached.map((url) => ({ type: "image_url", image_url: { url } })), ...clips, { type: "text", text: said }] });
-      this.known = scene;
       return await this.work();
     } catch (exc) {
       this.release();
@@ -2741,7 +2951,8 @@ export class Stagehand {
         dressed.content = [{ type: "text", text: dressed.content }, shown];
         this.told({ kind: "picture", id: dressed.tool_call_id, url: shown.image_url.url });
       }
-      this.known = this.scene();
+      // What it changed on the screen it knows from the answers.
+      this.known = this.screenText() || this.known;
     }
     throw Object.assign(new Error(`stopped after ${MOST_TURNS} turns`), { limit: MOST_TURNS });
   }
@@ -2779,7 +2990,7 @@ export class Stagehand {
     api.addEventListener(STREAM, hear);
     let body;
     try {
-      const asked = runJob(ROUTE, { session: this.session, ...this.asking, messages: this.messages, tools: tools(this.allowed()), seen: this.logged },
+      const asked = runJob(ROUTE, { session: this.session, ...this.asking, messages: this.messages, tools: tools(this.allowed(), loadedIn(this.messages)), seen: this.logged },
         { onQueued: (id) => { this.queued = id; } });
       // Left behind by a Stop, it still ends, and nobody is listening.
       asked.catch(() => {});
