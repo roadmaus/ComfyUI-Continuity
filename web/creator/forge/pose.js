@@ -41,7 +41,14 @@ export const LIGHTS = [
 // the job first.
 const HIDDEN_DELAY = 2000;
 
-const TAB = crypto.randomUUID();
+// randomUUID exists only in secure contexts (HTTPS or localhost); ComfyUI opened
+// over plain HTTP on a LAN address has to fall back, or the whole creator fails
+// to load. getRandomValues is available in every context.
+const TAB = globalThis.crypto?.randomUUID?.()
+  ?? `tab-${Date.now().toString(36)}-${Array.from(
+    globalThis.crypto.getRandomValues(new Uint8Array(6)),
+    (b) => b.toString(16).padStart(2, "0"),
+  ).join("")}`;
 let modules = null;
 let busy = Promise.resolve();
 
