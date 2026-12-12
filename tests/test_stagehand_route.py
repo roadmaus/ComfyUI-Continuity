@@ -42,7 +42,7 @@ class _Jobs:
 
 PACKAGE = "stagehand_route_test"
 handlers = layout.stub_server()
-pkg = layout.load("prompting", "refine_remote", "stagehand", package=PACKAGE)
+pkg = layout.load("prompting", "refine_remote", "stagehand_skills", "stagehand", package=PACKAGE)
 sys.modules[f"{PACKAGE}.jobs"] = _Jobs
 pkg.jobs = _Jobs
 # The model in ComfyUI and its devices, stood in for: torch is not here.
@@ -88,12 +88,14 @@ check("addressed to the tab that asked", later[0][0], "tab")
 check("with a refusal said as a sentence", pkg.prompting.RefineError in later[0][1], True)
 heard = turned[0][1].pop("heard", None)
 check("and the agent given the request", turned,
-      [(("2026-a", "big", said, [], 0), {"backend": "remote", "eject": True})])
+      [(("2026-a", "big", said, [], 0), {"backend": "remote", "eject": True, "family": None})])
 check("with what the model writes told to the tab that asked, by session",
       (type(heard).__name__, getattr(heard, "session", None)), ("Heard", "2026-a"))
 # An older page still says where it is talking from: that is read past.
 check("a place from an older page is answered", post("/continuity/stagehand", {**body, "place": "reel"})[0], 200)
 check("and not handed on", "place" in turned.pop()[1], False)
+post("/continuity/stagehand", {**body, "family": "ltx25"})
+check("the family on the screen is handed on", turned.pop()[1].get("family"), "ltx25")
 del later[1:]
 
 for label, change, said_as in (
@@ -184,5 +186,22 @@ with tempfile.TemporaryDirectory() as root:
     check("mark pins it", post("/continuity/stagehand/mark", {"session": "2026-k", "pinned": True})[1]["pinned"], True)
     check("forget deletes it", post("/continuity/stagehand/forget", {"session": "2026-k"}), (200, {"forgotten": True}))
     check("and it is gone", os.path.isdir(os.path.join(root, "2026-k")), False)
+
+# The model skills, read from a folder of the test's own.
+with tempfile.TemporaryDirectory() as root:
+    pkg.stagehand_skills.ROOT = root
+    os.makedirs(os.path.join(root, "h3"))
+    with open(os.path.join(root, "h3", "heavy.md"), "w", encoding="utf-8") as handle:
+        handle.write("# H3 (heavy)\nLong.\n")
+
+    def skill(**query):
+        response = asyncio.run(handlers["/continuity/stagehand/skill"](Get(**query)))
+        return response.status, json.loads(response.text)
+
+    check("skill answers with the file", skill(family="h3", level="heavy"), (200, {"text": "# H3 (heavy)\nLong."}))
+    check("a level that is missing is said plainly", skill(family="h3", level="light"),
+          (404, {"error": "h3 has no light skill; it has heavy"}))
+    check("an unknown family lists the ones there are", skill(family="krea2", level="light")[1]["error"],
+          'no skill files for "krea2". Families with skills: h3')
 
 passed("the stagehand's doors answer as a chat turn's do")

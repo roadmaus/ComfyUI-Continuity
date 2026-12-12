@@ -7,6 +7,8 @@ not do: hold the server's key, and keep a log. There is one prompt,
 `prompts/stagehand/stagehand.txt`, and it goes in front of every exchange as it
 is, wherever the person is talking from: the browser sends one list of tools
 from everywhere, and says where the person is in the conversation itself.
+After the prompt comes the light card of the family on the person's screen,
+when that family has one (`stagehand_skills`, read from disk each exchange).
 
 **Two ways of asking.** A server is asked with native tool calls: the
 conversation goes as the browser holds it, with the tools as `tools`. A model
@@ -36,7 +38,7 @@ import shutil
 import threading
 import time
 
-from . import refine_remote, stagehand_clip
+from . import refine_remote, stagehand_clip, stagehand_skills
 from .families import refine
 
 SESSION = re.compile(r"[a-z0-9-]{4,64}")
@@ -190,6 +192,7 @@ class _Session:
         self.fenced = False  # the server refused tools, and is asked in plain JSON
         self.moved = False   # the server refused a picture in a tool's answer
         self.tools = ""      # the names of the tools the log last wrote down
+        self.system = ""     # the system text the log last wrote down
         self.frames_said = False  # the person was told a clip goes as frames
 
 
@@ -203,6 +206,14 @@ def system():
         with open(os.path.join(_PROMPTS, PROMPT), "r", encoding="utf-8") as handle:
             _read["system"] = handle.read().strip()
     return _read["system"]
+
+
+def prompt(family=None):
+    """The system text of one exchange: the prompt, then the card of the
+    family the person is working with, read from disk now
+    (`stagehand_skills`). A family with no card adds nothing."""
+    card = stagehand_skills.card(family) if family else ""
+    return f"{system()}\n\n{card}" if card else system()
 
 
 def fenced_prompt():
@@ -275,7 +286,7 @@ def _sweep(root):
 
 
 def turn(session, model, messages, tools, seen, backend="remote", eject=False, reasoning=None,
-         root=None, ask=None, write=None, fenced=False, heard=None):
+         root=None, ask=None, write=None, fenced=False, heard=None, family=None):
     """One exchange -> the reply, as a chat-completions server gives one.
 
     `ask(model, conversation, tools, reasoning=, held=)` is a server asked with
@@ -295,6 +306,9 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
 
     `heard` is a `Heard`, told what a server writes while it writes it. A
     model in ComfyUI is heard through `write`, which the route builds with it.
+
+    `family` is the family on the person's screen; its light card goes after
+    the system prompt (`prompt`).
     """
     if not SESSION.fullmatch(session):
         raise ValueError("bad session id")
@@ -312,7 +326,7 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
         if backend != "remote" and write is None:
             raise refine.RefineError("a model in ComfyUI is asked on ComfyUI's queue")
         body = _exchange(state, session, model, messages, tools, seen, backend, reasoning,
-                         root or log_root(), ask or refine_remote.converse, held, write, fenced, heard)
+                         root or log_root(), ask or refine_remote.converse, held, write, fenced, heard, family)
         over = not body["choices"][0]["message"].get("tool_calls")
         return body
     finally:
@@ -325,7 +339,7 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
             refine_remote.unload(model)
 
 
-def _exchange(state, session, model, messages, tools, seen, backend, reasoning, root, ask, held, write, fenced, heard):
+def _exchange(state, session, model, messages, tools, seen, backend, reasoning, root, ask, held, write, fenced, heard, family=None):
     folder = os.path.join(root, session)
     new = not os.path.isdir(folder)
     os.makedirs(folder, exist_ok=True)
@@ -337,11 +351,13 @@ def _exchange(state, session, model, messages, tools, seen, backend, reasoning, 
             log.flush()
 
         start = max(int(seen), state.logged)
-        # Again when the tools changed: the render chip takes one out.
+        front = prompt(family)
+        # Again when the tools changed (the render chip takes one out), or the
+        # system text did (another family's card, or a card edited on disk).
         names = ",".join(str((tool.get("function") or {}).get("name", "")) for tool in tools if isinstance(tool, dict))
-        if not start or state.tools != names:
-            write_log("tools", backend=backend, model=model, system=system(), tools=tools)
-        state.tools = names
+        if not start or state.tools != names or state.system != front:
+            write_log("tools", backend=backend, model=model, system=front, tools=tools)
+        state.tools, state.system = names, front
         for at in range(start, len(messages)):
             write_log("message", message=_readable(messages[at], folder, str(at)))
         state.logged = len(messages)
@@ -370,14 +386,14 @@ def _exchange(state, session, model, messages, tools, seen, backend, reasoning, 
                     state.frames_said, note = True, NO_VIDEO
             if not (local or fenced or state.fenced):
                 try:
-                    body = _native(state, ask, model, sent, tools, reasoning, held, heard)
+                    body = _native(state, ask, model, sent, tools, reasoning, held, heard, front)
                 except refine_remote.ServerError as exc:
                     if not _refuses_tools(exc):
                         raise
                     # Said once, and remembered for the conversation.
                     state.fenced, note = True, " ".join(filter(None, [note, NO_TOOLS]))
             if body is None:
-                body = _fenced(written, sent, tools, local)
+                body = _fenced(written, sent, tools, local, front)
         except Exception as exc:
             if held.closed:
                 write_log("stopped", seconds=time.time() - started)
@@ -412,7 +428,7 @@ def _refuses_tools(exc):
     return exc.code in (400, 404, 422, 501) and "tool" in str(exc.detail).lower() and "image" not in str(exc.detail).lower()
 
 
-def _native(state, ask, model, sent, tools, reasoning, held, heard=None):
+def _native(state, ask, model, sent, tools, reasoning, held, heard=None, front=None):
     """The conversation as it is, with the tools as `tools`.
 
     A server that will not take a picture in a tool's answer refuses the whole
@@ -421,7 +437,8 @@ def _native(state, ask, model, sent, tools, reasoning, held, heard=None):
     """
     # A video in a tool's answer is moved from the start; a picture only once a
     # server has refused one there.
-    conversation = [{"role": "system", "content": system()},
+    front = front or system()
+    conversation = [{"role": "system", "content": front},
                     *(moved(sent) if state.moved else moved(sent, only=("video_url",)))]
     listening = {"heard": heard} if heard is not None else {}
     try:
@@ -434,7 +451,7 @@ def _native(state, ask, model, sent, tools, reasoning, held, heard=None):
     if heard is not None:
         heard.again()
     try:
-        body = ask(model, [{"role": "system", "content": system()}, *moved(sent)], tools,
+        body = ask(model, [{"role": "system", "content": front}, *moved(sent)], tools,
                    reasoning=reasoning, held=held, **listening)
     except refine_remote.ServerError:
         # Not the pictures, then: the server's first words are the ones to hear.
@@ -628,13 +645,13 @@ class Unreadable(ValueError):
     """A fenced reply that names neither calls nor words, with why."""
 
 
-def fenced_system(tools):
+def fenced_system(tools, front=None):
     """The system text of the fenced form: the prompt, how to reply, and each
     tool's name and docstring as `stagehand.js` writes them. One source for
     both ways of asking."""
     described = "\n\n".join(f"## {tool['function']['name']}\n{tool['function'].get('description', '').strip()}"
                             for tool in tools)
-    return f"{system()}\n\n{fenced_prompt()}\n\n{described}"
+    return f"{front or system()}\n\n{fenced_prompt()}\n\n{described}"
 
 
 def _as_fence(message):
@@ -769,10 +786,10 @@ def read(reply, at=0):
     raise Unreadable('the object has to hold "calls", a list with at least one call, or "say", your words.')
 
 
-def _fenced(written, messages, tools, fold):
+def _fenced(written, messages, tools, fold, front=None):
     """One exchange in the fenced form. A reply that cannot be read is asked
     for once more with the reason; a second ends the message."""
-    system_text, asked = fenced_system(tools), turns(messages, fold=fold)
+    system_text, asked = fenced_system(tools, front), turns(messages, fold=fold)
     raw = [written(system_text, asked)]
     try:
         message = read(raw[0], len(messages))

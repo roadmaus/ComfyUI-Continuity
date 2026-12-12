@@ -550,6 +550,24 @@ the whole film, the same text as **What the model reads**, and the sampler row
 with the node's seed. Ask it why a shot came out as it did and it will usually
 start there.
 
+### How it prompts each model
+
+Each model family can have prompting notes for Stagehand in
+`creator/prompts/stagehand/skills/<family>/`, where `<family>` is the family
+id (`h3`, `ltx25`, `krea2` and so on):
+
+- `light.md` is a short card in four sections: Form, Required, Pitfalls, and
+  Load heavy when. The card of the family on your screen goes into every
+  message: the pre-stage's model on the pre-stage, and the film's video model
+  everywhere else.
+- `heavy.md` is the full version. Stagehand reads it, or another family's card,
+  with its `load_model_skill` tool when it decides it needs it.
+
+The files are read on every message, so an edit counts from the next one
+without restarting ComfyUI. The pack ships them with headings only, and a file
+with only headings counts as missing: for that family Stagehand is told nothing
+extra.
+
 When the film is ready and you want to see it, Stagehand can offer a render: a
 card in the conversation with the model, the shots, the length and the frame,
 and **Render** and **Not yet**. Nothing is queued until you press Render, which

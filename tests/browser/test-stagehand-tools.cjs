@@ -38,7 +38,7 @@ const NAMES = ['load_tools', 'see_film', 'see_shot', 'add_cast', 'change_cast', 
   'look_overview', 'look_from', 'look_through_camera', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk',
   'look_at', 'check', 'put_clip', 'ask_person', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
   'find_styles', 'use_style', 'remove_style', 'make_picture', 'put_picture', 'take_off', 'change_picture',
-  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'find_presets', 'use_preset', 'save_preset', 'ask_render'];
+  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'load_model_skill', 'find_presets', 'use_preset', 'save_preset', 'ask_render'];
 // What a conversation starts with, in that order; the rest are loaded.
 const CORE = ['load_tools', 'see_film', 'see_shot', 'add_shot', 'change_shot', 'look_at', 'ask_person', 'make_picture'];
 
@@ -104,6 +104,12 @@ async function stopped(count) {
       if (url.pathname === '/continuity/stagehand/stop') {
         stops.push(JSON.parse(route.request().postData()).session);
         return json({ stopped: false });
+      }
+      if (url.pathname === '/continuity/stagehand/skill') {
+        const family = url.searchParams.get('family'), level = url.searchParams.get('level');
+        if (family === 'h3' && level === 'heavy') return json({ text: '# MiniMax H3 (heavy)\nThe long form.' });
+        if (family === 'h3') return json({ error: 'h3 has no light skill; it has heavy' }, 404);
+        return json({ error: `no skill files for "${family}". Families with skills: h3` }, 404);
       }
       if (url.pathname === '/continuity/stagehand/review') {
         reviews.push(JSON.parse(route.request().postData()).task);
@@ -591,7 +597,7 @@ async function stopped(count) {
     assert.equal(sent.length, 2);
     const { session, messages, tools, ...asked } = sent[0];
     assert.match(session, /^[a-z0-9-]{4,64}$/);
-    assert.deepEqual(asked, { backend: 'remote', model: 'big', device: '', eject: true, seen: 0, client_id: 'tab-1' });
+    assert.deepEqual(asked, { backend: 'remote', model: 'big', device: '', eject: true, seen: 0, family: 'h3', client_id: 'tab-1' });
     assert.deepEqual(tools.map((tool) => tool.function.name), CORE);
     // No screen: nothing of the piece is pushed, however much is in it.
     assert.deepEqual(messages, [{ role: 'user', content: 'Build a street.\n\nOpen: nothing is selected.' }]);
@@ -1297,6 +1303,23 @@ async function stopped(count) {
     refusedWith(await one('make_picture', { text: '@keeper', from: ['p1', 'p2'] }), 'reads at most 2 pictures beside the words, and a cast member named with a picture is one');
     await page.evaluate(() => { window.painter = null; });
     assert.deepEqual(PICTURE_NAMES.filter((name) => !called.has(name)), [], 'every picture tool was called');
+  });
+
+  await check('each exchange names the family on the screen, and load_model_skill reads the server', async () => {
+    const film = await page.evaluate(() => window.S.pieceFamily(window.piece()));
+    await say('hello', []);
+    assert.equal(sent.at(-1).family, film, 'with no screen, the film\'s family');
+    await page.evaluate(() => { window.screenNow = { name: 'prestage', text: 'The person is on the pre-stage.', pictures: [], family: 'krea2' }; });
+    await say('hello', []);
+    assert.equal(sent.at(-1).family, 'krea2', 'the screen\'s own family');
+    await page.evaluate(() => { window.screenNow = { name: 'prestage', text: 'No pre-stage node.', pictures: [], family: null }; });
+    await say('hello', []);
+    assert.equal(sent.at(-1).family, null, 'a screen with no family names none');
+    await page.evaluate(() => { window.screenNow = null; });
+    assert.equal(await page.evaluate(() => window.H.timelineScreen(window.piece()).family), film);
+    assert.equal((await one('load_model_skill', { family: 'h3', level: 'heavy' })).text, '# MiniMax H3 (heavy)\nThe long form.');
+    refusedWith(await one('load_model_skill', { family: 'h3', level: 'light' }), 'h3 has no light skill; it has heavy');
+    refusedWith(await one('load_model_skill', { family: 'nope', level: 'light' }), 'Families with skills: h3');
   });
 
   await check('every tool was called', async () => {

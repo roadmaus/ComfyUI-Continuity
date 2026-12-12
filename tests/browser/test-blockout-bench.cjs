@@ -1022,7 +1022,7 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     assert.deepEqual(await lines(), ['user: Add a crate and make shot 1 longer.', 'working: Working']);
     assert.deepEqual([(await handState()).send, (await handState()).box], [['Stop', false], true]);
     const { session, messages, tools, seen, client_id, ...asked } = hand.sent[0];
-    assert.deepEqual(asked, { backend: 'remote', model: 'Bonsai-27B', device: '', eject: true });
+    assert.deepEqual(asked, { backend: 'remote', model: 'Bonsai-27B', device: '', eject: true, family: 'h3' });
     // The bench says what it has open: the shot in full and the set on the
     // glass, and nothing of the rest of the film.
     assert.match(messages[0].content, /^Add a crate and make shot 1 longer\.\n\nThe person is on the blockout bench, where shots are staged in 3D\.\nIt has shot 1 open, at 0 s\. The glass shows the set "Kitchen"\. Nothing is selected\. The frame is \d+ by \d+\. The longest shot this film's model renders is 60 s\.\nShot 1: 5 s, staged in 3D on set "Kitchen", has a kept take that a change to the shot releases\. Text: /);

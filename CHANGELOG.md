@@ -6,6 +6,20 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stagehand can be given prompting notes per model family: a short card it always has for the
+family on the screen, and a heavy version it loads when it needs it.** Each family gets a folder
+under `creator/prompts/stagehand/skills/`, named by its registry id, with `light.md` (four fixed
+sections) and `heavy.md` (free-form). Each `*Screen` object now names its family (the pre-stage's
+still family, the film's family elsewhere), every exchange sends it, and `stagehand.prompt` appends
+that family's card to the system prompt for both native tool calls and the fenced form. The new
+`load_model_skill(family, level)` tool, in the index under settings, reads a file through
+`/continuity/stagehand/skill`; an unknown family is answered with the families that have files,
+and a missing level with the one that exists. Files are read from disk on every use
+(`creator/stagehand_skills.py`), so an edit counts from the next exchange. The stubs ship with
+headings only, and a headings-only file counts as missing, so nothing changes until a card is
+written. The folder is not `creator/skills/`, which holds the refiner's own skills. Spec:
+`specs/stagehand-model-skills-spec.md`.
+
 **Stagehand is told only what is on the person's screen, starts with a few tools and loads the
 rest from an index, and treats a picture as worth as much as a film.** Asked for a still on the
 pre-stage, it used to tie the picture to whatever shot was loaded: every message carried the

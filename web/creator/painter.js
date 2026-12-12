@@ -21,7 +21,7 @@
 // are the queue's, and a picture asked for while a render runs waits its turn.
 
 import { api } from "../../../scripts/api.js";
-import { family as familyOf } from "./manifest.js";
+import { family as familyOf, stillFamily } from "./manifest.js";
 import { queueNode, watchSubmittedPrompts, cancelPrompt } from "./queue.js";
 import * as S from "./state.js";
 
@@ -50,7 +50,7 @@ const outputName = (saved) => `${saved.subfolder ? `${saved.subfolder}/` : ""}${
  * What a pre-stage node can be asked for. -> null where there is no node or it
  * has no body yet.
  *
- * `label` is its model's name; `maxPictures` how many pictures it reads beside
+ * `label` is its model's name and `family` its family id; `maxPictures` how many pictures it reads beside
  * the words, 0 on one that reads none; `edits` whether it can change a picture
  * in place; `prompt` what its prompt reads now; `refs` the pictures loaded into
  * it and `subjects` its cast; `picture` the file of the picture it shows, or
@@ -69,6 +69,7 @@ export function painterOf(node) {
   const reads = () => (S.PRESTAGE_REFS[own().arch]?.reads ? S.preStageMaxRefs(own()) : 0);
   return {
     get label() { return labelOf(own().arch); },
+    get family() { return familyIdOf(own().arch); },
     get maxPictures() { return reads(); },
     get edits() { return Boolean(S.PRESTAGE_REFS[own().arch]?.editFirst) && reads() > 0; },
     get aspect() { return own().aspect; },
@@ -116,6 +117,16 @@ function lightUp(body) {
   if (!box) return;
   box.classList.add("mmc-st-lit");
   setTimeout(() => box.classList.remove("mmc-st-lit"), 1600);
+}
+
+/** The family id a pre-stage arch resolves to ("minimax" is MiniMax H3
+ *  Image), or null for one the catalog does not know. */
+function familyIdOf(arch) {
+  try {
+    return stillFamily(arch).id;
+  } catch {
+    return null;
+  }
 }
 
 function labelOf(arch) {

@@ -18,6 +18,10 @@
 //   extra state. A call to a tool that is not loaded yet runs anyway.
 // - Rules live in the description of the tool they apply to, not in the
 //   system prompt (`creator/prompts/stagehand/stagehand.txt`).
+// - Model skills: each screen names its family (`family` on the `*Screen`
+//   objects), every exchange sends it, and the server appends that family's
+//   light card to the system prompt (`creator/stagehand_skills.py`).
+//   `load_model_skill` reads the heavy version, or another family's card.
 //
 // Each tool's docstring says what it does, what it takes and what it answers.
 // A tool does one small thing, checks it, and answers with what now stands
@@ -193,7 +197,7 @@ const quoted = (words, most = 600) => (words.length > most ? `${words.slice(0, m
 /** The pre-stage: its model, prompt, the pictures loaded into it, the cast it
  *  names, and the picture it shows. Nothing about the film. */
 export function preStageScreen(painter) {
-  if (!painter) return { name: "prestage", text: "The person is on the pre-stage, but there is no pre-stage node beside this film, so no picture can be made.", pictures: [] };
+  if (!painter) return { name: "prestage", text: "The person is on the pre-stage, but there is no pre-stage node beside this film, so no picture can be made.", pictures: [], family: null };
   const prompt = String(painter.prompt ?? "").trim();
   const refs = (painter.refs ?? []).filter((ref) => ref?.filename);
   const cast = (painter.subjects ?? []).map((member) => castWords(member));
@@ -210,6 +214,7 @@ export function preStageScreen(painter) {
       painter.picture ? "" : "It shows no picture yet.",
     ].filter(Boolean).join(" "),
     pictures,
+    family: painter.family ?? null,
   };
 }
 
@@ -220,12 +225,12 @@ export function shotScreen(timeline, facts = "") {
   const shots = timeline.segments.length;
   const lead = shots === 1 ? "The person is on the Shot step, writing the film's only shot." : `The person is on the Shot step, which shows the strip of ${shots} shots.`;
   const pictures = shots === 1 ? attachments(timeline).filter((item) => !item.clip).map((item) => ({ key: item.key, label: item.label, file: item.file, crop: item.crop })) : [];
-  return { name: "shot", text: [lead, facts, sceneText(timeline)].filter(Boolean).join("\n"), pictures };
+  return { name: "shot", text: [lead, facts, sceneText(timeline)].filter(Boolean).join("\n"), pictures, family: S.pieceFamily(timeline) };
 }
 
 /** The timeline: the whole film, and what is selected. */
 export function timelineScreen(timeline, selected = "", facts = "") {
-  return { name: "timeline", text: ["The person is on the timeline.", selected, facts, sceneText(timeline)].filter(Boolean).join("\n"), pictures: [] };
+  return { name: "timeline", text: ["The person is on the timeline.", selected, facts, sceneText(timeline)].filter(Boolean).join("\n"), pictures: [], family: S.pieceFamily(timeline) };
 }
 
 /** The blockout bench: what the host says it has open, the open shot in
@@ -237,6 +242,7 @@ export function benchScreen(timeline, { said = "", index = null, setId = null } 
     text: ["The person is on the blockout bench, where shots are staged in 3D.", said,
       segment && !S.isClip(segment) ? shotText(timeline, index) : "", setId ? setText(timeline, setId) : ""].filter(Boolean).join("\n"),
     pictures: [],
+    family: S.pieceFamily(timeline),
   };
 }
 
@@ -2469,9 +2475,33 @@ Returns:
   },
 };
 
+/** How a family wants to be prompted, from the files on the server
+ *  (`creator/stagehand_skills.py`), read from disk on each call. */
+const load_model_skill = {
+  doc: `Read how a model family wants its prompts written. The card of the family on the person's screen is already in your instructions when it has one; call this for its heavy version (the full structure and special cases), or for the card of another family.
+
+Args:
+    family (str): The family id, as read_settings names it (h3, ltx25, krea2, ...).
+    level (str): "light" for the short card, "heavy" for the full version.
+
+Returns:
+    str: The skill's text, or which families and levels there are.`,
+  properties: { family: { type: "string" }, level: { type: "string", enum: ["light", "heavy"] } },
+  required: ["family", "level"],
+  ready: async (hand, args) => {
+    const query = new URLSearchParams({ family: String(args.family ?? ""), level: String(args.level ?? "") });
+    const response = await api.fetchApi(`${ROUTE}/skill?${query}`);
+    const body = await response.json().catch(() => ({}));
+    if (body.error) throw new Error(body.error);
+    if (!response.ok || typeof body.text !== "string") throw new Error(`the skill could not be read (${response.status})`);
+    return body.text;
+  },
+  run: (hand, draft, args, text) => text,
+};
+
 /** Every tool, by name. The order is the order they are listed and sent in. */
 const ALL_TOOLS = { load_tools: null, ...FILM_TOOLS, ...TOOLS, look_at, check, put_clip, ask_person, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS,
-  ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, ...PRESET_TOOLS, ...RENDER_TOOLS };
+  ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, load_model_skill, ...PRESET_TOOLS, ...RENDER_TOOLS };
 
 /**
  * What the person can allow or refuse in one conversation, and the tools each
@@ -2499,7 +2529,7 @@ export const GROUPS = {
 
 /** The tools that only read, in no group. */
 export const READ_ONLY = ["load_tools", "see_film", "see_shot", "see_set", "look_overview", "look_from", "look_through_camera", "look_at", "check",
-  "find_loras", "read_lora", "find_styles", "read_settings", "read_prompt", "read_sampling", "find_presets", "ask_person"];
+  "find_loras", "read_lora", "find_styles", "read_settings", "read_prompt", "read_sampling", "load_model_skill", "find_presets", "ask_person"];
 
 const GROUP_OF = Object.fromEntries(Object.entries(GROUPS).flatMap(([group, names]) => names.map((name) => [name, group])));
 
@@ -2581,6 +2611,7 @@ const INDEX = [
     set_route: "choose which of the model's checkpoints the shots run on",
     set_seed: "give a shot a seed of its own, or take it away",
     read_prompt: "read the finished prompt the video model is given",
+    load_model_skill: "read how a model family wants its prompts written: its card, or the heavy version",
     read_sampling: "read the sampler row and the node's seed",
     find_presets: "look through the person's presets",
     use_preset: "apply a preset to the film or a shot",
@@ -2849,6 +2880,18 @@ export class Stagehand {
     return { lines, pictures };
   }
 
+  /** The family on the person's screen, whose light card the server puts in
+   *  front: the screen's own, or the film's where no screen is open. */
+  family() {
+    const now = this.screen?.() ?? null;
+    if (now && "family" in now) return now.family ?? null;
+    try {
+      return S.pieceFamily(this.timeline()) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   /** The screen's text as it is now, or "": what a tool's answer compares
    *  against when the person may have changed something meanwhile. */
   screenText() {
@@ -2990,7 +3033,8 @@ export class Stagehand {
     api.addEventListener(STREAM, hear);
     let body;
     try {
-      const asked = runJob(ROUTE, { session: this.session, ...this.asking, messages: this.messages, tools: tools(this.allowed(), loadedIn(this.messages)), seen: this.logged },
+      const asked = runJob(ROUTE, { session: this.session, ...this.asking, messages: this.messages, tools: tools(this.allowed(), loadedIn(this.messages)), seen: this.logged,
+        family: this.family() },
         { onQueued: (id) => { this.queued = id; } });
       // Left behind by a Stop, it still ends, and nobody is listening.
       asked.catch(() => {});

@@ -9,7 +9,7 @@ import json
 from aiohttp import web
 from server import PromptServer
 
-from .. import jobs, models as core_models, refine_local, stagehand, stagehand_review
+from .. import jobs, models as core_models, refine_local, stagehand, stagehand_review, stagehand_skills
 from ..families import refine
 from ..guard import same_origin
 
@@ -49,6 +49,12 @@ def _writer(body, temperature, heard=None):
     return write
 
 
+def _family(body):
+    """The family on the person's screen, or None. An older page sends none."""
+    family = body.get("family")
+    return family if isinstance(family, str) and family else None
+
+
 def _local(body):
     """One exchange on the model in ComfyUI. -> the reply, as a server gives one.
 
@@ -58,7 +64,7 @@ def _local(body):
     heard = _heard(body["session"], body.get("client_id"))
     write = _writer(body, stagehand.FENCED_TEMPERATURE, heard)
     return stagehand.turn(body["session"], body["model"], body["messages"], body["tools"], int(body["seen"]),
-                          backend="local", write=write, heard=heard)
+                          backend="local", write=write, heard=heard, family=_family(body))
 
 
 def _job(body):
@@ -119,8 +125,9 @@ async def review(request):
 @PromptServer.instance.routes.post("/continuity/stagehand")
 @same_origin
 async def take_turn(request):
-    """`{session, backend, model, device, eject, messages, tools, seen, client_id}`
-    -> an id, and the reply on the socket.
+    """`{session, backend, model, device, eject, messages, tools, seen, family, client_id}`
+    -> an id, and the reply on the socket. `family` is the family on the
+    person's screen, whose light card goes in front (`stagehand_skills`).
 
     As a chat turn is answered, and for its reasons (`jobs.py`). A server is off
     the queue: `{"answer_id": id}`, and the reply as `mmc_answer`, since a model
@@ -151,7 +158,7 @@ async def take_turn(request):
     heard = _heard(session, body.get("client_id"))
     answer_id = jobs.answer_later(
         lambda: stagehand.turn(session, model, messages, tools, seen, backend=backend,
-                               eject=body.get("eject") is True, heard=heard),
+                               eject=body.get("eject") is True, heard=heard, family=_family(body)),
         body.get("client_id"), (refine.RefineError, ValueError))
     return web.json_response({"answer_id": answer_id})
 
@@ -195,6 +202,17 @@ async def keep_talk(request):
         return web.json_response(await _off_loop(stagehand.keep, session, talk))
     except ValueError as problem:
         return web.json_response({"error": str(problem)}, status=400)
+
+
+@PromptServer.instance.routes.get("/continuity/stagehand/skill")
+async def model_skill(request):
+    """`?family=&level=` -> `{"text"}`, or `{"error"}` with a sentence for the
+    model. What `load_model_skill` answers with; read from disk each call."""
+    try:
+        text = await _off_loop(stagehand_skills.load, request.query.get("family", ""), request.query.get("level", ""))
+    except ValueError as problem:
+        return web.json_response({"error": str(problem)}, status=404)
+    return web.json_response({"text": text})
 
 
 @PromptServer.instance.routes.get("/continuity/stagehand/talks")
