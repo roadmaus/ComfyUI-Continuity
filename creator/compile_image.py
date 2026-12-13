@@ -31,6 +31,7 @@ gets a `format_prompt` hook and Ideogram's wraps the prose into the schema
 through untouched.
 """
 
+import json
 import re
 from dataclasses import dataclass, field
 
@@ -461,6 +462,54 @@ def _cite_refs(prompt, refs, noun=REFS_NOUN, citation=REFS_CITATION):
     return HANDLE_RE.sub(lambda m: labels.get(m.group(1), m.group(0)), prompt)
 
 
+# ---- a prompt that is a JSON layout -----------------------------------------
+#
+# Two families take a prompt that can be a JSON object rather than prose:
+# MOSS-Image's layout (`summary.caption` and boxed `items`) and Ideogram's
+# caption schema pasted whole. The cast and the trigger words are written into
+# the prompt as text, and written into a layout as plain text they break it: a
+# description with a quotation mark in it closes the JSON string it was put
+# in, and a trigger word put in front means the prompt no longer opens with
+# `{`. Either way the model reads the whole object as broken prose, without a
+# word said. So a layout is written into the way JSON is: a description goes
+# in escaped, and the trigger words go at the front of the field that is the
+# whole picture's caption. `@handles` stay how a layout names the cast, as they
+# are everywhere else.
+
+# The field that describes the whole picture, per schema, most specific first:
+# MOSS-Image's `summary.caption`, then Ideogram's `high_level_description`.
+_LAYOUT_CAPTIONS = (("summary", "caption"), ("high_level_description",))
+
+
+def layout_of(prompt):
+    """The prompt as a JSON object if it is one -> dict, else None."""
+    text = str(prompt or "").strip()
+    if not text.startswith("{"):
+        return None
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _with_triggers(prompt, triggers):
+    """The prompt with the trigger words in front: of the prose, or of a
+    layout's caption, which keeps the layout a layout. A layout with no
+    caption field to carry them gets them in front, as before."""
+    layout = layout_of(prompt)
+    if layout is not None:
+        for path in _LAYOUT_CAPTIONS:
+            holder = layout
+            for key in path[:-1]:
+                holder = holder.get(key) if isinstance(holder, dict) else None
+            if isinstance(holder, dict) and isinstance(holder.get(path[-1]), str):
+                caption = holder[path[-1]].strip()
+                holder[path[-1]] = ", ".join(triggers) + (f", {caption}" if caption else "")
+                return json.dumps(layout, ensure_ascii=False)
+    return f"{', '.join(triggers)}, {prompt}"
+
+
 def cast_into_still(data, family_id, space=None, takes_pictures=True):
     """Expand the cast members the prompt names into the still's own terms.
 
@@ -503,6 +552,9 @@ def cast_into_still(data, family_id, space=None, takes_pictures=True):
     except subjects.SubjectError as exc:
         raise CompileError(str(exc)) from exc
     prompt = str(data.get("prompt") or "")
+    # In a layout the handle sits inside a JSON string, so what stands in for
+    # it is escaped as one (see `layout_of`).
+    layout = layout_of(prompt) is not None
     cited = subjects.cited(cast, [prompt])
     refs = [dict(r) for r in data.get("refs") or [] if isinstance(r, dict) and r.get("handle")]
     by_handle = {str(r["handle"]): r for r in refs}
@@ -544,7 +596,10 @@ def cast_into_still(data, family_id, space=None, takes_pictures=True):
                 f"@{subject.handle} has no picture a still can be given here "
                 f"and no description — describe them, or cite one of their "
                 f"pictures in words.")
-        prompt = re.sub(rf"@{re.escape(subject.handle)}\b", stood, prompt)
+        if layout:
+            stood = json.dumps(stood, ensure_ascii=False)[1:-1]
+        # A function, not a template: a backslash in a description is text.
+        prompt = re.sub(rf"@{re.escape(subject.handle)}\b", lambda _: stood, prompt)
         worn += [dict(entry) for entry in subject.loras]
 
     # A picture of theirs the prompt writes by handle stays, whoever they are.
@@ -675,7 +730,7 @@ def compile_prestage(data, family, image_size_lookup=None):
     # the video compile — a word only counts if its LoRA is actually in the run.
     triggers = collect_triggers(active)
     if triggers:
-        prompt = f"{', '.join(triggers)}, {prompt}"
+        prompt = _with_triggers(prompt, triggers)
     # A family whose model reads something other than prose says so with
     # `format_prompt` — Ideogram's is the JSON caption schema it was trained
     # on. After the triggers, so a trigger word lands inside the caption.

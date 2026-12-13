@@ -6,6 +6,19 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**A JSON layout prompt keeps its cast and its LoRA trigger words without breaking.** A still
+family with no picture input (MOSS-Image, Ideogram) gets each cast member's description in place
+of their `@handle`, and that was a plain text replace. Inside a MOSS-Image layout or a pasted
+Ideogram caption, the handle sits in a JSON string, so a description with a quotation mark in it
+closed the string early and the model read the whole object as broken prose. Trigger words had the
+same effect from the other side: put in front of the prompt, they stopped it from opening with `{`.
+`compile_image.cast_into_still` now escapes the description when the prompt is a JSON object.
+`compile_prestage` puts trigger words at the front of the layout's caption (`summary.caption`, or
+Ideogram's `high_level_description`) and falls back to the front of the prompt where there is
+neither. The replace also takes the description as text now, so a backslash in one is no longer
+read as a regex escape in prose either. MOSS-Image also has a Stagehand card: write a long caption,
+quote every visible word, and name the cast by `@handle`, in layouts too.
+
 **Stagehand can be given prompting notes per model family: a short card it always has for the
 family on the screen, and a heavy version it loads when it needs it.** Each family gets a folder
 under `creator/prompts/stagehand/skills/`, named by its registry id, with `light.md` (four fixed

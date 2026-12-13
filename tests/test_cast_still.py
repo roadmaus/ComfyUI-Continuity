@@ -8,6 +8,7 @@ node and the chat's room both run. Runs standalone, like `test_cast_lora.py`.
     python3 tests/test_cast_still.py
 """
 
+import json
 import os
 import sys
 
@@ -18,9 +19,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import FAILURES, check, passed
 
 _pkg = layout.load("canvas", "registry", "contextir", "subjects", "compile", "compile_image", "h3image_still",
-                   "krea2_still", "ideogram4_still", "qwenedit_still", "flux2klein_still")
+                   "krea2_still", "ideogram4_still", "qwenedit_still", "flux2klein_still", "moss_still")
 ci, compiler = _pkg.compile_image, _pkg.compile
 krea, klein, qwen, ideogram = _pkg.krea2_still, _pkg.flux2klein_still, _pkg.qwenedit_still, _pkg.ideogram4_still
+moss = _pkg.moss_still
 
 ANNA_KLEIN = {"name": "people/anna_klein.safetensors", "strength": 0.7, "triggers": ["ann4"]}
 ANNA_H3 = {"name": "people/anna_h3.safetensors", "strength": 0.8, "triggers": ["ohwx anna"]}
@@ -119,5 +121,37 @@ try:
     FAILURES.append("Krea 2 read a picture with no adapter on the stack")
 except compiler.CompileError as exc:
     check("...and without one on the stack, refuses in its own words", "Krea 2 Edit LoRA" in str(exc), True)
+
+# ---- a prompt that is a JSON layout ---------------------------------------------
+#
+# MOSS-Image's layout names the cast by handle like any prompt; what stands in
+# for the handle and the trigger words in front must leave it valid JSON.
+
+QUOTED = {"handle": "anna", "from": [], "description": 'a jacket with "STAFF" on the back, a \\ in her badge'}
+LAYOUT = json.dumps({"summary": {"caption": "@anna at a market stall", "canvas": "single"},
+                     "items": [{"label": "character", "caption": "@anna, waving", "bbox": [-100, -50, 100, 50]}],
+                     "bbox_coord_space": "abs_centralized", "bbox_format": "yxyx"})
+moss_blob = {"version": 1, "arch": "moss", "prompt": LAYOUT, "aspect": "1:1", "short_edge": 1024,
+             "refs": [], "subjects": [QUOTED],
+             "loras": [{"name": "grain.safetensors", "strength": 0.6, "triggers": ["film grain"]}]}
+laid = ci.cast_into_still(moss_blob, "moss", None, takes_pictures=False)
+check("in a layout her handle becomes her words, escaped, and the layout stays JSON",
+      json.loads(laid["prompt"])["items"][0]["caption"],
+      'a jacket with "STAFF" on the back, a \\ in her badge, waving')
+check("in prose a description's backslash is text, not a template escape",
+      ci.cast_into_still({**moss_blob, "prompt": "@anna waves"}, "moss", None, takes_pictures=False)["prompt"],
+      'a jacket with "STAFF" on the back, a \\ in her badge waves')
+compiled = json.loads(ci.compile_prestage(moss_blob, moss).prompt)
+check("MOSS-Image: the trigger words go in front of the layout's caption, not in front of the layout",
+      compiled["summary"]["caption"].startswith("film grain, a jacket with"), True)
+check("...and the rest of the layout is as written",
+      (compiled["items"][0]["bbox"], compiled["bbox_format"]), ([-100, -50, 100, 50], "yxyx"))
+check("a prose prompt still takes them in front",
+      ci.compile_prestage({**moss_blob, "prompt": "a fox"}, moss).prompt, "film grain, a fox")
+check("Ideogram's pasted caption takes them in its high-level description",
+      ci._with_triggers('{"high_level_description": "a fox"}', ["ann4"]), '{"high_level_description": "ann4, a fox"}')
+check("a layout with no caption field takes them in front, as before",
+      ci._with_triggers('{"items": []}', ["ann4"]), 'ann4, {"items": []}')
+check("braces that are not a JSON object are prose", ci.layout_of("{day|night} street"), None)
 
 passed("a still has the cast a shot has: pictures, words and what they wear, per family")
