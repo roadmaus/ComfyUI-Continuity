@@ -9,7 +9,7 @@ same node on all of them; the model pill picks which one a render lands on.
 |---|---|---|
 | MiniMax H3 | video with sound | each encoded on its own, addressed in a structured prompt |
 | LTX 2.5 | video with sound | up to nine stills, composited into one reference sheet |
-| Krea 2 | stills | up to three |
+| Krea 2 | stills | up to two, through a Krea 2 Edit LoRA; with General Edit, click the first to edit it in place |
 | Ideogram 4.0 | stills | none, prose only |
 | Ideogram 4.6 | stills | several, up to ~21 MP in all; click the first to edit it in place |
 | Qwen Image Edit | stills | up to three; click the first to edit it in place |
@@ -74,7 +74,9 @@ Video with synchronized sound.
 
 ## Krea 2
 
-Stills, up to three references, cited as `Picture N` in the prompt.
+Stills, up to two references, cited as `image 1` and `image 2` in the prompt.
+They are read only through a Krea 2 Edit LoRA; see
+[References: Krea 2 Edit V2](models.md#references-krea-2-edit-v2).
 
 - Two checkpoints: RAW is the reference, Turbo is the distilled one the turbo
   pill swaps in. LoRAs train on RAW and apply on Turbo, so the turbo pill
