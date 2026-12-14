@@ -46,6 +46,7 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
   page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  const memory = { enabled: true, entries: [] };
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -56,6 +57,25 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
       if (url.pathname.startsWith('/ext/web/creator/') && url.pathname.endsWith('.js')) {
         const file = path.join(root, url.pathname.slice('/ext/'.length));
         if (fs.existsSync(file)) return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(file) });
+      }
+      if (url.pathname === '/continuity/stagehand/memory') {
+        return json({ enabled: memory.enabled, entries: memory.entries, used: memory.entries.length * 10, cap: 1500,
+          families: [{ id: 'krea2', label: 'Krea 2' }] });
+      }
+      if (url.pathname.startsWith('/continuity/stagehand/memory/')) {
+        const body = JSON.parse(route.request().postData());
+        const what = url.pathname.split('/').pop();
+        if (what === 'add') {
+          const scope = body.scope === 'general' ? 'general' : `family:${String(body.scope).replace(/^family:/, '')}`;
+          const entry = { id: `m-00000${memory.entries.length}`, text: body.text, scope, created: '', changed: '', session: body.session };
+          memory.entries.push(entry);
+          return json({ entry });
+        }
+        const at = memory.entries.findIndex((entry) => entry.id === (body.id ?? body.entry?.id));
+        if (what === 'forget') return json({ entry: memory.entries.splice(at, 1)[0] });
+        if (what === 'restore') { memory.entries.push(body.entry); return json({ entry: body.entry }); }
+        if (what === 'change') { const was = memory.entries[at].text; memory.entries[at] = { ...memory.entries[at], text: body.text }; return json({ entry: memory.entries[at], was }); }
+        if (what === 'enabled') { memory.enabled = body.on; return json({ enabled: body.on }); }
       }
       if (url.pathname === '/continuity/stagehand/stop') return json({ stopped: false });
       if (url.pathname === '/continuity/stagehand/keep') {
@@ -326,7 +346,7 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
 
   await check('The chips allow or refuse a group for this conversation, and the model is told', async () => {
     const chips = () => page.evaluate(() => [...document.querySelectorAll('.mmc-sh-allow')].map((chip) => `${chip.dataset.group}:${chip.getAttribute('aria-pressed')}`));
-    assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'render:true', 'checking:false']);
+    assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'render:true', 'memory:true', 'checking:false']);
     await page.click('.mmc-sh-quietbtn[aria-expanded]');
     await page.click('.mmc-sh-allow[data-group="model"]');
     assert.deepEqual((await chips())[2], 'model:false');
@@ -349,7 +369,7 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     assert.equal(await page.evaluate(() => talk.hand.checking()), false);
     // The pre-stage has the same tools, so the same chips.
     await page.click('#pre1');
-    assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'render:true', 'checking:false']);
+    assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'render:true', 'memory:true', 'checking:false']);
     await page.click('#shot1');
     if (!(await state()).open) await page.click('#shot1');
   });
@@ -489,6 +509,38 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     await page.waitForTimeout(100);
     const session = await page.evaluate(() => talk.hand.session);
     assert.deepEqual([await page.locator('.mmc-sh-title').textContent(), kept.get(session).talk.title], ['Storm on the pier', 'Storm on the pier']);
+  });
+
+  await check('A memory it saves is a row with Undo; Undo takes it out and the model is told; the panel lists, adds and removes', async () => {
+    script = [[['remember', { text: 'Frame is 16:9 unless the person says otherwise.', scope: 'general' }]]];
+    await page.locator('.mmc-sh-box').fill('No, I always want 16:9.');
+    await page.locator('.mmc-sh-box').press('Enter');
+    await page.waitForFunction(() => !talk.working && document.querySelector('.mmc-sh-mem'));
+    const row = () => page.evaluate(() => { const mem = [...document.querySelectorAll('.mmc-sh-mem')].at(-1);
+      return { text: mem.textContent, doors: [...mem.querySelectorAll('button')].map((door) => door.textContent), done: mem.classList.contains('done') }; });
+    const first = await row();
+    assert.ok(first.text.startsWith('✦Remembered: Frame is 16:9') && first.text.includes('General'), first.text);
+    assert.deepEqual([first.doors, memory.entries.length, memory.entries[0].session.length > 0], [['Edit', 'Undo'], 1, true]);
+    await page.click('.mmc-sh-mem button:text("Undo")');
+    await page.waitForFunction(() => document.querySelector('.mmc-sh-mem.done'));
+    assert.deepEqual([(await row()).doors, memory.entries.length], [[], 0]);
+    await page.locator('.mmc-sh-box').fill('Thanks.');
+    await page.locator('.mmc-sh-box').press('Enter');
+    await page.waitForFunction(() => !talk.working);
+    assert.ok(JSON.stringify(sent.at(-1).messages).includes('undid a memory you saved'), 'the model hears of the undo');
+    // The panel: written by hand, under the family it holds for, and removed.
+    await page.click('.mmc-sh-head [aria-label="Memory"]');
+    await page.waitForFunction(() => !document.querySelector('.mmc-sh-memory').hidden && document.querySelector('.mmc-sh-memadd'));
+    await page.locator('.mmc-sh-memadd input').fill('Muted colour, film grain.');
+    await page.locator('.mmc-sh-memadd select').selectOption('family:krea2');
+    await page.click('.mmc-sh-memadd button');
+    await page.waitForFunction(() => document.querySelector('.mmc-sh-memrow'));
+    const listed = await page.evaluate(() => [...document.querySelectorAll('.mmc-sh-memory .mmc-sh-group, .mmc-sh-memory .mmc-sh-memwords')].map((node) => node.textContent));
+    assert.deepEqual([listed, memory.entries[0].scope], [['Krea 2', 'Muted colour, film grain.'], 'family:krea2']);
+    await page.click('.mmc-sh-memrow [aria-label="Delete"]');
+    await page.waitForFunction(() => !document.querySelector('.mmc-sh-memrow'));
+    assert.equal(memory.entries.length, 0);
+    await page.click('.mmc-sh-head [aria-label="Memory"]');
   });
 
   await check('Escape inside the window closes it', async () => {

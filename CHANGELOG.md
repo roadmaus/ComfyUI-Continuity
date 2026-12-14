@@ -6,6 +6,20 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stagehand remembers what you tell it between conversations: preferences, corrections, and
+what fixed a problem on a given model.** New `creator/stagehand_memory.py` keeps one-line entries
+in `user/continuity/stagehand/memory.json`, each `general` or scoped to a family. The general
+entries and the on-screen family's own go into the system prompt after the family card. The block
+is taken once when a conversation starts, so the front of every request stays the same and server
+prompt caches keep working; anything saved during a conversation counts from the next one. Three
+tools write it: `remember` (in the core set, since a correction is when it is needed),
+`change_memory` and `forget_memory`. They form a new **Memory** permission group, and the rules
+for when to save are in `remember`'s description. Each write shows in the chat as a row with
+**Edit** and **Undo**, and an undo or edit is told to the model with the next message. A Memory
+panel in the window's header lists, edits, adds and deletes entries and switches memory off. The
+injected block is capped at about 1,500 tokens; when it is full, `remember` is refused with an
+instruction to merge or drop entries first. Spec: `specs/stagehand-memory-spec.md`.
+
 **A JSON layout prompt keeps its cast and its LoRA trigger words without breaking.** A still
 family with no picture input (MOSS-Image, Ideogram) gets each cast member's description in place
 of their `@handle`, and that was a plain text replace. Inside a MOSS-Image layout or a pasted

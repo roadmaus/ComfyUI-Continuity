@@ -8,7 +8,9 @@ not do: hold the server's key, and keep a log. There is one prompt,
 is, wherever the person is talking from: the browser sends one list of tools
 from everywhere, and says where the person is in the conversation itself.
 After the prompt comes the light card of the family on the person's screen,
-when that family has one (`stagehand_skills`, read from disk each exchange).
+when that family has one (`stagehand_skills`, read from disk each exchange),
+and after that what is remembered about the person (`stagehand_memory`),
+taken once when the conversation starts so the front holds still.
 
 **Two ways of asking.** A server is asked with native tool calls: the
 conversation goes as the browser holds it, with the tools as `tools`. A model
@@ -38,7 +40,7 @@ import shutil
 import threading
 import time
 
-from . import refine_remote, stagehand_clip, stagehand_skills
+from . import refine_remote, stagehand_clip, stagehand_memory, stagehand_skills
 from .families import refine
 
 SESSION = re.compile(r"[a-z0-9-]{4,64}")
@@ -194,6 +196,7 @@ class _Session:
         self.tools = ""      # the names of the tools the log last wrote down
         self.system = ""     # the system text the log last wrote down
         self.frames_said = False  # the person was told a clip goes as frames
+        self.memory = None   # the memory entries taken when the conversation started
 
 
 _SESSIONS = {}
@@ -208,12 +211,20 @@ def system():
     return _read["system"]
 
 
-def prompt(family=None):
+def prompt(family=None, memory=None):
     """The system text of one exchange: the prompt, then the card of the
     family the person is working with, read from disk now
-    (`stagehand_skills`). A family with no card adds nothing."""
+    (`stagehand_skills`), then what is remembered about the person
+    (`stagehand_memory`): the general entries and the family's own. A family
+    with no card, and no memory, add nothing."""
     card = stagehand_skills.card(family) if family else ""
-    return f"{system()}\n\n{card}" if card else system()
+    kept = ""
+    if memory:
+        try:
+            kept = stagehand_memory.block(memory, family)
+        except Exception:  # the registry could not be read: say it without labels
+            kept = stagehand_memory.block(memory, family, {})
+    return "\n\n".join(part for part in (system(), card, kept) if part)
 
 
 def fenced_prompt():
@@ -351,7 +362,14 @@ def _exchange(state, session, model, messages, tools, seen, backend, reasoning, 
             log.flush()
 
         start = max(int(seen), state.logged)
-        front = prompt(family)
+        if state.memory is None:
+            # Taken once, so the front of the conversation holds still; what
+            # is saved meanwhile counts from the next conversation.
+            try:
+                state.memory = stagehand_memory.snapshot(root)
+            except OSError:
+                state.memory = []
+        front = prompt(family, state.memory)
         # Again when the tools changed (the render chip takes one out), or the
         # system text did (another family's card, or a card edited on disk).
         names = ",".join(str((tool.get("function") or {}).get("name", "")) for tool in tools if isinstance(tool, dict))

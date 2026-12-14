@@ -44,3 +44,20 @@ export function titleFrom(words) {
   const space = cut.lastIndexOf(" ");
   return `${(space > 24 ? cut.slice(0, space) : cut).replace(/[,.;:\s]+$/, "")}…`;
 }
+
+// ---- memory ------------------------------------------------------------------------
+//
+// What Stagehand keeps about the person between conversations
+// (`creator/stagehand_memory.py`). The panel and the chat's Undo and Edit write
+// through these; the model's own tools are in `stagehand.js`.
+
+/** `{enabled, entries, used, cap, families: [{id, label}]}`. */
+export async function listMemory() {
+  return answer(await api.fetchApi(`${ROUTE}/memory`));
+}
+
+export const addMemory = (text, scope) => post("memory/add", { text, scope, session: "" }).then((body) => body.entry);
+export const changeMemory = (id, text) => post("memory/change", { id, text }).then((body) => body.entry);
+export const forgetMemory = (id) => post("memory/forget", { id }).then((body) => body.entry);
+export const restoreMemory = (entry) => post("memory/restore", { entry }).then((body) => body.entry);
+export const setMemoryOn = (on) => post("memory/enabled", { on }).then((body) => body.enabled);

@@ -34,7 +34,7 @@ import { findingsOf } from "./stagehandcheck.js";
 import { followRender } from "./stagehandrender.js";
 import { remoteStatus, openSettings as openRefinerSettings } from "./refine.js";
 import { Transcript, failRow, failureOf, againWords, scaled, enlarge, PICTURE_EDGE } from "./talk.js";
-import { listTalks, loadTalk, keepTalk, markTalk, deleteTalk, pictureUrl, titleFrom } from "./stagehandstore.js";
+import { listTalks, loadTalk, keepTalk, markTalk, deleteTalk, pictureUrl, titleFrom, listMemory, addMemory, changeMemory, forgetMemory, restoreMemory, setMemoryOn } from "./stagehandstore.js";
 
 export { scaled, PICTURE_EDGE };
 
@@ -323,6 +323,16 @@ export class Talk {
     for (const item of this.items) if (item.kind === "render" && item.state === "offered") item.state = "stale";
     // Nobody is waiting on a question from an earlier sitting.
     for (const item of this.items) if (item.kind === "question" && item.state === "open") item.state = "expired";
+    // A memory row can be undone only while memory still holds what it did.
+    if (this.items.some((item) => item.kind === "memory" && item.state === "done")) {
+      const now = await listMemory().then((body) => body.entries, () => null);
+      for (const item of this.items) {
+        if (item.kind !== "memory" || item.state !== "done") continue;
+        const there = now?.find((entry) => entry.id === item.entry.id);
+        const holds = item.name === "forget_memory" ? !there : there?.text === item.entry.text;
+        if (!holds) item.state = "stale";
+      }
+    }
     this.title = saved.title ?? "";
     this.pinned = saved.pinned === true;
     this.allowed = Object.fromEntries(Object.entries(saved.permissions ?? {}).filter(([, on]) => on === false));
@@ -692,6 +702,57 @@ export class Talk {
 
   /** What was being written, put in the transcript: a message that ended
    *  under it, by a Stop or a failure, keeps what had been written. */
+  /** Undo what the model did to memory: take a saved entry out, put a
+   *  forgotten one back, give a changed one its old text. The model is told
+   *  with the next message, so it does not save it again. */
+  async undoMemory(item) {
+    if (item.state !== "done") return;
+    try {
+      if (item.name === "remember") await forgetMemory(item.entry.id);
+      else if (item.name === "forget_memory") await restoreMemory(item.entry);
+      else await changeMemory(item.entry.id, item.was);
+    } catch (problem) {
+      item.problem = problem.message;
+      item.redraw = true;
+      this.changed();
+      return;
+    }
+    item.state = "undone";
+    item.problem = "";
+    item.redraw = true;
+    const said = item.name === "remember" ? `The person undid a memory you saved: "${item.entry.text}". Do not save it again.`
+      : item.name === "forget_memory" ? `The person put back a memory you forgot: "${item.entry.text}".`
+        : `The person put a memory back as it was: "${item.was}".`;
+    this.news = [this.news, said].filter(Boolean).join(" ");
+    this.win?.memoryChanged();
+    this.changed();
+    this.save();
+  }
+
+  /** The person rewrote an entry the model saved or changed. */
+  async editMemory(item, text) {
+    const words = String(text ?? "").trim();
+    if (item.state !== "done" || item.name === "forget_memory" || !words || words === item.entry.text) return;
+    try {
+      item.entry = await changeMemory(item.entry.id, words);
+      item.problem = "";
+    } catch (problem) {
+      item.problem = problem.message;
+    }
+    item.redraw = true;
+    if (!item.problem) {
+      this.news = [this.news, `The person changed a memory to: "${item.entry.text}".`].filter(Boolean).join(" ");
+      this.win?.memoryChanged();
+    }
+    this.changed();
+    this.save();
+  }
+
+  /** The person changed memory in the panel: the model hears it with the next message. */
+  memoryNews(words) {
+    this.news = [this.news, words].filter(Boolean).join(" ");
+  }
+
   keepLive() {
     const live = this.live;
     this.live = null;
@@ -767,6 +828,13 @@ export class Talk {
         if (made.length) Object.assign(this.items.at(-1), { pictures: [], made: made.map((one) => ({ ...one })) });
       }
       if (event.name === "ask_render" && !event.refused) this.offerRender();
+      // A memory it wrote is a row of its own, with Undo and Edit.
+      if (!event.refused && MEMORY_WRITES.has(event.name) && this.hand.memoryDone?.name === event.name) {
+        const { name, entry, was } = this.hand.memoryDone;
+        this.hand.memoryDone = null;
+        this.items.push({ kind: "memory", name, entry, was: was ?? "", state: "done" });
+        this.win?.memoryChanged();
+      }
       if (!event.refused && this.bench) {
         // The glass keeps the person's view, except to follow a change of set.
         if (event.name === "use_set") this.bench.onSet?.(this.hand.setId);
@@ -784,8 +852,11 @@ export class Talk {
 
 // ---- the window ---------------------------------------------------------------------
 
+/** The tools that write memory: each write is a row with Undo. */
+const MEMORY_WRITES = new Set(["remember", "change_memory", "forget_memory"]);
+
 /** The chips' names and what each covers. */
-const ALLOW_NAMES = { film: "Film", frame: "Frame", model: "Model", pictures: "Pictures", loras: "LoRAs", render: "Render" };
+const ALLOW_NAMES = { film: "Film", frame: "Frame", model: "Model", pictures: "Pictures", loras: "LoRAs", render: "Render", memory: "Memory" };
 
 /** Whether what Stagehand makes is checked by a second viewer without being
  *  asked: every picture, and a render started from its card. Off unless the
@@ -804,6 +875,7 @@ const ALLOW_TITLES = {
   pictures: "Making pictures on the pre-stage and putting them on the film.",
   loras: "Putting LoRAs and styles on or taking them off. Looking through them is always allowed.",
   render: "Offering a render card. Only you start a render either way.",
+  memory: "Saving, changing and removing what it remembers about you for later conversations.",
 };
 
 function glyph(path, size = 18) {
@@ -932,6 +1004,7 @@ export class StagehandWindow {
     }, [
       this.head,
       this.history = el("nav", { class: "mmc-sh-history", hidden: true, "aria-label": t("Earlier conversations") }),
+      this.memoryPanel = el("nav", { class: "mmc-sh-history mmc-sh-memory", hidden: true, "aria-label": t("What Stagehand remembers") }),
       this.log,
       el("div", { class: "mmc-sh-foot" }, [
         this.allows,
@@ -974,6 +1047,8 @@ export class StagehandWindow {
     this.titleWords = el("span", { class: "mmc-sh-title", text: t("Stagehand") });
     this.historyButton = el("button", { class: "mmc-sh-icon mmc-sh-down", "aria-label": t("Earlier conversations"), title: t("Earlier conversations"),
       "aria-pressed": "false", onclick: () => this.toggleHistory() }, [icon("chevron")]);
+    this.memoryButton = el("button", { class: "mmc-sh-icon", "aria-label": t("Memory"), title: t("What Stagehand remembers about you"),
+      "aria-pressed": "false", onclick: () => this.toggleMemory() }, [glyph("M9 2.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L9 11.7l-3.7 2.4 1.1-4.3L3 7l4.4-.3z")]);
     this.headTitle = el("div", { class: "mmc-sh-handle", title: t("Drag to move. Double-click to rename."), ondblclick: () => this.renaming() }, [
       this.titleWords,
       this.historyButton,
@@ -983,6 +1058,7 @@ export class StagehandWindow {
       onclick: () => this.setShape(shape) }, [glyph(`M2.5 2.5h13v13h-13z ${SHAPE_ICONS[shape]}`)]));
     return el("div", { class: "mmc-sh-head" }, [
       this.headTitle,
+      this.memoryButton,
       this.restartButton,
       el("div", { class: "mmc-sh-shapes", role: "group", "aria-label": t("Window shape") }, this.shapeButtons),
       el("button", { class: "mmc-sh-icon", "aria-label": t("Minimise"), title: t("Minimise. It goes on working."), onclick: () => this.minimise() }, [glyph("M4 13.5h10")]),
@@ -1047,6 +1123,7 @@ export class StagehandWindow {
   }
 
   toggleHistory(open = this.history.hidden) {
+    if (open && this.memoryPanel && !this.memoryPanel.hidden) this.toggleMemory(false);
     this.history.hidden = !open;
     this.historyButton.setAttribute("aria-pressed", String(open));
     if (open) this.historyChanged();
@@ -1480,6 +1557,7 @@ export class StagehandWindow {
     if (item.kind === "render") return this.drawRender(item);
     if (item.kind === "question") return this.drawQuestion(item);
     if (item.kind === "review") return this.drawReview(item);
+    if (item.kind === "memory") return this.drawMemory(item);
     if (item.kind === "run") {
       return el("details", { class: "mmc-sh-run" }, [
         el("summary", { text: t(item.calls.length === 2 ? "{line}, and {n} more step" : "{line}, and {n} more steps",
@@ -1600,6 +1678,118 @@ export class StagehandWindow {
         ...notes.map((words) => line("?", "unsure", words)),
       ]),
       ...(found.frames ? [el("div", { class: "mmc-sh-quiet", text: t("Judged from frames, not from the video.") })] : []),
+    ]);
+  }
+
+  /** A memory the model wrote: what, and Undo and Edit while it still stands. */
+  drawMemory(item) {
+    const lead = { remember: t("Remembered"), change_memory: t("Changed memory"), forget_memory: t("Forgot") }[item.name];
+    const scope = this.scopeLabel(item.entry.scope);
+    const words = el("span", { class: "mmc-sh-memwords", text: item.entry.text });
+    const doors = [];
+    if (item.state === "done") {
+      if (item.name !== "forget_memory") {
+        doors.push(el("button", { class: "mmc-sh-link", text: t("Edit"), onclick: () => this.editInline(words, item.entry.text, (text) => this.talk.editMemory(item, text)) }));
+      }
+      doors.push(el("button", { class: "mmc-sh-link", text: t("Undo"), onclick: () => this.talk.undoMemory(item) }));
+    }
+    const said = { undone: t("Undone."), stale: t("Memory has changed since.") }[item.state];
+    return el("div", { class: `mmc-sh-mem${item.state === "done" ? "" : " done"}` }, [
+      el("i", { "aria-hidden": "true", text: "✦" }),
+      el("span", { class: "mmc-sh-memline" }, [el("b", { text: `${lead}: ` }), words, el("small", { text: ` · ${scope}` })]),
+      ...doors,
+      ...(said ? [el("span", { class: "mmc-sh-quiet", text: said })] : []),
+      ...(item.problem ? [el("div", { class: "mmc-sh-render-problem", text: item.problem })] : []),
+    ]);
+  }
+
+  /** A family's name for a scope, from the list the panel last read. */
+  scopeLabel(scope) {
+    if (scope === "general") return t("General");
+    const id = String(scope).replace(/^family:/, "");
+    return this.memory?.families?.find((family) => family.id === id)?.label ?? id;
+  }
+
+  /** Turn `words` into a field in place: Enter keeps it, Escape leaves it. */
+  editInline(words, text, keep) {
+    const field = el("input", { class: "mmc-sh-own", type: "text", value: text, maxlength: "300", "aria-label": t("Edit memory") });
+    const done = (save) => {
+      field.replaceWith(words);
+      if (save && field.value.trim() && field.value.trim() !== text) keep(field.value.trim());
+    };
+    field.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Enter") { event.preventDefault(); done(true); }
+      else if (event.key === "Escape") { event.preventDefault(); done(false); }
+    });
+    field.addEventListener("blur", () => field.isConnected && done(true));
+    words.replaceWith(field);
+    field.focus();
+  }
+
+  // ---- the memory panel ------------------------------------------------------------
+
+  toggleMemory(open = this.memoryPanel.hidden) {
+    this.memoryPanel.hidden = !open;
+    this.memoryButton.setAttribute("aria-pressed", String(open));
+    if (open) { this.toggleHistory(false); this.memoryChanged(); }
+  }
+
+  /** Memory was or may be different: read it again while the panel shows. */
+  memoryChanged() {
+    if (this.memoryPanel.hidden && this.memory) return;
+    listMemory().then((memory) => { this.memory = memory; this.memoryProblem = ""; this.renderMemory(); },
+      (problem) => { this.memoryProblem = problem.message; this.renderMemory(); });
+  }
+
+  /** Write through the panel, then read the list again; the model hears of it
+   *  with the next message. */
+  memoryDo(work, news) {
+    work().then(() => { if (news) this.talk.memoryNews(news); this.memoryChanged(); },
+      (problem) => { this.memoryProblem = problem.message; this.renderMemory(); });
+  }
+
+  renderMemory() {
+    if (this.memoryPanel.hidden) return;
+    const memory = this.memory ?? { enabled: true, entries: [], used: 0, cap: 1, families: [] };
+    const on = el("button", { class: "mmc-sh-chipbtn", "aria-pressed": String(memory.enabled), text: memory.enabled ? t("Memory on") : t("Memory off"),
+      title: t("Off, Stagehand is told nothing it remembered and cannot save. What is saved stays."),
+      onclick: () => this.memoryDo(() => setMemoryOn(!memory.enabled), memory.enabled ? "The person switched memory off." : "The person switched memory on.") });
+    const meter = el("span", { class: "mmc-sh-memmeter", title: t("How much of the room for memory is used") }, [
+      el("i", { style: { width: `${Math.min(100, Math.round((100 * memory.used) / Math.max(1, memory.cap)))}%` } })]);
+    const scopes = [["general", t("General")], ...memory.families.map((family) => [`family:${family.id}`, family.label])];
+    const groups = scopes.map(([scope, label]) => [label, memory.entries.filter((entry) => entry.scope === scope)]).filter(([, rows]) => rows.length);
+    const rows = groups.flatMap(([label, entries]) => [el("div", { class: "mmc-sh-group", text: label }),
+      ...entries.map((entry) => this.memoryRow(entry))]);
+    if (this.memoryProblem) rows.push(el("div", { class: "mmc-sh-render-problem", text: this.memoryProblem }));
+    if (!memory.entries.length) rows.push(el("div", { class: "mmc-sh-quiet", text: t("Nothing remembered yet. Stagehand saves what you correct and what you say you always want; you can add something here too.") }));
+    // Writing one by hand: the words, and where it holds.
+    const text = el("input", { class: "mmc-sh-search", type: "text", maxlength: "300", placeholder: t("Something to remember"), "aria-label": t("Something to remember"),
+      onkeydown: (event) => { event.stopPropagation(); if (event.key === "Enter") add(); } });
+    const where = el("select", { class: "mmc-sh-memscope", "aria-label": t("Where it holds") },
+      scopes.map(([scope, label]) => el("option", { value: scope, text: label })));
+    const add = () => {
+      const words = text.value.trim();
+      if (!words) return;
+      this.memoryDo(() => addMemory(words, where.value), `The person added a memory: "${words}".`);
+    };
+    this.memoryPanel.replaceChildren(
+      el("div", { class: "mmc-sh-hhead" }, [on, meter]),
+      el("div", { class: "mmc-sh-hlist" }, rows),
+      el("div", { class: "mmc-sh-memadd" }, [text, where, el("button", { class: "mmc-sh-btn", text: t("Add"), onclick: add })]));
+  }
+
+  memoryRow(entry) {
+    const words = el("span", { class: "mmc-sh-memwords", text: entry.text });
+    return el("div", { class: "mmc-sh-memrow" }, [
+      words,
+      ...(entry.session ? [el("button", { class: "mmc-sh-link", text: t("From"), title: t("Open the conversation that saved it"),
+        disabled: this.talk.working ? "" : undefined,
+        onclick: () => this.talk.open(entry.session).then(() => this.toggleMemory(false), (problem) => { this.memoryProblem = problem.message; this.renderMemory(); }) })] : []),
+      el("button", { class: "mmc-sh-link", text: t("Edit"),
+        onclick: () => this.editInline(words, entry.text, (text) => this.memoryDo(() => changeMemory(entry.id, text), `The person changed a memory to: "${text}".`)) }),
+      el("button", { class: "mmc-sh-icon", "aria-label": t("Delete"), title: t("Delete"),
+        onclick: () => this.memoryDo(() => forgetMemory(entry.id), `The person removed a memory: "${entry.text}".`) }, [glyph("M5 5l8 8M13 5l-8 8")]),
     ]);
   }
 

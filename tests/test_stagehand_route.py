@@ -42,7 +42,7 @@ class _Jobs:
 
 PACKAGE = "stagehand_route_test"
 handlers = layout.stub_server()
-pkg = layout.load("prompting", "refine_remote", "stagehand_skills", "stagehand", package=PACKAGE)
+pkg = layout.load("prompting", "refine_remote", "stagehand_skills", "stagehand_memory", "stagehand", package=PACKAGE)
 sys.modules[f"{PACKAGE}.jobs"] = _Jobs
 pkg.jobs = _Jobs
 # The model in ComfyUI and its devices, stood in for: torch is not here.
@@ -203,5 +203,35 @@ with tempfile.TemporaryDirectory() as root:
           (404, {"error": "h3 has no light skill; it has heavy"}))
     check("an unknown family lists the ones there are", skill(family="krea2", level="light")[1]["error"],
           'no skill files for "krea2". Families with skills: h3')
+
+# Memory, in a folder of the test's own.
+with tempfile.TemporaryDirectory() as root:
+    stagehand.log_root = lambda: root
+    pkg.stagehand_memory.known_families = lambda: {"h3": "MiniMax H3", "krea2": "Krea 2"}
+
+    def memory():
+        return json.loads(asyncio.run(handlers["/continuity/stagehand/memory"](Get())).text)
+
+    check("memory starts empty and on", {key: memory()[key] for key in ("enabled", "entries", "used")},
+          {"enabled": True, "entries": [], "used": 0})
+    check("with the families for the panel", memory()["families"], [{"id": "h3", "label": "MiniMax H3"}, {"id": "krea2", "label": "Krea 2"}])
+    status, added = post("/continuity/stagehand/memory/add", {"text": "Muted colour.", "scope": "krea2", "session": "2026-m"})
+    check("add saves an entry", (status, added["entry"]["scope"], added["entry"]["session"]), (200, "family:krea2", "2026-m"))
+    ident = added["entry"]["id"]
+    check("an unknown scope is a 400 with a sentence", post("/continuity/stagehand/memory/add", {"text": "x", "scope": "sdxl", "session": ""})[0], 400)
+    check("a body without its keys is a 400", post("/continuity/stagehand/memory/add", {"text": "x"}), (400, {"error": "expected a JSON body"}))
+    status, changed = post("/continuity/stagehand/memory/change", {"id": ident, "text": "Muted colour, film grain."})
+    check("change answers with the entry and its old text", (status, changed["entry"]["text"], changed["was"]),
+          (200, "Muted colour, film grain.", "Muted colour."))
+    status, gone = post("/continuity/stagehand/memory/forget", {"id": ident})
+    check("forget answers with the entry taken out", (status, gone["entry"]["id"], memory()["entries"]), (200, ident, []))
+    check("restore puts it back", post("/continuity/stagehand/memory/restore", {"entry": gone["entry"]})[1]["entry"]["id"], ident)
+    check("an unknown id is a 400", post("/continuity/stagehand/memory/forget", {"id": "m-000000"})[0], 400)
+    check("enabled switches it off", post("/continuity/stagehand/memory/enabled", {"on": False}), (200, {"enabled": False}))
+    check("and the list says so", memory()["enabled"], False)
+    check("off: the model's forget is refused", post("/continuity/stagehand/memory/forget", {"id": ident, "agent": True}),
+          (400, {"error": "the person has switched memory off"}))
+    check("off: the panel's change still works", post("/continuity/stagehand/memory/change", {"id": ident, "text": "Grain."})[0], 200)
+    check("the file is beside the log", os.path.exists(os.path.join(root, "memory.json")), True)
 
 passed("the stagehand's doors answer as a chat turn's do")

@@ -9,7 +9,7 @@ import json
 from aiohttp import web
 from server import PromptServer
 
-from .. import jobs, models as core_models, refine_local, stagehand, stagehand_review, stagehand_skills
+from .. import jobs, models as core_models, refine_local, stagehand, stagehand_memory, stagehand_review, stagehand_skills
 from ..families import refine
 from ..guard import same_origin
 
@@ -273,3 +273,84 @@ async def forget_talk(request):
         return web.json_response({"forgotten": await _off_loop(stagehand.forget, session)})
     except ValueError as problem:
         return web.json_response({"error": str(problem)}, status=400)
+
+
+# ---- memory ----------------------------------------------------------------------
+#
+# What Stagehand keeps about the person between conversations
+# (`creator/stagehand_memory.py`). The model's three tools and the window's
+# Memory panel both write through these. The file sits beside the log, so the
+# root is read at each request.
+
+def _memory_state():
+    root = stagehand.log_root()
+    data = stagehand_memory.load(root)
+    families = stagehand_memory.known_families()
+    return {"enabled": data["enabled"], "entries": data["entries"],
+            "used": stagehand_memory.used(data["entries"], families), "cap": stagehand_memory.TOKENS_MAX,
+            "families": [{"id": ident, "label": label} for ident, label in families.items()]}
+
+
+@PromptServer.instance.routes.get("/continuity/stagehand/memory")
+async def memory_list(request):
+    """-> `{enabled, entries, used, cap, families}`."""
+    return web.json_response(await _off_loop(_memory_state))
+
+
+async def _memory_write(request, keys, work, agent=False):
+    """Read `keys` off the body, run `work(*values, root)` off the loop. With
+    `agent`, the body's optional `agent: true` (the model asked, refused while
+    memory is off) goes to `work` as a keyword."""
+    try:
+        body = await request.json()
+        values = [body[key] for key in keys]
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return web.json_response({"error": "expected a JSON body"}, status=400)
+    extra = {"agent": body.get("agent") is True} if agent else {}
+    try:
+        return web.json_response(await _off_loop(work, *values, stagehand.log_root(), **extra))
+    except ValueError as problem:
+        return web.json_response({"error": str(problem)}, status=400)
+
+
+@PromptServer.instance.routes.post("/continuity/stagehand/memory/add")
+@same_origin
+async def memory_add(request):
+    """`{text, scope, session}` -> `{entry}`, or `{error}` with a sentence for the model."""
+    return await _memory_write(request, ("text", "scope", "session"),
+                               lambda text, scope, session, root: {"entry": stagehand_memory.add(text, scope, session, root)})
+
+
+@PromptServer.instance.routes.post("/continuity/stagehand/memory/change")
+@same_origin
+async def memory_change(request):
+    """`{id, text}` -> `{entry, was}`: the entry as it is now, and its text before."""
+    def work(ident, text, root, agent=False):
+        was = next((entry["text"] for entry in stagehand_memory.entries(root) if entry["id"] == ident), "")
+        return {"entry": stagehand_memory.change(ident, text, root, agent=agent), "was": was}
+
+    return await _memory_write(request, ("id", "text"), work, agent=True)
+
+
+@PromptServer.instance.routes.post("/continuity/stagehand/memory/forget")
+@same_origin
+async def memory_forget(request):
+    """`{id}` -> `{entry}`: the one taken out, for Undo."""
+    def work(ident, root, agent=False):
+        return {"entry": stagehand_memory.remove(ident, root, agent=agent)}
+
+    return await _memory_write(request, ("id",), work, agent=True)
+
+
+@PromptServer.instance.routes.post("/continuity/stagehand/memory/restore")
+@same_origin
+async def memory_restore(request):
+    """`{entry}` -> `{entry}`: one `forget` took out, back with its own id."""
+    return await _memory_write(request, ("entry",), lambda entry, root: {"entry": stagehand_memory.restore(entry, root)})
+
+
+@PromptServer.instance.routes.post("/continuity/stagehand/memory/enabled")
+@same_origin
+async def memory_enabled(request):
+    """`{on}` -> `{enabled}`."""
+    return await _memory_write(request, ("on",), lambda on, root: {"enabled": stagehand_memory.set_enabled(on is True, root)})

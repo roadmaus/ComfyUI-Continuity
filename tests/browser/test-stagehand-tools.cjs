@@ -38,9 +38,10 @@ const NAMES = ['load_tools', 'see_film', 'see_shot', 'add_cast', 'change_cast', 
   'look_overview', 'look_from', 'look_through_camera', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk',
   'look_at', 'check', 'put_clip', 'ask_person', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
   'find_styles', 'use_style', 'remove_style', 'make_picture', 'put_picture', 'take_off', 'change_picture',
-  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'load_model_skill', 'find_presets', 'use_preset', 'save_preset', 'ask_render'];
+  'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'load_model_skill', 'find_presets', 'use_preset', 'save_preset', 'ask_render',
+  'remember', 'change_memory', 'forget_memory'];
 // What a conversation starts with, in that order; the rest are loaded.
-const CORE = ['load_tools', 'see_film', 'see_shot', 'add_shot', 'change_shot', 'look_at', 'ask_person', 'make_picture'];
+const CORE = ['load_tools', 'see_film', 'see_shot', 'add_shot', 'change_shot', 'look_at', 'ask_person', 'make_picture', 'remember'];
 
 const PICTURE_NAMES = ['make_picture', 'put_picture', 'take_off', 'change_picture'];
 const SETTINGS_NAMES = ['read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'find_presets', 'use_preset', 'save_preset', 'ask_render'];
@@ -51,7 +52,7 @@ let browser, requests = 0;
 let script = [], hold = null;
 const sent = [], stops = [], thumbs = [], called = new Set(), compiles = [];
 // What a check was asked, and what the next ones are to find.
-const reviews = [], verdicts = [];
+const reviews = [], verdicts = [], memoryAsked = [];
 const results = [];
 async function check(name, fn) { await fn(); results.push({ name, passed: true }); }
 /** The Stop route is told and not waited for: give the word time to arrive. */
@@ -104,6 +105,13 @@ async function stopped(count) {
       if (url.pathname === '/continuity/stagehand/stop') {
         stops.push(JSON.parse(route.request().postData()).session);
         return json({ stopped: false });
+      }
+      if (url.pathname.startsWith('/continuity/stagehand/memory/')) {
+        const body = JSON.parse(route.request().postData());
+        memoryAsked.push([url.pathname.split('/').pop(), body]);
+        if (body.text === 'full') return json({ error: 'memory is full (about 1500 tokens). Merge related entries' }, 400);
+        const entry = { id: body.id ?? 'm-abc123', text: body.text ?? 'Frame is 16:9.', scope: body.scope === 'krea2' ? 'family:krea2' : 'general', session: body.session ?? '' };
+        return json(url.pathname.endsWith('/change') ? { entry, was: 'Frame is 1:1.' } : { entry });
       }
       if (url.pathname === '/continuity/stagehand/skill') {
         const family = url.searchParams.get('family'), level = url.searchParams.get('level');
@@ -744,7 +752,7 @@ async function stopped(count) {
     const loaded = await say('Stage it later.', [['load_tools', { names: ['move_camera', 'use_set', 'nonsense'] }], ['see_film', {}]]);
     assert.equal(loaded.answers[0].text, 'Loaded move_camera, use_set. Call them from your next reply on. There is no nonsense.');
     assert.deepEqual(sent[1].tools.map((tool) => tool.function.name),
-      ['load_tools', 'see_film', 'see_shot', 'add_shot', 'change_shot', 'use_set', 'move_camera', 'look_at', 'ask_person', 'make_picture']);
+      ['load_tools', 'see_film', 'see_shot', 'add_shot', 'change_shot', 'use_set', 'move_camera', 'look_at', 'ask_person', 'make_picture', 'remember']);
     refusedWith(await one('load_tools', { names: ['fly'] }), 'there is no tool fly');
     refusedWith(await one('load_tools', { names: [] }), 'names is empty');
     // A tool called without being loaded runs, and is sent from then on.
@@ -1027,7 +1035,7 @@ async function stopped(count) {
     assert.deepEqual(loose, []);
     const both = await page.evaluate(() => Object.values(window.H.GROUPS).flat().filter((name) => window.H.READ_ONLY.includes(name)));
     assert.deepEqual(both, []);
-    assert.deepEqual(await page.evaluate(() => window.H.groupsOf()), ['film', 'frame', 'model', 'pictures', 'loras', 'render']);
+    assert.deepEqual(await page.evaluate(() => window.H.groupsOf()), ['film', 'frame', 'model', 'pictures', 'loras', 'render', 'memory']);
     await open({ version: 2, prompt: '', models: {}, segments: [{ prompt: 'A pier.', assets: [], loras: [], duration_s: 5 }] });
     await page.evaluate(() => { window.allowed = { frame: false, render: false }; window.applied = 0; });
     refusedWith(await one('set_frame', { aspect: '9:16' }), 'the person has not allowed the frame in this conversation');
@@ -1320,6 +1328,21 @@ async function stopped(count) {
     assert.equal((await one('load_model_skill', { family: 'h3', level: 'heavy' })).text, '# MiniMax H3 (heavy)\nThe long form.');
     refusedWith(await one('load_model_skill', { family: 'h3', level: 'light' }), 'h3 has no light skill; it has heavy');
     refusedWith(await one('load_model_skill', { family: 'nope', level: 'light' }), 'Families with skills: h3');
+  });
+
+  await check('the memory tools write through the server as the model, and a refusal is its sentence', async () => {
+    memoryAsked.length = 0;
+    assert.equal((await one('remember', { text: 'Muted colour.', scope: 'krea2' })).text,
+      'Remembered [m-abc123] (krea2): Muted colour.\nIt is in your instructions from the next conversation on.');
+    const [kind, body] = memoryAsked[0];
+    assert.deepEqual([kind, body.agent, body.scope, typeof body.session, body.session.length > 0], ['add', true, 'krea2', 'string', true]);
+    assert.equal((await one('change_memory', { id: 'm-abc123', text: 'Frame is 16:9.' })).text, 'Changed [m-abc123] (general): Frame is 16:9.');
+    assert.equal((await one('forget_memory', { id: 'm-abc123' })).text, 'Forgot [m-abc123] (general): Frame is 16:9.');
+    assert.deepEqual(memoryAsked.map(([what, sent]) => [what, sent.agent]), [['add', true], ['change', true], ['forget', true]]);
+    refusedWith(await one('remember', { text: 'full', scope: 'general' }), 'memory is full');
+    await page.evaluate(() => { window.allowed = { memory: false }; });
+    refusedWith(await one('remember', { text: 'x', scope: 'general' }), 'the person has not allowed memory in this conversation');
+    await page.evaluate(() => { window.allowed = {}; });
   });
 
   await check('every tool was called', async () => {

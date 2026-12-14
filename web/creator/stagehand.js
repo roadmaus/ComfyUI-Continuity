@@ -2499,9 +2499,89 @@ Returns:
   run: (hand, draft, args, text) => text,
 };
 
+/** What Stagehand keeps about the person between conversations
+ *  (`creator/stagehand_memory.py`, specs/stagehand-memory-spec.md). Entries are
+ *  in front of the model from the next conversation on; each write shows in
+ *  the chat with Undo. The last write is left on the hand (`memoryDone`) for
+ *  the window to draw it and undo it. */
+async function memoryPost(path, body) {
+  const response = await api.fetchApi(`${ROUTE}/memory/${path}`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) });
+  const answer = await response.json().catch(() => ({}));
+  if (answer.error) throw new Error(answer.error);
+  if (!response.ok) throw new Error(`memory could not be written (${response.status})`);
+  return answer;
+}
+
+const scopeWords = (scope) => (scope === "general" ? "general" : String(scope).replace(/^family:/, ""));
+
+const MEMORY_TOOLS = {
+  remember: {
+    doc: `Save one thing to remember about the person for later conversations. What is already remembered is at the end of your instructions.
+
+Save when:
+- the person corrects you and the correction should hold beyond this piece ("no, I always want ...", "stop doing ...");
+- the person states a lasting preference about how things are rendered, framed, written, or how you reply;
+- a problem came back (the person points it out again, or check reports it again) and something fixed it: save what fixed it, for that family.
+
+Do not save facts about the current film, shot or cast (they are in the piece), one-off requests ("make this one darker"), guesses about what they might like, or anything already remembered or in the family's card.
+
+Write one instruction in plain words, with the reason when it is not obvious. Use the family's id as scope for anything about one model's prompting or look. After saving, mention it in a short clause. If it is refused as full, merge related entries with change_memory or remove stale ones with forget_memory, then save; ask the person if unsure what to drop. If the person undid a memory, do not save it again.
+
+Args:
+    text (str): One line, at most 300 characters.
+    scope (str): "general", or a family id (h3, krea2, moss, ...) for something about one model.
+
+Returns:
+    str: The entry with its id, or why it was not saved.`,
+    properties: { text: { type: "string" }, scope: { type: "string" } },
+    required: ["text", "scope"],
+    ready: async (hand, args) => {
+      const { entry } = await memoryPost("add", { text: String(args.text ?? ""), scope: String(args.scope ?? ""), session: hand.session, agent: true });
+      hand.memoryDone = { name: "remember", entry };
+      return entry;
+    },
+    run: (hand, draft, args, entry) => `Remembered [${entry.id}] (${scopeWords(entry.scope)}): ${entry.text}\nIt is in your instructions from the next conversation on.`,
+  },
+  change_memory: {
+    doc: `Rewrite something remembered about the person: to correct it, or to merge two entries into one (then forget the other).
+
+Args:
+    id (str): The entry's id, as in your instructions or a remember result (m-xxxxxx).
+    text (str): The new text, one line.
+
+Returns:
+    str: The entry as it is now.`,
+    properties: { id: { type: "string" }, text: { type: "string" } },
+    required: ["id", "text"],
+    ready: async (hand, args) => {
+      const { entry, was } = await memoryPost("change", { id: String(args.id ?? ""), text: String(args.text ?? ""), agent: true });
+      hand.memoryDone = { name: "change_memory", entry, was };
+      return entry;
+    },
+    run: (hand, draft, args, entry) => `Changed [${entry.id}] (${scopeWords(entry.scope)}): ${entry.text}`,
+  },
+  forget_memory: {
+    doc: `Remove something remembered about the person: when it is wrong, stale, or merged into another entry.
+
+Args:
+    id (str): The entry's id (m-xxxxxx).
+
+Returns:
+    str: What was removed.`,
+    properties: { id: { type: "string" } },
+    required: ["id"],
+    ready: async (hand, args) => {
+      const { entry } = await memoryPost("forget", { id: String(args.id ?? ""), agent: true });
+      hand.memoryDone = { name: "forget_memory", entry };
+      return entry;
+    },
+    run: (hand, draft, args, entry) => `Forgot [${entry.id}] (${scopeWords(entry.scope)}): ${entry.text}`,
+  },
+};
+
 /** Every tool, by name. The order is the order they are listed and sent in. */
 const ALL_TOOLS = { load_tools: null, ...FILM_TOOLS, ...TOOLS, look_at, check, put_clip, ask_person, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS,
-  ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, load_model_skill, ...PRESET_TOOLS, ...RENDER_TOOLS };
+  ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, load_model_skill, ...PRESET_TOOLS, ...RENDER_TOOLS, ...MEMORY_TOOLS };
 
 /**
  * What the person can allow or refuse in one conversation, and the tools each
@@ -2525,6 +2605,7 @@ export const GROUPS = {
   pictures: ["make_picture", "put_picture", "take_off", "change_picture"],
   loras: ["set_lora", "remove_lora", "use_style", "remove_style"],
   render: ["ask_render"],
+  memory: ["remember", "change_memory", "forget_memory"],
 };
 
 /** The tools that only read, in no group. */
@@ -2538,7 +2619,7 @@ export const groupOf = (name) => GROUP_OF[name] ?? null;
 
 /** A group as a refusal and the window state name it. */
 export const GROUP_WORDS = { film: "changes to the film", frame: "the frame", model: "the model",
-  pictures: "pictures", loras: "LoRAs and styles", render: "render cards" };
+  pictures: "pictures", loras: "LoRAs and styles", render: "render cards", memory: "memory" };
 
 /** The groups, in the order the chips show them. */
 export const groupsOf = () => Object.keys(GROUPS);
@@ -2552,7 +2633,7 @@ export const groupsOf = () => Object.keys(GROUPS);
 // message.
 
 /** The tools every conversation starts with. */
-export const CORE = ["load_tools", "see_film", "see_shot", "look_at", "ask_person", "make_picture", "add_shot", "change_shot"];
+export const CORE = ["load_tools", "see_film", "see_shot", "look_at", "ask_person", "make_picture", "add_shot", "change_shot", "remember"];
 
 /** The index: each tool in one line, by section. */
 const INDEX = [
@@ -2620,6 +2701,9 @@ const INDEX = [
   }],
   ["Other", {
     ask_person: "ask the person a question with choices and wait",
+    remember: "save something to remember about the person for later conversations",
+    change_memory: "rewrite something remembered, to correct or merge it",
+    forget_memory: "remove something remembered",
     load_tools: "load tools from this index",
   }],
 ];
