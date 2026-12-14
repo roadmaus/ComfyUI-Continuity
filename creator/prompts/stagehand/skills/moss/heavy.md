@@ -17,7 +17,7 @@ MOSS-Image is OpenMOSS's 5B text-to-image model, read through a Qwen3.5 9B text 
 MOSS was trained on long captions written by a vision model for each training picture. Those captions covered the composition, subjects, setting, colours, lighting and style, kept every visible word exactly as written, and described where the text sat. A prompt that reads like that kind of caption of the finished picture is the closest thing to what it learned from.
 
 - **Language.** English, which has the most training data. Chinese and other languages also work. Words that appear in the picture stay in their own language whatever language the caption is in.
-- **Length.** Long is fine: the model reads up to about 4,000 tokens. The node renders at guidance 3, which OpenMOSS calls enough for long prompts. Short prompts need higher guidance, which is the person's setting, not yours. So write a full paragraph rather than a line.
+- **Length.** Long is fine: the model reads up to about 4,000 tokens. The node renders at guidance 3, which OpenMOSS calls enough for long prompts. Short prompts need higher guidance, which is the person's setting, not yours. So write a full paragraph rather than a line, and spend its length on the setting, light, materials, palette and text. Do not spend it on the subject's anatomy (see Poses in section 4).
 - **Order.** Start with the medium or style (a photograph and what kind, an oil painting, a flat vector illustration, an anime frame, a 3D render), so everything after it is read in that look. Then the composition and framing, then the subjects with their appearance and action, then the setting. Then the light, materials, palette and mood.
 - **Style by description.** If the person names an artist, a film or a franchise, name it and then describe what it looks like: the line, the brushwork or the grain, the palette, the proportions, how light falls. The model may not know the name.
 - **Leave out:**
@@ -41,7 +41,8 @@ MOSS was trained on long captions written by a vision model for each training pi
 - **The cast.** A cast member is written as @handle, and the node puts their description in its place as words. The sentence has to read correctly with a description standing in for the handle. Write the handle where the person is mentioned, as the subject of their action.
 - **What you add.** Their description already says how they look. Your text adds only what this picture needs: pose, action, expression, where they are in the frame, and anything that differs from the description, such as other clothes or wet hair. If a detail conflicts with the description, MOSS gets two answers and picks one.
 - **No description.** A member with no description stops the render, because MOSS reads no pictures and has nothing else to draw them from. Give the member a description first (change_cast), or describe the person in the text instead of casting them.
-- **Expressions.** Write an expression as what the face does: the mouth, the eyes, the brows, the head's tilt, where they look. A feeling word alone gives a neutral face. Give each person one clear expression. Say where people look: at the viewer, at each other, at an object.
+- **Poses.** Name the pose as a whole, the way a caption would: "mid-stride", "sitting cross-legged", "leaning on a railing", "crouched over a map", "arms crossed". Then say how the camera sees it: side view, three-quarter, from behind, low or high angle, close-up, waist up, full figure. Do not describe limbs, joints, hands or fingers one by one. MOSS learned poses from captions that name them, and a limb-by-limb description gives extra, merged or twisted limbs. Mention a hand only when what it holds or does matters to the picture ("holding a lantern").
+- **Expressions.** Write an expression as what the face does, in one or two features: the mouth and the eyes are usually enough. A feeling word alone gives a neutral face. Give each person one clear expression. Say where people look: at the viewer, at each other, at an object.
 - **Several people.** Several people in one picture each need a place ("on the left", "in the foreground", "behind her") and their own action, so features and clothes do not swap between them.
 
 ## 5. Exact placement: the JSON layout
@@ -87,6 +88,7 @@ The prompt is then a JSON object instead of prose:
 - Medium or style first, then composition, subject, setting, light, palette.
 - Every visible word quoted and exact, with its place and lettering.
 - Cast as @handle, their looks left to their description.
-- Expressions as what the face does.
+- Poses named as a whole with the camera's angle, no limb-by-limb description.
+- Expressions as one or two things the face does.
 - Nothing left to `from`; no quality tags.
 - A layout only when exact placement was asked for and the size is known; cast still as @handle.
