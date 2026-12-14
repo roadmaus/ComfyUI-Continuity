@@ -155,10 +155,12 @@ All three:
 
 - go in a new group in `GROUPS`: `memory: ["remember", "change_memory", "forget_memory"]`,
   `GROUP_WORDS.memory = "memory"`. `test-stagehand-tools.cjs` then covers them.
-- go in the index under "Other". `remember` goes in `CORE`, since the moment to use it is
-  usually a correction and the model should not need a `load_tools` round trip for it.
-  `change_memory` and `forget_memory` are loaded on demand.
-- are refused with a sentence when memory is switched off in the panel.
+- are in `CORE`: always sent, never loaded with `load_tools`. A correction is the moment to
+  save, and merging or removing entries is needed whenever memory is full.
+- are not offered at all (not sent, not named in the index) when memory is switched off in the
+  panel or the Memory chip is off, the way `ask_render` is with the Render chip off. The window
+  reads the switch when the first conversation is made and whenever the panel reads the list, and
+  says `memory: false` in `allowed()` for either. A call made anyway is refused with a sentence.
 
 ### When to save (in `remember`'s description, not the system prompt)
 
@@ -187,9 +189,9 @@ with `forget_memory`, then save. If unsure what to drop, ask with `ask_person`.
 
 ### System prompt
 
-One sentence added to `stagehand.txt`: "What you know about the person from earlier
-conversations is at the end of these instructions; keep it up to date with remember." No other
-rules there (lean-context spec, decision 7).
+Nothing added to `stagehand.txt`. The memory block's lead line says what it is, and `remember`'s
+description says when to save. A sentence in the prompt would still name `remember` when memory
+is off and the tool is not there.
 
 ## Frontend
 
@@ -245,10 +247,12 @@ No locale entries: the rest of the Stagehand window is not translated yet either
 - `tests/test_stagehand.py`: the system text has the block after the card; a second exchange in
   the same session uses the snapshot even after the file changed; the fenced path gets it too.
 - `tests/test_stagehand_route.py`: each route, error codes, `agent` refused while off.
-- `test-stagehand-tools.cjs`: the three tools sit in `memory`; `remember` in `CORE`; each writes
+- `test-stagehand-tools.cjs`: the three tools sit in `memory` and in `CORE`; with memory off they
+  are neither sent nor in the index; each writes
   with `agent: true`; a refusal comes back as the server's sentence.
 - `test-stagehand-window.cjs`: a remember call draws a row with Edit and Undo; Undo removes the
-  entry and the next message tells the model; the panel adds under a family and deletes.
+  entry and the next message tells the model; the panel adds under a family and deletes; switched
+  off in the panel, the next message is sent without the memory tools.
 - Behaviour set (as in the lean-context spec), checking tool calls:
   1. "No, I always want 16:9" after a 1:1 picture → `remember` with scope `general`.
   2. "Make this one darker" → no `remember`.

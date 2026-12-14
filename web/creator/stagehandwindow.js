@@ -40,6 +40,15 @@ export { scaled, PICTURE_EDGE };
 
 const TALKS = new WeakMap();
 
+/** Whether memory is switched on, as the server last said. Read when the
+ *  first conversation is made and whenever the panel reads the list; until
+ *  then it is taken as on, which is the default. */
+const memorySwitch = { on: true, read: false };
+function readMemorySwitch() {
+  memorySwitch.read = true;
+  listMemory().then((memory) => { memorySwitch.on = memory.enabled !== false; }, () => {});
+}
+
 /** The conversation about this piece: the one there is, or a new one. */
 export function talkOf(timeline) {
   if (!TALKS.has(timeline)) TALKS.set(timeline, new Talk(timeline));
@@ -273,6 +282,7 @@ export class Talk {
     this.news = "";          // what the person did with a render card, said with their next message
     this.allowed = {};       // the groups the person has refused here, as {group: false}
     this.hand = this.fresh();
+    if (!memorySwitch.read) readMemorySwitch();
   }
 
   /** Which piece this is, as a saved conversation remembers it: its first
@@ -363,7 +373,8 @@ export class Talk {
       windowState: () => [this.news, this.refusedLine()].filter(Boolean).join(" "),
       screen: () => this.bench?.agentScreen?.() ?? null,
       checking: () => checkingOn(),
-      allowed: () => this.allowed,
+      // Memory switched off in the panel takes its tools away as its chip does.
+      allowed: () => (memorySwitch.on ? this.allowed : { ...this.allowed, memory: false }),
       told: (event) => this.heard(event),
       painter: () => this.painter?.() ?? null,
       seed: () => this.pieceSeed(),
@@ -1738,7 +1749,7 @@ export class StagehandWindow {
   /** Memory was or may be different: read it again while the panel shows. */
   memoryChanged() {
     if (this.memoryPanel.hidden && this.memory) return;
-    listMemory().then((memory) => { this.memory = memory; this.memoryProblem = ""; this.renderMemory(); },
+    listMemory().then((memory) => { this.memory = memory; memorySwitch.on = memory.enabled !== false; this.memoryProblem = ""; this.renderMemory(); },
       (problem) => { this.memoryProblem = problem.message; this.renderMemory(); });
   }
 

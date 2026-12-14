@@ -540,6 +540,17 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     await page.click('.mmc-sh-memrow [aria-label="Delete"]');
     await page.waitForFunction(() => !document.querySelector('.mmc-sh-memrow'));
     assert.equal(memory.entries.length, 0);
+    const memoryTools = () => sent.at(-1).tools.map((tool) => tool.function.name).filter((name) => /memory|remember/.test(name));
+    assert.deepEqual(memoryTools(), ['remember', 'change_memory', 'forget_memory'], 'on: sent from the start, never loaded');
+    // Switched off in the panel: not sent at all.
+    await page.click('.mmc-sh-memory .mmc-sh-chipbtn');
+    await page.waitForFunction(() => document.querySelector('.mmc-sh-memory .mmc-sh-chipbtn')?.textContent === 'Memory off');
+    await page.locator('.mmc-sh-box').fill('Hello.');
+    await page.locator('.mmc-sh-box').press('Enter');
+    await page.waitForFunction(() => !talk.working);
+    assert.deepEqual([memoryTools(), memory.enabled], [[], false]);
+    await page.click('.mmc-sh-memory .mmc-sh-chipbtn');
+    await page.waitForFunction(() => document.querySelector('.mmc-sh-memory .mmc-sh-chipbtn')?.textContent === 'Memory on');
     await page.click('.mmc-sh-head [aria-label="Memory"]');
   });
 

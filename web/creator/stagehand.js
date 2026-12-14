@@ -2633,7 +2633,8 @@ export const groupsOf = () => Object.keys(GROUPS);
 // message.
 
 /** The tools every conversation starts with. */
-export const CORE = ["load_tools", "see_film", "see_shot", "look_at", "ask_person", "make_picture", "add_shot", "change_shot", "remember"];
+export const CORE = ["load_tools", "see_film", "see_shot", "look_at", "ask_person", "make_picture", "add_shot", "change_shot",
+  "remember", "change_memory", "forget_memory"];
 
 /** The index: each tool in one line, by section. */
 const INDEX = [
@@ -2708,13 +2709,16 @@ const INDEX = [
   }],
 ];
 
-/** Whether a tool is offered at all: with render refused, `ask_render` is not. */
-const offered = (name, off) => !(groupOf(name) === "render" && off.render === false);
+/** Whether a tool is offered at all: with render refused, `ask_render` is
+ *  not, and with memory refused or switched off in the panel, its three tools
+ *  are not (the window says `memory: false` for either). */
+const OFFERED_ONLY_WHEN_ALLOWED = new Set(["render", "memory"]);
+const offered = (name, off) => !(OFFERED_ONLY_WHEN_ALLOWED.has(groupOf(name)) && off[groupOf(name)] === false);
 
 function indexDoc(off) {
   const sections = INDEX.map(([title, entries]) => [`${title}:`,
     ...Object.entries(entries).filter(([name]) => offered(name, off)).map(([name, line]) => `    ${name}: ${line}`)].join("\n"));
-  return `Load tools by name, so that you can call them. You start with ${CORE.filter((name) => name !== "load_tools").join(", ")}. Every tool is listed here; load the ones the request needs, and call them from your next reply on. Loading changes nothing in the node.
+  return `Load tools by name, so that you can call them. You start with ${CORE.filter((name) => name !== "load_tools" && offered(name, off)).join(", ")}. Every tool is listed here; load the ones the request needs, and call them from your next reply on. Loading changes nothing in the node.
 
 ${sections.join("\n\n")}
 
@@ -2757,7 +2761,8 @@ export function loadedIn(messages) {
 }
 
 /** The tools as the model is sent them: those loaded, in the index's order.
- *  With render refused, `ask_render` is left out (see `GROUPS`). */
+ *  With render refused, `ask_render` is left out, and the memory tools with
+ *  memory off (see `offered`). */
 export const tools = (off = {}, loaded = new Set(CORE)) => Object.entries(ALL_TOOLS)
   .filter(([name]) => loaded.has(name) && offered(name, off))
   .map(([name, { doc, properties = {}, required = [] }]) =>

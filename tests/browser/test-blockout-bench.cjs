@@ -99,6 +99,10 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     if (url.origin === ORIGIN && url.pathname === '/continuity/stagehand/keep') {
       return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
     }
+    // Whether memory is on, read when the first conversation is made.
+    if (url.origin === ORIGIN && url.pathname === '/continuity/stagehand/memory') {
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ enabled: true, entries: [], used: 0, cap: 1500, families: [] }) });
+    }
     if (url.origin === ORIGIN && url.pathname === '/continuity/stagehand/stop') {
       hand.stops.push(JSON.parse(route.request().postData()).session);
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ stopped: true }) });

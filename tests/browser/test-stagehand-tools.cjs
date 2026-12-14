@@ -41,7 +41,7 @@ const NAMES = ['load_tools', 'see_film', 'see_shot', 'add_cast', 'change_cast', 
   'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'load_model_skill', 'find_presets', 'use_preset', 'save_preset', 'ask_render',
   'remember', 'change_memory', 'forget_memory'];
 // What a conversation starts with, in that order; the rest are loaded.
-const CORE = ['load_tools', 'see_film', 'see_shot', 'add_shot', 'change_shot', 'look_at', 'ask_person', 'make_picture', 'remember'];
+const CORE = ['load_tools', 'see_film', 'see_shot', 'add_shot', 'change_shot', 'look_at', 'ask_person', 'make_picture', 'remember', 'change_memory', 'forget_memory'];
 
 const PICTURE_NAMES = ['make_picture', 'put_picture', 'take_off', 'change_picture'];
 const SETTINGS_NAMES = ['read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'find_presets', 'use_preset', 'save_preset', 'ask_render'];
@@ -106,6 +106,7 @@ async function stopped(count) {
         stops.push(JSON.parse(route.request().postData()).session);
         return json({ stopped: false });
       }
+      if (url.pathname === '/continuity/stagehand/memory') return json({ enabled: true, entries: [], used: 0, cap: 1500, families: [] });
       if (url.pathname.startsWith('/continuity/stagehand/memory/')) {
         const body = JSON.parse(route.request().postData());
         memoryAsked.push([url.pathname.split('/').pop(), body]);
@@ -752,7 +753,7 @@ async function stopped(count) {
     const loaded = await say('Stage it later.', [['load_tools', { names: ['move_camera', 'use_set', 'nonsense'] }], ['see_film', {}]]);
     assert.equal(loaded.answers[0].text, 'Loaded move_camera, use_set. Call them from your next reply on. There is no nonsense.');
     assert.deepEqual(sent[1].tools.map((tool) => tool.function.name),
-      ['load_tools', 'see_film', 'see_shot', 'add_shot', 'change_shot', 'use_set', 'move_camera', 'look_at', 'ask_person', 'make_picture', 'remember']);
+      ['load_tools', 'see_film', 'see_shot', 'add_shot', 'change_shot', 'use_set', 'move_camera', 'look_at', 'ask_person', 'make_picture', 'remember', 'change_memory', 'forget_memory']);
     refusedWith(await one('load_tools', { names: ['fly'] }), 'there is no tool fly');
     refusedWith(await one('load_tools', { names: [] }), 'names is empty');
     // A tool called without being loaded runs, and is sent from then on.
@@ -1342,6 +1343,10 @@ async function stopped(count) {
     refusedWith(await one('remember', { text: 'full', scope: 'general' }), 'memory is full');
     await page.evaluate(() => { window.allowed = { memory: false }; });
     refusedWith(await one('remember', { text: 'x', scope: 'general' }), 'the person has not allowed memory in this conversation');
+    // Off, the three are not sent at all, nor named in the index.
+    const names = sent.at(-1).tools.map((tool) => tool.function.name);
+    const index = sent.at(-1).tools.find((tool) => tool.function.name === 'load_tools').function.description;
+    assert.deepEqual([names.filter((name) => /memory|remember/.test(name)), /remember|_memory/.test(index)], [[], false]);
     await page.evaluate(() => { window.allowed = {}; });
   });
 
