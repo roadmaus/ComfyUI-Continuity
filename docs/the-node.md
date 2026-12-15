@@ -621,10 +621,11 @@ turbo switch it was queued with.
   settings to compare them.
 - If the checkpoint has run but not with these LoRAs, the pill reads **other
   LoRAs** and offers the checkpoint's latest run.
-- **Setups** at the end of the row lists your recent ones. Clicking one puts
+- **Setups** at the end of the row lists your recent ones for the model family
+  the node is on; switch family and the list switches with it. Clicking one puts
   its checkpoint, LoRAs, turbo and sampler settings on the node. Your prompt,
-  references, canvas and seed stay. Star a setup to keep it at the top; the 60
-  latest are kept besides the starred ones.
+  references, canvas and seed stay. Star a setup to keep it at the top; the 30
+  latest of each family are kept besides the starred ones.
 
 A LoRA's strength does not make a new setup: the last one used is kept with it.
 *Settings → Stored data* clears the list.

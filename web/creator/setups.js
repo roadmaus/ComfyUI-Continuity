@@ -29,7 +29,7 @@ const FILE = "continuity.setups.json";
 const KEY = "continuity-setups";
 
 /** How many setups are kept beside the starred ones. */
-export const MAX_SETUPS = 60;
+export const MAX_SETUPS = 30;
 
 /** The sections of a preset a setup is. */
 const SECTIONS = ["weights", "speed", "loras"];
@@ -219,8 +219,14 @@ export function loadSetups() {
 }
 
 function store() {
-  let room = MAX_SETUPS;
-  held = held.filter((row) => row.star || room-- > 0);
+  // Counted by family, so a long run on one does not empty the others' lists.
+  const kept = new Map();
+  held = held.filter((row) => {
+    if (row.star) return true;
+    const shelf = `${row.scope}/${row.family}`;
+    kept.set(shelf, (kept.get(shelf) ?? 0) + 1);
+    return kept.get(shelf) <= MAX_SETUPS;
+  });
   const body = { version: 1, setups: held };
   try { localStorage.setItem(KEY, JSON.stringify(body)); } catch { /* quota */ }
   // Fire and forget, as the picker's stars are.

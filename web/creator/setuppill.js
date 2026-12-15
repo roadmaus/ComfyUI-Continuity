@@ -54,15 +54,17 @@ export function setupPills(target, redraw) {
 }
 
 function openRecent(anchor, host) {
+  const { family } = host.setup();
   const list = el("div", { class: "mmc-setup-list" });
   const pop = el("div", { class: "mmc-pop mmc-pop-scroll mmc-setup-pop", "data-capture-wheel": "true" }, [
-    el("div", { class: "mmc-pop-title", text: t("Recent setups") }), list,
+    el("div", { class: "mmc-pop-title", text: `${t("Recent setups")} · ${familyLabel({ scope: host.scope, family })}` }), list,
   ]);
   let close = () => {};
   const draw = () => {
     const now = host.setup().key;
-    // A still's setups on a still and a clip's on a clip: neither loads on the other.
-    const rows = (setups() ?? []).filter((row) => row.scope === host.scope);
+    // Only the family the node is on: another's checkpoints are no use here. And
+    // a still's setups on a still and a clip's on a clip, as some families do both.
+    const rows = (setups() ?? []).filter((row) => row.scope === host.scope && row.family === family);
     rows.sort((a, b) => Number(Boolean(b.star)) - Number(Boolean(a.star)));
     list.replaceChildren(...(rows.length ? rows.map((row) => el("div", {
       class: `mmc-setup-row${row.key === now ? " on" : ""}`,
@@ -74,7 +76,7 @@ function openRecent(anchor, host) {
         onclick: () => { close(); host.use(row.body); },
       }, [
         el("span", { class: "mmc-setup-files", text: filesLine(row) }),
-        el("span", { class: "mmc-opt-sub", text: `${familyLabel(row)} · ${numbersLine(row)}` }),
+        el("span", { class: "mmc-opt-sub", text: numbersLine(row) }),
       ]),
       el("button", {
         class: `mmc-setup-mark${row.star ? " on" : ""}`, "aria-pressed": String(Boolean(row.star)),

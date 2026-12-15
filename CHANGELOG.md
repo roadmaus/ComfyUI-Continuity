@@ -18,7 +18,8 @@ its LoRAs and the turbo switch (`web/creator/setups.js`, kept in `user/continuit
 on a combination that ran at other numbers, a dashed pill at the end of the row names them and puts
 them back on a click, then offers the way back; it never applies them by itself, because two
 checkpoints at the same numbers is a comparison too. With new LoRAs it offers the checkpoint's
-latest run and says so. **Setups** beside it lists the recent ones and puts a whole one on the node:
+latest run and says so. **Setups** beside it lists the recent ones of the family
+the node is on, thirty kept for each, and puts a whole one on the node:
 checkpoint, LoRAs, turbo and row, with the prompt, references, canvas and seed left alone.
 The gallery reads the same thing out of the files, so it covers renders made before this: a cell
 under the pointer names its checkpoint, LoRAs and numbers, pressing that shows only that setup's renders, the search

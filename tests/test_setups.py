@@ -204,7 +204,7 @@ check("coming back offers the numbers it ran at", got["back"], {"kind": "last", 
 check("taking it writes them", got["taken"], [30, 4.5])
 check("and offers the way back", got["undo"], {"kind": "undo", "row": {"steps": 8, "cfg": 1}})
 check("new LoRAs get the checkpoint's nearest run, said as that", got["near"]["kind"], "near")
-check("the list is capped and the starred one stays", got["capped"], [61, True])
+check("the list is capped and the starred one stays", got["capped"], [31, True])
 check("a forgotten setup is gone", got["forgotten"], False)
 applied = got["applied"]
 check("what was written stays", applied["words"], ["mine", "my shot", 3])
@@ -277,6 +277,23 @@ const [pill] = setupPills(target, () => { drawn++; });
 out.pill = pill.text;
 pill.listeners.click[0]({});
 out.after = [setup.row.steps, drawn, setupPills(target, () => {})[0].text];
+// The list holds the node's own family and kind, and follows the node to another.
+const other = (key, scope, family, file) => ({ ...setup, key, base: key, scope, family, files: [file], body: {} });
+U.setups().splice(0, Infinity, other("1", "piece", "h3", "mine"), other("2", "piece", "elsewhere", "theirs"),
+                  other("3", "prestage", "h3", "still"));
+const listed = () => {
+  const shown = document.body.children.length;
+  setupPills(target, () => {}).at(-1).listeners.click[0]({ currentTarget: pill });
+  return document.body.children.slice(shown)
+    .flatMap((pop) => pop.querySelectorAll(".mmc-setup-files")).map((node) => node.text);
+};
+out.listed = [listed()];
+setup.family = "elsewhere";
+out.listed.push(listed());
+// And the cap is each family's own.
+U.setups().push(...Array.from({ length: 40 }, (_, n) => other(`m${n}`, "piece", "h3", "x")));
+await U.starSetup("3", false);
+out.kept = ["h3", "elsewhere"].map((f) => U.setups().filter((r) => r.scope === "piece" && r.family === f).length);
 console.log(JSON.stringify(out));
 """
 
@@ -295,6 +312,8 @@ with layout.pack(skip=["atlas"]) as target:
         "c.mp4 [output]": meta(8, "h3/base_b.safetensors"),
         "d.mp4 [output]": None}})
 
+check("the list shows the family the node is on and no other", got["listed"], [["mine"], ["theirs"]])
+check("and one family's runs never push out another's", got["kept"], [30, 1])
 check("a render's cell names its files and its numbers",
       [("base_a + grain + shot" in (got["cells"][0] or ""), "30 steps" in (got["cells"][0] or ""))],
       [(True, True)])
