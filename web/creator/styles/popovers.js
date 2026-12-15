@@ -250,6 +250,29 @@ export const css = `
 }
 .mmc-opt-col { flex-direction: column; align-items: flex-start; gap: 2px; }
 .mmc-opt-sub { color: var(--mmc-dim); font-size: calc(11px * var(--mmc-type)); }
+/* Recent setups. The offer on the row is dashed: it is something to take back,
+   and not a setting that is in force. */
+.mmc-setup-offer { border-style: dashed; background: none; }
+.mmc-setup-lead { color: var(--mmc-dim); }
+.mmc-setup-recent { padding: 0 11px; }
+.mmc-setup-pop { width: min(440px, calc(100vw - 16px)); }
+.mmc-setup-row { display: flex; align-items: center; gap: 2px; border-radius: calc(10px * var(--mmc-round)); }
+.mmc-setup-row:hover, .mmc-setup-row:focus-within { background: var(--mmc-surface-2); }
+.mmc-setup-row.on .mmc-setup-files { color: var(--mmc-accent); }
+.mmc-setup-use {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px;
+  background: none; border: 0; text-align: left; cursor: pointer;
+  color: var(--mmc-text); font-size: calc(13px * var(--mmc-type)); font-family: inherit;
+}
+.mmc-setup-use > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mmc-setup-mark {
+  flex: none; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;
+  background: none; border: 0; border-radius: 50%; color: var(--mmc-dim); cursor: pointer; opacity: .45;
+}
+.mmc-setup-row:hover .mmc-setup-mark, .mmc-setup-mark:focus-visible { opacity: 1; }
+.mmc-setup-mark:hover { color: var(--mmc-text); }
+.mmc-setup-mark.on { color: var(--mmc-accent); opacity: 1; }
+.mmc-setup-mark.on svg { fill: currentColor; }
 .mmc-refine-row {
   display: flex; align-items: center; justify-content: space-between;
   padding: 4px 10px 0;

@@ -12,6 +12,7 @@ import { greyField } from "./subject.js";
 import { t } from "./i18n.js";
 import { takeSlate, turner } from "./slate.js";
 import { memberFromMod } from "./presets.js";
+import { filesLine, madeWith, numbersLine, readMade } from "./setups.js";
 import { queueState, watch as watchQueue, dropQueued } from "./queue.js";
 
 // "renders" is a tab, not a kind: it browses the output folder instead of a
@@ -50,6 +51,8 @@ const TRACK_BADGE = { "picture+sound": "sound", "picture": "silent", "sound": "s
 // froze the browser; now a sentinel at the bottom fetches the next batch as it
 // scrolls into view.
 const PAGE_SIZE = 60;
+// How many renders are asked about at once — see `Picker.readWaiting`.
+const MADE_BATCH = 40;
 // Where lazy scrolling stops and pages begin. Within a page cells still arrive
 // in PAGE_SIZE batches; past it a pager appears, because a ten-thousand-file
 // folder should be jumped through, not scrolled end to end.
@@ -129,6 +132,11 @@ export class Picker {
     this.visibleCount = PAGE_SIZE;
     this.cells = new Map();
     this.openPiece = null;   // the render whose shots are open under its row
+    // Renders whose setup is still to be read, the ones on screen first, and
+    // the one setup the grid is narrowed to. See `wantMade`.
+    this.unread = [];
+    this.reading = false;
+    this.only = null;
 
     // ---- the sheet ---------------------------------------------------------
     //
@@ -188,13 +196,19 @@ export class Picker {
     this.search = el("input", {
       class: "mmc-search",
       type: "search",
-      placeholder: t("Search..."),
+      placeholder: this.searchHint(),
       oninput: (event) => {
         this.query = event.target.value.toLowerCase();
         this.page = 0;
         this.visibleCount = PAGE_SIZE;
         this.renderGrid();
+        if (this.query) this.wantAllMade();
       },
+    });
+    // The setup the grid is narrowed to, and the way back out of it.
+    this.onlyChip = el("button", {
+      class: "mmc-only-setup", hidden: true, title: t("Show every render again"),
+      onclick: () => this.showOnly(null),
     });
 
     // One kind is a title, not a choice: a lone tab-button (the timeline's
@@ -226,6 +240,7 @@ export class Picker {
       ]),
       el("div", { class: "mmc-modal-bar" }, [
         this.search,
+        this.onlyChip,
         el("button", {
           class: "mmc-organize",
           "aria-pressed": false,
@@ -343,6 +358,9 @@ export class Picker {
     // The sheet does not either — its panels were part of the selection.
     this.selected = [];
     this.sheet = [];
+    this.only = null;
+    this.drawOnly();
+    this.search.setAttribute("placeholder", this.searchHint());
     for (const tab of this.tabs) tab.setAttribute("aria-selected", String(tab.textContent === t(KIND_LABEL[kind])));
     // Nothing uploads into the output folder: renders arrive by being rendered.
     // Organizing them is another matter — see the note at the top of the file.
@@ -928,11 +946,103 @@ export class Picker {
       : (asset) => asset.kind === this.kind;
     const rows = this.activeAssets().filter((asset) =>
       onKind(asset) && onShelf(asset)
-      && (!this.query || asset.path.toLowerCase().includes(this.query)));
+      && (!this.only || madeWith(asset)?.setup.key === this.only.key)
+      && this.matches(asset));
     // A shot's working file is shown under the render it went into, wherever
     // that render is in the same listing; on its own shelf it is a row.
     const under = new Set(rows.flatMap((asset) => asset.shots ?? []));
     return under.size ? rows.filter((asset) => !(asset.take && under.has(asset.path))) : rows;
+  }
+
+  /** A render is found by more than its name, and nothing else would say so. */
+  searchHint() {
+    return this.kind === "renders" ? t("Search by name, model, LoRA, settings or prompt…") : t("Search...");
+  }
+
+  /** Whether a file answers the search: by its path, and a render by what made
+   *  it too, every word somewhere in the model, the LoRAs, the numbers or the
+   *  prompt. */
+  matches(asset) {
+    if (!this.query || asset.path.toLowerCase().includes(this.query)) return true;
+    const made = madeWith(asset);
+    if (!made) return false;
+    const text = `${asset.path.toLowerCase()} ${made.words}`;
+    return this.query.split(/\s+/).every((word) => text.includes(word));
+  }
+
+  // ---- what made each render -------------------------------------------------
+  //
+  // Read out of the files, a batch at a time behind the grid: the cells being
+  // looked at first, and the rest of the folder only once something has to be
+  // found in it. A folder of thousands on a network share is not read through
+  // because somebody opened the gallery.
+
+  /** Ask for these files' setups, ahead of whatever is already waiting. */
+  wantMade(assets) {
+    const fresh = assets.filter((asset) => this.turnable(asset) && !asset.take
+      && madeWith(asset) === undefined);
+    if (!fresh.length) return;
+    const asked = new Set(fresh.map((asset) => asset.path));
+    this.unread = [...fresh, ...this.unread.filter((asset) => !asked.has(asset.path))];
+    if (!this.reading) this.readWaiting();
+  }
+
+  wantAllMade() {
+    if (this.kind === "renders") this.wantMade(this.renders);
+  }
+
+  async readWaiting() {
+    this.reading = true;
+    while (this.unread.length && !this.closed) {
+      const batch = this.unread.splice(0, MADE_BATCH);
+      await readMade(batch);
+      if (this.closed) break;
+      // Narrowed, a file just read may belong in the grid now; otherwise it is
+      // only its own cell that has something new to say.
+      if ((this.query || this.only) && this.visible().length !== this.rowCount) {
+        const top = this.grid.scrollTop;
+        this.renderGrid();
+        this.grid.scrollTop = top;
+      } else {
+        for (const asset of batch) this.sayMade(this.cells.get(asset.path), asset);
+      }
+    }
+    this.reading = false;
+  }
+
+  /** The line on a render's cell: its checkpoint, its LoRAs and its numbers.
+   *  Pressed, it shows only the renders of that setup, which is how two runs of
+   *  it at different numbers end up side by side. */
+  sayMade(cell, asset) {
+    const made = madeWith(asset);
+    if (!cell || !made || cell.querySelector(".mmc-cell-setup")) return;
+    const { setup } = made;
+    cell.classList.add("made");
+    cell.appendChild(el("button", {
+      class: "mmc-cell-setup",
+      title: `${filesLine(setup)}\n${numbersLine(setup)}\n\n${
+        t("Click to show only the renders made with this checkpoint and these LoRAs")}`,
+      onclick: (event) => { event.stopPropagation(); this.showOnly(setup); },
+      onkeydown: (event) => event.stopPropagation(),
+    }, [
+      el("span", { text: filesLine(setup, { strengths: false }) }),
+      el("span", { class: "mmc-cell-numbers", text: numbersLine(setup) }),
+    ]));
+  }
+
+  showOnly(setup) {
+    this.only = setup;
+    this.drawOnly();
+    this.page = 0;
+    this.visibleCount = PAGE_SIZE;
+    this.renderGrid();
+    if (setup) this.wantAllMade();
+  }
+
+  drawOnly() {
+    this.onlyChip.hidden = !this.only;
+    this.onlyChip.replaceChildren(...(this.only
+      ? [el("span", { text: filesLine(this.only, { strengths: false }) }), icon("close", 11)] : []));
   }
 
   /** The slot a selection will actually take. A video kept for its soundtrack
@@ -994,6 +1104,7 @@ export class Picker {
       return;
     }
     const rows = this.visible();
+    this.rowCount = rows.length;
     if (!rows.length) {
       this.grid.appendChild(el("div", {
         class: "mmc-empty",
@@ -1080,6 +1191,7 @@ export class Picker {
       this.cells.set(asset.path, cell);
       this.grid.appendChild(cell);
     }
+    this.wantMade(this.gridRows.slice(from, to));
     this.renderShots();
     if (to >= this.gridRows.length) {
       // The very end of the listing: if the server capped it, this is the one
@@ -1329,6 +1441,8 @@ export class Picker {
         text: here ? home.slice(here.length + 1) : home,
       }));
     }
+
+    if (this.turnable(asset)) this.sayMade(cell, asset);
 
     // Organizing is dragging: the cell rides to a shelf chip. The chips take
     // it from `this.dragging` — dataTransfer only carries strings.
@@ -2366,6 +2480,7 @@ export class Picker {
   }
 
   close(result) {
+    this.closed = true;
     clearTimeout(this.warnTimer);
     clearTimeout(this.armTimer);
     // Cancel while a cut sheet waits behind a render: the job would otherwise

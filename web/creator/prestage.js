@@ -30,6 +30,8 @@
 import { el, icon, ICONS, svg, dismissable, keepScroll, placeNear, swappable, fileFace } from "./dom.js";
 import { DEFAULT_STILL_ARCH, stillFamily } from "./manifest.js";
 import { openPicker } from "./picker.js";
+import { setupPills } from "./setuppill.js";
+import { applySetupToStill, setupOfStill } from "./setups.js";
 import { screenChips, screenTool, screenMentions, uncitedScreens } from "./screens.js";
 import { openLoras, loraBlock, loraBase, settlePins, watchPins } from "./loras.js";
 import { openFrameGrab } from "./framegrab.js";
@@ -1047,6 +1049,7 @@ export class PreStageEditor {
                      geometry: () => S.resolvedPreStage(this.state, this.sourceSize()),
                      picture: () => stageSource(this.stage?.result) }),
         this.row.renderWeightsPill(),
+        ...setupPills(this.presetTarget?.(), () => this.render()),
       ],
     })] : []));
     this.sheetEditor?.render();
@@ -2354,7 +2357,32 @@ export class PreStageBody {
         // one architecture cannot draw another.
         this.mount();
       },
+      setup: () => ({
+        id: this,
+        scope: "prestage",
+        setup: () => setupOfStill(this.state, this.widgetIO()),
+        data: () => P.capturePreStage(this.state, this.widgetIO()),
+        setRow: (row) => {
+          const { quality, ...rest } = row;
+          const io = this.widgetIO();
+          // Ideogram's is the blob's own field, not one of the row's.
+          if (quality !== undefined) this.state.quality = quality;
+          for (const [name, value] of Object.entries(rest)) io.set(name, value);
+          this.onCommit?.();
+        },
+        use: (body) => this.useSetup(body),
+      }),
     };
+  }
+
+  /** Put a whole setup on the still: its model, files, LoRAs, turbo and row.
+   *  Through `setArch` where the model differs, which is what puts the leaving
+   *  one's row away. See `setups.js`. */
+  useSetup(body) {
+    this.setArch(body.family);
+    applySetupToStill(body, this.state, this.widgetIO());
+    this.onCommit?.();
+    this.mount();
   }
 
   // ---- the model pill --------------------------------------------------------

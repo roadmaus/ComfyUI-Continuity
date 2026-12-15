@@ -19,6 +19,8 @@ import { settingsHome } from "./slate.js";
 import { openLoras, loraBase } from "./loras.js";
 import { openPicker } from "./picker.js";
 import { openPresetLibrary } from "./presetlib.js";
+import { setupPills } from "./setuppill.js";
+import { applySetupToPiece, setupOfPiece } from "./setups.js";
 import * as P from "./presets.js";
 import { openSettings } from "./settings.js";
 import { facesPill, neuralPill, guideLoraPill } from "./pills.js";
@@ -909,7 +911,28 @@ export class TimelineBody {
         P.applyToPiece(body, keys, this.timeline, this.widgetIO(), { from });
         this.commit();
       },
+      setup: () => ({
+        id: this,
+        scope: "piece",
+        setup: () => setupOfPiece(this.timeline, this.widgetIO()),
+        data: () => P.capturePiece(this.timeline, this.widgetIO()),
+        setRow: (row) => {
+          const io = this.widgetIO();
+          for (const [name, value] of Object.entries(row)) io.set(name, value);
+        },
+        use: (body) => this.useSetup(body),
+      }),
     };
+  }
+
+  /** Put a whole setup on the piece: its family, files, LoRAs, turbo and row.
+   *  What was written stays. See `setups.js`. */
+  useSetup(body) {
+    if (S.pieceFamily(this.timeline) !== body.family) {
+      S.setFamily(this.timeline, body.family, rememberedWeights());
+    }
+    applySetupToPiece(body, this.timeline, this.widgetIO());
+    this.commit();
   }
 
   /** The strip, over the node. `edit` opens a card's window with it — what the
@@ -1747,6 +1770,7 @@ export class TimelineBody {
           onChange: () => this.commit(),
           turbo: { container: this.timeline, widgetIO: this.widgetIO() },
         }),
+        ...setupPills(this.presetTarget(), () => this.render()),
       ],
     });
   }

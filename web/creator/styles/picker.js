@@ -252,6 +252,30 @@ export const css = `
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
+/* What made a render: its files, then its numbers, over the name. Quiet text on
+   the picture until hovered, when it shows itself to be a button. */
+.mmc-cell-setup {
+  position: absolute; left: 4px; right: 4px; bottom: calc(20px * var(--mmc-type));
+  display: flex; flex-direction: column; gap: 1px; padding: 3px 5px;
+  border: 0; border-radius: calc(7px * var(--mmc-round)); background: var(--mmc-scrim-2);
+  color: var(--mmc-text); font-size: calc(10px * var(--mmc-type)); font-family: inherit;
+  line-height: 1.3; text-align: left; cursor: pointer;
+}
+.mmc-cell-setup > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mmc-cell-setup .mmc-cell-numbers { color: var(--mmc-dim); }
+.mmc-cell-setup:hover { background: var(--mmc-scrim-3); color: var(--mmc-accent); }
+.mmc-cell.made .mmc-cell-home { bottom: calc(54px * var(--mmc-type)); }
+/* The one setup the grid is narrowed to. Lit, because it is hiding files. */
+.mmc-only-setup {
+  display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 32ch;
+  height: calc(40px * var(--mmc-type)); padding: 0 14px; border-radius: calc(20px * var(--mmc-round));
+  background: var(--mmc-accent); border: 0; color: var(--mmc-bg);
+  font-size: calc(13px * var(--mmc-type)); font-family: inherit; cursor: pointer;
+}
+.mmc-only-setup[hidden] { display: none; }
+.mmc-only-setup span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mmc-only-setup svg { flex: none; stroke: currentColor; fill: none; stroke-width: 2; }
+
 /* A render made of several shots: the button that opens them, and the row of
    the grid they open into. */
 .mmc-cell-shots {
@@ -264,6 +288,8 @@ export const css = `
 .mmc-cell-shots[aria-expanded="true"] svg { transform: rotate(180deg); }
 .mmc-cell.piece .mmc-cell-name { padding-right: calc(86px * var(--mmc-type)); }
 .mmc-cell.piece .mmc-cell-home { bottom: calc(38px * var(--mmc-type)); }
+.mmc-cell.piece .mmc-cell-setup { bottom: calc(38px * var(--mmc-type)); }
+.mmc-cell.piece.made .mmc-cell-home { bottom: calc(72px * var(--mmc-type)); }
 .mmc-shots {
   grid-column: 1 / -1; display: grid; gap: 14px; padding: 14px;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));

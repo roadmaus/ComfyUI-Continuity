@@ -34,7 +34,7 @@ import folder_paths
 from server import PromptServer
 
 from . import (assets, compile as compiler, crop as framing, latents, lift, lorameta, lorasearch, media,
-               models, refmod, preview, renders, settings, vdn)
+               models, refmod, preview, renders, settings, setups, vdn)
 from .guard import same_origin
 from .screens import spec as screen_spec
 
@@ -181,6 +181,41 @@ async def render_meta(request):
                                   "producer": meta.get(neuraltwin.PRODUCER_KEY)})
     except Exception as exc:  # noqa: BLE001 — an unreadable file is the caller's problem
         return web.json_response({"prompt": None, "workflow": None, "producer": None, "error": str(exc)})
+
+
+# How many files one request may ask about. The gallery asks a page at a time.
+MAX_SETUPS = 100
+
+
+@PromptServer.instance.routes.post("/continuity/setups")
+@same_origin
+async def render_setups(request):
+    """What a page of renders was made with: `{files: [path]}` -> `{files: {path: meta}}`.
+
+    `render_meta` for many files at once, each cut down by `setups.slim` to what
+    the gallery says and searches by. Null for a file that carries no prompt of
+    ours, cannot be read, or is gone: the grid then simply has nothing to say.
+    """
+    body = await request.json()
+    names = body.get("files") if isinstance(body, dict) else None
+    if not isinstance(names, list) or len(names) > MAX_SETUPS:
+        return web.json_response({"error": f"files must be a list of at most {MAX_SETUPS}"},
+                                 status=400)
+
+    def read():
+        found = {}
+        for name in names:
+            rooted = _rooted(name) if isinstance(name, str) else None
+            if rooted is None:
+                continue
+            root, filename, _ = rooted
+            path = os.path.realpath(os.path.join(root, filename))
+            inside = folder_paths.is_within_directory(root, path) and os.path.isfile(path)
+            found[name] = setups.read(path) if inside else None
+        return found
+
+    loop = asyncio.get_running_loop()
+    return web.json_response({"files": await loop.run_in_executor(None, read)})
 
 
 def _query_crop(text):

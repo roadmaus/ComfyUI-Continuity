@@ -17,6 +17,7 @@
 // having to remember to say so.
 
 import { app } from "../../../scripts/app.js";
+import { rememberSetup } from "./setups.js";
 
 const LAST = new WeakMap();
 
@@ -34,6 +35,9 @@ let queuing = false;
 function record(prompt) {
   for (const node of app.graph?._nodes || []) {
     if (!node.mmcBody) continue;
+    // The setup goes with the seed: the same queue, and the same question of
+    // which nodes were really in it. Never at the price of the queue itself.
+    if (prompt?.output?.[String(node.id)]) keepSetup(node);
     const widget = node.widgets?.find((w) => w.name === "seed");
     if (!widget) continue;
     const seed = Number(prompt?.output?.[String(node.id)]?.inputs?.seed);
@@ -43,6 +47,16 @@ function record(prompt) {
     // the body to redraw.
     node.mmcBody.render?.();
   }
+}
+
+function keepSetup(node) {
+  const complain = (error) => console.warn("[Continuity] could not remember this setup", error);
+  try {
+    const host = node.mmcBody.presetTarget?.()?.setup?.();
+    // A pre-stage's body has no render of its own; its editor does.
+    const redraw = () => (node.mmcBody.render ? node.mmcBody.render() : node.mmcBody.editor?.render?.());
+    if (host) rememberSetup(host).then(redraw).catch(complain);
+  } catch (error) { complain(error); }
 }
 
 /** Install once, from the entry point. */

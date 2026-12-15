@@ -34,6 +34,7 @@ import { resetSettings as resetRefiner, settingsStored as refinerStored,
          remoteStatus, saveRemote } from "./refine.js";
 import { forgetLayout, layoutPrefsHeld } from "./fullscreen.js";
 import { t } from "./i18n.js";
+import { clearSetups, loadSetups } from "./setups.js";
 import { CLOCK_TOKENS, FRAME_TOKENS, cleanPrefix, folderOf, stemOf, examplePath,
          splitTokens, tokenLabel, tokenValues } from "./outputs.js";
 import { FAMILIES } from "./manifest.js";
@@ -368,6 +369,15 @@ const STORED = [
         + "was last used at. The LoRAs themselves stay on the disk.",
     held: (kept) => kept.loras ?? 0,
     remove: () => clearLoraPrefs(),
+  },
+  {
+    id: "setups",
+    group: "This browser",
+    name: "Recent setups",
+    note: "The checkpoints and LoRAs you rendered with, and the sampler settings each "
+        + "last ran at. The renders keep their own.",
+    held: (kept) => kept.setups ?? 0,
+    remove: () => clearSetups(),
   },
   {
     id: "refiner",
@@ -723,13 +733,15 @@ class SettingsPage {
   async takeStock() {
     // Marked before the await so a second arrival does not count twice.
     this.kept = this.kept ?? false;
-    const [presets, picker, loras, remote] = await Promise.all([
+    const [presets, picker, loras, remote, recent] = await Promise.all([
       P.presetCounts().catch(() => ({})),
       pickerPrefsHeld().catch(() => 0),
       loraPrefsHeld().catch(() => 0),
       remoteStatus({ force: true }).catch(() => ({ url: "", key_set: false })),
+      loadSetups().catch(() => []),
     ]);
     this.kept = {
+      setups: recent.length,
       presets,
       picker: picker + layoutPrefsHeld(),
       loras,

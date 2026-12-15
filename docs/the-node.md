@@ -608,6 +608,35 @@ the piece you have open, and says so.
 They live in the user directory, in `continuity/stagehand/`, one folder per
 conversation with its pictures beside it, and are not part of the workflow.
 
+## Going back to a setup
+
+Different checkpoints and LoRAs want different steps and cfg. Every time you
+queue, the node remembers the sampler row for the checkpoint, the LoRAs and the
+turbo switch it was queued with.
+
+- When you switch back to a combination you have run, and the row says something
+  else, a dashed **last here** pill at the end of the row names the settings it
+  last ran at. Click it to put them back; it then turns into **undo**. Nothing
+  changes until you click, so you can also run two checkpoints at the same
+  settings to compare them.
+- If the checkpoint has run but not with these LoRAs, the pill reads **other
+  LoRAs** and offers the checkpoint's latest run.
+- The clock at the end of the row lists your **recent setups**. Clicking one puts
+  its checkpoint, LoRAs, turbo and sampler settings on the node. Your prompt,
+  references, canvas and seed stay. Star a setup to keep it at the top; the 60
+  latest are kept besides the starred ones.
+
+A LoRA's strength does not make a new setup: the last one used is kept with it.
+*Settings → Stored data* clears the list.
+
+The **gallery** shows the same thing for finished renders, older ones included,
+because each file carries the workflow that made it. Every render has its
+checkpoint, LoRAs and settings written on it. Click that line to see only the
+renders made with that combination, or search by model, LoRA, settings (`30
+steps`) or words from the prompt. Turn a render over and press **Setup only** to
+put its setup on the node without touching your prompt. Files saved with metadata
+disabled show nothing.
+
 ## Sampler row extras
 
 - **Turbo** engages the family's distillation (a LoRA on H3 and Qwen Image

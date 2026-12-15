@@ -19,6 +19,7 @@ import { elapsed } from "./stage.js";
 import { t } from "./i18n.js";
 import { openPlace } from "./placerender.js";
 import * as P from "./presets.js";
+import { filesLine, setupBody, setupOfData } from "./setups.js";
 import * as S from "./state.js";
 
 const PRESTAGE = "MiniMaxH3PreStage";
@@ -196,6 +197,8 @@ function slateParts({ captured, media, tookMs, home, source, name }) {
   fact(t("made with"), still
     ? t(S.PRESTAGE_ARCH_LABEL[arch] ?? arch ?? "")
     : t(S.FAMILY_LABEL[data.speed?.family] ?? data.speed?.family ?? ""));
+  const made = setupOfData(data, captured.scope);
+  if (made.files.length) fact(t("checkpoint"), filesLine({ ...made, loras: [] }));
   const size = fact(t("size"), "—");
   const canvas = [data.look?.aspect,
                   data.look?.short_edge ? t("{n} short edge", { n: data.look.short_edge }) : null]
@@ -210,7 +213,7 @@ function slateParts({ captured, media, tookMs, home, source, name }) {
     const seconds = cards.reduce((sum, card) => sum + (Number(card.duration_s) || 0), 0);
     if (seconds) fact(t("length"), t("{n} s", { n: Math.round(seconds * 100) / 100 }));
   }
-  const row = data.speed?.row ?? {};
+  const row = { ...data.speed?.row, ...(made.row.quality ? { quality: made.row.quality } : {}) };
   const turbo = still ? data.speed?.turbo?.[arch]?.on : data.speed?.turbo?.on;
   fact(t("sampler"), [row.quality ? t(row.quality) : null,
                       row.steps ? t("{n} steps", { n: row.steps }) : null,
@@ -263,6 +266,11 @@ function slateParts({ captured, media, tookMs, home, source, name }) {
                { label: target.label, sections: taken || t("nothing") }),
              () => { keepSeed(); target.apply(data, keys, captured.scope); },
              t("Back on {label}.", { label: target.label })),
+        ...(target.setup ? [door(t("Setup only"),
+             t("Put the checkpoint, the LoRAs and the sampler settings of this render on {label}. "
+             + "Your prompt, references, canvas and seed stay.", { label: target.label }),
+             () => target.setup().use(setupBody(data, captured.scope)),
+             t("Setup back on {label}.", { label: target.label }))] : []),
         ...(captured.seed !== null ? [door(t("Seed only"),
              t("Keep seed {seed} on {label} and leave everything else as it is.",
                { seed: captured.seed, label: target.label }),

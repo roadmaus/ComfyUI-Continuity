@@ -6,6 +6,22 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**The sampler row remembers what each checkpoint and LoRA combination last ran at, and the gallery
+shows, finds and puts back the setup of every render.** Switching family always put the row away and
+brought the other one back; swapping a file inside a family changed nothing, so the steps and cfg
+that worked on the last checkpoint were lost. Each queue now records the row under its checkpoint,
+its LoRAs and the turbo switch (`web/creator/setups.js`, kept in `user/continuity.setups.json`). Back
+on a combination that ran at other numbers, a dashed pill at the end of the row names them and puts
+them back on a click, then offers the way back; it never applies them by itself, because two
+checkpoints at the same numbers is a comparison too. With new LoRAs it offers the checkpoint's
+latest run and says so. The clock beside it lists recent setups and puts a whole one on the node:
+checkpoint, LoRAs, turbo and row, with the prompt, references, canvas and seed left alone.
+The gallery reads the same thing out of the files, so it covers renders made before this: each cell
+carries its checkpoint, LoRAs and numbers, pressing that shows only that setup's renders, the search
+reads models, LoRAs, settings and prompts, and the back of a card names the checkpoint and has
+**Setup only** beside **Use these settings**. `POST /continuity/setups` reads a page of files at a
+time (`creator/setups.py`), and the rest of the folder only once something is searched for.
+
 **Stagehand knows how to prompt Ideogram 4.0 and 4.6, and a LoRA's trigger words no longer break
 an Ideogram 4.6 edit caption.** Both families have a light and a heavy card in
 `creator/prompts/stagehand/skills/`, written from Ideogram's prompting guides and published

@@ -852,6 +852,17 @@ export async function renderMeta(path) {
   return { prompt: body.prompt ?? null, workflow: body.workflow ?? null, producer: body.producer ?? null };
 }
 
+/** What a page of renders was made with: `{path: {prompt, producer}|null}`, each
+ *  cut to its setup on the server (`creator/setups.py`). At most 100 at a time. */
+export async function renderSetups(paths) {
+  const response = await api.fetchApi("/continuity/setups", {
+    method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ files: paths }),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || String(response.status));
+  return body.files ?? {};
+}
+
 // A framing blob's slack: `picture.js` WHOLE_SLACK — a window this close to the
 // whole picture is the whole picture, and the URL carries nothing.
 const WHOLE_SLACK = 0.004;

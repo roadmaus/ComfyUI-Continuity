@@ -3702,15 +3702,15 @@ check("...until the next prompt starts", foreign.get("claimedAfterNext"), False)
 # there, and a check that recomputed the same list from the same table would
 # pass on a page that counted nothing at all.
 STORED_ROWS = ["Pieces", "Shots", "Pre-stages", "Cast", "Styles",
-               "Picker stars and folders", "LoRA notes",
+               "Picker stars and folders", "LoRA notes", "Recent setups",
                "Refiner choices", "Reference cache", "Remote refiner",
                "Settings"]
 NOTHING = "none"
 # The settings row is always offered and has no count: its value cell is empty.
 STORED_HELD = [NOTHING, "2", NOTHING, "1", NOTHING, NOTHING, NOTHING, NOTHING,
-               NOTHING, NOTHING, ""]
+               NOTHING, NOTHING, NOTHING, ""]
 STORED_EMPTY = ["true", "false", "true", "false", "true", "true", "true", "true",
-                "true", "true", "false"]
+                "true", "true", "true", "false"]
 
 stored = report.get("stored", {})
 # The count reads every preset index on disk, so it waits until the page is

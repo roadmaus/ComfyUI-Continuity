@@ -18,6 +18,7 @@ import { castFamilies, keepAsMod } from "./refmod.js";
 import { t } from "./i18n.js";
 import { settingsHome } from "./slate.js";
 import { openPicker } from "./picker.js";
+import { setupPills } from "./setuppill.js";
 import { openFrameGrab } from "./framegrab.js";
 import { screenChips, screenTool, screenMentions, uncitedScreens } from "./screens.js";
 import { openLoras, loraBlock, settlePins, watchPins } from "./loras.js";
@@ -1730,6 +1731,7 @@ export class CreatorEditor {
           onChange: () => this.commit(),
           turbo: { container: this.piece, widgetIO: this.widgetIO() },
         }),
+        ...setupPills(this.presetTarget?.(), () => this.render()),
       ] : [],
     })] : []));
     this.prompt.refresh();
