@@ -834,6 +834,15 @@ async function stopped(count) {
     assert.deepEqual([thumbs, sent[0].messages[0].content], [[], 'Make me a picture of a gull.\n\nOpen: nothing is selected.']);
   });
 
+  await check("the pre-stage says whether its magic prompt is on, only for a model whose render runs one", async () => {
+    const said = await page.evaluate(async () => {
+      const [{ painterOf }, S] = await Promise.all([import('/ext/web/creator/painter.js'), import('/ext/web/creator/state.js')]);
+      const words = (arch, magic) => window.H.preStageScreen(painterOf({ id: 1, mmcBody: { state: { ...S.emptyPreStage(), arch, magic } } })).text;
+      return [words('ideogram46', true), words('ideogram46', false), words('krea2', true)].map((text) => /Its magic prompt is (on|off)/.exec(text)?.[1] ?? null);
+    });
+    assert.deepEqual(said, ['on', 'off', null]);
+  });
+
   await check('the pre-stage says only the pre-stage: its prompt, what is loaded, its picture shown once, and they can be named', async () => {
     await open({ version: 2, prompt: '', models: {},
       assets: [{ handle: 'ref-1', kind: 'image', role: 'reference', filename: 'count.png' },

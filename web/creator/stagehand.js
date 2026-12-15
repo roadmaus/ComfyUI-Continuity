@@ -208,6 +208,10 @@ export function preStageScreen(painter) {
     name: "prestage",
     text: [
       `The person is on the pre-stage, where pictures are made with ${painter.label}, ${painter.aspect || "its own shape"}.`,
+      // Said only where the model has the switch: a JSON caption sent under it
+      // is expanded again, as if it were a rough idea.
+      painter.magic === true ? "Its magic prompt is on: the render writes the JSON caption itself, so the text has to be prose."
+        : painter.magic === false ? "Its magic prompt is off." : "",
       prompt ? `Its prompt reads: "${quoted(prompt)}".` : "Its prompt is empty.",
       refs.length ? `Loaded into it: ${refs.map((ref) => `prestage/@${ref.handle}`).join(", ")}.` : "",
       cast.length ? `Cast in it: ${cast.join("; ")}.` : "",

@@ -52,7 +52,9 @@ const outputName = (saved) => `${saved.subfolder ? `${saved.subfolder}/` : ""}${
  *
  * `label` is its model's name and `family` its family id; `maxPictures` how many pictures it reads beside
  * the words, 0 on one that reads none; `edits` whether it can change a picture
- * in place; `prompt` what its prompt reads now; `refs` the pictures loaded into
+ * in place; `magic` whether its render rewrites the prompt itself (Ideogram
+ * 4.6's magic prompt), null on a model without that switch; `prompt` what its
+ * prompt reads now; `refs` the pictures loaded into
  * it and `subjects` its cast; `picture` the file of the picture it shows, or
  * "". `make({text, pictures, cast,
  * aspect, edit, signal})` writes the request into the node, renders one
@@ -72,6 +74,7 @@ export function painterOf(node) {
     get family() { return familyIdOf(own().arch); },
     get maxPictures() { return reads(); },
     get edits() { return Boolean(S.PRESTAGE_REFS[own().arch]?.editFirst) && reads() > 0; },
+    get magic() { return S.PRESTAGE_MAGIC[own().arch] ? own().magic === true : null; },
     get aspect() { return own().aspect; },
     get prompt() { return own().prompt ?? ""; },
     get refs() { return own().refs ?? []; },

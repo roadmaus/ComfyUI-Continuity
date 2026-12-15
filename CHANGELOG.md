@@ -6,6 +6,17 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stagehand knows how to prompt Ideogram 4.0 and 4.6, and a LoRA's trigger words no longer break
+an Ideogram 4.6 edit caption.** Both families have a light and a heavy card in
+`creator/prompts/stagehand/skills/`, written from Ideogram's prompting guides and published
+magic-prompt instructions. 4.0's heavy card has Stagehand write the JSON caption the model was
+trained on instead of leaving prose to the node's minimal wrap. 4.6's covers that caption and the
+instruction caption for renders with pictures, with its entry types. Trigger words were put in
+front of an instruction caption, so it no longer opened with `{` and was wrapped as prose;
+`compile_image._with_triggers` now puts them at the front of its `high_level_instruction`.
+The pre-stage's screen also tells Stagehand whether 4.6's magic prompt is on, so it writes prose
+when the render is going to write the caption itself.
+
 **Stagehand remembers what you tell it between conversations: preferences, corrections, and
 what fixed a problem on a given model.** New `creator/stagehand_memory.py` keeps one-line entries
 in `user/continuity/stagehand/memory.json`, each `general` or scoped to a family. The general

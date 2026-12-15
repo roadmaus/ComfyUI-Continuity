@@ -150,6 +150,9 @@ check("a prose prompt still takes them in front",
       ci.compile_prestage({**moss_blob, "prompt": "a fox"}, moss).prompt, "film grain, a fox")
 check("Ideogram's pasted caption takes them in its high-level description",
       ci._with_triggers('{"high_level_description": "a fox"}', ["ann4"]), '{"high_level_description": "ann4, a fox"}')
+check("Ideogram 4.6's edit caption takes them in its high-level instruction",
+      ci._with_triggers('{"instruction_caption": {"high_level_instruction": "Add a hat"}}', ["ann4"]),
+      '{"instruction_caption": {"high_level_instruction": "ann4, Add a hat"}}')
 check("a layout with no caption field takes them in front, as before",
       ci._with_triggers('{"items": []}', ["ann4"]), 'ann4, {"items": []}')
 check("braces that are not a JSON object are prose", ci.layout_of("{day|night} street"), None)

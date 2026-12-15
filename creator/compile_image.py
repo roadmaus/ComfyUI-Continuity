@@ -477,8 +477,10 @@ def _cite_refs(prompt, refs, noun=REFS_NOUN, citation=REFS_CITATION):
 # are everywhere else.
 
 # The field that describes the whole picture, per schema, most specific first:
-# MOSS-Image's `summary.caption`, then Ideogram's `high_level_description`.
-_LAYOUT_CAPTIONS = (("summary", "caption"), ("high_level_description",))
+# MOSS-Image's `summary.caption`, then Ideogram's `high_level_description`, then
+# the sentence that opens Ideogram 4.6's edit caption.
+_LAYOUT_CAPTIONS = (("summary", "caption"), ("high_level_description",),
+                    ("instruction_caption", "high_level_instruction"))
 
 
 def layout_of(prompt):
