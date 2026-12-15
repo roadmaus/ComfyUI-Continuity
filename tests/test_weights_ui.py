@@ -90,7 +90,7 @@ const tab = all("mmc-tab").find((node) => node.textContent === "Checkpoints");
 out.hasTab = !!tab;
 fire(tab, "click");
 await settle();
-const pane = all("mmc-weights").at(-1);
+const pane = all("mmc-weights-panel").at(-1);
 const cards = all("mmc-lora", pane);
 out.cards = cards.map((card) => [text(one("mmc-lora-name", card)), text(one("mmc-lora-sub", card)),
                                  text(one("mmc-weights-file", card)), text(one("mmc-weights-facts", card))]);
@@ -139,7 +139,7 @@ openWeightChoice(anchor, { kind: "diffusion_models", title: "Ref2VA checkpoint",
 await settle();
 fire(all("mmc-opt").find((node) => text(node) === "Browse with previews…"), "click");
 await settle();
-const browser = all("mmc-weights").at(-1);
+const browser = all("mmc-weights-panel").at(-1);
 const uses = all("mmc-weights-use", browser);
 out.browserUses = uses.map(text);
 // The field's own file is first, and marked.

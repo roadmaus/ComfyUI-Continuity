@@ -252,19 +252,24 @@ export const css = `
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-/* What made a render: its files, then its numbers, over the name. Quiet text on
-   the picture until hovered, when it shows itself to be a button. */
+/* What made a render: its files, then its numbers. Nothing at rest, because the
+   grid is for looking at pictures. Under the pointer it takes the name's place
+   in the strip along the bottom, and the name is in the cell's tooltip. */
 .mmc-cell-setup {
-  position: absolute; left: 4px; right: 4px; bottom: calc(20px * var(--mmc-type));
-  display: flex; flex-direction: column; gap: 1px; padding: 3px 5px;
-  border: 0; border-radius: calc(7px * var(--mmc-round)); background: var(--mmc-scrim-2);
+  position: absolute; left: 0; right: 0; bottom: 0; display: none;
+  flex-direction: column; gap: 1px; padding: 14px 8px 6px; border: 0;
+  background: linear-gradient(transparent, var(--mmc-scrim-3) 45%);
   color: var(--mmc-text); font-size: calc(10px * var(--mmc-type)); font-family: inherit;
   line-height: 1.3; text-align: left; cursor: pointer;
 }
+.mmc-cell:hover .mmc-cell-setup, .mmc-cell:focus-visible .mmc-cell-setup,
+.mmc-cell:focus-within .mmc-cell-setup { display: flex; }
+.mmc-cell.made:hover .mmc-cell-name, .mmc-cell.made:focus-visible .mmc-cell-name,
+.mmc-cell.made:focus-within .mmc-cell-name,
+.mmc-cell.made:hover .mmc-cell-home, .mmc-cell.made:focus-visible .mmc-cell-home,
+.mmc-cell.made:focus-within .mmc-cell-home { display: none; }
 .mmc-cell-setup > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mmc-cell-setup .mmc-cell-numbers { color: var(--mmc-dim); }
-.mmc-cell-setup:hover { background: var(--mmc-scrim-3); color: var(--mmc-accent); }
-.mmc-cell.made .mmc-cell-home { bottom: calc(54px * var(--mmc-type)); }
+.mmc-cell-setup:hover { color: var(--mmc-accent); }
 /* The one setup the grid is narrowed to. Lit, because it is hiding files. */
 .mmc-only-setup {
   display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 32ch;
@@ -288,8 +293,9 @@ export const css = `
 .mmc-cell-shots[aria-expanded="true"] svg { transform: rotate(180deg); }
 .mmc-cell.piece .mmc-cell-name { padding-right: calc(86px * var(--mmc-type)); }
 .mmc-cell.piece .mmc-cell-home { bottom: calc(38px * var(--mmc-type)); }
-.mmc-cell.piece .mmc-cell-setup { bottom: calc(38px * var(--mmc-type)); }
-.mmc-cell.piece.made .mmc-cell-home { bottom: calc(72px * var(--mmc-type)); }
+.mmc-cell.piece .mmc-cell-setup { padding-right: calc(92px * var(--mmc-type)); }
+/* Over the setup's strip, which is drawn after it. */
+.mmc-cell.piece .mmc-cell-shots { z-index: 1; }
 .mmc-shots {
   grid-column: 1 / -1; display: grid; gap: 14px; padding: 14px;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));

@@ -621,7 +621,7 @@ turbo switch it was queued with.
   settings to compare them.
 - If the checkpoint has run but not with these LoRAs, the pill reads **other
   LoRAs** and offers the checkpoint's latest run.
-- The clock at the end of the row lists your **recent setups**. Clicking one puts
+- **Setups** at the end of the row lists your recent ones. Clicking one puts
   its checkpoint, LoRAs, turbo and sampler settings on the node. Your prompt,
   references, canvas and seed stay. Star a setup to keep it at the top; the 60
   latest are kept besides the starred ones.
@@ -630,8 +630,8 @@ A LoRA's strength does not make a new setup: the last one used is kept with it.
 *Settings → Stored data* clears the list.
 
 The **gallery** shows the same thing for finished renders, older ones included,
-because each file carries the workflow that made it. Every render has its
-checkpoint, LoRAs and settings written on it. Click that line to see only the
+because each file carries the workflow that made it. Point at a render
+to see its checkpoint, LoRAs and settings. Click that line to see only the
 renders made with that combination, or search by model, LoRA, settings (`30
 steps`) or words from the prompt. Turn a render over and press **Setup only** to
 put its setup on the node without touching your prompt. Files saved with metadata

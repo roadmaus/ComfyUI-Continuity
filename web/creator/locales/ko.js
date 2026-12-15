@@ -3461,4 +3461,5 @@ export const ko = {
   "Setup back on {label}.": "설정 조합을 {label}에 되돌렸습니다.",
   "The checkpoints and LoRAs you rendered with, and the sampler settings each last ran at. The renders keep their own.": "렌더링에 쓴 체크포인트와 LoRA, 그리고 각각의 지난 샘플러 설정입니다. 렌더 파일에 담긴 정보는 그대로 남습니다.",
   "undo": "되돌리기",
+  "setups": "설정 조합",
 };

@@ -46,9 +46,10 @@ export function setupPills(target, redraw) {
   pills.push(el("button", {
     class: "mmc-pill mmc-setup-recent",
     title: t("Recent setups: the checkpoints and LoRAs you rendered with, at the settings they ran at"),
-    "aria-label": t("Recent setups"),
     onclick: (event) => openRecent(event.currentTarget, host),
-  }, [icon("clock", 16)]));
+    // The word as well as the clock: the fullscreen's simple view draws pills
+    // without their icons, and an icon alone was an empty circle there.
+  }, [icon("clock", 16), el("span", { text: t("setups") })]));
   return pills;
 }
 

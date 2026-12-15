@@ -97,7 +97,7 @@ export class WeightsPane {
       oninput: (event) => { this.query = event.target.value.toLowerCase(); this.renderGrid(); },
     });
     this.grid = el("div", { class: "mmc-grid mmc-lora-grid" });
-    this.element = el("div", { class: "mmc-weights" }, [
+    this.element = el("div", { class: "mmc-weights-panel" }, [
       el("div", { class: "mmc-modal-bar" }, [
         this.fixed ? null : this.kindPicker,
         this.folderPicker,

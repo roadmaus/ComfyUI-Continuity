@@ -6,7 +6,9 @@ export const css = `
 /* --- checkpoint browser ---------------------------------------------------- */
 /* A flex column that takes the modal's remaining height, so the grid inside
    scrolls the way the LoRA grid does as a direct child of the modal. */
-.mmc-weights { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* Not plain mmc-weights: that is the weights pill, and this panel's column and
+   its flex stretched the pill across the sampler row. */
+.mmc-weights-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* The filename under the Civitai title: folder dim and first to give way, the
    file cut at its end — the same two spans the weights rows use. */
 .mmc-weights-file {

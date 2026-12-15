@@ -3460,4 +3460,5 @@ export const ja = {
   "Setup back on {label}.": "セットアップを{label}に戻しました。",
   "The checkpoints and LoRAs you rendered with, and the sampler settings each last ran at. The renders keep their own.": "レンダリングに使ったチェックポイントと LoRA、およびそれぞれの前回のサンプラー設定。レンダー自体の情報は残ります。",
   "undo": "元に戻す",
+  "setups": "セットアップ",
 };

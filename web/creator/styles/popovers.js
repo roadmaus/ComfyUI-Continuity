@@ -254,7 +254,6 @@ export const css = `
    and not a setting that is in force. */
 .mmc-setup-offer { border-style: dashed; background: none; }
 .mmc-setup-lead { color: var(--mmc-dim); }
-.mmc-setup-recent { padding: 0 11px; }
 .mmc-setup-pop { width: min(440px, calc(100vw - 16px)); }
 .mmc-setup-row { display: flex; align-items: center; gap: 2px; border-radius: calc(10px * var(--mmc-round)); }
 .mmc-setup-row:hover, .mmc-setup-row:focus-within { background: var(--mmc-surface-2); }

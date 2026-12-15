@@ -883,7 +883,7 @@ class LoraManager {
       this.bar,
       this.grid,
       this.stacksPane,
-      this.weightsSlot = el("div", { class: "mmc-weights", style: { display: "none" } }),
+      this.weightsSlot = el("div", { class: "mmc-weights-panel", style: { display: "none" } }),
       this.foot,
     ]);
     this.modal.style.position = "relative";

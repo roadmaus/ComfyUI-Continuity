@@ -3461,4 +3461,5 @@ export const zh = {
   "Setup back on {label}.": "配置已恢复到{label}。",
   "The checkpoints and LoRAs you rendered with, and the sampler settings each last ran at. The renders keep their own.": "渲染用过的检查点和 LoRA，以及各自上次的采样器设置。渲染文件自身的信息会保留。",
   "undo": "撤销",
+  "setups": "配置",
 };

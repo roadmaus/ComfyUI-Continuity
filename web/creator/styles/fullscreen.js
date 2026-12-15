@@ -1266,6 +1266,9 @@ export const css = `
   color: var(--mmc-text); letter-spacing: 0;
 }
 .mmc-fs.simple .mmc-pill-seg, .mmc-fs.simple .mmc-turbo-opt { padding: 0 12px; font-size: calc(13.5px * var(--mmc-type)); }
+/* An offer and not a setting, so it keeps its dashes and no fill, as the seed's
+   ghost does. */
+.mmc-fs.simple .mmc-pill.mmc-setup-offer { background: none; border: 1px dashed var(--mmc-line-2); }
 /* A set is still one pill here — the two ends of the shot, the canvas and its
    short edge, the sampler and its scheduler, the turbo stops. Splitting them
    into loose chips read as six unrelated settings, and left "beta" standing on
