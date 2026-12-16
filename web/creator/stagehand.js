@@ -38,7 +38,7 @@ import { t, language } from "./i18n.js";
 import { readQuestions, answeredText, checkedText, checkQuestion, checkChoice } from "./stagehandcheck.js";
 import { videoFamily } from "./manifest.js";
 import { keepSubject, leadWithStyle, styleLeadOf, listPresets, loadBody, savePreset, capturePiece, crossable as presetCrossable, applyToPiece, applyToShot, SECTION } from "./presets.js";
-import { STYLE, loadLibrary, nearest, search as searchLibrary, strays, withEntry, without, worn, writeLibrary } from "./library.js";
+import { STYLE, loadLibrary, search as searchLibrary, strays, withEntry, without, worn, writeLibrary } from "./library.js";
 import { WIDGET_ONLY } from "./sampling.js";
 import * as S from "./state.js";
 import { rulesFor, resolveCanvas } from "./canvas.js";
@@ -1574,7 +1574,7 @@ Returns:
   },
 
   save_to_library: {
-    doc: `Keep a phrase in the person's library, for use in any picture or film, and have a preview picture of it drawn. Call it when find_in_library had nothing that fits and you wrote the outfit, pose, light, place or look yourself; when the person asks you to save one; and when they ask you to save a look ("save this look as a style"), from what you composed. With id, it rewrites an entry instead: use that to better one that is nearly right, rather than adding a second.
+    doc: `Keep a phrase in the person's library, for use in any picture or film, and have a preview picture of it drawn. Call it when find_in_library had nothing that fits and you wrote the outfit, pose, light, place or look yourself; when the person asks you to save one; and when they ask you to save a look ("save this look as a style"), from what you composed. With id, it rewrites an entry instead of adding one.
 
 An entry is one part, made to be combined: the same outfit goes on somebody else, in another pose, in another place. So it says only what its category is about, and nothing of the person, picture or shot it came from. An outfit never mentions hair, face or body; a pose never mentions clothes. When what you are keeping holds several parts, take out the one that was asked for; save the others as entries of their own only when the person asked for them too. The first time you save to a category you are told what belongs in it.
 
@@ -1589,7 +1589,7 @@ Args:
     id (str, optional): An entry of the person's or your own to rewrite.
 
 Returns:
-    str: The entry as kept, with its id, or the one there is already.`,
+    str: The entry as kept, with its id.`,
     properties: { category: str, title: str, prompt: str, tags: strings, subject: { type: "string", enum: ["any", "female", "male"] }, id: str },
     required: ["category", "title", "prompt"],
     ready: async (hand, args) => {
@@ -1599,8 +1599,6 @@ Returns:
         ...(args.tags ? { tags: args.tags } : {}), ...(args.subject ? { subject: args.subject } : {}) };
       const held = args.id ? entryIn(rows, args) : null;
       if (held?.origin === "builtin") throw new Error(`${held.id} comes with Continuity and cannot be rewritten. Save yours as a new entry`);
-      const near = nearest(rows.filter((row) => row !== held), entry);
-      if (near) throw new Error(`the library has nearly that already: ${entryLine(near)}\nUse it${near.origin === "builtin" ? "" : ", or rewrite it by giving its id"}. Only if what was asked for really differs, save yours with words that say how`);
       if (settings.save !== "never") {
         // Answered, not refused: this is drafting, and the person's window
         // marks a refusal as something that went wrong.

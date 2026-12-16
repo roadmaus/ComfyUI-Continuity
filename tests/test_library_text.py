@@ -65,8 +65,6 @@ out.unstyled = L.without(styled, own);
 out.search = L.search(entries, "put her in a wool coat").map(({ row }) => row.id)[0];
 out.subject = L.search(entries, "", { category: "clothing", subject: "male" }).every(({ row }) => row.subject !== "female");
 out.none = L.search(entries, "zeppelin").length;
-out.near = L.nearest(entries, { category: "clothing", title: "Camel coat", prompt: of("clothing.wool-coat").prompt.replace("camel", "tan") })?.id;
-out.far = L.nearest(entries, { category: "clothing", title: "Yellow oilskin", prompt: "A heavy yellow oilskin to the shin with a storm flap" });
 
 // At a place in a text, as the prompt box writes it.
 const sun = of("lighting.golden-hour"), wool = of("clothing.wool-coat");
@@ -127,8 +125,6 @@ check("and comes off by itself", out["unstyled"].lower(), "she waits.")
 check("a request finds the entry it means", out["search"], "clothing.wool-coat")
 check("nothing for the other body", out["subject"], True)
 check("nothing found is nothing", out["none"], 0)
-check("a near copy is seen", out["near"], "clothing.wool-coat")
-check("something else is not", out["far"], None)
 check("it is written for where it is put", out["place"], dict.fromkeys(out["place"], True))
 check("and comes out of there leaving the text", out["places"], [])
 check("one already in the text moves", out["moved"], True)

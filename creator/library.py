@@ -138,7 +138,7 @@ def _line(value, most, what):
 
 
 def _flat(words):
-    """Words for comparing two entries: case, spacing and the end's full stop aside."""
+    """A category's name for comparing: case, spacing and the end's full stop aside."""
     return " ".join(str(words or "").lower().split()).rstrip(" .,;:")
 
 
@@ -221,13 +221,12 @@ def _tags(raw):
     return out
 
 
-def save_entry(given, root, ident=None, origin="user", copy=False):
+def save_entry(given, root, ident=None, origin="user"):
     """Add an entry, or change the one `ident` names -> `(entry, redraw)`.
 
-    `redraw` says the preview no longer shows what the entry says. A new entry
-    that repeats one there is (the same words, or the same title in the
-    category) is refused; `copy` lets a duplicate keep the words it was made
-    from, since changing them is what it is for.
+    `redraw` says the preview no longer shows what the entry says. An entry may
+    repeat another's words or title: which ones are worth keeping is the
+    person's to say, and the id tells them apart.
     """
     with _LOCK:
         data = load(root)
@@ -246,12 +245,6 @@ def save_entry(given, root, ident=None, origin="user", copy=False):
         subject = merged.get("subject") or "any"
         if subject not in SUBJECTS:
             raise ValueError(f"subject is one of {', '.join(SUBJECTS)}")
-        for other in entries(data):
-            if other["id"] == ident:
-                continue
-            same_title = other["category"] == kind["id"] and _flat(other["title"]) == _flat(title)
-            if same_title or (not copy and _flat(other["prompt"]) == _flat(prompt)):
-                raise ValueError(f'the library already has that: "{other["title"]}" ({other["id"]}) in {other["category"]}')
         stamp = _now()
         held = {"id": ident or _free_id(data, title), "category": kind["id"], "title": title, "prompt": prompt,
                 "tags": _tags(merged.get("tags")), "subject": subject if kind.get("subject") else "any",
@@ -364,11 +357,8 @@ def remove_category(ident, root, to=None):
         if to is not None:
             if to == ident:
                 raise ValueError("the entries have to go to another category")
-            target = category(data, to)
-            titles = {_flat(e["title"]) for e in entries(data) if e["category"] == to}
+            category(data, to)
             for item in inside:
-                if _flat(item["title"]) in titles:
-                    raise ValueError(f'{target["label"]} already has an entry called "{item["title"]}": rename one of them first')
                 item["category"] = to
         else:
             data["entries"] = [e for e in data["entries"] if e["category"] != ident]

@@ -729,7 +729,7 @@ export class LibraryTab {
     const stem = item.title.slice(0, 68);
     let title = t("{title} copy", { title: stem });
     for (let n = 2; taken.has(title.toLowerCase()); n++) title = t("{title} copy {n}", { title: stem, n });
-    const saved = await this.do(() => this.put("entry", { copy: true, entry: { category: item.category, title, prompt: item.prompt, tags: item.tags ?? [], subject: item.subject ?? "any" } }));
+    const saved = await this.do(() => this.put("entry", { entry: { category: item.category, title, prompt: item.prompt, tags: item.tags ?? [], subject: item.subject ?? "any" } }));
     if (!saved) return;
     await this.load();
     this.show(saved.entry);

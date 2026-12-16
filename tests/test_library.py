@@ -59,10 +59,9 @@ with tempfile.TemporaryDirectory() as root:
     check("spacing is folded, tags are lowered and not doubled", (red["prompt"], red["tags"]),
           ("A long red raincoat with a hood.", ["rain", "red"]))
     check("who made it is kept, and its preview is wanted", (red["origin"], redraw), ("stagehand", True))
-    check("the same words are refused", refused(lambda: library.save_entry(
-        {"category": "pose", "title": "Other", "prompt": "a long red raincoat with a hood"}, root)).startswith("the library already has that"), True)
-    check("a shipped title is refused in its category", "clothing.wool-coat" in refused(lambda: library.save_entry(
-        {"category": "clothing", "title": "double-breasted wool coat with relaxed trousers", "prompt": "x"}, root)), True)
+    again, _ = library.save_entry({"category": "clothing", "title": "Red raincoat", "prompt": red["prompt"]}, root)
+    check("the same title and words are kept as another entry", (again["id"], again["prompt"]), ("my.red-raincoat-2", red["prompt"]))
+    library.remove_entry(again["id"], root)
     check("@ is refused", "cannot name somebody" in refused(lambda: library.save_entry(
         {"category": "pose", "title": "At", "prompt": "@ana sits"}, root)), True)
     check("an unknown category is refused, naming those there are", refused(lambda: library.save_entry(
@@ -73,7 +72,7 @@ with tempfile.TemporaryDirectory() as root:
     check("new words want a new preview", library.save_entry({"prompt": "A short red raincoat."}, root, red["id"])[1], True)
     check("a shipped entry is not changed", "Duplicate it" in refused(lambda: library.save_entry({"title": "x"}, root, "pose.walking")), True)
     seed = library.entry(library.load(root), "pose.walking")
-    twin, _ = library.save_entry({**seed, "title": "Walking, copy"}, root, copy=True)
+    twin, _ = library.save_entry({**seed, "title": "Walking, copy"}, root)
     check("a duplicate may keep the words", (twin["prompt"], twin["origin"]), (seed["prompt"], "user"))
 
     library.mark("pose.walking", root, pinned=True, used=True)
@@ -230,8 +229,8 @@ with tempfile.TemporaryDirectory() as root:
         check("a reference is a copy in the input folder", (body["filename"], os.path.isfile(os.path.join(put, body["filename"]))),
               (f"continuity-library/my.cape-{first}.webp", True))
         check("one without a preview is refused", await post("reference", {"id": "pose.walking"}), (400, {"error": "that entry has no preview yet"}))
-        check("a refusal is a 400 with its sentence", await post("entry", {"entry": {"category": "clothing", "title": "cape", "prompt": "x"}}),
-              (400, {"error": 'the library already has that: "Cape" (my.cape) in clothing'}))
+        check("a refusal is a 400 with its sentence", await post("entry", {"entry": {"category": "clothing", "title": "Hood", "prompt": ""}}),
+              (400, {"error": "the entry has no prompt: say what it adds to a shot"}))
         check("a body that is no object is refused", (await post("settings", []))[0], 400)
         check("the settings are kept", (await post("settings", {"save": "ask"}))[1], {"settings": {"save": "ask", "family": ""}})
         check("a path is not an id", (await handlers["/continuity/library/preview"](Request(query={"id": "../library"}))).status, 400)

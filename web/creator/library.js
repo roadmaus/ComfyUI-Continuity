@@ -325,21 +325,3 @@ export function search(rows, query, { category = "", subject = "" } = {}) {
     .sort((a, b) => b.matched - a.matched || b.points - a.points
       || Number(Boolean(b.row.pinned)) - Number(Boolean(a.row.pinned)) || (b.row.uses ?? 0) - (a.row.uses ?? 0));
 }
-
-/** An entry there is that says nearly what a new one would, or null: most of
- *  the telling words of the shorter of the two are in the other. */
-export function nearest(rows, { category, title, prompt }) {
-  const telling = (text) => new Set(wordsOf(text).filter((word) => word.length > 2 && !SMALL.has(word)));
-  const alike = (a, b) => {
-    const small = Math.min(a.size, b.size);
-    return small < 2 ? 0 : [...a].filter((word) => b.has(word)).length / small;
-  };
-  const name = telling(title), words = telling(prompt);
-  let best = null, most = 0;
-  for (const row of rows) {
-    if (row.category !== category) continue;
-    const score = Math.max(alike(words, telling(row.prompt)), alike(name, telling(row.title)) * 0.85);
-    if (score > most) { most = score; best = row; }
-  }
-  return most >= 0.75 ? best : null;
-}

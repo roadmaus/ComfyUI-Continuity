@@ -121,7 +121,7 @@ Behaviour:
 5. **Explicit requests win.** "Use my 'rain-soaked alley' location" → get by name. "Write a new one, don't reuse" → skip search.
 6. **Library vs. family skill files.** The library holds the canonical fragment. When Stagehand composes the final prompt for a model family, it adapts and merges fragments using that family's skill file (H3's sound and motion detail, for example). It never writes family-specific syntax back into the library entry.
 7. **New categories when nothing fits.** If a request belongs to no existing category, Stagehand creates one (2a), picks the preset that fits, then creates the entry in it.
-8. **No near-duplicates.** Before create, Stagehand checks search results. If a close match exists, it uses or refines that entry instead of adding a second one. The same goes for categories. For styles, it never re-creates an existing built-in style.
+8. **Similar entries are allowed.** Saving never refuses an entry for resembling another, in words or in title. (Until 2026-12-16 near-duplicates were refused; the check refused most of what was saved.) Two categories still cannot have the same name.
 
 ---
 

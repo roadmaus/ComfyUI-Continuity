@@ -6,6 +6,11 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**The Library no longer refuses an entry for being too similar to another.** Stagehand was turned away
+when most of the words, or the title, matched something already there, which for short phrases about
+the same kind of thing was nearly always. That check is gone, and so is the one that refused the same
+words or the same title from anybody. Merging two categories no longer stops at a shared title either.
+
 **Library previews are drawn by the image model you are working with.** They went to the quickest one
 installed. **Preview model**, at the top of the Library, now names the model: the pre-stage's family,
 or any other you pick, which then stays. Families that are not set up are listed but cannot be picked.
@@ -27,7 +32,7 @@ entries and categories, copy a built-in one or an atlas style to edit it, or cas
 reference picture. Previews are rendered on the ordinary queue by the image model you are working with,
 or the one you choose; the entries that ship have none until you draw them. Stagehand's three style
 tools are replaced by library ones: it searches before it writes, adds what was missing (set to save,
-ask or never), refuses near copies, always asks before making a category, and shows what it used or
+ask or never), always asks before making a category, and shows what it used or
 wrote as a card. A made picture has **Save this look**. Everything is in `user/continuity/library/`.
 
 **Stagehand writes library entries about one thing.** Asked to keep an outfit it described the hair

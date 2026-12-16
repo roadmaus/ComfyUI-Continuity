@@ -245,13 +245,13 @@ def _drawn(item):
 
 @_door("entry")
 async def put_entry(body):
-    """`{entry, id?, origin?, copy?, now?}` -> `{entry}`. A new one, or one
+    """`{entry, id?, origin?, now?}` -> `{entry}`. A new one, or one
     whose words changed, has its preview queued. `now`, here and below, is the
     image family in use (`library.drawer`)."""
     if not isinstance(body.get("entry"), dict):
         raise ValueError("expected an entry")
     item, redraw = await _off_loop(library.save_entry, body["entry"], library_root(), body.get("id") or None,
-                                   body.get("origin") or "user", body.get("copy") is True)
+                                   body.get("origin") or "user")
     if redraw:
         draw([item["id"]], body.get("now"))
     return {"entry": _drawn(item)}
