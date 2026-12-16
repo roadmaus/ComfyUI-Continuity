@@ -24,7 +24,7 @@ const apiStub = "const ok = (body) => new Response(JSON.stringify(body), { statu
   + "const CATALOG = " + JSON.stringify(families) + ";\n"
   + "export const api = {\n"
   + "  clientId: 'tab-1',\n"
-  + "  async fetchApi(url, init) { if (url.startsWith('/continuity/stagehand') || url.startsWith('/continuity/compiled_prompt') || url.startsWith('/continuity/probe')) return fetch(url, init);\n"
+  + "  async fetchApi(url, init) { if (url.startsWith('/continuity/stagehand') || url.startsWith('/continuity/library') || url.startsWith('/continuity/compiled_prompt') || url.startsWith('/continuity/probe')) return fetch(url, init);\n"
   + "    return url.startsWith('/continuity/families') ? ok(CATALOG) : ok({}); },\n"
   + "  apiURL: (u) => u, getUserData: async () => new Response('{}', { status: 404 }),\n"
   + "  storeUserData: async () => {}, addEventListener() {}, removeEventListener() {},\n"
@@ -37,11 +37,11 @@ const NAMES = ['load_tools', 'see_film', 'see_shot', 'add_cast', 'change_cast', 
   'add_objects', 'move_object', 'resize_object', 'describe_object', 'copy_object', 'remove_objects', 'use_set', 'see_set',
   'look_overview', 'look_from', 'look_through_camera', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk',
   'look_at', 'check', 'put_clip', 'ask_person', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
-  'find_styles', 'use_style', 'remove_style', 'make_picture', 'put_picture', 'take_off', 'change_picture',
+  'find_in_library', 'use_from_library', 'take_from_text', 'save_to_library', 'make_category', 'draw_library_preview', 'make_picture', 'put_picture', 'take_off', 'change_picture',
   'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'load_model_skill', 'find_presets', 'use_preset', 'save_preset', 'ask_render',
   'remember', 'change_memory', 'forget_memory'];
 // What a conversation starts with, in that order; the rest are loaded.
-const CORE = ['load_tools', 'see_film', 'see_shot', 'add_shot', 'change_shot', 'look_at', 'ask_person', 'make_picture', 'remember', 'change_memory', 'forget_memory'];
+const CORE = ['load_tools', 'see_film', 'see_shot', 'add_shot', 'change_shot', 'look_at', 'ask_person', 'find_in_library', 'make_picture', 'remember', 'change_memory', 'forget_memory'];
 
 const PICTURE_NAMES = ['make_picture', 'put_picture', 'take_off', 'change_picture'];
 const SETTINGS_NAMES = ['read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'find_presets', 'use_preset', 'save_preset', 'ask_render'];
@@ -54,6 +54,23 @@ const sent = [], stops = [], thumbs = [], called = new Set(), compiles = [];
 // What a check was asked, and what the next ones are to find.
 const reviews = [], verdicts = [], memoryAsked = [];
 const results = [];
+// The prompt library: the store itself on a folder of its own, asked one call
+// at a time, so the tools meet the entries that ship and its real refusals.
+const shelf = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'continuity-library-'));
+const library = (door, body) => JSON.parse(execFileSync('python3', ['-c', `
+import sys, json; sys.path.insert(0, "tests"); import layout, harness, atexit
+atexit.unregister(harness._report)
+L = layout.load("library").library; root, door, body = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+try:
+    if door == "state": out = L.state(root)
+    elif door == "entry": out = {"entry": L.save_entry(body["entry"], root, body.get("id"), body.get("origin", "user"))[0]}
+    elif door == "category": out = {"category": L.save_category(body["category"], root, body.get("id"), body.get("origin", "user"))[0]}
+    elif door == "settings": out = {"settings": L.set_settings(body, root)}
+    elif door == "mark": L.mark(body["id"], root, body.get("pinned"), body.get("used", False)); out = {}
+    else: out = {}
+except ValueError as exc: out = {"error": str(exc)}
+sys.stdout.write(json.dumps(out))`, shelf, door, JSON.stringify(body ?? {})], { cwd: root, encoding: 'utf8' }));
+const drawn = [];
 async function check(name, fn) { await fn(); results.push({ name, passed: true }); }
 /** The Stop route is told and not waited for: give the word time to arrive. */
 async function stopped(count) {
@@ -105,6 +122,13 @@ async function stopped(count) {
       if (url.pathname === '/continuity/stagehand/stop') {
         stops.push(JSON.parse(route.request().postData()).session);
         return json({ stopped: false });
+      }
+      if (url.pathname === '/continuity/library') return json(library('state'));
+      if (url.pathname.startsWith('/continuity/library/')) {
+        const door = url.pathname.split('/').pop(), body = JSON.parse(route.request().postData());
+        if (door === 'render') drawn.push(...body.ids);
+        const out = library(door, body);
+        return json(out, out.error ? 400 : 200);
       }
       if (url.pathname === '/continuity/stagehand/memory') return json({ enabled: true, entries: [], used: 0, cap: 1500, families: [] });
       if (url.pathname.startsWith('/continuity/stagehand/memory/')) {
@@ -495,33 +519,61 @@ async function stopped(count) {
     assert.deepEqual([left.loras, left.segments[0].loras, left.subjects.map((member) => member.wears ?? null)], [[], [], [null, null]]);
   });
 
-  await check('the style tools search the real library, put a style in front of a text and take it off again', async () => {
+  await check('the library tools find, use and take off what ships, an entry by its words and a style at the front', async () => {
     const kept = await page.evaluate(() => window.S.serializeTimeline(window.piece()));
-    const shelves = (await one('find_styles')).text;
-    assert.match(shelves, /^941 styles in 8 categories: .*Stop-Motion & Puppetry \(\d+\)/);
-    const found = await say('go', [['find_styles', { query: 'claymation fingerprint', limit: 3 }]]);
-    assert.equal(found.applied, 0);
-    const lines = found.answers[0].text.split('\n');
-    assert.match(lines[0], /^style\.\d{6} \[[^\]]+\]: Claymation.*finger/i);
-    assert.equal(lines.length, 4);
-    assert.match(lines[3], /^\d+ more fit; narrow the search or ask for more\.$/);
-    refusedWith(await one('find_styles', { category: 'Watercolour' }), 'there is no category "Watercolour": it is one of ');
-    refusedWith(await one('use_style', { style: 'style.999999' }), 'there is no style "style.999999" in the library');
+    const shelves = (await one('find_in_library')).text;
+    assert.match(shelves, /^clothing \(4\): .+$/m);
+    assert.match(shelves, /^style \(941\): /m);
+    const coat = await say('go', [['find_in_library', { query: 'wool coat', limit: 2 }]]);
+    assert.equal(coat.applied, 0);
+    assert.match(coat.answers[0].text, /^clothing\.wool-coat \[clothing\] Double-breasted wool coat with relaxed trousers: A knee-length/);
+    const clay = (await one('find_in_library', { query: 'claymation fingerprint', limit: 3 })).text.split('\n');
+    assert.match(clay[0], /^style\.\d{6} \[style\] Claymation/);
+    assert.match(clay[3], /^\d+ more fit loosely; narrow the search or ask for more\.$/);
+    assert.match((await one('find_in_library', { query: 'zeppelin', category: 'clothing' })).text, /^Nothing in the library fits that\. Write it yourself[^]*\nAn entry in clothing says one thing only\. The garments only/);
+    refusedWith(await one('find_in_library', { category: 'watercolour' }), 'there is no category "watercolour": it is one of clothing, ');
+    refusedWith(await one('use_from_library', { id: 'style.999999' }), 'there is no entry "style.999999" in the library');
 
-    // On the film: in front of its text. Another style swaps it, never stacks.
-    assert.equal((await one('use_style', { style: '000006' })).text,
+    // A style in front of the film's text; another swaps it, never stacks.
+    assert.equal((await one('use_from_library', { id: '000006' })).text,
       'Film: Claymation with visible fingerprint texture and gently stuttering stop-motion movement, a small kitchen, early.');
-    assert.equal((await one('use_style', { style: 'style.000465' })).text,
+    assert.equal((await one('use_from_library', { id: 'style.000465' })).text,
       'Film: Claymation animation with thumbprint ridges visible across every surface and slightly asymmetrical eyes, a small kitchen, early.');
-    // On a shot: its own text, and the rest of the line as it was.
-    assert.match((await one('use_style', { style: '000006', shot: 1 })).text,
-      /^Shot 1: 6 s[^]*Text: Claymation with visible fingerprint texture and gently stuttering stop-motion movement, @ben comes in, wet\./);
-    assert.match((await one('find_styles', { query: 'neon' })).text, /\nNow: the whole film opens with style\.000465; shot 1 opens with style\.000006\.$/);
+    // Anything else after the rest of a shot's text, under its category's name.
+    assert.match((await one('use_from_library', { id: 'clothing.wool-coat', shot: 1 })).text,
+      /Text: @ben comes in, wet\. Clothing: A knee-length double-breasted coat [^]*ankle boots\./);
+    assert.match((await one('find_in_library', { query: 'neon' })).text, /\nNow: the film's text has style\.000465; shot 1 has clothing\.wool-coat\.$/);
 
-    assert.equal((await one('remove_style')).text, 'Film: a small kitchen, early.');
-    assert.match((await one('remove_style', { shot: 1 })).text, /Text: @ben comes in, wet\./);
-    refusedWith(await one('remove_style', { shot: 1 }), 'the text of shot 1 does not open with a style from the library');
+    assert.equal((await one('take_from_text', { id: 'style' })).text, 'Film: a small kitchen, early.');
+    assert.match((await one('take_from_text', { id: 'clothing.wool-coat', shot: 1 })).text, /Text: @ben comes in, wet\.(?! Clothing)/);
+    refusedWith(await one('take_from_text', { id: 'clothing.wool-coat', shot: 1 }), 'the text of shot 1 does not have the words of clothing.wool-coat in it');
+    refusedWith(await one('take_from_text', { id: 'style', shot: 1 }), 'does not open with a style from the library');
     await page.evaluate((kept) => window.put(window.S.parseTimeline(kept)), kept);
+  });
+
+  await check('the library tools keep what was missing, never twice, and not against the setting', async () => {
+    const entry = { category: 'clothing', title: 'Yellow oilskin', prompt: 'A heavy yellow oilskin raincoat to the shin, its storm flap buttoned, with a wide-brimmed sou\'wester.', tags: ['rain'] };
+    // Told what belongs in a category before the first is kept there, and asked
+    // once about words that belong to the person wearing it.
+    await page.evaluate(() => { window.hand.briefed.clear(); window.hand.queried.clear(); });
+    assert.match((await one('save_to_library', entry)).text, /^Not kept yet: check your words first\. An entry in clothing says one thing only\./);
+    const worn = { ...entry, title: 'Green gown', prompt: 'A woman with long red hair in a floor-length green velvet gown with a square neckline.' };
+    assert.match((await one('save_to_library', worn)).text, /^Not kept yet: "woman", "hair" do not belong in clothing\./);
+    assert.match((await one('save_to_library', entry)).text, /^Kept as my\.yellow-oilskin \[clothing\] Yellow oilskin: .*\(rain\)\. Its preview is being drawn\./);
+    const saved = library('state').entries.find((item) => item.id === 'my.yellow-oilskin');
+    assert.equal(saved.origin, 'stagehand');
+    refusedWith(await one('save_to_library', { ...entry, title: 'Oilskin coat' }), 'the library has nearly that already: my.yellow-oilskin');
+    refusedWith(await one('save_to_library', { ...entry, id: 'clothing.wool-coat' }), 'clothing.wool-coat comes with Continuity and cannot be rewritten');
+    assert.match((await one('save_to_library', { ...entry, id: 'my.yellow-oilskin', title: 'Fisher oilskin' })).text, /Fisher oilskin/);
+    assert.equal(library('state').entries.filter((item) => /oilskin/i.test(item.title)).length, 1);
+    await one('draw_library_preview', { id: 'my.yellow-oilskin' });
+    assert.deepEqual(drawn, ['my.yellow-oilskin']);
+    refusedWith(await one('draw_library_preview', { id: 'style.000006' }), 'the styles that ship have pictures already');
+
+    refusedWith(await one('make_category', { label: 'Clothing', description: 'x', preview_preset: 'object' }), 'there is a category clothing already');
+    library('settings', { save: 'never' });
+    refusedWith(await one('save_to_library', { category: 'location', title: 'Salt flat', prompt: 'A white salt flat to the horizon under a hard blue sky.' }), 'the person has set the library so that you cannot add to it');
+    library('settings', { save: 'auto' });
   });
 
   await check('add_cast takes their looks onto their rows, and keep_cast keeps them in the library', async () => {
@@ -753,7 +805,7 @@ async function stopped(count) {
     const loaded = await say('Stage it later.', [['load_tools', { names: ['move_camera', 'use_set', 'nonsense'] }], ['see_film', {}]]);
     assert.equal(loaded.answers[0].text, 'Loaded move_camera, use_set. Call them from your next reply on. There is no nonsense.');
     assert.deepEqual(sent[1].tools.map((tool) => tool.function.name),
-      ['load_tools', 'see_film', 'see_shot', 'add_shot', 'change_shot', 'use_set', 'move_camera', 'look_at', 'ask_person', 'make_picture', 'remember', 'change_memory', 'forget_memory']);
+      ['load_tools', 'see_film', 'see_shot', 'add_shot', 'change_shot', 'use_set', 'move_camera', 'look_at', 'ask_person', 'find_in_library', 'make_picture', 'remember', 'change_memory', 'forget_memory']);
     refusedWith(await one('load_tools', { names: ['fly'] }), 'there is no tool fly');
     refusedWith(await one('load_tools', { names: [] }), 'names is empty');
     // A tool called without being loaded runs, and is sent from then on.
@@ -1045,7 +1097,7 @@ async function stopped(count) {
     assert.deepEqual(loose, []);
     const both = await page.evaluate(() => Object.values(window.H.GROUPS).flat().filter((name) => window.H.READ_ONLY.includes(name)));
     assert.deepEqual(both, []);
-    assert.deepEqual(await page.evaluate(() => window.H.groupsOf()), ['film', 'frame', 'model', 'pictures', 'loras', 'render', 'memory']);
+    assert.deepEqual(await page.evaluate(() => window.H.groupsOf()), ['film', 'frame', 'model', 'pictures', 'loras', 'library', 'render', 'memory']);
     await open({ version: 2, prompt: '', models: {}, segments: [{ prompt: 'A pier.', assets: [], loras: [], duration_s: 5 }] });
     await page.evaluate(() => { window.allowed = { frame: false, render: false }; window.applied = 0; });
     refusedWith(await one('set_frame', { aspect: '9:16' }), 'the person has not allowed the frame in this conversation');

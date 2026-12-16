@@ -635,7 +635,7 @@ export const css = `
 
 /* --- @ mention menu ------------------------------------------------------- */
 .mmc-mention {
-  position: fixed; z-index: 1350; width: 330px; max-height: 300px; overflow-y: auto;
+  position: fixed; z-index: 1350; width: 330px; max-height: min(450px, 60vh); overflow-y: auto;
   background: var(--mmc-surface); border: 1px solid var(--mmc-line); border-radius: calc(14px * var(--mmc-round));
   padding: 6px; box-shadow: 0 20px 50px var(--mmc-shadow);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;

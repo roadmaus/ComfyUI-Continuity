@@ -91,8 +91,8 @@ each, the way the cast card's Refine does, and asked to keep somebody ("make
 the keeper a permanent cast member") it keeps them in the cast library, as
 **Keep in library** on their card does. It can find a LoRA in your library and
 put it on the film, on one shot or on a cast member, or change or take off one
-that is there, and put a look from the style library at the front of the film's
-text or a shot's. It touches LoRAs and styles only when you ask it to. It never
+that is there, and put entries from the [library](tools.md#the-library) into the film's
+text or a shot's. It touches LoRAs only when you ask it to. It never
 shoots the film: Shoot stays yours.
 
 It makes pictures on the [pre-stage](the-node.md#the-pre-stage), with whatever

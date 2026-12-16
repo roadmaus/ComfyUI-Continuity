@@ -102,6 +102,7 @@ MODULES = {
     # which `stub_server()` stands in for.
     "download_route": "routes.download",
     "neural_route": "routes.neural",
+    "library_route": "routes.library",
     "plate_route": "routes.plate",
     "reveal_route": "routes.reveal",
     "stagehand_route": "routes.stagehand",

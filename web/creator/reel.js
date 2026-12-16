@@ -424,7 +424,7 @@ export class Reel {
       },
       // The `/` menu's doors, onto this window's own piece: a style or a cast
       // member chosen here lands on the piece, which is where both belong.
-      openLibrary: (scope) => openPresetLibrary({ target: this.pieceTarget(), scope })
+      openLibrary: (scope, category) => openPresetLibrary({ target: this.pieceTarget(), scope, category })
         .then(() => { this.renderStrip(); this.renderPool(); this.renderCast(); }),
       onBrowse: () => this.addPoolAssets(),
       // No `onUncited`: a name deleted from the standing prompt leaves the
@@ -1237,6 +1237,7 @@ export class Reel {
         defaultName: (this.timeline.prompt || this.timeline.segments?.[0]?.prompt || "")
           .trim().split("\n")[0].slice(0, 48),
       }),
+      words: () => P.pieceWords(this.timeline),
       apply: (body, keys, from) => {
         P.applyToPiece(body, keys, this.timeline, this.io(), { from });
         this.commit();
@@ -4362,6 +4363,7 @@ export class Reel {
           data: P.captureShot(this.timeline, index, this.io()),
           defaultName: (segment.prompt || "").trim().split("\n")[0].slice(0, 48),
         }),
+        words: () => ({ style: segment.prompt ?? "", words: segment.prompt ?? "" }),
         apply: (body, keys, from) => {
           P.applyToShot(body, keys, segment, this.io(),
                         { from, piece: this.timeline });

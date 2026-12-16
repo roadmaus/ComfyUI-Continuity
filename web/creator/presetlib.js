@@ -18,7 +18,11 @@
 // block's picture is a filename the preset had to hold anyway; both are served by
 // routes that shipped long before presets did.
 //
-// **The Style tab is the one exception, and it is a catalogue rather than a
+// **The Library tab is the prompt library** (`librarytab.js`): outfits, poses,
+// light, places, and Style, which is the category drawn here. What follows is
+// about that one.
+//
+// **Style is the one exception, and it is a catalogue rather than a
 // shelf.** Its rows are the vendored H3 Style Atlas — shipped, read-only, stills
 // included — so its cards draw pictures this pack has on disk and its bar has
 // nothing to save. It is a fourth scope because that is exactly what it is: a
@@ -52,6 +56,8 @@ import { neuralDial } from "./neural.js";
 import { attributeWarning, styleAttributes } from "./presets/stylelib.js";
 import { BUILTIN } from "./presets/builtin.js";
 import * as P from "./presets.js";
+import { STYLE, ownStyleRow } from "./library.js";
+import { LibraryTab } from "./librarytab.js";
 
 const SHELF_ALL = "all";
 const SHELF_FAV = "fav";
@@ -72,6 +78,7 @@ const PAGE_SIZE = 60;
  * @param {string} [options.scope]  which tab to open on, where the caller knows
  *   better than the target does — the cast shelf's own way in wants the roster,
  *   not the piece the roster would be applied to.
+ * @param {string} [options.category]  which category of the Library tab.
  * @param {string} [options.reveal]  a mod's path (`refmod:cast/anna`) to open
  *   the Cast tab's Saved references panel on — a card's "Show in library".
  * @param {object} [options.restyle]  open the Style tab as a picker for the
@@ -165,7 +172,7 @@ export function styleCastMember(row, index = 0) {
 }
 
 class PresetLibrary {
-  constructor({ target = null, scope = null, reveal = null, restyle = null }, resolve) {
+  constructor({ target = null, scope = null, category = null, reveal = null, restyle = null }, resolve) {
     this.target = target;
     this.resolve = resolve;
     // The Style tab as a picker for the guide-LoRA pass — see `openPresetLibrary`.
@@ -238,6 +245,10 @@ class PresetLibrary {
     this.atlasFailed = null;
     this.stylesLoading = false;
     this.atlas = null;
+    // The Library tab's other categories. Not where a look is being picked for
+    // the restyle pass, which reads the atlas's frames and nothing else.
+    this.lib = restyle ? null : new LibraryTab(this, { handleOf: styleHandle });
+    if (category && this.lib) this.lib.category = category;
     // The grid, materialised in batches — see `appendCards`.
     this.gridRows = [];
     this.visibleCount = PAGE_SIZE;
@@ -298,8 +309,10 @@ class PresetLibrary {
         ...this.tabs,
         el("button", { class: "mmc-close", text: "✕", title: t("Close"), onclick: () => this.close() }),
       ]),
+      ...(this.lib ? [this.lib.bar] : []),
       this.bar,
       this.shelves,
+      ...(this.lib ? [this.lib.onShot] : []),
       this.problemLine,
       this.split,
       this.sheet,
@@ -321,6 +334,8 @@ class PresetLibrary {
     // atlas could not be read", about a read nobody had started.
     if (this.scope === "style") this.readAtlas();
     if (this.scope === "cast") this.loadMods();
+    this.lib?.redrawStrips();
+    if (this.scope === "style") this.lib?.open();
   }
 
   /**
@@ -335,14 +350,18 @@ class PresetLibrary {
   renderBar() {
     const catalogue = this.scope === "style";
     const roster = this.scope === "cast";
-    this.search.placeholder = catalogue
+    this.search.placeholder = this.lib?.active ? t("Search the library…") : catalogue
       ? t("Search styles…")
       : roster ? t("Search the cast…") : t("Search presets…");
     // Nothing on the Cast tab is captured off a node, so the two verbs that read
     // one are gone rather than dimmed: a member is kept from the ★ on their own
     // card, and a render holds a workflow rather than a person. Import stays —
     // a roster is exactly the thing you carry between machines.
-    this.bar.replaceChildren(this.search, ...(catalogue ? [] : [
+    this.bar.replaceChildren(this.search, ...(catalogue && this.lib?.data ? [el("button", {
+      class: "mmc-upload",
+      text: t("+  New entry"),
+      onclick: () => this.lib.newEntry(),
+    })] : []), ...(catalogue ? [] : [
       el("button", {
         class: "mmc-organize",
         title: roster
@@ -397,6 +416,7 @@ class PresetLibrary {
   close() {
     this.observer?.disconnect();
     this.observer = null;
+    this.lib?.close();
     this.unmount();
     this.resolve();
   }
@@ -423,6 +443,9 @@ class PresetLibrary {
     this.renderInspector();
     if (scope === "style") this.readAtlas();
     if (scope === "cast") this.loadMods();
+    this.lib?.leave();
+    this.lib?.redrawStrips();
+    if (scope === "style") this.lib?.open();
   }
 
   // ---- saved references ------------------------------------------------------
@@ -737,7 +760,7 @@ class PresetLibrary {
    * the first one out instead of stacking on it.
    */
   async readAtlas() {
-    if (this.styles.length || this.stylesLoading) return;
+    if (this.atlas || this.stylesLoading) return;
     this.stylesLoading = true;
     this.renderGrid();
     try {
@@ -748,6 +771,7 @@ class PresetLibrary {
       // and the star is this user's, kept beside it (see `P.starredStyles`).
       this.styles = module.styleRows().map((row) => ({ ...row, starred: stars.has(row.id) }));
       this.atlas = module.ATLAS;
+      this.ownStyles();
     } catch (error) {
       // Remembered, not only announced: the grid's empty line used to read
       // "could not be read" whenever the catalogue was empty, which was also
@@ -760,6 +784,22 @@ class PresetLibrary {
     if (this.scope !== "style") return;
     this.renderShelves();
     this.renderGrid();
+  }
+
+  /** The person's own styles, in front of the atlas's, as rows like them. */
+  ownStyles() {
+    const own = (this.lib?.entries ?? []).filter((entry) => entry.category === STYLE).map(ownStyleRow);
+    this.styles = [...own, ...this.styles.filter((row) => !row.own)];
+    if (this.selected?.own) {
+      this.selected = own.find((row) => row.id === this.selected.id) ?? null;
+      this.body = this.selected?.data ?? null;
+    }
+  }
+
+  /** Open one of the person's own styles in the inspector. */
+  selectOwn(id) {
+    const row = this.styles.find((entry) => entry.id === id);
+    if (row) this.select(row);
   }
 
   // ---- shelves --------------------------------------------------------------
@@ -811,6 +851,10 @@ class PresetLibrary {
   }
 
   renderShelves() {
+    if (this.lib?.active) {
+      this.shelfRow.replaceChildren(...this.lib.shelves());
+      return;
+    }
     const shelves = [
       [SHELF_ALL, t("All")],
       [SHELF_FAV, t("★ Starred")],
@@ -856,6 +900,8 @@ class PresetLibrary {
     this.observer?.disconnect();
     this.observer = null;
     this.cards.clear();
+    this.grid.classList.toggle("mmc-lib-grid", Boolean(this.lib?.active));
+    if (this.lib?.active) { this.lib.renderGrid(); return; }
     this.gridRows = this.visible();
     this.visibleCount = PAGE_SIZE;
     if (!this.gridRows.length) {
@@ -1141,6 +1187,7 @@ class PresetLibrary {
     if (row.scope === "cast") return P.castFactsLine(facts, { tokens: this.modTokens(row) });
     if (row.scope === "style") {
       const clips = facts.clips ?? 0;
+      if (row.own) return facts.category;
       return [facts.category,
               t(clips === 1 ? "{count} clip" : "{count} clips", { count: clips })]
         .filter(Boolean).join(" · ");
@@ -1175,6 +1222,7 @@ class PresetLibrary {
     // and the panel that could only read them back is what sent people to the
     // node and the star in the first place.
     if (row.scope === "cast") return this.edit(row);
+    this.lib?.leave();
     this.selected = row;
     this.body = null;
     this.stillIndex = 0;
@@ -2108,6 +2156,7 @@ class PresetLibrary {
     const row = this.selected;
     this.inspector.classList.toggle("mmc-mod-panel", this.scope === "cast");
     if (this.scope === "cast") { this.renderModPanel(); return; }
+    if (this.lib?.active || (this.scope === "style" && this.lib?.draft)) { this.lib.renderInspector(); return; }
     if (!row) {
       this.inspector.replaceChildren(el("div", { class: "mmc-preset-insp-hint", text:
         this.restyle
@@ -2196,6 +2245,10 @@ class PresetLibrary {
    */
   renderStyleInspector(row) {
     if (this.restyle) { this.renderRestyleInspector(row); return; }
+    if (row.own) {
+      this.inspector.replaceChildren(...this.lib.entryPanel(row.own));
+      return;
+    }
     const clips = row.data?.style?.clips ?? [];
     const caption = row.data?.style?.caption ?? "";
     const applicable = this.keys.size;
@@ -2257,6 +2310,11 @@ class PresetLibrary {
           ? t("Apply to {label}", { label: this.target.label })
           : t("Nothing here fits this node"),
         onclick: () => this.apply(row),
+      })] : []),
+      ...(this.lib?.data ? [el("button", {
+        class: "mmc-preset-danger",
+        text: t("Duplicate to edit"),
+        onclick: () => this.lib.duplicate({ category: STYLE, title: row.name, prompt: row.data?.style?.text ?? row.name }),
       })] : []),
       // The atlas is somebody else's work and the dataset under it is somebody
       // else's again. Both are named where a style is used, not only in a readme.
@@ -2631,7 +2689,11 @@ class PresetLibrary {
   async toggleStar(row) {
     try {
       let updated;
-      if (row.scope === "style") {
+      if (row.own) {
+        await this.lib.pin(row.own);
+        updated = { ...row, starred: row.own.pinned === true };
+        this.styles = this.styles.map((entry) => (entry.id === row.id ? updated : entry));
+      } else if (row.scope === "style") {
         // A catalogue row is not in the index; its star is a set of ids beside
         // it, and the row on screen is this tab's copy.
         await P.setStyleStar(row.id, !row.starred);

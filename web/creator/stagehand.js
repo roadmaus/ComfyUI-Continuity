@@ -38,6 +38,7 @@ import { t, language } from "./i18n.js";
 import { readQuestions, answeredText, checkedText, checkQuestion, checkChoice } from "./stagehandcheck.js";
 import { videoFamily } from "./manifest.js";
 import { keepSubject, leadWithStyle, styleLeadOf, listPresets, loadBody, savePreset, capturePiece, crossable as presetCrossable, applyToPiece, applyToShot, SECTION } from "./presets.js";
+import { STYLE, loadLibrary, nearest, search as searchLibrary, strays, withEntry, without, worn, writeLibrary } from "./library.js";
 import { WIDGET_ONLY } from "./sampling.js";
 import * as S from "./state.js";
 import { rulesFor, resolveCanvas } from "./canvas.js";
@@ -360,17 +361,8 @@ async function libraryLora(hand, name, about = false) {
   return answer;
 }
 
-// ---- styles ------------------------------------------------------------------------
+// ---- presets and the prompt library --------------------------------------------------
 
-/**
- * The style library: the atlas's looks, each a clause of words put at the front
- * of a text. Loaded the first time it is asked for, since the atlas is a sixth
- * of a megabyte, and loading it is what teaches `leadWithStyle` which openings
- * are styles. Only the words: what the library shows as pictures never reaches
- * the model. A conversation can be given another, as with the LoRAs.
- *
- * `rows()` -> `[{id, category, text, caption}]`.
- */
 /** The person's preset library, and the presets the pack ships. */
 export const PRESETS = {
   async rows() {
@@ -381,39 +373,71 @@ export const PRESETS = {
   save: (preset) => savePreset(preset),
 };
 
-export const STYLES = {
-  async rows() {
+/**
+ * The prompt library (`library.js`): the entries in their categories, and the
+ * styles of the atlas, read as entries of the category Style. The atlas is a
+ * sixth of a megabyte, so it is loaded the first time this is asked for, and
+ * loading it is what teaches `leadWithStyle` which openings are styles. Only
+ * the words: what the library shows as pictures never reaches the model. A
+ * conversation can be given another, as with the LoRAs.
+ *
+ * `read()` -> `{categories, rows, settings, presets}`, a row being
+ * `{id, category, label, title, prompt, tags, subject, origin, pinned, uses, more}`.
+ */
+export const SHELVES = {
+  async read() {
     const { styleRows } = await import("./presets/stylelib.js");
-    return styleRows().map((row) => ({ id: row.id, category: row.folder, text: row.data.style.text, caption: row.note }));
+    const atlas = styleRows();
+    const data = await loadLibrary();
+    const styles = atlas.map((row) => ({ id: row.id, category: STYLE, label: "Style", title: row.lead, prompt: row.data.style.text, tags: [row.folder],
+      subject: "any", origin: "builtin", pinned: false, uses: data.marks?.[row.id]?.uses ?? 0, more: row.note, thumbs: row.thumbs }));
+    return { ...data, rows: [...data.entries, ...styles],
+      categories: data.categories.map((kind) => (kind.id === STYLE ? { ...kind, count: kind.count + styles.length } : kind)) };
   },
+  write: (door, body) => writeLibrary(door, body),
 };
 
-/** One style by its id, or a sentence about it. `style.000123` and `000123`
- *  are the same style. */
-function styleIn(rows, args) {
-  const asked = text(args, "style", undefined, 80).trim();
-  const id = asked.startsWith("style.") ? asked : `style.${asked}`;
-  const row = rows.find((item) => item.id === id);
-  if (!row) throw new Error(`there is no style "${asked}" in the library: its ids are as find_styles gives them, such as ${rows[0]?.id ?? "style.000001"}`);
+/** One entry by its id or its exact title, or a sentence about it. `000123`
+ *  is the atlas's `style.000123`. */
+function entryIn(rows, args, key = "id") {
+  const asked = text(args, key, undefined, 120).trim();
+  const row = rows.find((item) => item.id === asked || item.id === `style.${asked}`)
+    ?? rows.find((item) => item.title.toLowerCase() === asked.toLowerCase());
+  if (!row) throw new Error(`there is no entry "${asked}" in the library: search it with find_in_library, and give the id as that answers it`);
   return row;
 }
 
-/** Which style each text opens with: `[where, row]`. */
-function stylesWorn(draft, rows) {
-  const byText = new Map();
-  for (const row of rows) for (const words of [row.text, row.caption]) byText.set(String(words).trim().replace(/[,.;:\s]+$/, "").toLowerCase(), row);
-  const worn = [];
-  const look = (where, words) => {
-    const row = byText.get(styleLeadOf(words).replace(/[,.;:\s]+$/, ""));
-    if (row) worn.push([where, row]);
-  };
-  look("the whole film", draft.prompt);
-  draft.segments.forEach((segment, index) => { if (!S.isClip(segment)) look(`shot ${index + 1}`, segment.prompt); });
-  return worn;
+/** A category by its id or its name, or a sentence listing them. */
+function categoryIn(categories, said) {
+  const asked = String(said ?? "").trim().toLowerCase();
+  const kind = categories.find((item) => item.id === asked || item.label.toLowerCase() === asked);
+  if (!kind) throw new Error(`there is no category "${said}": it is one of ${categories.map((item) => item.id).join(", ")}`);
+  return kind;
 }
 
-/** The text a style goes on: a shot's, or the film's. -> `{get, put, line}`. */
-function styleTarget(draft, args) {
+/** An entry as the model reads it. */
+const entryLine = (row) => `${row.id} [${row.category}] ${row.title}${row.category === STYLE && row.prompt.startsWith(row.title) ? "" : `: ${row.prompt}`}`
+  + `${row.category === STYLE && row.prompt.startsWith(row.title) ? row.prompt.slice(row.title.length) : ""}`
+  + `${row.tags?.length && row.category !== STYLE ? ` (${row.tags.join(", ")})` : ""}${row.pinned ? " (starred by the person)" : ""}`;
+
+/** The library's entries in the film's texts: `[where, rows]`. */
+function entriesWorn(draft, rows) {
+  const out = [];
+  const look = (where, words) => {
+    const lead = styleLeadOf(words);
+    // Read off the opening for a style: nine hundred patterns over every text
+    // would say no more.
+    const style = lead && rows.find((row) => row.category === STYLE && [row.prompt, row.more].some((said) => String(said ?? "").trim().replace(/[,.;:\s]+$/, "").toLowerCase() === lead.replace(/[,.;:\s]+$/, "")));
+    const found = [...(style ? [style] : []), ...worn(words, rows.filter((row) => row.category !== STYLE))];
+    if (found.length) out.push([where, found]);
+  };
+  look("the film's text", draft.prompt);
+  draft.segments.forEach((segment, index) => { if (!S.isClip(segment)) look(`shot ${index + 1}`, segment.prompt); });
+  return out;
+}
+
+/** The text an entry goes in: a shot's, or the film's. -> `{where, get, put, line}`. */
+function textTarget(draft, args) {
   if (args.shot !== undefined && args.shot !== null) {
     const { segment, index } = shotIn(draft, args);
     return { where: `shot ${index + 1}`, get: () => segment.prompt ?? "", put: (words) => { segment.prompt = words; },
@@ -1437,91 +1461,211 @@ Returns:
   },
 };
 
-const STYLE_WHERE = `    shot (int, optional): Number of the shot, from 1, for that shot's text. Left out, the film's text, which goes with every shot.`;
+const TEXT_WHERE = `    shot (int, optional): Number of the shot, from 1, for that shot's text. Left out, the film's text, which goes with every shot.`;
+const PRESET_IDS = ["object", "figure", "head", "plate", "scene"];
 
-/** The style library's tools. */
-const STYLE_TOOLS = {
-  find_styles: {
-    doc: `Search the style library: looks written as a few words each, such as a medium, a technique, a film stock or a kind of light, made for MiniMax H3 and read by every video model. Only when the person has asked for a style from the library; a look asked for in their own words you write yourself.
+/** Whether the model may add to the library, as the person has it set. Asks
+ *  them where that is the setting, or where `always` says so. */
+async function mayKeep(hand, settings, what, always = false) {
+  if (settings.save === "never") throw new Error("the person has set the library so that you cannot add to it. Use your own words in the text, and say so if they asked you to save it");
+  if (settings.save !== "ask" && !always) return;
+  const [yes, no] = always ? [t("Make it"), t("Do not make it")] : [t("Save it"), t("Do not save it")];
+  const [answer] = await hand.askPerson([{ question: what, several: false,
+    options: [{ label: yes, detail: "", picture: "" }, { label: no, detail: "", picture: "" }] }]);
+  if (answer?.chosen?.[0] === yes) return;
+  const said = String(answer?.typed ?? "").trim();
+  throw new Error(`the person did not want it saved${said ? `, and wrote: "${said}"` : ""}. Use the words without saving them`);
+}
+
+/** What an entry of a category is to say: what belongs in it, what does not,
+ *  and one request cut down to it. Told where the model is about to write one,
+ *  since a rule read long before is one it has stopped following. */
+function briefOf(hand, kind) {
+  hand.briefed.add(kind.id);
+  return `An entry in ${kind.id} says one thing only. ${kind.write ?? `${kind.description} Leave out everything else.`}${kind.example ? `\n${kind.example}` : ""}`;
+}
+
+/** The prompt library's tools. The last write or use is left on the hand
+ *  (`libraryDone`) for the window to draw as a card. */
+const LIBRARY_TOOLS = {
+  find_in_library: {
+    doc: `Search the person's library of reusable phrases: outfits, poses, expressions, camera setups, light, places, styles, and categories of their own. Search it first, before writing your own words, whenever a request names one of these ("put her in a trench coat", "low angle", "make it golden hour", "like old 16mm film"). If an entry is what was meant, use it: on a film's text with use_from_library, in a picture by writing its words into make_picture's text. If none is, write it yourself and keep it with save_to_library. Do not search when the person asks for new words, or describes the thing in full themselves.
 
 Args:
-    query (str, optional): Words to look for in the styles. Left out, with no category, the categories and how many styles each has.
-    category (str, optional): Only styles in this category.
-    limit (int, optional): How many to answer with, 1 to 40. Default 12.
+    query (str, optional): What to look for, in a few words. Left out, with no category, the categories and what belongs in each.
+    category (str, optional): Only this category.
+    subject (str, optional): "female" or "male", for outfits and poses.
+    limit (int, optional): How many to answer with, 1 to 40. Default 6.
 
 Returns:
-    str: One line for each style, best first: its id, its category and the words it puts in front of a text. Then which style the film's text and each shot's text open with now, if any.`,
-    properties: { query: str, category: str, limit: whole },
+    str: One line for each entry, best first: its id, category, title and words. Then which entries the film's texts have now.`,
+    properties: { query: str, category: str, subject: { type: "string", enum: ["any", "female", "male"] }, limit: whole },
     required: [],
-    ready: (hand) => hand.styles.rows(),
-    run: (hand, draft, args, rows) => {
-      const limit = args.limit === undefined || args.limit === null ? 12 : count(args, "limit", 1, 40);
-      const query = text(args, "query", "", 200), category = text(args, "category", "", 80).trim().toLowerCase();
-      const categories = [...new Set(rows.map((row) => row.category))];
-      if (category && !categories.some((name) => name.toLowerCase() === category)) {
-        throw new Error(`there is no category "${args.category}": it is one of ${categories.join(", ")}`);
+    ready: (hand) => hand.shelves.read(),
+    run: (hand, draft, args, { rows, categories, settings }) => {
+      const limit = args.limit === undefined || args.limit === null ? 6 : count(args, "limit", 1, 40);
+      const query = text(args, "query", "", 200).trim(), asked = text(args, "category", "", 80).trim();
+      const kind = asked ? categoryIn(categories, asked) : null;
+      const subject = args.subject ? oneOf(args.subject, ["any", "female", "male"], "subject") : "";
+      const now = entriesWorn(draft, rows);
+      const nowLine = now.length ? `\nNow: ${now.map(([where, found]) => `${where} has ${found.map((row) => row.id).join(", ")}`).join("; ")}.` : "";
+      if (!query && !kind) {
+        return `${categories.map((item) => `${item.id} (${item.count}): ${item.description}${item.attach_mode === "single" ? " One to a text." : ""}`).join("\n")}${nowLine}`;
       }
-      const worn = stylesWorn(draft, rows);
-      const wornLines = worn.length ? `\nNow: ${worn.map(([where, row]) => `${where} opens with ${row.id}`).join("; ")}.` : "";
-      const words = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-      if (!words.length && !category) {
-        return `${rows.length} styles in ${categories.length} categories: ${categories.map((name) => `${name} (${rows.filter((row) => row.category === name).length})`).join(", ")}.${wornLines}`;
-      }
-      const scored = rows.filter((row) => !category || row.category.toLowerCase() === category).map((row) => {
-        const hay = `${row.text} ${row.caption} ${row.category}`.toLowerCase();
-        const own = row.text.toLowerCase();
-        let matched = 0, points = 0;
-        for (const word of words) {
-          const at = new RegExp(`(?<![\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "u");
-          if (at.test(own)) { matched++; points += 2; } else if (at.test(hay)) { matched++; points += 1; }
-        }
-        return { row, matched, points };
-      }).filter((item) => !words.length || item.matched)
-        .sort((a, b) => b.matched - a.matched || b.points - a.points || a.row.text.length - b.row.text.length);
-      if (!scored.length) return `No style in the library fits that.${wornLines}`;
-      const more = scored.length > limit ? `\n${scored.length - limit} more fit; narrow the search or ask for more.` : "";
-      return scored.slice(0, limit).map(({ row }) => `${row.id} [${row.category}]: ${row.text}`).join("\n") + more + wornLines;
+      const found = searchLibrary(rows, query, { category: kind?.id ?? "", subject });
+      const write = settings.save === "never" ? "Write it in your own words."
+        : `Write it yourself, in plain words, and keep it with save_to_library(category, title, prompt, tags).${kind ? `\n${briefOf(hand, kind)}` : ""}`;
+      if (!found.length) return `Nothing in the library fits that. ${write}${nowLine}`;
+      const best = found[0];
+      const more = found.length > limit ? `\n${found.length - limit} more fit loosely; narrow the search or ask for more.` : "";
+      const loose = query && best.matched < best.of ? `\nNone has every word of that. If none of these is what was meant: ${write.charAt(0).toLowerCase()}${write.slice(1)}` : "";
+      return found.slice(0, limit).map(({ row }) => entryLine(row)).join("\n") + more + loose + nowLine;
     },
   },
 
-  use_style: {
-    doc: `Put a style at the front of a text. Where the text opens with a style from the library already, that one comes out, so styles are never stacked. The rest of the text stays as it is. Only when the person has asked for a style.
+  use_from_library: {
+    doc: `Put an entry of the library into a text. A style goes at the front, in place of a style already there, so styles are never stacked. Anything else is added at the end as a sentence after its category's name. The rest of the text stays as it is; afterwards you may work the entry's words into your own sentences with change_shot or write_film_text, as the model's prompting card wants them. An outfit or a pose belongs on a shot; a style, and light or a place that every shot shares, on the film.
 
 Args:
-    style (str): The style's id, as find_styles gives it.
-${STYLE_WHERE}
+    id (str): The entry's id, as find_in_library gives it, or its exact title.
+${TEXT_WHERE}
 
 Returns:
     str: The text as it is now.`,
-    properties: { style: str, shot: whole },
-    required: ["style"],
-    ready: (hand) => hand.styles.rows(),
-    run: (hand, draft, args, rows) => {
-      const row = styleIn(rows, args);
-      const target = styleTarget(draft, args);
-      target.put(leadWithStyle(target.get(), row.text));
+    properties: { id: str, shot: whole },
+    required: ["id"],
+    ready: (hand) => hand.shelves.read(),
+    run: (hand, draft, args, { rows, categories }) => {
+      const row = entryIn(rows, args);
+      const target = textTarget(draft, args);
+      target.put(withEntry(target.get(), row, categories.find((kind) => kind.id === row.category), rows.filter((other) => other.category !== STYLE)));
+      hand.libraryDone = { name: "use_from_library", entry: row };
+      hand.shelves.write("mark", { id: row.id, used: true }).catch(() => {});
       return target.line();
     },
   },
 
-  remove_style: {
-    doc: `Take the style from the library off the front of a text, and leave the rest of it.
+  take_from_text: {
+    doc: `Take an entry of the library out of a text, and leave the rest of it. Only finds the entry while its words stand there as the library has them; words you have worked into your own sentences you change with change_shot or write_film_text.
 
 Args:
-${STYLE_WHERE}
+    id (str): The entry's id, or "style" for whichever library style the text opens with.
+${TEXT_WHERE}
 
 Returns:
     str: The text as it is now.`,
-    properties: { shot: whole },
-    required: [],
-    ready: (hand) => hand.styles.rows(),
-    run: (hand, draft, args) => {
-      const target = styleTarget(draft, args);
+    properties: { id: str, shot: whole },
+    required: ["id"],
+    ready: (hand) => hand.shelves.read(),
+    run: (hand, draft, args, { rows }) => {
+      const target = textTarget(draft, args);
       const before = target.get();
-      if (!styleLeadOf(before)) throw new Error(`the text of ${target.where} does not open with a style from the library`);
-      target.put(leadWithStyle(before, ""));
+      if (text(args, "id", undefined, 120).trim().toLowerCase() === STYLE) {
+        if (!styleLeadOf(before)) throw new Error(`the text of ${target.where} does not open with a style from the library`);
+        target.put(leadWithStyle(before, ""));
+        return target.line();
+      }
+      const row = entryIn(rows, args);
+      const after = without(before, row);
+      if (after === before) throw new Error(`the text of ${target.where} does not have the words of ${row.id} in it`);
+      target.put(after);
       return target.line();
     },
+  },
+
+  save_to_library: {
+    doc: `Keep a phrase in the person's library, for use in any picture or film, and have a preview picture of it drawn. Call it when find_in_library had nothing that fits and you wrote the outfit, pose, light, place or look yourself; when the person asks you to save one; and when they ask you to save a look ("save this look as a style"), from what you composed. With id, it rewrites an entry instead: use that to better one that is nearly right, rather than adding a second.
+
+An entry is one part, made to be combined: the same outfit goes on somebody else, in another pose, in another place. So it says only what its category is about, and nothing of the person, picture or shot it came from. An outfit never mentions hair, face or body; a pose never mentions clothes. When what you are keeping holds several parts, take out the one that was asked for; save the others as entries of their own only when the person asked for them too. The first time you save to a category you are told what belongs in it.
+
+The words: one or two plain sentences, about 25 to 60 words, with concrete detail (cut, material, colour, direction) rather than praise. They make sense to somebody who has not seen this film. No names, no @handles, no weights or tags, no model's own syntax, and style words (a medium, a film stock, a palette) only in the category style, whose entries are a clause that can open a text.
+
+Args:
+    category (str): The category's id. With nothing that fits, make one first with make_category.
+    title (str): A short name, such as "Double-breasted wool coat".
+    prompt (str): The words.
+    tags (list[str], optional): A few words to find it by: winter, formal.
+    subject (str, optional): "female" or "male" for an outfit or a pose made for one; left out, anyone.
+    id (str, optional): An entry of the person's or your own to rewrite.
+
+Returns:
+    str: The entry as kept, with its id, or the one there is already.`,
+    properties: { category: str, title: str, prompt: str, tags: strings, subject: { type: "string", enum: ["any", "female", "male"] }, id: str },
+    required: ["category", "title", "prompt"],
+    ready: async (hand, args) => {
+      const { rows, categories, settings } = await hand.shelves.read();
+      const kind = categoryIn(categories, args.category);
+      const entry = { category: kind.id, title: text(args, "title", undefined, 200).trim(), prompt: text(args, "prompt").trim(),
+        ...(args.tags ? { tags: args.tags } : {}), ...(args.subject ? { subject: args.subject } : {}) };
+      const held = args.id ? entryIn(rows, args) : null;
+      if (held?.origin === "builtin") throw new Error(`${held.id} comes with Continuity and cannot be rewritten. Save yours as a new entry`);
+      const near = nearest(rows.filter((row) => row !== held), entry);
+      if (near) throw new Error(`the library has nearly that already: ${entryLine(near)}\nUse it${near.origin === "builtin" ? "" : ", or rewrite it by giving its id"}. Only if what was asked for really differs, save yours with words that say how`);
+      if (settings.save !== "never") {
+        // Answered, not refused: this is drafting, and the person's window
+        // marks a refusal as something that went wrong.
+        if (!hand.briefed.has(kind.id)) return { wait: `Not kept yet: check your words first. ${briefOf(hand, kind)}\nRewrite yours to that and save it again, or send it unchanged if it fits already.` };
+        // Once for the same words: a list cannot know every use of a word, and
+        // the model may be right about this one.
+        const found = strays(entry.prompt, kind);
+        if (found.length && !hand.queried.has(entry.prompt)) {
+          hand.queried.add(entry.prompt);
+          return { wait: `Not kept yet: ${found.map((word) => `"${word}"`).join(", ")} ${found.length === 1 ? "does" : "do"} not belong in ${kind.id}. ${briefOf(hand, kind)}\nTake out all that is about it, not only the word. If it really is part of the ${kind.label.toLowerCase()}, send the same words again.` };
+        }
+      }
+      await mayKeep(hand, settings, held ? t("Change “{title}” in the library?", { title: held.title }) : t("Save “{title}” to the library?", { title: entry.title }));
+      const saved = (await hand.shelves.write("entry", { entry, origin: "stagehand", ...(held ? { id: held.id } : {}) })).entry;
+      hand.libraryDone = { name: "save_to_library", entry: saved, changed: Boolean(held) };
+      return saved;
+    },
+    run: (hand, draft, args, saved) => saved.wait ?? `Kept as ${entryLine(saved)}. Its preview is being drawn. It is in no text yet: use_from_library puts it in one.`,
+  },
+
+  make_category: {
+    doc: `Make a new category in the library, when something to be kept belongs in none there is. Look at the categories first (find_in_library with nothing given): hats go in clothing; spaceships, where nothing fits, get a category. The person is always asked. Then save the entry that called for it, and no others.
+
+Args:
+    label (str): Its name: "Vehicles".
+    description (str): What belongs in it and what does not, in a sentence or two: "One vehicle, its make, shape, colour and wear. Nothing about who drives it or where it is."
+    preview_preset (str): What its previews show. "object": the thing alone on white (props, vehicles, food). "figure": a reference figure wearing or doing it. "head": head and shoulders (hair, make-up, masks). "plate": an empty place (interiors, weather). "scene": one fixed scene with it applied (looks, effects).
+    preview_hint (str, optional): Framing words for every preview: "three-quarter front view".
+    attach_mode (str, optional): "multi", or "single" where a shot has only one at a time. Default multi.
+
+Returns:
+    str: The category's id.`,
+    properties: { label: str, description: str, preview_preset: { type: "string", enum: PRESET_IDS }, preview_hint: str, attach_mode: { type: "string", enum: ["multi", "single"] } },
+    required: ["label", "description", "preview_preset"],
+    ready: async (hand, args) => {
+      const { categories, settings } = await hand.shelves.read();
+      const label = text(args, "label", undefined, 40).trim();
+      if (!label) throw new Error("label is empty");
+      const there = categories.find((kind) => kind.label.toLowerCase() === label.toLowerCase() || kind.id === label.toLowerCase());
+      if (there) throw new Error(`there is a category ${there.id} already: ${there.description}`);
+      const category = { label, description: text(args, "description", "", 300), preview_preset: oneOf(args.preview_preset, PRESET_IDS, "preview_preset"),
+        preview_hint: text(args, "preview_hint", "", 300), attach_mode: oneOf(args.attach_mode ?? "multi", ["multi", "single"], "attach_mode") };
+      await mayKeep(hand, settings, t("Make a new library category, “{title}”?", { title: label }), true);
+      return (await hand.shelves.write("category", { category, origin: "stagehand" })).category;
+    },
+    run: (hand, draft, args, kind) => `Made the category ${kind.id} (${kind.label}). It is empty: save the entry it was made for.`,
+  },
+
+  draw_library_preview: {
+    doc: `Have an entry's preview picture drawn, or drawn again. It is queued like any render. A new entry gets one by itself; this is for one whose preview failed or is missing, when the person asks.
+
+Args:
+    id (str): The entry's id.
+
+Returns:
+    str: Whether it was queued.`,
+    properties: { id: str },
+    required: ["id"],
+    ready: async (hand, args) => {
+      const row = entryIn((await hand.shelves.read()).rows, args);
+      if (/^style\.\d+$/.test(row.id)) throw new Error("the styles that ship have pictures already");
+      await hand.shelves.write("render", { ids: [row.id] });
+      return row;
+    },
+    run: (hand, draft, args, row) => `The preview of ${row.id} is queued.`,
   },
 };
 
@@ -2584,7 +2728,7 @@ Returns:
 };
 
 /** Every tool, by name. The order is the order they are listed and sent in. */
-const ALL_TOOLS = { load_tools: null, ...FILM_TOOLS, ...TOOLS, look_at, check, put_clip, ask_person, keep_cast, ...LORA_TOOLS, ...STYLE_TOOLS,
+const ALL_TOOLS = { load_tools: null, ...FILM_TOOLS, ...TOOLS, look_at, check, put_clip, ask_person, keep_cast, ...LORA_TOOLS, ...LIBRARY_TOOLS,
   ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, load_model_skill, ...PRESET_TOOLS, ...RENDER_TOOLS, ...MEMORY_TOOLS };
 
 /**
@@ -2603,18 +2747,19 @@ const ALL_TOOLS = { load_tools: null, ...FILM_TOOLS, ...TOOLS, look_at, check, p
 export const GROUPS = {
   film: ["add_objects", "move_object", "resize_object", "describe_object", "copy_object", "remove_objects", "use_set",
     "add_cast", "change_cast", "keep_cast", "write_film_text", "add_shot", "change_shot", "move_shot", "remove_shot",
-    "set_join", "move_camera", "keep_camera_on", "shake_camera", "walk", "set_seed", "use_preset", "save_preset", "put_clip"],
+    "set_join", "move_camera", "keep_camera_on", "shake_camera", "walk", "set_seed", "use_preset", "save_preset", "put_clip", "use_from_library", "take_from_text"],
   frame: ["set_frame"],
   model: ["set_model", "set_route"],
   pictures: ["make_picture", "put_picture", "take_off", "change_picture"],
-  loras: ["set_lora", "remove_lora", "use_style", "remove_style"],
+  loras: ["set_lora", "remove_lora"],
+  library: ["save_to_library", "make_category", "draw_library_preview"],
   render: ["ask_render"],
   memory: ["remember", "change_memory", "forget_memory"],
 };
 
 /** The tools that only read, in no group. */
 export const READ_ONLY = ["load_tools", "see_film", "see_shot", "see_set", "look_overview", "look_from", "look_through_camera", "look_at", "check",
-  "find_loras", "read_lora", "find_styles", "read_settings", "read_prompt", "read_sampling", "load_model_skill", "find_presets", "ask_person"];
+  "find_loras", "read_lora", "find_in_library", "read_settings", "read_prompt", "read_sampling", "load_model_skill", "find_presets", "ask_person"];
 
 const GROUP_OF = Object.fromEntries(Object.entries(GROUPS).flatMap(([group, names]) => names.map((name) => [name, group])));
 
@@ -2623,7 +2768,7 @@ export const groupOf = (name) => GROUP_OF[name] ?? null;
 
 /** A group as a refusal and the window state name it. */
 export const GROUP_WORDS = { film: "changes to the film", frame: "the frame", model: "the model",
-  pictures: "pictures", loras: "LoRAs and styles", render: "render cards", memory: "memory" };
+  pictures: "pictures", loras: "LoRAs", library: "saving to the library", render: "render cards", memory: "memory" };
 
 /** The groups, in the order the chips show them. */
 export const groupsOf = () => Object.keys(GROUPS);
@@ -2638,7 +2783,7 @@ export const groupsOf = () => Object.keys(GROUPS);
 
 /** The tools every conversation starts with. */
 export const CORE = ["load_tools", "see_film", "see_shot", "look_at", "ask_person", "make_picture", "add_shot", "change_shot",
-  "remember", "change_memory", "forget_memory"];
+  "find_in_library", "remember", "change_memory", "forget_memory"];
 
 /** The index: each tool in one line, by section. */
 const INDEX = [
@@ -2681,14 +2826,17 @@ const INDEX = [
     shake_camera: "make a shot's camera shake as if held",
     walk: "move an object along a path during a shot",
   }],
-  ["LoRAs and styles", {
+  ["LoRAs and the library", {
     find_loras: "search the LoRAs on this machine",
     read_lora: "read about one LoRA",
     set_lora: "attach or change a LoRA on the film, a shot or a cast member",
     remove_lora: "take a LoRA off",
-    find_styles: "search the style library",
-    use_style: "put a library style at the front of a text",
-    remove_style: "take a library style off a text",
+    find_in_library: "search the person's phrases for outfits, poses, expressions, camera, light, places and styles",
+    use_from_library: "put a library entry into the film's text or a shot's",
+    take_from_text: "take a library entry or style out of a text",
+    save_to_library: "keep a phrase you wrote, or this look, in the library",
+    make_category: "make a library category for something that fits none",
+    draw_library_preview: "have an entry's preview drawn again",
   }],
   ["Settings, presets and renders", {
     read_settings: "read the video model, frame, checkpoint route and seeds",
@@ -2746,21 +2894,26 @@ ALL_TOOLS.load_tools = {
   },
 };
 
+/** What calling a tool loads beside it: a search of the library is nearly
+ *  always followed by one of these, and its answer names them. */
+const BRINGS = { find_in_library: ["use_from_library", "save_to_library"] };
+
 /** The tools a conversation has loaded: the core, every tool it has called,
  *  and every one `load_tools` named. Read off the messages, so a saved
  *  conversation loads what it had; a name that is no tool now is passed over. */
 export function loadedIn(messages) {
-  const names = new Set(CORE);
+  const names = new Set(CORE), called = new Set();
   for (const message of messages ?? []) {
     for (const call of message?.tool_calls ?? []) {
       const name = call?.function?.name;
-      if (name !== "load_tools") { if (name) names.add(name); continue; }
+      if (name !== "load_tools") { if (name) { names.add(name); called.add(name); } continue; }
       try {
         const asked = JSON.parse(call.function.arguments || "{}").names;
         for (const one of Array.isArray(asked) ? asked : [asked]) names.add(String(one ?? "").trim());
       } catch { /* a call that could not be read loads nothing */ }
     }
   }
+  for (const [name, more] of Object.entries(BRINGS)) if (called.has(name)) for (const one of more) names.add(one);
   return new Set([...names].filter((name) => Object.hasOwn(ALL_TOOLS, name)));
 }
 
@@ -2884,7 +3037,7 @@ export function streamed(was, change) {
 }
 
 export class Stagehand {
-  constructor({ timeline, apply, request = refinerRequest, windowState = () => "", screen = () => null, told = () => {}, library = LIBRARY, styles = STYLES,
+  constructor({ timeline, apply, request = refinerRequest, windowState = () => "", screen = () => null, told = () => {}, library = LIBRARY, shelves = SHELVES,
     painter = () => null, seed = () => null, allowed = () => ({}), presets = PRESETS, question = null, checking = () => false }) {
     // `question(questions)`: put them to the person and wait; null where there
     // is nobody to ask.
@@ -2892,7 +3045,7 @@ export class Stagehand {
     // `screen()`: what the person has open, `{name, text, pictures}` (the
     // `*Screen` functions), or null.
     // `checking()`: whether what is made is checked without being asked.
-    Object.assign(this, { timeline, apply, request, windowState, screen, told, library, styles, painter, seed, allowed, presets, question, checking });
+    Object.assign(this, { timeline, apply, request, windowState, screen, told, library, shelves, painter, seed, allowed, presets, question, checking });
     this.attached = [];     // what the person attached to messages: {name, file, clip, trim, crop}
     this.film = "";         // the finished film of the last render started here
     this.lastWords = "";    // the person's last message, which a check holds a result to
@@ -2902,6 +3055,8 @@ export class Stagehand {
     this.logged = 0;
     this.where = "";        // the screen the model was last told the person is on
     this.known = "";        // that screen's text, as the model last knew it
+    this.briefed = new Set(); // the library categories it was told how to write for
+    this.queried = new Set(); // the entries it was asked to look at again
     this.seen = new Set();  // the screens' pictures it has been shown, by key
     this.setId = null;      // the set it is working on
     this.abort = null;

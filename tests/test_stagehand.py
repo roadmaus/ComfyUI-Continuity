@@ -64,7 +64,7 @@ for said_in_it in ("None of\nthese matters more than the others", "You are told 
     assert said_in_it in system["content"], said_in_it
 for not_in_it in ("You build and change a film", "make_image", "make_still", "see_scene"):
     assert not_in_it not in system["content"], not_in_it
-assert len(system["content"].split()) < 300, "the rules live in the tools' descriptions, not here"
+assert len(system["content"].split()) < 500, "the rules live in the tools' descriptions, not here"
 
 # One prompt, wherever the person is talking from. The tools are written down
 # once, and again only when the list changes (the render chip takes one out).

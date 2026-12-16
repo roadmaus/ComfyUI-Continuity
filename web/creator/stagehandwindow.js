@@ -28,6 +28,8 @@ import { Stagehand, refinerRequest, MOST_PICTURES, madeOf, renderSummary, groups
 import { PromptBox, focusEnd } from "./prompt.js";
 import { openChoicePopover } from "./pills.js";
 import { viewUrl, upload, download } from "./api.js";
+import { api } from "../../../scripts/api.js";
+import { EVENT as LIBRARY_EVENT, loadLibrary, previewUrl, writeLibrary } from "./library.js";
 import { openPicker } from "./picker.js";
 import { openLoupe } from "./loupe.js";
 import { findingsOf } from "./stagehandcheck.js";
@@ -112,9 +114,12 @@ export function statusOf(name, args = {}) {
     read_lora: () => t("reading about {name}", { name: loraName(args.name) }),
     set_lora: () => t("setting {name}", { name: loraName(args.name) }),
     remove_lora: () => t("taking off {name}", { name: loraName(args.name) }),
-    find_styles: () => t("looking through the styles"),
-    use_style: () => t("styling {where}", { where: loraWhere(args) }),
-    remove_style: () => t("taking the style off {where}", { where: loraWhere(args) }),
+    find_in_library: () => t("looking through the library"),
+    use_from_library: () => t("adding from the library to {where}", { where: loraWhere(args) }),
+    take_from_text: () => t("taking a library entry off {where}", { where: loraWhere(args) }),
+    save_to_library: () => t("saving “{title}” to the library", { title: args.title ?? "" }),
+    make_category: () => t("making the category “{title}”", { title: args.label ?? "" }),
+    draw_library_preview: () => t("queueing a preview"),
     make_picture: () => t("making a picture"),
     put_picture: () => t("putting {name} on {where}", { name: args.picture ?? "", where: stillWhere(args) }),
     take_off: () => t("taking @{handle} off", { handle: String(args.handle ?? "").replace(/^@/, "") }),
@@ -194,9 +199,12 @@ export function lineOf(name, args = {}, content = "", set = "") {
     read_lora: () => t("Read about {name}", { name: loraName(args.name) }),
     set_lora: () => t("{name} on {where}", { name: loraName(args.name), where: loraWhere(args) }),
     remove_lora: () => t("Took {name} off {where}", { name: loraName(args.name), where: loraWhere(args) }),
-    find_styles: () => (args.query ? t("Looked for styles: {query}", { query: args.query }) : t("Looked through the styles")),
-    use_style: () => t("Style {style} on {where}", { style: String(args.style ?? "").replace(/^style\./, ""), where: loraWhere(args) }),
-    remove_style: () => t("Took the style off {where}", { where: loraWhere(args) }),
+    find_in_library: () => (args.query ? t("Looked in the library: {query}", { query: args.query }) : t("Looked through the library")),
+    use_from_library: () => t("Added {name} to {where}", { name: args.id ?? "", where: loraWhere(args) }),
+    take_from_text: () => t("Took {name} off {where}", { name: args.id ?? "", where: loraWhere(args) }),
+    save_to_library: () => t(String(content).startsWith("Not kept yet") ? "Checking the words of “{title}”" : "Saved “{title}” to the library", { title: args.title ?? "" }),
+    make_category: () => t("Made the category “{title}”", { title: args.label ?? "" }),
+    draw_library_preview: () => t("Queued the preview of {name}", { name: args.id ?? "" }),
     make_picture: () => t("Made {names}", { names: madeNames(content) }),
     put_picture: () => t("Put {name} on {where}", { name: args.picture ?? "", where: stillWhere(args) }),
     take_off: () => t("Took @{handle} off", { handle: String(args.handle ?? "").replace(/^@/, "") }),
@@ -228,7 +236,7 @@ function touchedBy(name, args = {}, content = "") {
   if (name === "move_shot") return { shot: args.to };
   if (name === "put_clip") return { shot: args.shot };
   if (["set_lora", "remove_lora"].includes(name) && args.shot != null) return { shot: args.shot };
-  if (["use_style", "remove_style"].includes(name)) return args.shot != null ? { shot: args.shot } : { texts: ["look"] };
+  if (["use_from_library", "take_from_text"].includes(name)) return args.shot != null ? { shot: args.shot } : { texts: ["look"] };
   return {};
 }
 
@@ -846,6 +854,13 @@ export class Talk {
         this.items.push({ kind: "memory", name, entry, was: was ?? "", state: "done" });
         this.win?.memoryChanged();
       }
+      // An entry of the library it used or wrote is a card, with its picture.
+      const shelf = this.hand.libraryDone;
+      if (!event.refused && shelf?.name === event.name) {
+        this.hand.libraryDone = null;
+        this.items.push({ kind: "entry", used: event.name === "use_from_library", changed: shelf.changed === true, entry: cardEntry(shelf.entry) });
+        this.win?.libraryChanged();
+      }
       if (!event.refused && this.bench) {
         // The glass keeps the person's view, except to follow a change of set.
         if (event.name === "use_set") this.bench.onSet?.(this.hand.setId);
@@ -863,11 +878,15 @@ export class Talk {
 
 // ---- the window ---------------------------------------------------------------------
 
+/** What a card keeps of an entry: enough to draw it in a saved conversation. */
+const cardEntry = ({ id, title, prompt, preview = null, render = null, thumb = null, thumbs = null }) =>
+  ({ id, title, prompt, preview, render, thumb: thumb ?? thumbs?.[0] ?? null });
+
 /** The tools that write memory: each write is a row with Undo. */
 const MEMORY_WRITES = new Set(["remember", "change_memory", "forget_memory"]);
 
 /** The chips' names and what each covers. */
-const ALLOW_NAMES = { film: "Film", frame: "Frame", model: "Model", pictures: "Pictures", loras: "LoRAs", render: "Render", memory: "Memory" };
+const ALLOW_NAMES = { film: "Film", frame: "Frame", model: "Model", pictures: "Pictures", loras: "LoRAs", library: "Library", render: "Render", memory: "Memory" };
 
 /** Whether what Stagehand makes is checked by a second viewer without being
  *  asked: every picture, and a render started from its card. Off unless the
@@ -884,7 +903,8 @@ const ALLOW_TITLES = {
   frame: "The frame's shape and size.",
   model: "The video model and its checkpoint route.",
   pictures: "Making pictures on the pre-stage and putting them on the film.",
-  loras: "Putting LoRAs and styles on or taking them off. Looking through them is always allowed.",
+  loras: "Putting LoRAs on or taking them off. Looking through them is always allowed.",
+  library: "Adding phrases and styles to your library, and drawing their previews. Looking through it is always allowed.",
   render: "Offering a render card. Only you start a render either way.",
   memory: "Saving, changing and removing what it remembers about you for later conversations.",
 };
@@ -1047,6 +1067,7 @@ export class StagehandWindow {
     this.dragging(this.grip, "size");
     this.onViewport = () => { if (this.open) this.layout(); };
     window.addEventListener("resize", this.onViewport);
+    api.addEventListener(LIBRARY_EVENT, () => this.libraryChanged());
   }
 
   /** The header: the title to move it by, which opens the earlier
@@ -1569,6 +1590,7 @@ export class StagehandWindow {
     if (item.kind === "question") return this.drawQuestion(item);
     if (item.kind === "review") return this.drawReview(item);
     if (item.kind === "memory") return this.drawMemory(item);
+    if (item.kind === "entry") return this.drawEntry(item);
     if (item.kind === "run") {
       return el("details", { class: "mmc-sh-run" }, [
         el("summary", { text: t(item.calls.length === 2 ? "{line}, and {n} more step" : "{line}, and {n} more steps",
@@ -1610,6 +1632,8 @@ export class StagehandWindow {
         place("first_frame", t("Start")), place("last_frame", t("End")), place("reference", t("Reference")),
         el("button", { class: "mmc-sh-icon", "aria-label": t("Download"), title: t("Download"), onclick: () => download(made.file) }, [icon("download")]),
         button(t("Retake"), t("Ask for another go at it"), () => this.request(t("Retake {name}.", { name: made.name }))),
+        button(t("Save this look"), t("Have Stagehand keep its look as a style in the library"),
+          () => this.request(t("Save the look of {name} as a style in the library.", { name: made.name }))),
         button(t("What made this"), t("The words it was made from"), () => { what.hidden = !what.hidden; }),
       ]),
       what,
@@ -1712,6 +1736,41 @@ export class StagehandWindow {
       ...(said ? [el("span", { class: "mmc-sh-quiet", text: said })] : []),
       ...(item.problem ? [el("div", { class: "mmc-sh-render-problem", text: item.problem })] : []),
     ]);
+  }
+
+  /** An entry of the library it used or wrote: its picture, or that one is
+   *  being drawn, and Delete while one it wrote is still there. */
+  drawEntry(item) {
+    const { entry } = item;
+    const state = entry.render?.state;
+    const lead = item.used ? t("Used: {title}", { title: entry.title })
+      : item.changed ? t("Changed in the library: {title}", { title: entry.title }) : t("New in the library: {title}", { title: entry.title });
+    const note = item.gone ? t("No longer in the library.") : state === "rendering" ? t("Rendering its preview…") : state === "failed" ? t("Preview failed") : "";
+    const picture = entry.thumb ?? previewUrl(entry);
+    return el("div", { class: `mmc-sh-entry${item.gone ? " gone" : ""}` }, [
+      picture && !item.gone ? el("img", { src: picture, alt: "", onerror: (event) => event.target.remove() })
+        : el("i", { class: "mmc-sh-entry-none", "data-state": state ?? null, "aria-hidden": "true" }),
+      el("div", { class: "mmc-sh-entry-words" }, [el("b", { text: lead }), el("span", { text: entry.prompt, title: entry.prompt }),
+        ...(note ? [el("small", { text: note, title: entry.render?.error ?? "" })] : [])]),
+      ...(!item.used && !item.changed && !item.gone ? [el("button", { class: "mmc-sh-link", text: t("Delete"), title: t("Take it out of the library. The film keeps its words."),
+        onclick: () => writeLibrary("entry/remove", { id: entry.id }).then(() => this.libraryChanged(), (problem) => this.say(problem.message)) })] : []),
+    ]);
+  }
+
+  /** The library was or may be different: read again what the cards show. */
+  libraryChanged() {
+    const cards = this.talk.items.filter((item) => item.kind === "entry" && !item.entry.thumb);
+    if (!cards.length) return;
+    loadLibrary().then(({ entries }) => {
+      let changed = false;
+      for (const item of cards) {
+        const now = entries.find((entry) => entry.id === item.entry.id);
+        const was = JSON.stringify([item.entry, item.gone === true]);
+        if (now) Object.assign(item, { entry: cardEntry(now), gone: false }); else item.gone = true;
+        if (JSON.stringify([item.entry, item.gone === true]) !== was) { item.redraw = true; changed = true; }
+      }
+      if (changed) this.talk.changed();
+    }, () => { /* the cards stay as they were */ });
   }
 
   /** A family's name for a scope, from the list the panel last read. */

@@ -392,7 +392,7 @@ export class CreatorEditor {
       // being written. Omitted where the tool itself is: a body with no preset
       // target has no library to open.
       openLibrary: this.presetTarget
-        ? (scope) => openPresetLibrary({ target: this.presetTarget(), scope })
+        ? (scope, category) => openPresetLibrary({ target: this.presetTarget(), scope, category })
             .then(() => this.render())
         : null,
       onBrowse: () => this.addReferences("image"),

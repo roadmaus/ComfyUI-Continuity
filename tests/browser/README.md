@@ -27,6 +27,7 @@ node tests/browser/test-blockout-bench.cjs
 node tests/browser/test-stagehand-tools.cjs
 node tests/browser/test-talk.cjs
 node tests/browser/test-stagehand-window.cjs
+node tests/browser/test-library-pills.cjs
 ```
 
 On other operating systems, the same scripts work with the equivalent environment
@@ -44,6 +45,10 @@ scripts do not launch ComfyUI, touch a user browser profile, or modify project d
 
 ## Coverage and limits
 
+- **Library pills:** the real prompt box, menu and CSS with the shipped library
+  behind a stubbed route that answers, refuses or never answers. Inserting,
+  opening, dragging, swapping, copying and deleting a pill. Set `SHOTS` to a
+  folder to keep screenshots.
 - **Style strip:** actual category methods, DOM helpers, atlas categories and CSS;
   wheel directions/units/modifiers, scroll limits, keyboard navigation, focus,
   filtering, listener stability, RTL and grid-scroll isolation. Catalogue loading

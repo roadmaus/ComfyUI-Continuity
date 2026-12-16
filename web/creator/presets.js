@@ -425,7 +425,7 @@ export const SCOPES = ["piece", "shot", "prestage", "cast", "style"];
  *  already answers for it below. */
 const VIDEO_SCOPES = ["piece", "shot"];
 export const SCOPE_LABEL = { piece: "Piece", shot: "Shot", prestage: "Pre-stage",
-                             cast: "Cast", style: "Style" };
+                             cast: "Cast", style: "Library" };
 
 /**
  * Whether one section of a preset can land on a target of another scope, and why
@@ -1192,12 +1192,29 @@ export function coverFromResult(result) {
 // as it loads, and loading it is the only way a style can reach an apply at all.
 
 let VOCABULARY = [];
+// The person's own styles (`library.js`), apart so that reading the atlas
+// after them does not forget them. Only ever added to: a text written before
+// a style was reworded opens with the old words, and has to let go of them.
+let ATLAS_PHRASES = [];
+const OWN_PHRASES = new Set();
 
 /** Teach the swap which openings belong to a style rather than to a sentence.
  *  Longest first, so "Claymation with visible fingerprint texture" is matched
  *  ahead of the bare "Claymation" that is also in the atlas. */
 export function setStyleVocabulary(phrases) {
-  VOCABULARY = [...new Set(phrases ?? [])]
+  ATLAS_PHRASES = [...(phrases ?? [])];
+  orderVocabulary();
+}
+
+/** Teach it styles that are not the atlas's. */
+export function addStyleVocabulary(phrases) {
+  const before = OWN_PHRASES.size;
+  for (const phrase of phrases ?? []) OWN_PHRASES.add(String(phrase).trim().replace(/[,.;:\s]+$/, ""));
+  if (OWN_PHRASES.size !== before) orderVocabulary();
+}
+
+function orderVocabulary() {
+  VOCABULARY = [...new Set([...ATLAS_PHRASES, ...OWN_PHRASES])]
     .map((phrase) => String(phrase).trim())
     .filter(Boolean)
     .sort((a, b) => b.length - a.length)
@@ -1229,7 +1246,7 @@ export function styleLeadOf(text) {
 // the prompt happens to start with would turn "Marcus waits at the gate" into
 // "marcus waits at the gate", and mangling somebody's character is worse than a
 // capital letter after a comma.
-const SAFE_LEAD = /^(A|An|The|In|Inside|On|At|Across|Under|Over|Through|Along|Beside|Behind|Beneath|Outside|From|Two|Three|Four|Five|Six)\b/;
+export const SAFE_LEAD = /^(A|An|The|In|Inside|On|At|Across|Under|Over|Through|Along|Beside|Behind|Beneath|Outside|From|Two|Three|Four|Five|Six)\b/;
 
 /**
  * `text`, opening with `phrase`.
@@ -1606,6 +1623,7 @@ export function applyToPiece(body, keys, timeline, io, { from = "piece" } = {}) 
       handle: asset.handle ?? `ref-${index + 1}`,
     }));
   }
+  let member = null;
   if (chosen.has("cast")) {
     // Added, never assigned — see `addSubjectToPiece`. Applied after `refs`, so
     // a preset carrying both finds the pool it is meant to look in.
@@ -1626,6 +1644,14 @@ export function applyToPiece(body, keys, timeline, io, { from = "piece" } = {}) 
       const host = (timeline.segments ?? []).length === 1 ? timeline.segments[0] : timeline;
       host.prompt = leadWithName(host.prompt, cast.handle);
     }
+    member = cast;
+  }
+  if (chosen.has("words")) {
+    // An entry of the library going in or out, after the cast so that one put
+    // on as a picture is named as it was cast. A lone shot's sentence is the
+    // shot's own, as with a look's name.
+    const host = (timeline.segments ?? []).length === 1 ? timeline.segments[0] : timeline;
+    host.prompt = body.words(host.prompt ?? "", member);
   }
   if (chosen.has("strip")) {
     const strip = body.strip ?? {};
@@ -1640,6 +1666,13 @@ export function applyToPiece(body, keys, timeline, io, { from = "piece" } = {}) 
     timeline.segments = parsed.segments;
   }
   return timeline;
+}
+
+/** What a piece's text reads, as the library's chips are read off it: the
+ *  words an entry goes into, after the style that leads the film. */
+export function pieceWords(timeline) {
+  const lone = (timeline.segments ?? []).length === 1 ? timeline.segments[0] : null;
+  return { style: timeline.prompt ?? "", words: (lone ?? timeline).prompt ?? "" };
 }
 
 /** Apply to one card of a strip, in place. The caller commits. */
@@ -1672,6 +1705,7 @@ export function applyToShot(body, keys, segment, io, { from = "shot", piece } = 
   if (chosen.has("style")) {
     segment.prompt = leadWithStyle(segment.prompt, body.style?.text);
   }
+  if (chosen.has("words")) segment.prompt = body.words(segment.prompt ?? "");
   if (chosen.has("loras")) {
     segment.loras = JSON.parse(JSON.stringify(body.loras ?? []));
   }
@@ -1749,6 +1783,7 @@ export function applyToPreStage(body, keys, state, io, { from = "prestage" } = {
   if (chosen.has("style")) {
     state.prompt = leadWithStyle(state.prompt, body.style?.text);
   }
+  let member = null;
   if (chosen.has("cast")) {
     // Onto the still's own lists: its pictures are the `refs`, and a member's
     // land there under the still's handles. The piece's rule otherwise — a
@@ -1759,7 +1794,9 @@ export function applyToPreStage(body, keys, state, io, { from = "prestage" } = {
     state.refs = piece.assets;
     state.subjects = piece.subjects;
     if (cast?.takes === "style") state.prompt = leadWithName(piece.prompt, cast.handle);
+    member = cast;
   }
+  if (chosen.has("words")) state.prompt = body.words(state.prompt ?? "", member);
   if (chosen.has("loras")) {
     state.loras = JSON.parse(JSON.stringify(body.loras ?? []));
   }

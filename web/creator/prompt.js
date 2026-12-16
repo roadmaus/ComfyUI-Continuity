@@ -13,7 +13,8 @@
 
 import { el, floatAbove, icon, keepScroll, mountOverlay } from "./dom.js";
 import { t } from "./i18n.js";
-import { castFactsLine, listPresets, loadBody } from "./presets.js";
+import { castFactsLine, leadWithStyle, listPresets, loadBody, styleLeadOf } from "./presets.js";
+import { STYLE, cut, library, onLibrary, ownStyles, pills, place as placeEntry, previewUrl, readLibrary, search, swapped, writeLibrary } from "./library.js";
 import { listAssets, viewUrl } from "./api.js";
 import { LANGUAGES, settings as refineSettings } from "./refine.js";
 import { citedSubjects, subjectFiles, tagIndex } from "./state.js";
@@ -149,6 +150,38 @@ const SAY_ROWS = new Set(["say", "onscreen", "pick", "saycast", "newvoice", "wor
  */
 const PAD = "\u200B";
 
+/** The text a chip stands for, or undefined for anything that is not one: a
+ *  spoken line and a library entry carry theirs whole, a citation is its name. */
+function sourceOf(node) {
+  const data = node.dataset;
+  if (!data) return undefined;
+  return data.say ?? data.words
+    ?? (data.handle ? `@${data.handle}${data.scope ? `:${data.scope}` : ""}` : undefined);
+}
+
+/* Every box on the page, so that the library arriving or changing can redraw
+   the pills in all of them. Weak: a box goes with the window it was in. */
+const BOXES = new Set();
+const redrawBoxes = () => {
+  for (const ref of BOXES) {
+    const box = ref.deref();
+    if (box) box.repaint(); else BOXES.delete(ref);
+  }
+};
+onLibrary(() => { noteLeads(); redrawBoxes(); });
+
+/** Which style an opening is, by its words: what `styleLeadOf` answers with.
+ *  A look is known by its cut words and by the caption they were cut from. */
+function noteLeads() {
+  const clean = (words) => String(words ?? "").trim().replace(/[,.;:\s]+$/, "").toLowerCase();
+  PromptBox.leads = new Map();
+  for (const row of [...(PromptBox.loadedStyles ?? []), ...(ownStyles() ?? [])]) {
+    const { text, caption } = row.data.style;
+    if (caption) PromptBox.leads.set(clean(caption), row);
+    PromptBox.leads.set(clean(text), row);
+  }
+}
+
 /** A string as `getValue` reports it: the pads are not part of the text. */
 const bare = (value) => value.split(PAD).join("");
 
@@ -240,10 +273,8 @@ export function compiledBlocks(text) {
     });
 }
 
-/* The three sources `/` offers, in the order a shot is usually built: the look
-   it is in, who is in it, then what it points at. `door` is the row that opens
-   the window this source really lives in — a catalogue of 941 stills has no
-   honest 300px version, so the Style branch is that row and nothing else. */
+/* The sources `/` offers beside the library's categories, which
+   `PromptBox.sources` puts between the first of these and the rest. */
 const SOURCES = [
   { branch: "style", label: "Style", sub: "941 shipped looks — type to search them",
     iconName: "effect" },
@@ -251,6 +282,16 @@ const SOURCES = [
   { branch: "refs", label: "References", sub: "a picture, a clip or a sound to point at",
     iconName: "image" },
 ];
+
+/* A category's branch in the `/` menu, kept apart from the sources' own names. */
+const KIND = "library:";
+/* The glyph a category's rows wear until they have a picture. */
+const KIND_ICON = { clothing: "face", pose: "face", expression: "face", camera: "video",
+                    lighting: "bolt", location: "image" };
+const kindIcon = (id) => KIND_ICON[id] ?? "bookmark";
+/** A built-in category's name is in the catalogs; one of the person's own is
+ *  theirs, and is shown as they wrote it. */
+const kindName = (kind) => (kind?.origin === "builtin" ? t(kind.label) : kind?.label ?? "");
 
 // What counts as a line of its own when the browser has put one in the box.
 // Nothing here is ever built by this class — see `getValue`, which is where
@@ -354,8 +395,8 @@ export class PromptBox {
    *   look into the piece and answer with the handle it landed under. Absent
    *   where there is no piece to cast it into — the same rule `castFromLibrary`
    *   follows — and the Style rows are left out of the `/` menu with it.
-   * @param {(scope:string)=>void} [hooks.openLibrary]  open the preset library
-   *   on a scope — the `/` menu's door onto the style atlas and the cast
+   * @param {(scope:string, category?:string)=>void} [hooks.openLibrary]  open
+   *   the preset library on a scope, and on one category of the Library tab — the `/` menu's door onto the style atlas and the cast
    *   library. Absent where there is no node for a preset to land on, and the
    *   rows are left out of the menu with it.
    * @param {()=>void} [hooks.onBrowse]  open the file picker — the `/` menu's
@@ -388,6 +429,12 @@ export class PromptBox {
     // wrote to it. `onEdit` diffs against this to find the ones a keystroke just
     // deleted — see `censusChips`.
     this.chipped = new Set();
+    // The library entries whose pills are open, and those whose words were
+    // asked for as plain text. The first survives a redraw; the second lasts
+    // until the words are changed, after which they are nobody's entry anyway.
+    this.opened = new Set();
+    this.loose = new Set();
+    BOXES.add(new WeakRef(this));
 
     this.root = el("div", {
       // The second class is the affordance: a cast chip is only worth a pointer
@@ -446,6 +493,15 @@ export class PromptBox {
       // A spoken line first: it is a chip that holds a name, so the cast test
       // below would answer for the name inside it and open somebody instead of
       // the line they are saying.
+      const pill = this.wordsChip(event);
+      if (pill) {
+        event.preventDefault();
+        // The click a drag ends with is the drag's, not a press.
+        if (this.dragged) return;
+        if (event.target.closest("[data-swap]")) this.openSwap(pill);
+        else this.togglePill(pill);
+        return;
+      }
       const said = event.target?.closest?.("[data-say]");
       if (said && this.root.contains(said)) {
         event.preventDefault();
@@ -479,8 +535,11 @@ export class PromptBox {
     // Only the names, and only where they open somebody. A file's chip is not a
     // control, so selecting it is the ordinary thing to be doing with it.
     this.root.addEventListener("mousedown", (event) => {
-      if (this.castChip(event) || this.refChip(event) || event.target?.closest?.("[data-say]")) event.preventDefault();
+      if (this.castChip(event) || this.refChip(event) || event.target?.closest?.("[data-say]")
+          || this.wordsChip(event)) event.preventDefault();
     });
+    this.root.addEventListener("pointerdown", (event) => this.dragPill(event));
+    for (const name of ["copy", "cut"]) this.root.addEventListener(name, (event) => this.onCopy(event));
 
     // The graph canvas swallows keys and drags otherwise, and answers a copy
     // or a cut in here by taking one of the graph — the same document listener
@@ -757,13 +816,10 @@ export class PromptBox {
       for (const node of parent.childNodes) {
         if (node.nodeType === Node.TEXT_NODE) {
           text += bare(node.nodeValue);
-        } else if (node.dataset?.say !== undefined) {
-          // Before the handle branch and before the walk: a spoken line holds
-          // names inside it, and descending would come back with the speaker
-          // twice and the tag not at all.
-          text += node.dataset.say;
-        } else if (node.dataset?.handle) {
-          text += `@${node.dataset.handle}${node.dataset.scope ? `:${node.dataset.scope}` : ""}`;
+        } else if (sourceOf(node) !== undefined) {
+          // Before the walk: a spoken line holds names inside it and a pill
+          // holds its title, and descending would read those out as text.
+          text += sourceOf(node);
         } else if (node.tagName === "BR") {
           // Enter writes a literal newline (see the header), so a <br> is the
           // browser's: the one it leaves after the last character is deleted,
@@ -825,12 +881,410 @@ export class PromptBox {
       // uncited `@name` is: the compiler refuses it by name, and a chip drawn
       // over it would hide the one thing that needs fixing.
       if (!who.every((handle) => cast.has(handle))) continue;
-      if (said.index > at) out.push(...this.buildRefs(text.slice(at, said.index)));
+      if (said.index > at) out.push(...this.buildWords(text.slice(at, said.index), at === 0));
       out.push(this.sayChip(said, who));
       at = said.index + said[0].length;
     }
-    if (at < text.length) out.push(...this.buildRefs(text.slice(at)));
+    if (at < text.length) out.push(...this.buildWords(text.slice(at), at === 0));
     return padded(out);
+  }
+
+  // ---- the library's pills ---------------------------------------------------
+
+  /**
+   * The library's words in a text as pills, and the rest through `buildRefs`.
+   *
+   * Nothing about a pill is stored. The text holds the entry's words, and the
+   * pill is drawn where they are found (`library.pills`), so a prompt with a
+   * pill in it compiles, saves and reads exactly as one without. `opens` says
+   * this is the start of the box, where a style leads.
+   */
+  buildWords(text, opens = false) {
+    readLibrary();
+    const found = pills(text).filter(({ entry }) => !this.loose.has(entry.id))
+      .map((span) => ({ ...span, item: span.entry }));
+    const style = opens ? this.styleSpan(text) : null;
+    const spans = style ? [style, ...found.filter((span) => span.start >= style.end)] : found;
+    const out = [];
+    let at = 0;
+    for (const span of spans) {
+      if (span.start > at) out.push(...this.buildRefs(text.slice(at, span.start)));
+      out.push(this.pill(span));
+      at = span.end;
+    }
+    if (at < text.length) out.push(...this.buildRefs(text.slice(at)));
+    return out;
+  }
+
+  /** The style a text opens with, as a span like an entry's, or null. An atlas
+   *  look is known only once the catalogue is read, so a text that opens with
+   *  words in it asks for that. */
+  styleSpan(text) {
+    if (text.trim()) this.readStyles();
+    const start = text.length - text.trimStart().length;
+    const lead = styleLeadOf(text);
+    const row = lead && PromptBox.leads?.get(lead);
+    if (!row || this.loose.has(row.id)) return null;
+    const source = text.slice(start, start + lead.length);
+    return { start, end: start + source.length, source, style: true,
+             item: { id: row.id, title: row.own ? row.name : row.lead, category: STYLE, prompt: source },
+             picture: row.thumbs?.[0] ?? "" };
+  }
+
+  /** One pill: its category, its title, and the words while it is open. */
+  pill({ item, source, style = false, picture = previewUrl(item) }) {
+    const open = this.opened.has(item.id);
+    const kind = library()?.categories?.find((one) => one.id === item.category);
+    const name = style ? t("Style") : kindName(kind) || item.label || item.category;
+    const words = style ? source : item.prompt;
+    const chip = el("span", {
+      class: `mmc-lib-pill${open ? " open" : ""}${style ? " lead" : ""}`,
+      contenteditable: "false",
+      "data-words": source,
+      "data-entry": item.id,
+      // What is drawn of it, so `sameAs` sees a title or a picture change.
+      "data-drawn": `${name}|${item.title}|${picture}`,
+    }, [
+      ...(picture ? [el("img", { class: "mmc-lib-pill-pic", src: picture, alt: "", draggable: "false" })] : []),
+      el("span", { class: "mmc-lib-pill-name", role: "button", tabindex: "0", "aria-expanded": open,
+                   title: open ? t("Show only the name") : words }, [
+        el("span", { class: "mmc-lib-pill-kind", text: name }),
+        el("span", { class: "mmc-lib-pill-title", text: item.title }),
+      ]),
+      el("span", { class: "mmc-lib-pill-swap", role: "button", tabindex: "0", "data-swap": "",
+                   "aria-label": t("Change {what} for another", { what: item.title }),
+                   title: t("Change {what} for another", { what: item.title }) }, [icon("swap", 12)]),
+      ...(open ? [el("span", { class: "mmc-lib-pill-words", text: words })] : []),
+    ]);
+    chip.drawn = { item, source, style, picture };
+    return chip;
+  }
+
+  /** The pill an event landed on, or null. */
+  wordsChip(event) {
+    const chip = event.target?.closest?.("[data-words]");
+    return chip && this.root.contains(chip) ? chip : null;
+  }
+
+  /** Open a pill onto its words, or close it. Only the drawing changes. */
+  togglePill(chip) {
+    const { item } = chip.drawn;
+    if (!this.opened.delete(item.id)) this.opened.add(item.id);
+    const focused = chip.contains(document.activeElement) && document.activeElement !== chip;
+    const next = this.pill(chip.drawn);
+    chip.replaceWith(next);
+    if (focused) next.querySelector("[role=button]")?.focus();
+    this.reportOverflow();
+  }
+
+  /** Where a chip is in the text: `{start, end, source, labelled}`. */
+  spanOf(chip) {
+    const start = this.offsetOf(this.root, [...this.root.childNodes].indexOf(chip));
+    const source = sourceOf(chip);
+    if (start === null) return null;
+    const own = pills(source).find((one) => one.entry.id === chip.dataset.entry);
+    return { start, end: start + source.length, source, labelled: own?.labelled ?? false };
+  }
+
+  /** Write the whole text, as a menu does, and say so to the host. */
+  write(text, caret = null) {
+    this.setValue(text);
+    this.hooks.onInput(text);
+    if (caret !== null) this.placeCaret(caret);
+  }
+
+  /** An entry's words at an offset of `text`. Never in front of the style the
+   *  text opens with, which has to stay its opening. */
+  putEntry(text, at, entry, focus = true) {
+    const { entries = [], categories = [] } = library() ?? {};
+    const opening = styleLeadOf(text).length;
+    const spot = Math.max(at, opening ? text.length - text.trimStart().length + opening : 0);
+    this.loose.delete(entry.id);
+    const next = placeEntry(text, spot, entry, categories.find((kind) => kind.id === entry.category), entries);
+    this.write(next.text, focus ? next.caret : null);
+  }
+
+  /** A use, which is what the library ranks by. */
+  countUse(id) {
+    writeLibrary("mark", { id, used: true }).catch(() => {});
+  }
+
+  // ---- dragging a pill -------------------------------------------------------
+
+  /**
+   * Move a pill by dragging it.
+   *
+   * With the pointer rather than the browser's own drag: that one carries text,
+   * which the box's `drop` would insert a second time, and which ComfyUI's
+   * canvas listens for as well. A press that does not travel stays a press.
+   */
+  dragPill(event) {
+    const chip = this.wordsChip(event);
+    // A style opens the text and nowhere else, so it is not picked up.
+    if (!chip || event.button || chip.drawn.style) return;
+    const text = this.getValue();
+    const from = { x: event.clientX, y: event.clientY };
+    let marker = null, drop = null;
+    const move = (at) => {
+      if (!marker) {
+        if (Math.hypot(at.clientX - from.x, at.clientY - from.y) < 5) return;
+        this.closeMenu();
+        marker = el("div", { class: "mmc-lib-drop" });
+        floatAbove(marker);
+        document.body.appendChild(marker);
+        chip.classList.add("lifted");
+      }
+      at.preventDefault();
+      drop = this.dropSpot(at.clientX, at.clientY);
+      marker.style.display = drop ? "" : "none";
+      if (drop) Object.assign(marker.style, { left: `${drop.x - 1}px`, top: `${drop.top}px`, height: `${drop.height}px` });
+    };
+    const stop = (at) => {
+      for (const [name, fn] of heard) window.removeEventListener(name, fn, true);
+      chip.classList.remove("lifted");
+      marker?.remove();
+      if (!marker) return;
+      this.dragged = true;
+      setTimeout(() => { this.dragged = false; }, 0);
+      const span = this.root.contains(chip) ? this.spanOf(chip) : null;
+      // A text that changed under the drag is not the one the spot was read in.
+      if (at.type !== "pointerup" || !drop || !span || this.getValue() !== text) return;
+      if (drop.at >= span.start && drop.at <= span.end) return;
+      this.putEntry(text, drop.at, chip.drawn.item, false);
+    };
+    const key = (at) => {
+      if (at.key !== "Escape" || !marker) return;
+      at.preventDefault();
+      at.stopPropagation();
+      stop(at);
+    };
+    const heard = [["pointermove", move], ["pointerup", stop], ["pointercancel", stop], ["keydown", key]];
+    for (const [name, fn] of heard) window.addEventListener(name, fn, true);
+  }
+
+  /** Where a pill let go at a point would land: `{at, x, top, height}`, the
+   *  offset and the line to draw there. Between words and beside chips, never
+   *  inside either. Null off the text. */
+  dropSpot(x, y) {
+    const hit = document.caretPositionFromPoint?.(x, y);
+    const range = hit ? null : document.caretRangeFromPoint?.(x, y);
+    let node = hit?.offsetNode ?? range?.startContainer;
+    const offset = hit?.offset ?? range?.startOffset;
+    if (!node || !this.root.contains(node)) return null;
+    const line = (at, rect, edge) => (at === null ? null
+      : { at, x: rect[edge], top: rect.top, height: rect.height });
+    if (node === this.root) {
+      node = this.root.childNodes[Math.min(offset, this.root.childNodes.length - 1)];
+      if (!node) return null;
+      if (node.nodeType === Node.TEXT_NODE) {
+        const index = [...this.root.childNodes].indexOf(node);
+        const end = offset > index;
+        return this.textSpot(node, end ? node.nodeValue.length : 0);
+      }
+    }
+    while (node.parentNode !== this.root) node = node.parentNode;
+    if (node.nodeType === Node.TEXT_NODE) return this.textSpot(node, offset);
+    const index = [...this.root.childNodes].indexOf(node);
+    const rect = node.getBoundingClientRect();
+    const past = x > rect.left + rect.width / 2;
+    return line(this.offsetOf(this.root, index + (past ? 1 : 0)), rect, past ? "right" : "left");
+  }
+
+  /** The nearest gap between words to an offset in a text node. */
+  textSpot(node, offset) {
+    const value = node.nodeValue;
+    let left = offset, right = offset;
+    while (left > 0 && !/\s/.test(value[left - 1])) left -= 1;
+    while (right < value.length && !/\s/.test(value[right])) right += 1;
+    const raw = offset - left <= right - offset ? left : right;
+    const range = document.createRange();
+    range.setStart(node, raw);
+    range.collapse(true);
+    let rect = range.getClientRects()[0], edge = "left";
+    // A collapsed range at the edge of a node can have no box of its own; the
+    // character beside it does.
+    if (!rect && value.length) {
+      const from = Math.min(raw, value.length - 1);
+      range.setStart(node, from);
+      range.setEnd(node, from + 1);
+      rect = range.getBoundingClientRect();
+      edge = raw > from ? "right" : "left";
+    }
+    const at = this.offsetOf(node, bare(value.slice(0, raw)).length);
+    return rect && at !== null ? { at, x: rect[edge], top: rect.top, height: rect.height } : null;
+  }
+
+  /** A selection with chips in it, copied as the text they stand for. Left to
+   *  the browser it would be what they show: a pill's title in place of its
+   *  words, a spoken line without its tag. */
+  onCopy(event) {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed || !event.clipboardData) return;
+    const range = selection.getRangeAt(0);
+    if (![...this.root.childNodes].some((node) => sourceOf(node) !== undefined && range.intersectsNode(node))) return;
+    const edge = (node, offset, end) => {
+      if (!this.root.contains(node)) return null;
+      let top = node;
+      while (top !== this.root && top.parentNode !== this.root) top = top.parentNode;
+      if (top !== this.root && sourceOf(top) !== undefined) {
+        return this.offsetOf(this.root, [...this.root.childNodes].indexOf(top) + (end ? 1 : 0));
+      }
+      return this.offsetOf(node, node.nodeType === Node.TEXT_NODE ? bare(node.nodeValue.slice(0, offset)).length : offset);
+    };
+    const start = edge(range.startContainer, range.startOffset, false);
+    const end = edge(range.endContainer, range.endOffset, true);
+    if (start === null || end === null || end <= start) return;
+    const text = this.getValue();
+    event.preventDefault();
+    event.clipboardData.setData("text/plain", text.slice(start, end));
+    if (event.type !== "cut") return;
+    this.root.replaceChildren(...this.build(text.slice(0, start) + text.slice(end)));
+    this.placeCaret(start);
+    this.onEdit();
+  }
+
+  /** Redraw the chips from the box's own text: the library was read, and words
+   *  in here may be an entry now, or no longer be one. Keeps the caret. Not
+   *  under an open menu, whose typed text is found through the caret's node. */
+  repaint() {
+    if (this.menu) return;
+    const built = this.build(this.getValue());
+    if (this.sameAs(built)) return;
+    const at = document.activeElement === this.root ? this.caretOffset() : null;
+    this.root.replaceChildren(...built);
+    if (at !== null) this.placeCaret(at);
+    this.reportOverflow();
+    this.paintVariations();
+  }
+
+  // ---- changing a pill for another -------------------------------------------
+
+  /**
+   * The menu on a pill: the rest of its category, a field to search it, and the
+   * three other things to do with the one that is there (`swapBar`).
+   */
+  openSwap(chip) {
+    this.closeMenu();
+    const span = this.spanOf(chip);
+    if (!span) return;
+    const { item, style } = chip.drawn;
+    this.swapping = { span, item, style };
+    this.anchor = chip.getBoundingClientRect();
+    this.mode = "swap";
+    this.query = "";
+    this.raiseMenu();
+    this.field = el("input", {
+      class: "mmc-say-field mmc-lib-swap-field", type: "text", spellcheck: "false",
+      placeholder: style ? t("Search styles…") : t("Search {category}…", { category: kindName(this.kind(item.category)) }),
+      oninput: (event) => {
+        this.query = event.target.value.trim().toLowerCase();
+        this.active = 0;
+        this.renderMenu();
+      },
+      onkeydown: (event) => {
+        event.stopPropagation();
+        if (!["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(event.key)) return;
+        event.preventDefault();
+        if (event.key === "Escape") { this.closeMenu(); this.root.focus(); }
+        else if (event.key === "Enter") this.choose(this.active);
+        else this.move(event.key === "ArrowDown" ? 1 : -1);
+      },
+    });
+    this.menu.appendChild(this.field);
+    if (style) this.readStyles();
+    this.renderMenu();
+    this.field.focus();
+  }
+
+  kind(id) { return library()?.categories?.find((one) => one.id === id) ?? null; }
+
+  swapOptions() {
+    const { item, style } = this.swapping;
+    const kind = this.kind(item.category);
+    const asked = this.query;
+    let rows;
+    if (style) {
+      rows = this.findStyles(asked).filter((row) => row.id !== item.id)
+        .map((row) => ({ kind: "style", handle: null, row }));
+    } else {
+      const here = new Set(pills(this.getValue()).map(({ entry }) => entry.id));
+      rows = this.findEntries(asked, item.category).filter((row) => !here.has(row.id))
+        .map((row) => ({ kind: "entry", row }));
+    }
+    return [{ head: t("Change for"), options: rows }];
+  }
+
+  /** What else can be done with the pill the menu is on. Under the list and
+   *  always in sight, however long the list is. */
+  swapBar() {
+    const { item } = this.swapping;
+    const act = (iconName, label, title, run) => el("button", {
+      class: "mmc-say-dial mmc-lib-act", title,
+      onpointerdown: (event) => event.preventDefault(),
+      onclick: (event) => { event.preventDefault(); run(); },
+    }, [icon(iconName, 12), el("span", { text: label })]);
+    return el("div", { class: "mmc-say-bar mmc-lib-acts" }, [
+      act("pen", t("Edit the words here"), t("They become text of this prompt. The library keeps its own."), () => this.unpill(false)),
+      act("close", t("Take it out"), "", () => this.unpill(true)),
+      ...(this.hooks.openLibrary ? [act("bookmark", t("Library"), t("Open the library"), () => {
+        this.closeMenu();
+        this.hooks.openLibrary("style", item.category);
+      })] : []),
+    ]);
+  }
+
+  /** Take the pill the menu is on out of the text, or leave its words there as
+   *  text with the caret after them. */
+  unpill(drop) {
+    const { span, item, style } = this.swapping;
+    const before = this.getValue();
+    this.closeMenu();
+    if (before.slice(span.start, span.end) !== span.source) return;
+    if (drop) {
+      this.write(style ? leadWithStyle(before, "") : cut(before, span.start, span.end), style ? 0 : span.start);
+      return;
+    }
+    this.loose.add(item.id);
+    this.root.replaceChildren(...this.build(before));
+    this.placeCaret(span.end);
+  }
+
+  findEntries(asked, category = "") {
+    const rows = (library()?.entries ?? []).filter((row) => row.category !== STYLE);
+    return search(rows, asked, { category }).map(({ row }) => row);
+  }
+
+  findStyles(asked) {
+    return (this.styles() ?? []).filter((row) => !asked
+      || row.name.toLowerCase().includes(asked)
+      || String(row.note ?? "").toLowerCase().includes(asked)
+      || String(row.folder ?? "").toLowerCase().includes(asked));
+  }
+
+  /** A row of the `/` menu or of a pill's that is an entry. */
+  libraryRow(option, here) {
+    const { row } = option;
+    const picture = previewUrl(row);
+    const alone = this.swapping || this.branch === `${KIND}${row.category}`;
+    const sub = alone ? row.prompt : `${kindName(this.kind(row.category))} · ${row.prompt}`;
+    const item = el("button", {
+      class: "mmc-mention-row mmc-mention-style",
+      "aria-selected": here === this.active,
+      title: row.prompt,
+      onmouseenter: () => this.highlight(here),
+      onpointerdown: (event) => event.preventDefault(),
+      onclick: (event) => { event.preventDefault(); this.choose(here); },
+    }, [
+      picture ? el("img", { class: "mmc-mention-thumb", src: picture, alt: "" })
+        : el("span", { class: "mmc-mention-thumb mmc-mention-glyph" },
+             [icon(kindIcon(row.category), 15)]),
+      el("span", { class: "mmc-mention-text" }, [
+        el("span", { class: "mmc-mention-handle", text: row.title }),
+        el("span", { class: "mmc-mention-sub", text: sub }),
+      ]),
+    ]);
+    this.rows.push(item);
+    return item;
   }
 
   /**
@@ -1075,8 +1529,7 @@ export class PromptBox {
     const wakes = this.hooks.wakes?.() ?? [];
     if (!text.includes("{") && !wakes.length) return;
     const flat = [...this.root.childNodes].every((node) =>
-      node.nodeType === Node.TEXT_NODE || node.dataset?.handle
-      || node.dataset?.say !== undefined || node.tagName === "BR");
+      node.nodeType === Node.TEXT_NODE || sourceOf(node) !== undefined || node.tagName === "BR");
     if (!flat) return;
     const { marks, off } = text.includes("{")
       ? layoutVariations(text, pick.seed, pick.card) : { marks: [], off: [] };
@@ -1118,8 +1571,7 @@ export class PromptBox {
     for (const node of this.root.childNodes) {
       const text = node.nodeType === Node.TEXT_NODE;
       const length = text ? bare(node.nodeValue).length
-        : node.dataset?.say !== undefined ? node.dataset.say.length
-        : node.dataset?.handle ? node.dataset.handle.length + 1 : 1;
+        : (sourceOf(node)?.length ?? 1);
       if (!opened && start < at + length) {
         if (text) range.setStart(node, rawOffset(node.nodeValue, start - at));
         else range.setStartBefore(node);
@@ -1148,7 +1600,9 @@ export class PromptBox {
       if (want.nodeType === 3) return got.textContent === want.textContent;
       return got.className === want.className
           && got.dataset?.handle === want.dataset?.handle
-          && got.dataset?.say === want.dataset?.say;
+          && got.dataset?.say === want.dataset?.say
+          && got.dataset?.words === want.dataset?.words
+          && got.dataset?.drawn === want.dataset?.drawn;
     });
   }
 
@@ -1292,8 +1746,7 @@ export class PromptBox {
         index += 1;
         if (node === target) { found = at + within; return; }
         if (node.nodeType === Node.TEXT_NODE) at += bare(node.nodeValue).length;
-        else if (node.dataset?.say !== undefined) at += node.dataset.say.length;
-        else if (node.dataset?.handle) at += node.dataset.handle.length + 1;
+        else if (sourceOf(node) !== undefined) at += sourceOf(node).length;
         else if (node.tagName === "BR") at += 1;
         else {
           if (BLOCK.has(node.tagName) && at) at += 1;
@@ -1317,6 +1770,17 @@ export class PromptBox {
   }
 
   onKeyDown(event) {
+    // A pill's own two buttons, reached with Tab.
+    const pill = event.target !== this.root && this.wordsChip(event);
+    if (pill) {
+      if (event.key === "Tab") return;
+      event.stopPropagation();
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      if (event.target.closest("[data-swap]")) this.openSwap(pill);
+      else this.togglePill(pill);
+      return;
+    }
     // Out of a branch and back to the sources — the arrow that put you in it,
     // reversed. Only while one is open and only in the `/` menu; everywhere
     // else the left arrow is the caret's, which is what it must stay.
@@ -1492,8 +1956,7 @@ export class PromptBox {
     for (const node of this.root.childNodes) {
       const length = node.nodeType === Node.TEXT_NODE
         ? bare(node.nodeValue).length
-        : node.dataset?.say !== undefined ? node.dataset.say.length
-        : node.dataset?.handle ? node.dataset.handle.length + 1 : 1;
+        : (sourceOf(node)?.length ?? 1);
       if (node.nodeType === Node.TEXT_NODE && index <= at + length) {
         const range = document.createRange();
         range.setStart(node, rawOffset(node.nodeValue, Math.max(0, index - at)));
@@ -1564,13 +2027,17 @@ export class PromptBox {
   /**
    * The style catalogue, read once and shared by every box on the page.
    *
-   * A sixth of a megabyte of descriptors, so it is not read at boot and not read
-   * on `@` — only when a `/` is actually asking about looks. The module cache
-   * makes every read after the first free, which is why this can be called from
-   * a keystroke.
+   * A sixth of a megabyte of descriptors, so it is not read for an empty box:
+   * only when a `/` is asking about looks, or a box has a text whose opening may
+   * be one, which is drawn as a pill. The module cache makes every read after
+   * the first free, which is why this can be called from a keystroke.
+   *
+   * The person's own styles come with the library (`readLibrary`) and are not
+   * waited for here. They were once, and a library request that stalled took
+   * the 941 shipped looks out of the menu with it.
    */
   async readStyles() {
-    if (PromptBox.styles) return PromptBox.styles;
+    if (PromptBox.loadedStyles) return PromptBox.styles;
     PromptBox.styles ??= (async () => {
       try {
         const module = await import("./presets/stylelib.js");
@@ -1585,14 +2052,28 @@ export class PromptBox {
     const rows = await PromptBox.styles;
     // Kept where every box can read it without awaiting: `commandOptions` runs
     // inside a render, and a render cannot wait for a module.
+    const first = !PromptBox.loadedStyles;
     PromptBox.loadedStyles = rows;
+    if (first) { noteLeads(); redrawBoxes(); }
     if (this.menu) { this.signature = null; this.renderMenu(); }
     return rows;
   }
 
   /** The looks, if they have arrived. `readStyles` re-renders when they do. */
   styles() {
-    return PromptBox.loadedStyles;
+    const own = ownStyles();
+    return own || PromptBox.loadedStyles ? [...(own ?? []), ...(PromptBox.loadedStyles ?? [])] : null;
+  }
+
+  /** Put an empty menu up. */
+  raiseMenu() {
+    this.menu = el("div", { class: "mmc-mention" });
+    // Above whatever is open: the same prompt box is the node's body and a
+    // timeline segment's editor, and in the second case it is inside a modal.
+    floatAbove(this.menu);
+    document.body.appendChild(this.menu);
+    this.active = 0;
+    this.watchAway();
   }
 
   async openMenu(query, mode = "@") {
@@ -1614,15 +2095,7 @@ export class PromptBox {
       this.said = query;
       this.say ??= this.defaultSay(this.triggerSpot()?.lead);
     }
-    if (!this.menu) {
-      this.menu = el("div", { class: "mmc-mention" });
-      // Above whatever is open: the same prompt box is the node's body and a
-      // timeline segment's editor, and in the second case it is inside a modal.
-      floatAbove(this.menu);
-      document.body.appendChild(this.menu);
-      this.active = 0;
-      this.watchAway();
-    }
+    if (!this.menu) this.raiseMenu();
     this.place();
     this.renderMenu();          // attached assets are known immediately
     // Two reads, both started at once and each painted as it lands. The roster
@@ -1632,6 +2105,10 @@ export class PromptBox {
     // The looks, as soon as a slash is asking about them: inside the branch, or
     // against any query at all, since a query searches every source at once.
     if (mode === "/" && (this.branch === "style" || this.query)) this.readStyles();
+    // Asked again here where it failed before: a server restarted since has it.
+    if (mode === "/" && !library()) {
+      readLibrary({ again: true }).then((data) => { if (data && this.menu) this.renderMenu(); });
+    }
     // Nothing in the quote menu is a file. The roster below still is — casting
     // somebody is how a line gets a speaker in a piece that has none.
     const files = mode === '"' ? Promise.resolve(this.library ?? [])
@@ -1738,6 +2215,8 @@ export class PromptBox {
     this.editing = null;
     this.anchor = null;
     this.asking = false;
+    this.swapping = null;
+    this.field = null;
   }
 
   place() {
@@ -1833,7 +2312,9 @@ export class PromptBox {
   }
 
   /**
-   * What `/` offers: the sources, and then one source's contents.
+   * What `/` offers: the sources, and then one source's contents. The library's
+   * categories are sources like the other three, and picking one of their
+   * entries puts its words where the caret is, as a pill.
    *
    * `@` answers "cite something this piece already has". `/` is the question
    * before it — where does a thing come from — which is why it is a layer over
@@ -1846,23 +2327,32 @@ export class PromptBox {
    * clay-turntable.png without choosing a branch first — the branches are a
    * lens, not a gate, and picking the wrong one costs nothing.
    *
-   * Every branch ends in a chip or in a door. Style is only a door: it is 941
-   * stills, chosen by looking at them, and a list of descriptors in a dropdown
-   * would be the catalogue with its pictures taken away.
+   * Every branch ends in a chip or in a door.
    */
+  sources() {
+    const [style, ...rest] = SOURCES;
+    const { entries = [], categories = [] } = library() ?? {};
+    const held = new Map();
+    for (const { category } of entries) held.set(category, (held.get(category) ?? 0) + 1);
+    return [style, ...categories.filter((kind) => kind.id !== STYLE && held.has(kind.id)).map((kind) => ({
+      branch: `${KIND}${kind.id}`, label: kindName(kind), iconName: kindIcon(kind.id),
+      sub: t(held.get(kind.id) === 1 ? "{n} entry of the library" : "{n} entries of the library", { n: held.get(kind.id) }),
+    })), ...rest];
+  }
+
   commandOptions() {
     const groups = [];
     const asked = this.query;
     const branch = this.branch;
 
-    const sources = SOURCES
+    const sources = this.sources()
       .filter((source) => !branch)
       .filter((source) => !asked || source.label.toLowerCase().includes(asked)
-        || source.branch.includes(asked))
+        || source.branch.replace(KIND, "").includes(asked))
       .map((source) => ({ kind: "branch", ...source }));
     if (sources.length) groups.push({ head: t("Bring in"), options: sources });
 
-    // Bare `/` is the three sources and nothing else: the question has not been
+    // Bare `/` is the sources and nothing else: the question has not been
     // asked yet, and forty filenames under it would answer one nobody put. A
     // query searches every source at once — the branches are a lens, not a gate
     // — and drilling into one narrows to it.
@@ -1881,6 +2371,20 @@ export class PromptBox {
         : [];
       if (rows.length || (branch && doors.length)) {
         groups.push({ head: t("Cast library — cast them with their files"),
+                      options: [...rows, ...doors] });
+      }
+    }
+
+    const category = branch?.startsWith(KIND) ? branch.slice(KIND.length) : "";
+    if (category || (!branch && asked)) {
+      const rows = this.findEntries(asked, category).slice(0, MAX_SUGGESTIONS)
+        .map((row) => ({ kind: "entry", row }));
+      const doors = category && this.hooks.openLibrary
+        ? [{ kind: "door", door: "style", category, label: t("Open the library"),
+             sub: t("with pictures, and where new ones are made") }]
+        : [];
+      if (rows.length || doors.length) {
+        groups.push({ head: category ? kindName(this.kind(category)) : t("Library"),
                       options: [...rows, ...doors] });
       }
     }
@@ -1906,16 +2410,14 @@ export class PromptBox {
       }
     }
 
-    if (wants("style") && this.hooks.castStyle) {
+    // In every box. Where a look cannot be cast (a shot of the reel, a still),
+    // it is its words, leading the text: the branch used to open onto nothing
+    // there.
+    if (wants("style")) {
       // The whole descriptor is searched, not just the lead: "grindhouse",
       // "needle-felted" and "anamorphic" are all in the middle of one, and the
       // library's own search reads the same field for the same reason.
-      const looks = (this.styles() ?? [])
-        .filter((row) => !asked
-          || row.name.toLowerCase().includes(asked)
-          || String(row.note ?? "").toLowerCase().includes(asked)
-          || String(row.folder ?? "").toLowerCase().includes(asked))
-        .slice(0, MAX_SUGGESTIONS)
+      const looks = this.findStyles(asked).slice(0, MAX_SUGGESTIONS)
         .map((row) => ({ kind: "style", handle: null, row }));
       // The door stays, at the foot of the looks rather than in place of them:
       // a row here is the descriptor and one frame, and choosing between six
@@ -2096,6 +2598,10 @@ export class PromptBox {
   groups() {
     if (this.mode === '"') return this.sayOptions();
     if (this.mode === "/") return this.commandOptions();
+    if (this.mode === "swap") {
+      return this.swapOptions().map((group) => ({ ...group, options: group.options.slice(0, MAX_SUGGESTIONS) }))
+        .filter((group) => group.options.length);
+    }
     const { cast, roster, attached, screens, pool, library } = this.options();
     return [
       { head: this.hooks.attachedLabel?.() ?? t("Attached"), options: attached },
@@ -2136,10 +2642,14 @@ export class PromptBox {
     if (this.rows?.length && signature === this.signature) return;
     this.signature = signature;
 
-    this.menu.replaceChildren();
+    // The search field of a pill's menu stays where it is: taken out and put
+    // back, it would lose the caret at every letter.
+    if (this.field) for (const child of [...this.menu.childNodes]) { if (child !== this.field) child.remove(); }
+    else this.menu.replaceChildren();
     this.rows = [];
     if (!this.flat.length) {
       this.menu.appendChild(el("div", { class: "mmc-mention-empty", text: t("Nothing matches.") }));
+      if (this.swapping) this.menu.appendChild(this.swapBar());
       return;
     }
 
@@ -2164,6 +2674,7 @@ export class PromptBox {
       // in here — they are choices, not results — so they are drawn by their
       // own hand rather than by six more branches of the chain below.
       if (SAY_ROWS.has(option.kind)) return this.sayRow(option, here);
+      if (option.kind === "entry") return this.libraryRow(option, here);
       // A kept member's face is in their index row: it is one of their own
       // pictures, named at the moment they were kept, so the menu draws them
       // without reading a body it does not otherwise need.
@@ -2182,6 +2693,8 @@ export class PromptBox {
         // A look's frame is a file this pack ships out of its own web folder —
         // there is no output behind it and no thumb route to resolve it
         // through, so the URL stylelib built is the src.
+        : option.kind === "style" && !option.row.thumbs?.length
+        ? el("span", { class: "mmc-mention-thumb mmc-mention-glyph" }, [icon("star", 15)])
         : option.kind === "style"
         ? el("img", { class: "mmc-mention-thumb", src: option.row.thumbs?.[0] ?? "", alt: "" })
         : option.mediaKind === "image" || face
@@ -2231,6 +2744,8 @@ export class PromptBox {
         "aria-selected": here === this.active,
         title: option.kind === "branch"
           ? t("Show what is in {label}", { label: t(option.label) })
+          : option.kind === "style" && (this.swapping || option.row.own || !this.hooks.castStyle)
+          ? option.row.data.style.text
           : option.kind === "style"
           ? t("Cast this look — its frame is attached and its name written here. "
             + "Replaces whatever look the piece already had.")
@@ -2288,6 +2803,7 @@ export class PromptBox {
       for (const option of group.options) this.menu.appendChild(row(option));
     }
     if (this.mode === '"' && !this.branch) this.menu.appendChild(this.sayBar());
+    if (this.swapping) this.menu.appendChild(this.swapBar());
     this.place();
   }
 
@@ -2425,8 +2941,7 @@ export class PromptBox {
         break;
       }
       at += node.nodeType === Node.TEXT_NODE ? bare(node.nodeValue).length
-        : node.dataset?.say !== undefined ? node.dataset.say.length
-        : node.dataset?.handle ? node.dataset.handle.length + 1 : 1;
+        : (sourceOf(node)?.length ?? 1);
     }
     if (!this.editing) return;
     // The menu opens over the line rather than over the caret: there is no
@@ -2674,6 +3189,25 @@ export class PromptBox {
       this.renderMenu();
       return;
     }
+    if (option.kind === "entry" || (this.swapping && option.kind === "style")) {
+      const { swapping } = this;
+      const spot = swapping ? null : this.triggerSpot();
+      const before = this.getValue();
+      this.closeMenu();
+      this.countUse(option.row.id);
+      if (!swapping) {
+        const text = spot ? before.slice(0, spot.at) + before.slice(spot.at + spot.length) : before;
+        this.putEntry(text, spot ? spot.at : text.length, option.row);
+        return;
+      }
+      // Open stays open: somebody trying several is reading their words.
+      if (this.opened.has(swapping.item.id)) this.opened.add(option.row.id);
+      this.loose.delete(option.row.id);
+      const { span, style } = swapping;
+      if (before.slice(span.start, span.end) !== span.source) return;
+      this.write(style ? leadWithStyle(before, option.row.data.style.text) : swapped(before, span, option.row));
+      return;
+    }
     // A door leaves the box for the window the source really lives in. The
     // typed "/" goes with it: it was the way to ask, and the asking is done.
     if (option.kind === "door") {
@@ -2687,7 +3221,7 @@ export class PromptBox {
       }
       this.closeMenu();
       if (option.door === "browse") this.hooks.onBrowse?.();
-      else this.hooks.openLibrary?.(option.door);
+      else this.hooks.openLibrary?.(option.door, option.category);
       return;
     }
     // A look, cast where you asked for it. The same member the library's own
@@ -2701,6 +3235,19 @@ export class PromptBox {
       const spot = this.triggerSpot();
       const before = this.getValue();
       this.closeMenu();
+      // One of the person's own is words, with no frame to cast, and so is any
+      // look in a box that cannot cast: it leads the text, in place of the
+      // style there.
+      if (option.row.own || !this.hooks.castStyle) {
+        const rest = spot ? before.slice(0, spot.at) + before.slice(spot.at + spot.length) : before;
+        const next = leadWithStyle(rest, option.row.data.style.text);
+        this.loose.delete(option.row.id);
+        this.countUse(option.row.id);
+        // As far from the end as it was: only the opening has changed.
+        const left = spot ? rest.length - spot.at : 0;
+        this.write(next, Math.max(0, next.length - Math.min(left, rest.trim().length)));
+        return;
+      }
       try {
         const handle = await this.hooks.castStyle(option.row);
         if (handle) this.writeName(before, spot, handle);

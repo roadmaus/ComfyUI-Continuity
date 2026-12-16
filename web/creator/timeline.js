@@ -907,6 +907,7 @@ export class TimelineBody {
         defaultName: (this.timeline.prompt || this.timeline.segments[0]?.prompt || "")
           .trim().split("\n")[0].slice(0, 48),
       }),
+      words: () => P.pieceWords(this.timeline),
       apply: (body, keys, from) => {
         P.applyToPiece(body, keys, this.timeline, this.widgetIO(), { from });
         this.commit();

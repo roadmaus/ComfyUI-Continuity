@@ -25,6 +25,7 @@ from .creator.routes import director  # noqa: F401  (registers /continuity/direc
 from .creator.routes import download  # noqa: F401  (registers /continuity/download)
 from .creator.routes import families  # noqa: F401  (registers /continuity/families)
 from .creator.routes import forge  # noqa: F401  (registers /continuity/forge)
+from .creator.routes import library  # noqa: F401  (registers /continuity/library)
 from .creator.routes import lift  # noqa: F401  (registers /continuity/lift)
 from .creator.routes import neural  # noqa: F401  (registers /continuity/neural)
 from .creator.routes import plate  # noqa: F401  (registers /continuity/plate)

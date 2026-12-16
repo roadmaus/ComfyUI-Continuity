@@ -346,7 +346,7 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
 
   await check('The chips allow or refuse a group for this conversation, and the model is told', async () => {
     const chips = () => page.evaluate(() => [...document.querySelectorAll('.mmc-sh-allow')].map((chip) => `${chip.dataset.group}:${chip.getAttribute('aria-pressed')}`));
-    assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'render:true', 'memory:true', 'checking:false']);
+    assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'library:true', 'render:true', 'memory:true', 'checking:false']);
     await page.click('.mmc-sh-quietbtn[aria-expanded]');
     await page.click('.mmc-sh-allow[data-group="model"]');
     assert.deepEqual((await chips())[2], 'model:false');
@@ -369,7 +369,7 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     assert.equal(await page.evaluate(() => talk.hand.checking()), false);
     // The pre-stage has the same tools, so the same chips.
     await page.click('#pre1');
-    assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'render:true', 'memory:true', 'checking:false']);
+    assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'library:true', 'render:true', 'memory:true', 'checking:false']);
     await page.click('#shot1');
     if (!(await state()).open) await page.click('#shot1');
   });

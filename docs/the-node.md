@@ -538,7 +538,7 @@ while a question waits.
 
 ### What it can change
 
-Besides the film's text, shots, cast, LoRAs, styles and pictures, Stagehand
+Besides the film's text, shots, cast, LoRAs, library entries and pictures, Stagehand
 reads the node's settings and, on the Shot tab, changes them: the frame's shape
 and short edge, the video model, the checkpoint route, and a seed for one shot.
 A change lands with the message and **Undo what it did** takes it back with the
@@ -582,9 +582,9 @@ film and it keeps it as a piece preset. Presets never carry the node's seed.
 ### What it may change
 
 **Can change all** in the message box opens a row of chips: **Film**,
-**Frame**, **Model**, **Pictures**, **LoRAs** and **Render**. All start on. Turn one off and Stagehand cannot do that for the rest
+**Frame**, **Model**, **Pictures**, **LoRAs**, **Library** and **Render**. All start on. Turn one off and Stagehand cannot do that for the rest
 of the conversation: it says what it would have done and asks you to allow it.
-Reading is never refused, and looking through LoRAs and styles counts as
+Reading is never refused, and looking through LoRAs and the library counts as
 reading. With Render off it does not offer render cards. The chips are saved
 with the conversation. The last chip, **Check its work**, is not a permission:
 see [Checking its work](#checking-its-work).

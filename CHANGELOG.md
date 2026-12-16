@@ -6,6 +6,32 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**The Styles tab is a Library now: outfits, poses, expressions, camera, light and places beside the
+styles, each with a preview, and Stagehand looks there first and saves what it writes.** Press a card
+to add its words to the prompt, press again to take them out; they are plain text at the end of it,
+so renders and workflows need nothing new. Four entries ship per category, and you can add your own
+entries and categories, copy a built-in one or an atlas style to edit it, or cast a preview as a
+reference picture. Previews are rendered on the ordinary queue by the quickest image model installed,
+or the one you choose; the entries that ship have none until you draw them. Stagehand's three style
+tools are replaced by library ones: it searches before it writes, adds what was missing (set to save,
+ask or never), refuses near copies, always asks before making a category, and shows what it used or
+wrote as a card. A made picture has **Save this look**. Everything is in `user/continuity/library/`.
+
+**Stagehand writes library entries about one thing.** Asked to keep an outfit it described the hair
+and body of whoever wore it. It is now told that entries are parts to be combined, reads what belongs
+in a category, with an example, before it first saves there, and is asked again about words that belong
+elsewhere ("hair" in an outfit, "coat" in a pose). Entries it already saved are not changed.
+
+**`/` brings in anything from the library, and what you add sits in the prompt as a pill.** Type `/coat`
+or pick a category, and the entry goes in where the caret is. Press a pill to read its words and again
+to fold it, drag it to another place in the text, or press its arrows to swap it for another of its
+category, edit its words, or take it out. The prompt is still plain text underneath: a pill is drawn
+wherever an entry's words are found, so prompts you already have get theirs too.
+
+**`/` finds styles again, in every prompt box.** The shipped looks waited for the library to be read,
+so a slow answer emptied the list. A shot in the reel, the pre-stage and Stagehand's box offered Style
+and then showed nothing; a look picked there now leads the prompt as words.
+
 **The weights pill is the width of its words again.** The LoRA manager's file panel and the pill
 were both `.mmc-weights`, so the panel's column layout stretched the pill across the sampler row and
 stood its icon on top of its label. The panel is `.mmc-weights-panel` now.

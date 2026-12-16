@@ -160,7 +160,7 @@ export class PreStageEditor {
       // the missing `castFromLibrary` above. A style is another matter: the
       // atlas applies to a pre-stage, and this is where its look is set.
       openLibrary: this.presetTarget
-        ? (scope) => openPresetLibrary({ target: this.presetTarget(), scope })
+        ? (scope, category) => openPresetLibrary({ target: this.presetTarget(), scope, category })
             .then(() => this.render())
         : null,
       onBrowse: () => this.addRefs(false),
@@ -2350,6 +2350,7 @@ export class PreStageBody {
         cover: P.coverFromResult(this.stage?.result),
         defaultName: (this.promptOf() || "").trim().split("\n")[0].slice(0, 48),
       }),
+      words: () => ({ style: this.state.prompt ?? "", words: this.state.prompt ?? "" }),
       apply: (body, keys, from) => {
         P.applyToPreStage(body, keys, this.state, this.widgetIO(), { from });
         this.onCommit?.();

@@ -2908,7 +2908,10 @@ try {
     // Typing searches every source at once, without choosing one first.
     across: (() => {
       box.query = "lamp";
+      // Less the looks, which are checked below: whether the catalogue has been
+      // read yet depends on what the boxes before this one had written in them.
       const found = box.groups().flatMap((g) => g.options)
+        .filter((o) => o.kind !== "style" && o.door !== "style")
         .map((o) => o.path ?? o.branch ?? `door:${o.door}`).join(",");
       box.query = "";
       return found;

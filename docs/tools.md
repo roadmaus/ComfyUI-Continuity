@@ -285,7 +285,7 @@ invent one.
 | **Stop** | ends it at once. What was done stays |
 | A failure | a server that did not answer, a reply that could not be read or a model still loading is asked again by itself, twice more, and the line that says it is working says so. One that stays failed is said in the server's words with **Try again**, which goes on from what it had done: nothing is typed again and nothing is done twice. A wrong key or a missing model is not asked again unasked. After 60 exchanges on one message it stops, with **Go on** |
 | LoRAs | it sees every LoRA on the film, on a shot and worn by the cast, with its strength and trigger words. It can search the whole LoRA library on this machine by name, title, trigger words and tags, narrowed to a base model or a folder, and read what one LoRA's sidecars say about it. It attaches a LoRA to the film, a shot or a cast member, changes its strength, its trigger words or whether it is on, and takes it off. A LoRA attached anew starts where the [LoRA manager](#lora-manager) last had it, or at the strength its author suggests |
-| Styles | it can search the style library's 941 looks by their words, and put one at the front of the film's text or a shot's, where it takes the place of a style already there, or take one off. Only the words: the library's pictures are never sent |
+| The library | it looks in the [library](#the-library) before it writes an outfit, a pose, light, a place or a style of its own, and puts what fits into the film's text or a shot's, or takes it out. What it had to write itself it saves there with a preview, unless you set it to ask first or never. A new category is always asked about. Each entry it used or wrote shows as a card in the conversation, and one it wrote can be deleted from there. Only the words are sent to the model, never the pictures |
 | The node's settings | it reads the film's video model, frame shape and size, checkpoint route and the seeds shots carry. On the Shot tab, the timeline and the blockout it can change the frame's shape and short edge (a shape it picks rules over a picture's, as one picked on the pill does), switch the video model, set the checkpoint route and give a shot a seed of its own or take it away. It does that when asked, or when the shot described needs it, such as a tall frame for a phone. On the pre-stage it only reads them. It never starts a render |
 | What the model reads | it reads the finished prompt for a shot, or every pass of the film, as **What the model reads** shows it, and the sampler row with the node's seed. Both only read, everywhere it works |
 | A render | it can offer one as a card in the conversation, with **Render** and **Not yet**. Only your press queues it, the way Shoot does; it is told which you pressed. Not on the pre-stage |
@@ -943,11 +943,61 @@ the frame you already have and `@` it in the first line, which says who stays
 the same; write what changes in the second — pose, angle, place, light — and
 the render starts from that picture rather than from noise.
 
+## The library
+
+The last tab of the preset window is a library of phrases for prompts, each
+with a picture: **Clothing**, **Pose**, **Expression**, **Camera**,
+**Lighting**, **Location** and **Style**. Four entries ship in each of the
+first six. The rest are the ones you and Stagehand add.
+
+Press a card to add its words to the shot or film the window was opened from,
+and press it again to take them out. The words go at the end of the prompt
+after the category's name ("Lighting: low, warm sunlight…"), as ordinary text.
+The row of chips over the cards lists what the prompt has now. Change the
+words by hand in the prompt and they are yours: the chip goes, the text stays.
+A style is different: it goes at the front, one at a time.
+
+In the prompt the words show as a **pill** with the entry's name. You can also
+add one there: type `/` and part of a name (`/coat`), or `/` alone to choose a
+category, and it goes in where the caret is.
+
+| On a pill | What it does |
+|---|---|
+| Press the name | shows the words, and folds them again |
+| Drag it | moves it to another place in the text. A style stays at the front |
+| Press the arrows | lists the rest of its category, with a search. Picking one swaps it |
+| **Edit the words here** | turns the pill into ordinary text. Until you change a word, it is a pill again the next time the node opens |
+| **Take it out**, or Backspace beside it | removes the words |
+
+Copying a pill copies its words. Changing an entry in the library does not
+change prompts that already have it: they keep the old words, as plain text.
+
+For clothing, objects and places, **Use the picture as a reference** casts the
+preview as a reference picture instead of adding the words. It needs a preview,
+and is offered for the whole film and the pre-stage, not for a single shot.
+
+**New entry** adds one of your own: a title, the words, tags, and a preview
+that is rendered as soon as you save it. Your entries are saved as you edit
+them; changing the words draws the preview again. Built-in entries cannot be
+edited, but **Duplicate** gives you a copy that can, and the same goes for a
+style of the atlas. **+ New category** makes a category, with a choice of what
+its previews show.
+
+With no card picked, the right-hand side has two settings: which image model
+draws the previews (the quickest one you have installed, unless you choose),
+and whether Stagehand may save what it writes. The entries that ship have no
+previews until you draw them, with **Draw missing previews** there. Previews
+are ordinary renders on ComfyUI's queue.
+
+A ring beside a name marks an entry as yours, a filled dot as Stagehand's.
+Everything is kept in ComfyUI's `user/continuity/library/`, so an update of
+Continuity does not touch it.
+
 ## The style atlas
 
 ![The style atlas](img/style-atlas.png)
 
-The library's last tab is a catalogue of **941 looks**, indexed from
+The library's **Style** category is a catalogue of **941 looks**, indexed from
 [ostris/minimax_h3_1k](https://huggingface.co/datasets/ostris/minimax_h3_1k)
 by [hoodtronik's Style Atlas](https://github.com/hoodtronik/minimax-h3-style-atlas),
 each with the frames it was cut from. They aren't adjectives somebody thought

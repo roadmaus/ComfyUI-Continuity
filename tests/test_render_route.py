@@ -18,6 +18,7 @@ import importlib
 import json
 import os
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PACKAGE = os.path.basename(ROOT)
@@ -274,5 +275,33 @@ check("...and a clip's is refused, for now",
 route.server_routes._lora_names = lambda: []
 check("fast with no distill on the machine refuses rather than rendering slow",
       "fast: false" in render(family="h3", prompt="a cat").get("problem", ""), True)
+
+# ---- the prompt library's previews (`routes/library.py`) --------------------------
+#
+# The store and the queue's half are `tests/test_library.py`'s. This is that an
+# entry of every category becomes a still this route queues.
+
+shelf = importlib.import_module(f"{PACKAGE}.creator.routes.library")
+with tempfile.TemporaryDirectory() as root:
+    shelf.library_root = lambda: root
+    made = {}
+    for entry in shelf.library.shipped()["entries"]:
+        prompt, meta = shelf._build(entry["id"])
+        (node,), = [list(prompt.values())]
+        blob = json.loads(node["inputs"]["prestage_data"])
+        made.setdefault(entry["category"], []).append((node["class_type"], blob, node["inputs"]["seed"], meta))
+    check("each is a still on the pre-stage", {row[0] for rows in made.values() for row in rows}, {"MiniMaxH3PreStage"})
+    check("on the quickest model, with its switch thrown", {(row[3]["family"], row[3]["fast"], row[1]["sampling"]["steps"]) for rows in made.values() for row in rows},
+          {("krea2", True, 8)})
+    check("one seed and one shape to a category", {len({(row[2], row[1]["aspect"]) for row in rows}) for rows in made.values()}, {1})
+    prefixes = [row[1]["output_prefix"] for rows in made.values() for row in rows]
+    check("each into a folder of its own", (len(set(prefixes)), all(p.startswith("continuity-library/") for p in prefixes)), (len(prefixes), True))
+    shelf.library.set_settings({"family": "ideogram4"}, root)
+    try:
+        shelf._build("pose.walking")
+        said = "built"
+    except ValueError as exc:
+        said = str(exc)
+    check("a chosen model that is not set up is said", "is not set up on this machine" in said, True)
 
 passed("a script's render request builds the node's own prompt")

@@ -1,0 +1,116 @@
+{
+  "version": 1,
+  "figure": {
+    "any": "an adult reference model of average build with short dark hair and a calm, neutral face, dressed in plain fitted black clothes",
+    "female": "an adult woman of average build with dark hair tied back and a calm, neutral face, dressed in plain fitted black clothes",
+    "male": "an adult man of average build with short dark hair and a calm, neutral face, dressed in plain fitted black clothes"
+  },
+  "presets": {
+    "object": {
+      "label": "Object on white",
+      "aspect": "1:1",
+      "seed": 4100,
+      "template": "A studio photograph of one thing on its own: {prompt} {hint} Isolated and centred, the whole of it in frame, on a seamless pure white background with soft, even light. No person, no text."
+    },
+    "figure": {
+      "label": "Reference figure on white",
+      "aspect": "3:4",
+      "seed": 4200,
+      "template": "A full-length studio photograph of {figure}. {prompt} {hint} The whole body is in frame, alone on a seamless pure white background with soft, even light. No text."
+    },
+    "head": {
+      "label": "Head and shoulders on white",
+      "aspect": "1:1",
+      "seed": 4300,
+      "template": "A head-and-shoulders studio photograph of {figure}. {prompt} {hint} Facing the camera, alone on a seamless pure white background with soft, even light. No text."
+    },
+    "plate": {
+      "label": "Empty place",
+      "aspect": "4:3",
+      "seed": 4400,
+      "template": "A photograph of an empty place: {prompt} {hint} Wide view, nobody in it, no people, no text."
+    },
+    "scene": {
+      "label": "Reference scene",
+      "aspect": "4:3",
+      "seed": 4500,
+      "template": "{prompt} {hint} The scene: {figure}, standing beside a wooden table with a lamp and a bowl of fruit on it, in a plain room with one window. No text."
+    },
+    "clothing": {
+      "aspect": "3:4",
+      "seed": 4600,
+      "template": "A studio photograph of clothes on an invisible ghost mannequin, front view: {prompt} {hint} Isolated and centred, everything in frame, on a seamless pure white background with soft, even light. The clothes are empty: no person, no head, no hands, no text."
+    },
+    "camera": {
+      "aspect": "4:3",
+      "seed": 4700,
+      "template": "{prompt} {hint} The subject is {figure}, alone against a seamless pure white background with soft, even light. No text."
+    },
+    "lighting": {
+      "aspect": "4:3",
+      "seed": 4800,
+      "template": "A studio photograph of {figure}, seen from the waist up in front of a seamless mid-grey backdrop. {prompt} {hint} No text."
+    }
+  },
+  "categories": [
+    { "id": "clothing", "label": "Clothing", "description": "One full outfit, or one garment or accessory. Nothing about who wears it.", "preview_preset": "clothing", "preview_hint": "", "attach_mode": "multi", "subject": true,
+      "write": "The garments only, as if they hung on an invisible mannequin: what each piece is, its cut and length, material, colour, fastenings and details, how the pieces are layered, then shoes and accessories. Leave out the person (hair, face, skin, build, age), what they are doing, the place and the light.",
+      "example": "From \"a tall woman with long red hair in a green velvet gown, smiling on a balcony\", keep: \"A floor-length gown in deep green velvet with a square neckline, long fitted sleeves and a narrow gold belt, over flat gold sandals.\" Her height, hair, smile and the balcony are not clothes.",
+      "strays": ["she", "he", "her", "his", "him", "hers", "woman", "man", "girl", "boy", "lady", "guy", "hair", "hairstyle", "haircut", "ponytail", "bangs", "beard", "moustache", "freckles", "tattoo", "tattoos", "complexion", "skin", "eyes", "eyebrows", "lips", "smile", "smiling", "makeup", "make-up", "physique", "muscular", "curvy"] },
+    { "id": "pose", "label": "Pose", "description": "A body's position and where it faces. Nothing about clothes, face or place.", "preview_preset": "figure", "preview_hint": "", "attach_mode": "multi", "subject": true,
+      "write": "The body's position only: stance or action, where the weight is, what the arms, hands, legs and head do, and where it faces. Leave out clothes, hair, the expression and the place.",
+      "example": "From \"a man in a grey suit slumped on a bench, looking sad\", keep: \"Sitting slumped forward, elbows on the knees, hands hanging loose between them, shoulders rounded and the head low.\" The suit, the bench's place and the sadness are not the pose.",
+      "strays": ["she", "he", "her", "his", "him", "hers", "woman", "man", "girl", "boy", "lady", "guy", "coat", "jacket", "shirt", "t-shirt", "blouse", "dress", "gown", "skirt", "trousers", "pants", "jeans", "shorts", "suit", "sweater", "hoodie", "boots", "shoes", "sneakers", "hat", "scarf", "gloves", "hair", "smile", "smiling"] },
+    { "id": "expression", "label": "Expression", "description": "What a face and head are doing. Nothing below the shoulders.", "preview_preset": "head", "preview_hint": "", "attach_mode": "multi", "subject": false,
+      "write": "The face and the head's tilt only: eyebrows, eyes, cheeks, mouth, jaw, and the feeling they add up to. Leave out the features themselves (eye colour, hair, age, make-up), the body and clothes.",
+      "example": "From \"a blonde girl with blue eyes laughing\", keep: \"Laughing openly, the eyes squeezed nearly shut, the cheeks lifted high and the mouth wide with the upper teeth showing.\" Blonde and blue are who it is, not what the face does.",
+      "strays": ["she", "he", "her", "his", "him", "hers", "woman", "man", "girl", "boy", "lady", "guy", "coat", "jacket", "shirt", "t-shirt", "blouse", "dress", "gown", "skirt", "trousers", "pants", "jeans", "shorts", "suit", "sweater", "hoodie", "boots", "shoes", "sneakers", "heels", "hat", "scarf", "gloves", "hair", "beard", "makeup", "make-up", "blonde"] },
+    { "id": "camera", "label": "Camera", "description": "Shot size, angle and the feel of the lens.", "preview_preset": "camera", "preview_hint": "", "attach_mode": "multi", "subject": false,
+      "write": "The shot only: how much is in frame, the height and angle of the camera, its distance, the feel of the lens and the depth of field. Say \"the subject\" for whoever is filmed. Leave out who or what that is, the light and the place.",
+      "example": "From \"a low shot of a biker at sunset\", keep: \"A low angle from just above the ground, tilted up through a wide lens, the subject tall in the frame with stretched perspective.\"",
+      "strays": ["she", "he", "her", "his", "him", "hers", "woman", "man", "girl", "boy", "lady", "guy", "coat", "jacket", "shirt", "t-shirt", "blouse", "dress", "gown", "skirt", "trousers", "pants", "jeans", "shorts", "suit", "sweater", "hoodie", "boots", "shoes", "sneakers", "heels", "hat", "scarf", "gloves"] },
+    { "id": "lighting", "label": "Lighting", "description": "Where the light comes from, how hard it is, its colour and mood.", "preview_preset": "lighting", "preview_hint": "", "attach_mode": "multi", "subject": false,
+      "write": "The light only: where it comes from, how hard or soft it is, its colour, what it does to shadows and highlights, and the haze in the air. Leave out who is lit, what they wear and the place, beyond a source the light needs.",
+      "example": "From \"a dancer in a smoky club under a red spotlight\", keep: \"One hard red spotlight from high in front, cutting a visible beam through thin smoke, with deep black shadows behind and no other light.\"",
+      "strays": ["she", "he", "her", "his", "him", "hers", "woman", "man", "girl", "boy", "lady", "guy", "coat", "jacket", "shirt", "t-shirt", "blouse", "dress", "gown", "skirt", "trousers", "pants", "jeans", "shorts", "suit", "sweater", "hoodie", "boots", "shoes", "sneakers", "heels", "hat", "scarf", "gloves"] },
+    { "id": "location", "label": "Location", "description": "A place, with nobody in it.", "preview_preset": "plate", "preview_hint": "", "attach_mode": "multi", "subject": false,
+      "write": "The place only, with nobody in it: what kind of place, its size and layout, surfaces, the things in it, weather and time of day. Leave out people, what happens there and the camera.",
+      "example": "From \"two friends arguing in a diner at night\", keep: \"A narrow roadside diner at night, red vinyl booths along a steamed-up window, a long steel counter with round stools and strip lights humming over it.\"",
+      "strays": ["she", "he", "her", "his", "him", "hers", "woman", "man", "girl", "boy", "lady", "guy", "people", "person", "crowd", "friends", "couple"] },
+    { "id": "style", "label": "Style", "description": "A rendering look: medium, palette, grain, line. The only category style words belong in.", "preview_preset": "scene", "preview_hint": "", "attach_mode": "single", "subject": false,
+      "write": "The rendering only: the medium, the texture, the palette, the grain or line and how it moves. One clause that can open a text. Leave out everything that is shown: people, clothes, places, actions.",
+      "example": "From \"a watercolour of a fox in the snow\", keep: \"Loose watercolour on rough paper, pale washes bleeding into each other, with fine ink outlines.\" The fox and the snow are not the style.",
+      "strays": ["she", "he", "her", "his", "him", "hers", "woman", "man", "girl", "boy", "lady", "guy"] }
+  ],
+  "entries": [
+    { "id": "clothing.wool-coat", "category": "clothing", "subject": "female", "title": "Double-breasted wool coat with relaxed trousers", "tags": ["winter", "formal", "coat"], "prompt": "A knee-length double-breasted coat in heavy camel wool, with wide peaked lapels and two rows of dark horn buttons, worn open over a fine charcoal roll-neck and relaxed, pleated dark grey wool trousers that break softly over black leather ankle boots." },
+    { "id": "clothing.denim-jacket", "category": "clothing", "subject": "male", "title": "Denim jacket over white tee with chinos", "tags": ["casual", "spring", "denim"], "prompt": "A mid-blue denim trucker jacket, faded at the seams and elbows, with copper buttons, worn open over a plain white crew-neck T-shirt, with slim sand-coloured cotton chinos turned up once at the ankle and clean white canvas low-top shoes." },
+    { "id": "clothing.knit-dress", "category": "clothing", "subject": "female", "title": "Ribbed knit dress with knee-high boots", "tags": ["autumn", "knitwear", "dress"], "prompt": "A close-fitting midi dress in thick ribbed knit, deep forest green, with long sleeves and a high folded neck, belted at the waist with a narrow brown leather belt, over tall brown leather boots that reach the knee and have a low block heel." },
+    { "id": "clothing.utility-jacket", "category": "clothing", "subject": "any", "title": "Utility work jacket with cargo trousers", "tags": ["workwear", "practical"], "prompt": "A boxy olive canvas work jacket with four large patch pockets and a corduroy collar, buttoned over a washed grey T-shirt, with loose black cargo trousers gathered at the ankle and scuffed tan leather work boots with thick rubber soles." },
+
+    { "id": "pose.walking", "category": "pose", "subject": "any", "title": "Walking mid-stride", "tags": ["dynamic", "walking"], "prompt": "Walking forward in the middle of an easy stride, the front heel just touching down and the back foot rolling onto its toes, the opposite arm swinging ahead, shoulders loose, back straight and eyes on the way ahead." },
+    { "id": "pose.cross-legged", "category": "pose", "subject": "any", "title": "Sitting cross-legged on the floor", "tags": ["calm", "sitting"], "prompt": "Sitting on the floor with both legs crossed and knees low, the back upright but relaxed, forearms resting on the thighs with the hands loosely folded in front, and the head level, facing forward." },
+    { "id": "pose.leaping", "category": "pose", "subject": "any", "title": "Leaping, both feet off the ground", "tags": ["dynamic", "jump"], "prompt": "Caught at the top of a long leap with both feet clear of the ground, the leading leg stretched forward, the trailing leg bent behind, the arms thrown wide for balance and the chest lifted into the jump." },
+    { "id": "pose.leaning", "category": "pose", "subject": "any", "title": "Leaning against a wall, arms crossed", "tags": ["relaxed", "standing"], "prompt": "Leaning back with the shoulders against a wall and the hips a little forward, arms folded across the chest, the weight on one straight leg while the other is bent with its foot flat against the wall, the head tilted slightly to one side." },
+
+    { "id": "expression.half-smile", "category": "expression", "title": "Quiet half-smile", "tags": ["warm", "subtle"], "prompt": "A quiet half-smile that lifts one corner of the closed mouth a little more than the other, the cheeks barely raised, the eyes soft and slightly narrowed, as if at a private thought." },
+    { "id": "expression.startled", "category": "expression", "title": "Startled, eyes wide", "tags": ["fear", "surprise"], "prompt": "Startled, with the eyes wide open and white showing above the irises, the eyebrows raised high and drawn together, the lips parted on a caught breath and the head pulled back a fraction." },
+    { "id": "expression.tearful", "category": "expression", "title": "Tearful, trying not to cry", "tags": ["sad", "restrained"], "prompt": "Close to tears and holding them back: the eyes wet and shining with the lower lids brimming, the inner ends of the eyebrows lifted, the lips pressed tightly together and the chin tensed and dimpled." },
+    { "id": "expression.concentration", "category": "expression", "title": "Deep concentration", "tags": ["focus", "serious"], "prompt": "Deep in concentration, the eyebrows lowered and drawn together into a small crease, the eyes fixed and slightly narrowed on something just in front of the face, the jaw set and the lips lightly pressed together." },
+
+    { "id": "camera.eyes", "category": "camera", "title": "Extreme close-up on the eyes", "tags": ["close-up", "intense"], "prompt": "An extreme close-up in which the eyes fill the frame from edge to edge, cropped above the eyebrows and across the bridge of the nose, level with the eyeline, with a very shallow depth of field that keeps only the irises and lashes sharp." },
+    { "id": "camera.low-hero", "category": "camera", "title": "Low-angle hero shot", "tags": ["low angle", "powerful"], "prompt": "A full-body view from a low angle, the camera close to the ground and tilted up through a wide lens, so that the subject towers over the viewer with strong, slightly stretched perspective from feet to head." },
+    { "id": "camera.top-down", "category": "camera", "title": "High overhead top-down", "tags": ["high angle", "overview"], "prompt": "A top-down view from high overhead, the camera pointing straight at the ground, so that the subject is seen from above as head and shoulders with the floor spread flat around it and no horizon in frame." },
+    { "id": "camera.over-shoulder", "category": "camera", "title": "Over-the-shoulder medium shot", "tags": ["medium", "dialogue"], "prompt": "A medium shot over the shoulder of somebody in the foreground, whose shoulder and the side of whose head sit large and out of focus at one edge of the frame, while the subject faces them from the waist up, sharp and at eye level." },
+
+    { "id": "lighting.golden-hour", "category": "lighting", "title": "Golden hour backlight", "tags": ["warm", "sunset"], "prompt": "Low, warm sunlight from behind at the end of the day, drawing a bright golden rim around the hair and shoulders, with a soft amber haze in the air, long shadows towards the viewer and gentle reflected light filling the face." },
+    { "id": "lighting.side-key", "category": "lighting", "title": "Hard single key from the side", "tags": ["contrast", "dramatic"], "prompt": "One hard, bare light from directly to the side, level with the face, leaving one half brightly lit and the other in near-black shadow, with a sharp line down the middle, crisp shadow edges and no fill." },
+    { "id": "lighting.neon", "category": "lighting", "title": "Neon mixed colours at night", "tags": ["night", "coloured"], "prompt": "Night-time light from several coloured neon signs, saturated magenta from one side and cyan from the other, with a faint orange glow from below, mixing across the skin in overlapping patches while everything beyond it falls into darkness." },
+    { "id": "lighting.overcast", "category": "lighting", "title": "Soft overcast daylight", "tags": ["soft", "daylight"], "prompt": "Even daylight from a fully overcast sky, broad and soft from above, with almost no shadows, a slightly cool white tone, gentle shading under the chin and eyebrows, and muted highlights." },
+
+    { "id": "location.rainy-alley", "category": "location", "title": "Rain-soaked city alley at night", "tags": ["night", "city", "rain"], "prompt": "A narrow city alley at night just after heavy rain, between tall brick walls with rusted fire escapes, lit by one caged lamp above a steel door, its light stretched across deep puddles, with steam rising from a grate, stacked crates and full rubbish bags along one side." },
+    { "id": "location.forest-clearing", "category": "location", "title": "Sunlit empty forest clearing", "tags": ["nature", "day"], "prompt": "A small clearing in an old beech forest in the late morning, sunlight falling through gaps in the leaves in soft shafts, short bright grass dotted with small white flowers, a fallen mossy trunk at one edge and ferns thick in the shade between the trees." },
+    { "id": "location.concrete-stairwell", "category": "location", "title": "Brutalist concrete stairwell", "tags": ["interior", "architecture"], "prompt": "A tall stairwell of raw board-marked concrete, its broad flights folding back on each other around an open square shaft, with a heavy steel handrail, water stains under the landings and flat daylight from one long slit window high in the wall." },
+    { "id": "location.workshop", "category": "location", "title": "Small cluttered workshop", "tags": ["interior", "craft"], "prompt": "A small workshop crowded with work in progress: a scarred wooden bench under a window, hand tools hung in rows on a pegboard, jars of screws, curls of wood on the floor, half-finished chairs stacked in a corner and one warm lamp on a jointed arm over the vice." }
+  ]
+}
