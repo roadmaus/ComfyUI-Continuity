@@ -79,6 +79,7 @@ const PAGE_SIZE = 60;
  *   better than the target does — the cast shelf's own way in wants the roster,
  *   not the piece the roster would be applied to.
  * @param {string} [options.category]  which category of the Library tab.
+ * @param {string} [options.entry]  the id of an entry of that category whose page to open on.
  * @param {string} [options.reveal]  a mod's path (`refmod:cast/anna`) to open
  *   the Cast tab's Saved references panel on — a card's "Show in library".
  * @param {object} [options.restyle]  open the Style tab as a picker for the
@@ -172,7 +173,7 @@ export function styleCastMember(row, index = 0) {
 }
 
 class PresetLibrary {
-  constructor({ target = null, scope = null, category = null, reveal = null, restyle = null }, resolve) {
+  constructor({ target = null, scope = null, category = null, entry = null, reveal = null, restyle = null }, resolve) {
     this.target = target;
     this.resolve = resolve;
     // The Style tab as a picker for the guide-LoRA pass — see `openPresetLibrary`.
@@ -249,6 +250,7 @@ class PresetLibrary {
     // the restyle pass, which reads the atlas's frames and nothing else.
     this.lib = restyle ? null : new LibraryTab(this, { handleOf: styleHandle });
     if (category && this.lib) this.lib.category = category;
+    if (entry && this.lib) this.lib.opened = entry;
     // The grid, materialised in batches — see `appendCards`.
     this.gridRows = [];
     this.visibleCount = PAGE_SIZE;
@@ -307,15 +309,20 @@ class PresetLibrary {
     this.modal = el("div", { class: "mmc-modal" }, [
       el("div", { class: "mmc-modal-head" }, [
         ...this.tabs,
+        ...(this.lib ? [this.lib.head] : []),
         el("button", { class: "mmc-close", text: "✕", title: t("Close"), onclick: () => this.close() }),
       ]),
-      ...(this.lib ? [this.lib.bar] : []),
-      this.bar,
-      this.shelves,
-      ...(this.lib ? [this.lib.onShot] : []),
-      this.problemLine,
-      this.split,
-      this.sheet,
+      // One column, except on the Library tab, which lays the same parts out
+      // beside its rail (`.mmc-lib-open`).
+      el("div", { class: "mmc-preset-frame" }, [
+        ...(this.lib ? [this.lib.rail] : []),
+        this.bar,
+        this.shelves,
+        this.problemLine,
+        this.split,
+        this.sheet,
+        ...(this.lib ? [this.lib.sheet] : []),
+      ]),
     ]);
     this.modal.style.position = "relative";
 
@@ -357,11 +364,8 @@ class PresetLibrary {
     // one are gone rather than dimmed: a member is kept from the ★ on their own
     // card, and a render holds a workflow rather than a person. Import stays —
     // a roster is exactly the thing you carry between machines.
-    this.bar.replaceChildren(this.search, ...(catalogue && this.lib?.data ? [el("button", {
-      class: "mmc-upload",
-      text: t("+  New entry"),
-      onclick: () => this.lib.newEntry(),
-    })] : []), ...(catalogue ? [] : [
+    if (catalogue && this.lib) { this.bar.replaceChildren(...this.lib.renderBar()); return; }
+    this.bar.replaceChildren(this.search, ...(catalogue ? [] : [
       el("button", {
         class: "mmc-organize",
         title: roster
@@ -784,22 +788,18 @@ class PresetLibrary {
     if (this.scope !== "style") return;
     this.renderShelves();
     this.renderGrid();
+    // The rail counts the looks, and the shot may be wearing one of them.
+    this.lib?.redrawStrips();
+    // Opened on a look by its id, which only now has a row.
+    const look = this.lib?.opened && this.styles.find((row) => !row.own && row.id === this.lib.opened);
+    if (look) { this.select(look); return; }
+    if (this.lib && !this.selected && !this.lib.editing && !this.lib.form) this.renderInspector();
   }
 
   /** The person's own styles, in front of the atlas's, as rows like them. */
   ownStyles() {
     const own = (this.lib?.entries ?? []).filter((entry) => entry.category === STYLE).map(ownStyleRow);
     this.styles = [...own, ...this.styles.filter((row) => !row.own)];
-    if (this.selected?.own) {
-      this.selected = own.find((row) => row.id === this.selected.id) ?? null;
-      this.body = this.selected?.data ?? null;
-    }
-  }
-
-  /** Open one of the person's own styles in the inspector. */
-  selectOwn(id) {
-    const row = this.styles.find((entry) => entry.id === id);
-    if (row) this.select(row);
   }
 
   // ---- shelves --------------------------------------------------------------
@@ -900,7 +900,7 @@ class PresetLibrary {
     this.observer?.disconnect();
     this.observer = null;
     this.cards.clear();
-    this.grid.classList.toggle("mmc-lib-grid", Boolean(this.lib?.active));
+    if (this.lib) this.lib.syncs = [];
     if (this.lib?.active) { this.lib.renderGrid(); return; }
     this.gridRows = this.visible();
     this.visibleCount = PAGE_SIZE;
@@ -967,6 +967,7 @@ class PresetLibrary {
   }
 
   renderCard(row) {
+    if (row.scope === "style" && this.lib) return this.lib.styleCard(row);
     // The card and its star are siblings in a wrapper rather than the star being
     // inside the card: a button inside a button is invalid, and the inner one's
     // clicks are the browser's to route however it likes.
@@ -2156,7 +2157,7 @@ class PresetLibrary {
     const row = this.selected;
     this.inspector.classList.toggle("mmc-mod-panel", this.scope === "cast");
     if (this.scope === "cast") { this.renderModPanel(); return; }
-    if (this.lib?.active || (this.scope === "style" && this.lib?.draft)) { this.lib.renderInspector(); return; }
+    if (this.scope === "style" && this.lib && !row) { this.lib.renderInspector(); return; }
     if (!row) {
       this.inspector.replaceChildren(el("div", { class: "mmc-preset-insp-hint", text:
         this.restyle
@@ -2245,14 +2246,14 @@ class PresetLibrary {
    */
   renderStyleInspector(row) {
     if (this.restyle) { this.renderRestyleInspector(row); return; }
-    if (row.own) {
-      this.inspector.replaceChildren(...this.lib.entryPanel(row.own));
-      return;
-    }
     const clips = row.data?.style?.clips ?? [];
     const caption = row.data?.style?.caption ?? "";
-    const applicable = this.keys.size;
+    const item = this.lib.asItem(row);
+    const on = this.lib.wornNow().some((one) => one.id === row.id);
     this.inspector.replaceChildren(
+      el("button", { class: "mmc-lib-crumb", "data-act": "back", onclick: () => this.lib.back() }, [
+        icon("chevron", 13), el("span", { text: this.target?.label ?? t("Library") }),
+      ]),
       el("div", { class: "mmc-preset-insp-title", text: row.name }),
       ...(row.rest ? [el("p", { class: "mmc-style-full", text: row.rest })] : []),
       el("p", { class: "mmc-preset-insp-meta", text: this.factsLine(row) }),
@@ -2302,14 +2303,10 @@ class PresetLibrary {
         el("summary", { text: t("What the clip's own caption said") }),
         el("p", { text: caption }),
       ])] : []),
-      el("div", { class: "mmc-preset-rows" }, this.renderSectionRows(row)),
       ...(this.target ? [el("button", {
         class: "mmc-preset-apply",
-        disabled: !applicable || this.busy,
-        text: applicable
-          ? t("Apply to {label}", { label: this.target.label })
-          : t("Nothing here fits this node"),
-        onclick: () => this.apply(row),
+        text: on ? t("Take it off {label}", { label: this.target.label }) : t("Attach to {label}", { label: this.target.label }),
+        onclick: () => this.lib.toggle(item),
       })] : []),
       ...(this.lib?.data ? [el("button", {
         class: "mmc-preset-danger",

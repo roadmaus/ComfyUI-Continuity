@@ -879,8 +879,8 @@ export class Talk {
 // ---- the window ---------------------------------------------------------------------
 
 /** What a card keeps of an entry: enough to draw it in a saved conversation. */
-const cardEntry = ({ id, title, prompt, preview = null, render = null, thumb = null, thumbs = null }) =>
-  ({ id, title, prompt, preview, render, thumb: thumb ?? thumbs?.[0] ?? null });
+const cardEntry = ({ id, title, prompt, category = "", label = "", origin = "builtin", preview = null, render = null, thumb = null, thumbs = null }) =>
+  ({ id, title, prompt, category, label, origin, preview, render, thumb: thumb ?? thumbs?.[0] ?? null });
 
 /** The tools that write memory: each write is a row with Undo. */
 const MEMORY_WRITES = new Set(["remember", "change_memory", "forget_memory"]);
@@ -1738,23 +1738,35 @@ export class StagehandWindow {
     ]);
   }
 
-  /** An entry of the library it used or wrote: its picture, or that one is
-   *  being drawn, and Delete while one it wrote is still there. */
+  /** An entry of the library it used or wrote: what was done with it, its
+   *  picture or that one is being drawn, and the way to its page. One it wrote
+   *  is tinted, and can be taken out again from here. */
   drawEntry(item) {
     const { entry } = item;
     const state = entry.render?.state;
-    const lead = item.used ? t("Used: {title}", { title: entry.title })
-      : item.changed ? t("Changed in the library: {title}", { title: entry.title }) : t("New in the library: {title}", { title: entry.title });
-    const note = item.gone ? t("No longer in the library.") : state === "rendering" ? t("Rendering its preview…") : state === "failed" ? t("Preview failed") : "";
+    const wrote = !item.used && !item.gone;
+    const eyebrow = [item.used ? t("Reused") : item.changed ? t("Changed") : t("New entry"), entry.category === "style" ? t("Style") : entry.label && t(entry.label),
+      item.gone ? t("No longer in the library") : state === "rendering" ? t("Rendering") : state === "failed" ? t("Preview failed") : ""];
     const picture = entry.thumb ?? previewUrl(entry);
-    return el("div", { class: `mmc-sh-entry${item.gone ? " gone" : ""}` }, [
+    return el("div", { class: `mmc-sh-entry${item.gone ? " gone" : ""}${wrote ? " wrote" : ""}` }, [
       picture && !item.gone ? el("img", { src: picture, alt: "", onerror: (event) => event.target.remove() })
         : el("i", { class: "mmc-sh-entry-none", "data-state": state ?? null, "aria-hidden": "true" }),
-      el("div", { class: "mmc-sh-entry-words" }, [el("b", { text: lead }), el("span", { text: entry.prompt, title: entry.prompt }),
-        ...(note ? [el("small", { text: note, title: entry.render?.error ?? "" })] : [])]),
-      ...(!item.used && !item.changed && !item.gone ? [el("button", { class: "mmc-sh-link", text: t("Delete"), title: t("Take it out of the library. The film keeps its words."),
+      el("div", { class: "mmc-sh-entry-words", title: entry.prompt }, [
+        el("small", { text: eyebrow.filter(Boolean).join(" · "), title: entry.render?.error ?? "" }), el("b", { text: entry.title })]),
+      ...(wrote && !item.changed ? [el("button", { class: "mmc-sh-link", text: t("Delete"), title: t("Take it out of the library. The film keeps its words."),
         onclick: () => writeLibrary("entry/remove", { id: entry.id }).then(() => this.libraryChanged(), (problem) => this.say(problem.message)) })] : []),
+      // A card of a conversation saved before cards kept their category has none to open.
+      ...(!item.gone && entry.category ? [el("button", { class: "mmc-sh-link", text: t("Open"), title: t("Open it in the library"),
+        onclick: () => this.openEntry(entry) })] : []),
     ]);
+  }
+
+  /** The library at an entry's page. With no node behind it: what is on the
+   *  film is the conversation's to change while it is going on. */
+  async openEntry({ category, id }) {
+    const { openPresetLibrary } = await import("./presetlib.js");
+    await openPresetLibrary({ scope: "style", category, entry: id });
+    this.libraryChanged();
   }
 
   /** The library was or may be different: read again what the cards show. */

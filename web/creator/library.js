@@ -18,8 +18,10 @@
 // when one is added at the caret, dragged, or changed for another.
 
 import { api } from "../../../scripts/api.js";
+import { app } from "../../../scripts/app.js";
 import { JSON_HEADERS } from "./api.js";
 import { t } from "./i18n.js";
+import { preStageFamilyId } from "./state.js";
 import { SAFE_LEAD, addStyleVocabulary, leadWithStyle } from "./presets.js";
 
 const ROUTE = "/continuity/library";
@@ -90,9 +92,27 @@ export function ownStyleRow(entry) {
   };
 }
 
+// The doors that may draw a preview, and so are told what is in use.
+const DRAWS = new Set(["entry", "category", "category/remove", "render"]);
+
+/**
+ * The image family the person is working with, which draws previews unless the
+ * library was set to another: the pre-stage's own, where the library was
+ * opened from one, else that of the pre-stage on the graph, the selected one
+ * first. "" where there is none.
+ */
+export function familyInUse(target = null) {
+  const stages = (app.graph?._nodes ?? []).filter((node) => node.comfyClass === "MiniMaxH3PreStage" && node.mmcBody?.state?.arch);
+  const stage = stages.find((node) => node.is_selected || app.canvas?.selected_nodes?.[node.id]) ?? stages[0];
+  const arch = target?.arch?.() ?? stage?.mmcBody.state.arch;
+  return arch ? preStageFamilyId(arch) : "";
+}
+
 /** One write: `entry`, `entry/remove`, `mark`, `category`, `category/remove`,
  *  `settings`, `render` or `reference`. Throws the server's own sentence. */
 export async function writeLibrary(door, body) {
+  const now = DRAWS.has(door) ? body.now ?? familyInUse() : "";
+  if (now) body = { ...body, now };
   return answered(await api.fetchApi(`${ROUTE}/${door}`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }),
     "the library could not be written");
 }

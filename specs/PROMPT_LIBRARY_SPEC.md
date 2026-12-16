@@ -94,7 +94,7 @@ Conceptual fields. Storage format is up to the implementation.
 
 - **Per-category preview templates** wrap the entry prompt: entry prompt + fixed framing + background + fixed reference subject. They live in config, are versioned, and are the reason previews look like one consistent set.
 - **Fixed seed and fixed reference figure** per category, so the only thing that changes between two pose previews is the pose. For styles, the reference scene and seed are fixed, so previews compare style against style.
-- **Preview model** is a setting. It defaults to the fastest image family installed and is independent of the family used for the actual shot. Previews should be cheap. A style tied to a specific model or LoRA renders its preview with that model.
+- **Preview model** is a setting. It defaults to the pre-stage's image family, and to the fastest one installed where there is no pre-stage or its model is not set up. The user can pick any other family, which then stays. A style tied to a specific model or LoRA renders its preview with that model.
 - **Re-render** for one entry or for a whole category, e.g. after changing the preview model or bumping a template version. The old preview is kept until the new one succeeds.
 - Previews render in the existing queue, never blocking the UI. A new entry is usable at once and shows a "rendering" state until its preview lands.
 

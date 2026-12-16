@@ -15,6 +15,8 @@ export const css = `
   outline: 2px solid var(--mmc-accent); outline-offset: -2px;
 }
 
+/* Everything under the tabs. One column; the Library tab lays it out in three. */
+.mmc-preset-frame { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .mmc-preset-split { flex: 1; display: flex; min-height: 0; }
 .mmc-preset-grid {
   flex: 1; overflow-y: auto; padding: 2px 22px 22px;

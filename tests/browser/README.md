@@ -28,6 +28,7 @@ node tests/browser/test-stagehand-tools.cjs
 node tests/browser/test-talk.cjs
 node tests/browser/test-stagehand-window.cjs
 node tests/browser/test-library-pills.cjs
+node tests/browser/test-library-window.cjs
 ```
 
 On other operating systems, the same scripts work with the equivalent environment
@@ -49,6 +50,11 @@ scripts do not launch ComfyUI, touch a user browser profile, or modify project d
   behind a stubbed route that answers, refuses or never answers. Inserting,
   opening, dragging, swapping, copying and deleting a pill. Set `SHOTS` to a
   folder to keep screenshots.
+- **Library window:** the real preset window on its Library tab, over a small
+  library kept in the page. The rail and its counts, attaching and taking off,
+  an entry's page (saving, a refusal, tags, deleting, duplicating, a draft), the
+  atlas's cards, the window opened with no node behind it, the other tabs, and
+  narrow windows. Set `SHOTS` to a folder to keep screenshots.
 - **Style strip:** actual category methods, DOM helpers, atlas categories and CSS;
   wheel directions/units/modifiers, scroll limits, keyboard navigation, focus,
   filtering, listener stability, RTL and grid-scroll isolation. Catalogue loading

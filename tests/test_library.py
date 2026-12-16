@@ -115,6 +115,9 @@ with tempfile.TemporaryDirectory() as root:
                 {"id": "four", "ready": True, "produces": ["still"], "fast": {"switch": True, "loras": ["x"], "qualities": {"a": 4}, "default_quality": "a"}},
                 {"id": "two", "ready": False, "produces": ["still"], "fast": {"switch": True, "checkpoint": "t", "qualities": {"a": 2}, "default_quality": "a"}}]
     check("the quickest ready image model draws", (library.quickest(families), library.quickest(families[:2]), library.quickest(families[:1])), ("four", "slow", None))
+    check("the model in use draws, if it can; a chosen one always",
+          [library.drawer(families, *given) for given in (("", "slow"), ("", "two"), ("", "video"), ("", ""), ("eight", "slow"), ("two", "slow"))],
+          ["slow", "four", "four", "four", "eight", "two"])
 
     with open(os.path.join(root, library.FILE), "w") as handle:
         handle.write("{broken")
@@ -161,7 +164,10 @@ with tempfile.TemporaryDirectory() as root:
     route.LOOK_EVERY = 0
     can = {"draw": True}
 
-    def build(ident):
+    used = []
+
+    def build(ident, now=""):
+        used.append(now)
         if not can["draw"]:
             raise ValueError("no image model is set up")
         return {"for": ident}, {"family": "krea2", "label": "Krea 2", "seed": 1, "template": 1, "fast": True}
@@ -215,8 +221,9 @@ with tempfile.TemporaryDirectory() as root:
         await post("render", {"ids": ["my.cape"]})
         await settle()
         check("a render that failed says the error", told[-1][2:], ("failed", "out of memory"))
-        await post("render", {"ids": ["my.cape"]})
+        await post("render", {"ids": ["my.cape"], "now": "krea2"})
         await settle()
+        check("a render is told the model in use", used[-2:], ["", "krea2"])
         check("one taken off the queue is not waited for", told[-1][2:], ("failed", "the render was taken off the queue"))
 
         status, body = await post("reference", {"id": "my.cape"})

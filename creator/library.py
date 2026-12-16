@@ -385,7 +385,7 @@ def remove_category(ident, root, to=None):
 
 def set_settings(given, root):
     """`save` (whether Stagehand may add to the library) and `family` (which
-    image model draws previews, "" for the quickest there is) -> both."""
+    image model draws previews, "" for the one in use, see `drawer`) -> both."""
     with _LOCK:
         data = load(root)
         if "save" in given:
@@ -459,8 +459,21 @@ def keep_preview(root, ident, picture, meta):
         return record
 
 
+def drawer(families, chosen="", now=""):
+    """The image family a preview is drawn with -> its id, or None where none
+    is ready: the one chosen in the library, else the one the person is working
+    with (`now`, the pre-stage's), else the quickest. A chosen one is kept even
+    where it is not set up, so that the reason is said instead of another model
+    drawing; `now` was never chosen for this, so it only counts when ready."""
+    if chosen:
+        return chosen
+    if any(f["id"] == now and f.get("ready") and "still" in (f.get("produces") or []) for f in families):
+        return now
+    return quickest(families)
+
+
 def quickest(families):
-    """The image family previews default to -> its id, or None where none is
+    """The image family previews fall back to -> its id, or None where none is
     ready. `families` is `/continuity/render`'s own listing. The few-step ones
     first, by how few, then the rest in the order they are listed."""
     ready = [f for f in families if f.get("ready") and "still" in (f.get("produces") or [])]

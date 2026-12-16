@@ -64,8 +64,9 @@ def _state():
 # ---- previews --------------------------------------------------------------------
 
 
-def _build(ident):
-    """The blocking half of a preview -> `(prompt, meta)`. Raises a
+def _build(ident, now=""):
+    """The blocking half of a preview -> `(prompt, meta)`. `now` is the image
+    family the person is working with, see `library.drawer`. Raises a
     `ValueError` with the reason where this machine cannot draw one."""
     from .. import server_routes
     from . import render
@@ -73,7 +74,7 @@ def _build(ident):
     root = library_root()
     asked = library.preview_request(root, ident)
     families = render._machine()["families"]
-    family = library.load(root)["settings"]["family"] or library.quickest(families)
+    family = library.drawer(families, library.load(root)["settings"]["family"], now)
     if not family:
         raise ValueError("no image model is set up on this machine yet, so there is nothing to draw previews with")
     held = next((f for f in families if f["id"] == family), None)
@@ -144,14 +145,14 @@ def _tell(ident, state, error=""):
     PromptServer.instance.send_sync(EVENT, {"id": ident, "state": state, "error": error})
 
 
-async def _draw(ident):
+async def _draw(ident, now=""):
     """Queue one entry's preview and wait for it. Never raises: a preview that
     could not be drawn is said on the entry, and the entry is there either way."""
     from .. import jobs
 
     token = RENDERS[ident] = {"state": "rendering"}
     try:
-        prompt, meta = await _off_loop(_build, ident)
+        prompt, meta = await _off_loop(_build, ident, now)
         history = await _finished(await jobs.enqueue(prompt))
         # Asked for again meanwhile, with other words: the newer one lands.
         if RENDERS.get(ident) is not token:
@@ -171,10 +172,11 @@ async def _draw(ident):
     _tell(ident, "done")
 
 
-def draw(idents):
+def draw(idents, now=""):
     """Queue previews for these entries. Must be called on the event loop."""
+    now = str(now or "")
     for ident in idents:
-        task = asyncio.get_running_loop().create_task(_draw(ident))
+        task = asyncio.get_running_loop().create_task(_draw(ident, now))
         _waiting.add(task)
         task.add_done_callback(_waiting.discard)
         RENDERS[ident] = {"state": "rendering"}
@@ -191,12 +193,13 @@ async def whole(request):
 
 @PromptServer.instance.routes.get("/continuity/library/families")
 async def families(request):
-    """The image models previews can be drawn with -> `{families, quickest}`."""
+    """The image models there are, and which of them can draw here ->
+    `{families: [{id, label, ready}], quickest}`."""
     def read():
         from . import render
 
-        listed = [f for f in render._machine()["families"] if "still" in f["produces"] and f["ready"]]
-        return {"families": [{"id": f["id"], "label": f["label"]} for f in listed],
+        listed = [f for f in render._machine()["families"] if "still" in f["produces"]]
+        return {"families": [{"id": f["id"], "label": f["label"], "ready": f["ready"]} for f in listed],
                 "quickest": library.quickest(listed)}
 
     return web.json_response(await _off_loop(read))
@@ -242,14 +245,15 @@ def _drawn(item):
 
 @_door("entry")
 async def put_entry(body):
-    """`{entry, id?, origin?, copy?}` -> `{entry}`. A new one, or one whose
-    words changed, has its preview queued."""
+    """`{entry, id?, origin?, copy?, now?}` -> `{entry}`. A new one, or one
+    whose words changed, has its preview queued. `now`, here and below, is the
+    image family in use (`library.drawer`)."""
     if not isinstance(body.get("entry"), dict):
         raise ValueError("expected an entry")
     item, redraw = await _off_loop(library.save_entry, body["entry"], library_root(), body.get("id") or None,
                                    body.get("origin") or "user", body.get("copy") is True)
     if redraw:
-        draw([item["id"]])
+        draw([item["id"]], body.get("now"))
     return {"entry": _drawn(item)}
 
 
@@ -275,7 +279,7 @@ async def put_category(body):
         raise ValueError("expected a category")
     held, redraw = await _off_loop(library.save_category, body["category"], library_root(), body.get("id") or None,
                                    body.get("origin") or "user")
-    draw(redraw)
+    draw(redraw, body.get("now"))
     return {"category": held}
 
 
@@ -283,7 +287,7 @@ async def put_category(body):
 async def drop_category(body):
     """`{id, to?}` -> `{moved}`: its entries go to the category `to`, or with it."""
     moved = await _off_loop(library.remove_category, body.get("id"), library_root(), body.get("to") or None)
-    draw(moved)
+    draw(moved, body.get("now"))
     return {"moved": moved}
 
 
@@ -302,7 +306,7 @@ async def render_previews(body):
     data = await _off_loop(library.load, library_root())
     idents = [library.entry(data, ident)["id"] for ident in dict.fromkeys(str(i) for i in asked)]
     idents = [ident for ident in idents if (RENDERS.get(ident) or {}).get("state") != "rendering"]
-    draw(idents)
+    draw(idents, body.get("now"))
     return {"queued": idents}
 
 

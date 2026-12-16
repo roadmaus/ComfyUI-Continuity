@@ -6,12 +6,25 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Library previews are drawn by the image model you are working with.** They went to the quickest one
+installed. **Preview model**, at the top of the Library, now names the model: the pre-stage's family,
+or any other you pick, which then stays. Families that are not set up are listed but cannot be picked.
+The quickest is only used where there is no pre-stage, or its model is not set up.
+
+**The Library looks like its design: categories down the left, cards with their words and an Attach
+button, and the shot on the right.** It had been squeezed into the preset window's old layout, with the
+categories as a row of tabs and cards that were only a picture and a name. The window is now wider on
+this tab. Attach (or the picture) adds an entry and takes it off; the words of a card open its own page,
+with the picture, the fields, and how the preview was drawn. The right-hand side lists what is attached,
+atlas styles included, and the prompt as it stands. Attaching a style no longer closes the window.
+Stagehand's cards say whether an entry was reused or is new, and open it in the library.
+
 **The Styles tab is a Library now: outfits, poses, expressions, camera, light and places beside the
-styles, each with a preview, and Stagehand looks there first and saves what it writes.** Press a card
+styles, each with a preview, and Stagehand looks there first and saves what it writes.** Attach a card
 to add its words to the prompt, press again to take them out; they are plain text at the end of it,
 so renders and workflows need nothing new. Four entries ship per category, and you can add your own
 entries and categories, copy a built-in one or an atlas style to edit it, or cast a preview as a
-reference picture. Previews are rendered on the ordinary queue by the quickest image model installed,
+reference picture. Previews are rendered on the ordinary queue by the image model you are working with,
 or the one you choose; the entries that ship have none until you draw them. Stagehand's three style
 tools are replaced by library ones: it searches before it writes, adds what was missing (set to save,
 ask or never), refuses near copies, always asks before making a category, and shows what it used or
