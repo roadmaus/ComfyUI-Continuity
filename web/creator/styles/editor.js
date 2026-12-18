@@ -249,6 +249,15 @@ export const css = `
 .mmc-asset-mute.on { color: var(--mmc-accent); }
 .mmc-asset.off .mmc-asset-handle { color: var(--mmc-dim); }
 .mmc-asset.off .mmc-asset-thumb { filter: grayscale(1); }
+/* Except a pin unfolded on hover: it floats over the tacks beside it, and at
+   .6 they showed through a name already struck out. Opaque, unstruck, and
+   said muted the way the tack says it: a washed tile and a hollow grey pin. */
+.mmc-tack-open.off { opacity: 1; }
+.mmc-tack-open.off .mmc-asset-name { text-decoration: none; color: var(--mmc-dim); }
+.mmc-tack-open.off .mmc-tack-thumb {
+  filter: none; background: color-mix(in srgb, var(--mmc-accent) 30%, var(--mmc-surface-3)); color: var(--mmc-off);
+}
+.mmc-tack-open.off .mmc-tack-thumb svg { fill: none; }
 /* Passed over: named only inside an alternative the seed on the node does not
    take (see state.passedOver). Dimmed the way a muted chip is, because for
    this render that is what it is, and with no glyph lit, because nobody
