@@ -6,6 +6,10 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**A muted pinned LoRA can be read again.** Its tile went flat grey with its letters struck through in grey,
+so finding the one to switch back on meant hovering each in turn. The tile now keeps a washed-out accent,
+the letters stay unstruck in a softer accent, and the pin itself goes grey and hollow to say it is off.
+
 **Setups no longer overwrite each other when a LoRA is on in one and off in the other.** Putting back a
 setup that ran with a pinned LoRA muted (or without it) brought the pin back live on the next redraw, so
 the node held one setup's numbers under another's LoRAs and the next render filed them over that other

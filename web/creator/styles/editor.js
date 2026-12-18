@@ -195,8 +195,18 @@ export const css = `
   font-size: 9px; line-height: 1; letter-spacing: .02em;
   background: var(--mmc-surface); color: var(--mmc-accent); border: 1px solid var(--mmc-accent);
 }
-.mmc-tack.off .mmc-tack-stub { background: var(--mmc-surface-3); color: var(--mmc-off); }
-.mmc-tack.off .mmc-tack-mono { color: var(--mmc-off); border-color: var(--mmc-off); text-decoration: line-through; }
+/* Muted: the tile keeps its accent, washed out, and the pin goes grey and
+   hollow. The letters stay legible and unstruck, because a muted pin is the
+   one you are looking for when you want to switch it back on, and grey
+   letters struck through on grey were not readable at all. */
+.mmc-tack.off .mmc-tack-stub {
+  background: color-mix(in srgb, var(--mmc-accent) 30%, var(--mmc-surface-3)); color: var(--mmc-off);
+}
+.mmc-tack.off .mmc-tack-stub svg { fill: none; }
+.mmc-tack.off .mmc-tack-mono {
+  color: color-mix(in srgb, var(--mmc-accent) 60%, var(--mmc-dim));
+  border-color: color-mix(in srgb, var(--mmc-accent) 45%, var(--mmc-line));
+}
 .mmc-tack.idle .mmc-tack-stub { box-shadow: 0 0 0 2px color-mix(in srgb, var(--mmc-warn) 55%, transparent); }
 .mmc-tack-open {
   display: none; position: absolute; left: 0; top: 0; z-index: 3; white-space: nowrap;
