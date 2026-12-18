@@ -55,6 +55,13 @@ def _family(body):
     return family if isinstance(family, str) and family else None
 
 
+def _film(body):
+    """The film's video family, sent beside an image family on the pre-stage,
+    or None."""
+    film = body.get("film")
+    return film if isinstance(film, str) and film else None
+
+
 def _local(body):
     """One exchange on the model in ComfyUI. -> the reply, as a server gives one.
 
@@ -64,7 +71,7 @@ def _local(body):
     heard = _heard(body["session"], body.get("client_id"))
     write = _writer(body, stagehand.FENCED_TEMPERATURE, heard)
     return stagehand.turn(body["session"], body["model"], body["messages"], body["tools"], int(body["seen"]),
-                          backend="local", write=write, heard=heard, family=_family(body))
+                          backend="local", write=write, heard=heard, family=_family(body), film=_film(body))
 
 
 def _job(body):
@@ -125,9 +132,11 @@ async def review(request):
 @PromptServer.instance.routes.post("/continuity/stagehand")
 @same_origin
 async def take_turn(request):
-    """`{session, backend, model, device, eject, messages, tools, seen, family, client_id}`
+    """`{session, backend, model, device, eject, messages, tools, seen, family, film, client_id}`
     -> an id, and the reply on the socket. `family` is the family on the
-    person's screen, whose light card goes in front (`stagehand_skills`).
+    person's screen, whose light card goes in front (`stagehand_skills`);
+    `film` the film's video family, whose card goes in beside it on the
+    pre-stage.
 
     As a chat turn is answered, and for its reasons (`jobs.py`). A server is off
     the queue: `{"answer_id": id}`, and the reply as `mmc_answer`, since a model
@@ -158,7 +167,7 @@ async def take_turn(request):
     heard = _heard(session, body.get("client_id"))
     answer_id = jobs.answer_later(
         lambda: stagehand.turn(session, model, messages, tools, seen, backend=backend,
-                               eject=body.get("eject") is True, heard=heard, family=_family(body)),
+                               eject=body.get("eject") is True, heard=heard, family=_family(body), film=_film(body)),
         body.get("client_id"), (refine.RefineError, ValueError))
     return web.json_response({"answer_id": answer_id})
 

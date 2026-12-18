@@ -63,17 +63,33 @@ def families(root=None):
     return [family for family in _folders(root or ROOT) if levels(family, root)]
 
 
-def card(family, root=None):
-    """What goes after the system prompt for the active family, or "" when it
-    has no light card."""
-    text = read(str(family or ""), "light", root)
-    if not text:
+def card(family, root=None, film=None):
+    """What goes after the system prompt, or "" when no card is written.
+
+    `family` is the family on the person's screen. On the pre-stage that is an
+    image family, and `film` is the film's video family: the person makes a
+    still there and then asks for it to be animated, so both cards go in, each
+    saying what it is for. Without the video card the model had to guess the
+    folder id of the video family to load it, and guessed wrong ("minimax")."""
+    family, film = str(family or ""), str(film or "")
+    still = read(family, "light", root) if family else ""
+    movie = read(film, "light", root) if film and film != family else ""
+    if not still and not movie:
         return ""
-    others = [name for name in families(root) if name != family]
-    lead = f"The person's model is {family}. How it wants to be prompted:"
-    tail = (f"load_model_skill reads its heavy version, and the cards of {', '.join(others)}."
-            if others else "load_model_skill reads its heavy version.")
-    return f"{lead}\n\n{text}\n\n{tail}"
+    shown = [name for name, text in ((family, still), (film, movie)) if text]
+    others = [name for name in families(root) if name not in shown]
+    if movie:
+        parts = []
+        if still:
+            parts.append(f"Stills on the pre-stage are made with {family}. Use this card for pictures:\n\n{still}")
+        parts.append(f"The film is rendered with {film}. Use this card for shot texts and anything that moves:\n\n{movie}")
+        mine = " or ".join(shown)
+        tail = f"load_model_skill reads the heavy version of {mine}"
+    else:
+        parts = [f"The person's model is {family}. How it wants to be prompted:\n\n{still}"]
+        tail = "load_model_skill reads its heavy version"
+    tail += f", and the cards of {', '.join(others)}." if others else "."
+    return "\n\n".join([*parts, tail])
 
 
 def load(family, level, root=None):

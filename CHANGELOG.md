@@ -6,6 +6,11 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stagehand on the pre-stage knows the video model too.** It used to get only the image model's card,
+so after making a still it could not animate it: asked for the video model's card, it guessed the
+wrong name and the load failed. Now the pre-stage sends both cards, one marked for stills and one
+for movies, and the card names both so the heavy version of either can be loaded.
+
 **The Library no longer refuses an entry for being too similar to another.** Stagehand was turned away
 when most of the words, or the title, matched something already there, which for short phrases about
 the same kind of thing was nearly always. That check is gone, and so is the one that refused the same

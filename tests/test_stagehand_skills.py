@@ -65,6 +65,24 @@ with tempfile.TemporaryDirectory() as root:
     check("no card for a stub", skills.card("gamma"), "")
     check("no card for no family", skills.card(None), "")
 
+    # The pre-stage: an image family on screen, the film's video family beside it.
+    both = skills.card("alpha", film="omega")
+    check("a film family without a card leaves the still card alone", both, card)
+    write(root, "epsilon", "light", "# Epsilon (light)\n## Form\nShot texts.\n")
+    both = skills.card("alpha", film="epsilon")
+    check("both cards go in, the still one first, each saying what it is for",
+          (both.index("Prose.") < both.index("Shot texts."), "Use this card for pictures" in both,
+           "Use this card for shot texts" in both, both.endswith("heavy version of alpha or epsilon, and the cards of beta.")),
+          (True, True, True, True))
+    check("the same family twice is one card", skills.card("alpha", film="alpha"), skills.card("alpha"))
+    movie = skills.card("gamma", film="epsilon")
+    check("a still family without a card still sends the film's",
+          ("Shot texts." in movie, "pictures" in movie, movie.endswith("heavy version of epsilon, and the cards of alpha, beta.")), (True, False, True))
+    check("the film's card alone where no screen family is known", "Shot texts." in skills.card(None, film="epsilon"), True)
+    check("prompt carries both", stagehand.prompt("alpha", film="epsilon"), f"{stagehand.system()}\n\n{both}")
+    os.remove(os.path.join(root, "epsilon", "light.md"))
+    os.rmdir(os.path.join(root, "epsilon"))
+
     base = stagehand.system()
     check("the prompt alone with no family", stagehand.prompt(None), base)
     check("the prompt alone for a family with no card", (stagehand.prompt("gamma"), stagehand.prompt("omega")), (base, base))
@@ -89,6 +107,11 @@ with tempfile.TemporaryDirectory() as root:
         stagehand.turn("2026-sk", "m", said, [], 1, root=logs, ask=ask)
         check("the active family's card is sent, and swaps with the family",
               ["Tags now." in systems[0], systems[1], systems[2]], [True, base, base])
+        write(root, "epsilon", "light", "# Epsilon (light)\n## Form\nShot texts.\n")
+        stagehand.turn("2026-sm", "m", said, [], 0, root=logs, ask=ask, family="alpha", film="epsilon")
+        check("an exchange on the pre-stage sends the film's card too", ("Tags now." in systems[-1], "Shot texts." in systems[-1]), (True, True))
+        os.remove(os.path.join(root, "epsilon", "light.md"))
+        os.rmdir(os.path.join(root, "epsilon"))
         written = []
         stagehand.turn("2026-sf", "m", said, [], 0, root=logs, ask=ask, family="alpha", fenced=True,
                        write=lambda system, turns: written.append(system) or '```json\n{"say": "Done."}\n```')

@@ -88,7 +88,7 @@ check("addressed to the tab that asked", later[0][0], "tab")
 check("with a refusal said as a sentence", pkg.prompting.RefineError in later[0][1], True)
 heard = turned[0][1].pop("heard", None)
 check("and the agent given the request", turned,
-      [(("2026-a", "big", said, [], 0), {"backend": "remote", "eject": True, "family": None})])
+      [(("2026-a", "big", said, [], 0), {"backend": "remote", "eject": True, "family": None, "film": None})])
 check("with what the model writes told to the tab that asked, by session",
       (type(heard).__name__, getattr(heard, "session", None)), ("Heard", "2026-a"))
 # An older page still says where it is talking from: that is read past.

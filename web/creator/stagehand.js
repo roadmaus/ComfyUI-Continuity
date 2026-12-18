@@ -19,7 +19,9 @@
 // - Rules live in the description of the tool they apply to, not in the
 //   system prompt (`creator/prompts/stagehand/stagehand.txt`).
 // - Model skills: each screen names its family (`family` on the `*Screen`
-//   objects), every exchange sends it, and the server appends that family's
+//   objects), every exchange sends it with the film's video family (`film`;
+//   on the pre-stage the two differ, and both cards go in, one for stills and
+//   one for movies), and the server appends that family's
 //   light card to the system prompt (`creator/stagehand_skills.py`).
 //   `load_model_skill` reads the heavy version, or another family's card.
 //
@@ -3131,6 +3133,13 @@ export class Stagehand {
   family() {
     const now = this.screen?.() ?? null;
     if (now && "family" in now) return now.family ?? null;
+    return this.filmFamily();
+  }
+
+  /** The film's video family. Sent beside `family()` so that on the
+   *  pre-stage, where the screen's family makes stills, the video family's
+   *  card is in front too: a still made there is often animated next. */
+  filmFamily() {
     try {
       return S.pieceFamily(this.timeline()) ?? null;
     } catch {
@@ -3280,7 +3289,7 @@ export class Stagehand {
     let body;
     try {
       const asked = runJob(ROUTE, { session: this.session, ...this.asking, messages: this.messages, tools: tools(this.allowed(), loadedIn(this.messages)), seen: this.logged,
-        family: this.family() },
+        family: this.family(), film: this.filmFamily() },
         { onQueued: (id) => { this.queued = id; } });
       // Left behind by a Stop, it still ends, and nobody is listening.
       asked.catch(() => {});

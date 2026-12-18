@@ -211,13 +211,15 @@ def system():
     return _read["system"]
 
 
-def prompt(family=None, memory=None):
+def prompt(family=None, memory=None, film=None):
     """The system text of one exchange: the prompt, then the card of the
     family the person is working with, read from disk now
     (`stagehand_skills`), then what is remembered about the person
     (`stagehand_memory`): the general entries and the family's own. A family
-    with no card, and no memory, add nothing."""
-    card = stagehand_skills.card(family) if family else ""
+    with no card, and no memory, add nothing. `film` is the film's video
+    family when the screen's is another (the pre-stage): its card goes in
+    beside the still family's, for when a picture is to be animated."""
+    card = stagehand_skills.card(family, film=film) if family or film else ""
     kept = ""
     if memory:
         try:
@@ -297,7 +299,7 @@ def _sweep(root):
 
 
 def turn(session, model, messages, tools, seen, backend="remote", eject=False, reasoning=None,
-         root=None, ask=None, write=None, fenced=False, heard=None, family=None):
+         root=None, ask=None, write=None, fenced=False, heard=None, family=None, film=None):
     """One exchange -> the reply, as a chat-completions server gives one.
 
     `ask(model, conversation, tools, reasoning=, held=)` is a server asked with
@@ -319,7 +321,8 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
     model in ComfyUI is heard through `write`, which the route builds with it.
 
     `family` is the family on the person's screen; its light card goes after
-    the system prompt (`prompt`).
+    the system prompt (`prompt`). `film` is the film's video family, sent when
+    it differs from the screen's (the pre-stage); its card goes in too.
     """
     if not SESSION.fullmatch(session):
         raise ValueError("bad session id")
@@ -337,7 +340,7 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
         if backend != "remote" and write is None:
             raise refine.RefineError("a model in ComfyUI is asked on ComfyUI's queue")
         body = _exchange(state, session, model, messages, tools, seen, backend, reasoning,
-                         root or log_root(), ask or refine_remote.converse, held, write, fenced, heard, family)
+                         root or log_root(), ask or refine_remote.converse, held, write, fenced, heard, family, film)
         over = not body["choices"][0]["message"].get("tool_calls")
         return body
     finally:
@@ -350,7 +353,7 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
             refine_remote.unload(model)
 
 
-def _exchange(state, session, model, messages, tools, seen, backend, reasoning, root, ask, held, write, fenced, heard, family=None):
+def _exchange(state, session, model, messages, tools, seen, backend, reasoning, root, ask, held, write, fenced, heard, family=None, film=None):
     folder = os.path.join(root, session)
     new = not os.path.isdir(folder)
     os.makedirs(folder, exist_ok=True)
@@ -369,7 +372,7 @@ def _exchange(state, session, model, messages, tools, seen, backend, reasoning, 
                 state.memory = stagehand_memory.snapshot(root)
             except OSError:
                 state.memory = []
-        front = prompt(family, state.memory)
+        front = prompt(family, state.memory, film)
         # Again when the tools changed (the render chip takes one out), or the
         # system text did (another family's card, or a card edited on disk).
         names = ",".join(str((tool.get("function") or {}).get("name", "")) for tool in tools if isinstance(tool, dict))
