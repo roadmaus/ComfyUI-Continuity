@@ -16,7 +16,7 @@ import { el, icon, mountOverlay } from "./dom.js";
 import { CreatorEditor } from "./editor.js";
 import { t } from "./i18n.js";
 import { settingsHome } from "./slate.js";
-import { openLoras, loraBase } from "./loras.js";
+import { claimPins, openLoras, loraBase, pinsFor } from "./loras.js";
 import { openPicker } from "./picker.js";
 import { openPresetLibrary } from "./presetlib.js";
 import { setupPills } from "./setuppill.js";
@@ -933,7 +933,29 @@ export class TimelineBody {
       S.setFamily(this.timeline, body.family, rememberedWeights());
     }
     applySetupToPiece(body, this.timeline, this.widgetIO());
+    this.claimSetupPins();
     this.commit();
+  }
+
+  /** The family's pins as the setup ran them, on the stack the face settles
+   *  them on: a lone shot's own rail (see `faceEditor`), a strip's shared
+   *  stack. A lone shot's pins the setup kept on the piece move onto the shot,
+   *  or the face would settle a second copy there off the record. See
+   *  `claimPins`. */
+  claimSetupPins() {
+    const family = S.pieceFamily(this.timeline);
+    const segments = this.timeline.segments ?? [];
+    if (segments.length !== 1) {
+      claimPins(this.timeline, family);
+      return;
+    }
+    const [shot] = segments;
+    const pinned = new Set(pinsFor(family).map((pin) => pin.name));
+    const mine = new Set((shot.loras ?? []).map((entry) => entry.name));
+    const moving = (this.timeline.loras ?? []).filter((entry) => pinned.has(entry.name));
+    this.timeline.loras = (this.timeline.loras ?? []).filter((entry) => !pinned.has(entry.name));
+    shot.loras = [...moving.filter((entry) => !mine.has(entry.name)), ...(shot.loras ?? [])];
+    claimPins(shot, family);
   }
 
   /** The strip, over the node. `edit` opens a card's window with it — what the

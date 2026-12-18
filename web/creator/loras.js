@@ -493,6 +493,43 @@ export function settlePins(state, family, onLoaded) {
 }
 
 /**
+ * Make the family's pins what this stack says, for a stack just put on whole —
+ * a setup from the recent list or a render's label (`setups.js`).
+ *
+ * Without it the next `settlePins` meets copies it has never seen and gives
+ * them the record: a setup run with the pin muted came back with it live, or
+ * the other way round, and the node then held one setup's numbers under the
+ * other's LoRAs. The next queue filed those numbers under the wrong setup,
+ * overwriting the one it was. So the stack wins, the way a mute clicked on
+ * the chip does, and a pin the stack does not hold goes on muted: the setup
+ * ran without it, and muting is how a pinned file stays out of a run.
+ *
+ * Needs the prefs loaded, which they are by the time a face has drawn its row.
+ *
+ * @returns {boolean} whether the stack changed
+ */
+export function claimPins(state, family) {
+  const prefs = loraPrefsNow();
+  const worn = family && prefs ? wornBy(family) : [];
+  if (!worn.length) return false;
+  state.loras ??= [];
+  const held = new Set(state.loras.map((entry) => entry.name));
+  const missing = worn.filter((pin) => !held.has(pin.name))
+    .map((pin) => ({ ...pinEntry(pin, family), enabled: false }));
+  state.loras.unshift(...missing);
+  let wrote = false;
+  const next = worn.map((pin) => {
+    const entry = state.loras.find((one) => one.name === pin.name);
+    const mine = pinRecord(entry, family);
+    seen.set(entry, recordKey(mine));
+    if (recordKey(mine) !== recordKey(pinRecord(pinEntry(pin, family), family))) wrote = true;
+    return mine;
+  });
+  if (wrote) saveWears(prefs, { ...prefs.wears, [family]: next });
+  return missing.length > 0;
+}
+
+/**
  * The stack, as every face that has one draws it.
  *
  * Three faces hold LoRAs — the Creator's, the PreStage's and the timeline's —

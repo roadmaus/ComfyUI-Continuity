@@ -367,4 +367,117 @@ check("saving the workflow records nothing", got["saved"], 0)
 check("a queue records the nodes that were in it, and only those", got["queued"], [["ran.safetensors", 11]])
 check("and goes out even if the memory breaks", got["survives"], True)
 
+# ---- which LoRAs make it another setup ----------------------------------------
+#
+# The bug these hold down: two setups that differ only in a LoRA being on or
+# off were read as one, and running either wrote its numbers over the other's.
+
+WORN = r"""
+const U = await import("./web/creator/setups.js");
+const P = await import("./web/creator/presets.js");
+const S = await import("./web/creator/state.js");
+const ioOf = (state) => ({ value: (n, f) => state.sampling?.[n] ?? f,
+                           set: (n, v) => { state.sampling = { ...state.sampling, [n]: v }; } });
+const piece = (over) => { const t = S.parseTimeline(JSON.stringify({ version: 2, family: "h3",
+  models: { fl2va: "a.safetensors", ref2va: "r.safetensors" }, sampling: { steps: 30 },
+  segments: [{ prompt: "s", duration_s: 5 }], ...over })); S.syncTimeline(t); return t; };
+const key = (t) => U.setupOfPiece(t, ioOf(t)).key;
+const X = { name: "x.safetensors", strength: 1 };
+const strip = (one) => [{ prompt: "1", duration_s: 3, ...(one ? { loras: [X] } : {}) }, { prompt: "2", duration_s: 3 }];
+const out = {};
+out.strip = key(piece({ segments: strip(true) })) === key(piece({ segments: strip(false) }));
+// Muted on the shot and live on the piece: the shot's copy is what runs.
+out.shotMute = key(piece({ loras: [X], segments: [{ prompt: "s", duration_s: 5, loras: [{ ...X, enabled: false }] }] }))
+  === key(piece({}));
+// Claimed for the checkpoint the piece is not routed to: patches nothing.
+const pinned = (loras) => piece({ models: { fl2va: "a.safetensors", ref2va: "r.safetensors", route: "fl2va" }, loras });
+out.unrouted = key(pinned([{ ...X, modes: ["ref2va"] }])) === key(pinned([]));
+out.routed = key(pinned([{ ...X, modes: ["fl2va"] }])) === key(pinned([]));
+// A strip's setup, read off its body as the stored list re-keys it, is itself.
+const two = piece({ segments: strip(true) });
+const data = P.capturePiece(two, ioOf(two));
+const body = U.setupBody(data, "piece");
+out.body = body.shotLoras.map((e) => e.name);
+// Put back on a lone shot, the strip's card LoRA is worn.
+const lone = piece({});
+U.applySetupToPiece(body, lone, ioOf(lone));
+out.lands = key(lone) === key(two);
+console.log(JSON.stringify(out));
+"""
+with layout.pack(skip=["atlas"]) as target:
+    got = layout.in_pack("globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };\n"
+                         + WORN, target)
+check("a LoRA on one card of a strip makes it another setup", got["strip"], False)
+check("a file muted on the shot is not worn, though the piece wears it", got["shotMute"], True)
+check("a LoRA claimed for the checkpoint not routed to is not worn", got["unrouted"], True)
+check("one claimed for the routed one is", got["routed"], False)
+check("a strip's setup keeps its cards' LoRAs", got["body"], ["x.safetensors"])
+check("and puts them back on a lone shot as the same setup", got["lands"], True)
+
+# ---- the stored list survives a bad read, and is filed under today's rules ----
+
+STORED = r"""
+const { api } = await import("../scripts/api.js");
+const local = new Map();
+globalThis.localStorage = { getItem: (k) => local.get(k) ?? null, setItem: (k, v) => local.set(k, v),
+                            removeItem: (k) => local.delete(k) };
+const record = (key, star, at) => ({ key, base: "b", scope: "prestage", family: "krea2", files: ["k.safetensors"],
+  turbo: false, loras: [], row: { steps: 20 }, at, ...(star ? { star: true } : {}),
+  body: { scope: "prestage", family: "krea2", weights: { arch: "krea2", models: { krea2: { model: "k.safetensors" } } },
+          loras: [], speed: { turbo: {}, row: { steps: 20 } } } });
+local.set("continuity-setups", JSON.stringify({ version: 1, setups: [record("old-new", false, 2), record("old", true, 1)] }));
+api.getUserData = async () => ({ status: 500, json: async () => { throw new Error("no"); } });
+const U = await import("./web/creator/setups.js");
+const rows = await U.loadSetups();
+console.log(JSON.stringify({ count: rows.length, star: rows[0]?.star ?? false, at: rows[0]?.at,
+                             key: rows[0]?.key.startsWith("[") }));
+"""
+with layout.pack(skip=["atlas"]) as target:
+    got = layout.in_pack(STORED, target)
+check("a file that will not read falls back to the browser's copy, not to nothing", got["count"] > 0, True)
+check("records kept under older keys are filed as one setup, the newest, starred if any was",
+      (got["count"], got["star"], got["at"], got["key"]), (1, True, 2, True))
+
+# ---- a setup put back keeps its pins as they ran ------------------------------
+
+PINNED = domshim.DOM + r"""
+const { api } = await import("../scripts/api.js");
+const { claimPins, settlePins } = await import("./web/creator/loras.js");
+const { loadLoraPrefs } = await import("./web/creator/api.js");
+const PIN = { name: "style/clay.safetensors", strength: 0.8 };
+await api.storeUserData("continuity.loras.json", { wears: { krea2: [PIN] } });
+await loadLoraPrefs();
+const settle = async () => { for (let n = 0; n < 4; n++) await new Promise((d) => setTimeout(d, 0)); };
+const out = {};
+// Without the claim, a muted copy nobody has seen takes the record.
+const plain = { loras: [{ ...PIN, enabled: false }] };
+settlePins(plain, "krea2");
+out.unclaimed = plain.loras[0].enabled;
+// With it, the setup's mute stands and becomes the record.
+const muted = { loras: [{ ...PIN, enabled: false }] };
+claimPins(muted, "krea2");
+settlePins(muted, "krea2");
+await settle();
+out.muted = [muted.loras[0].enabled, (await loadLoraPrefs()).wears.krea2[0].enabled ?? true];
+// A setup that ran without the pin gets it muted, and keeps it so.
+const bare = { loras: [] };
+out.added = claimPins(bare, "krea2");
+settlePins(bare, "krea2");
+out.bare = bare.loras.map((e) => [e.name, e.enabled]);
+// And one that ran with it live brings it back live.
+const live = { loras: [{ ...PIN, strength: 0.5 }] };
+claimPins(live, "krea2");
+settlePins(live, "krea2");
+await settle();
+out.live = [live.loras[0].enabled !== false, live.loras[0].strength, (await loadLoraPrefs()).wears.krea2[0].enabled ?? true];
+console.log(JSON.stringify(out));
+"""
+with layout.pack(skip=["atlas"]) as target:
+    got = layout.in_pack(PINNED, target)
+check("unclaimed, a pin's copy is put back to the record", got["unclaimed"], True)
+check("claimed, the setup's mute stands and is the record", got["muted"], [False, False])
+check("a pin the setup ran without goes on muted", (got["added"], got["bare"]),
+      (True, [["style/clay.safetensors", False]]))
+check("one it ran with comes back live at its strength", got["live"], [True, 0.5, True])
+
 passed("setups are kept, offered, put back and read out of renders")

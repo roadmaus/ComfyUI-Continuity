@@ -44,8 +44,26 @@ const clone = (value) => JSON.parse(JSON.stringify(value ?? null));
 export const shortName = (name) => String(name).split(/[\\/]/).pop()
   .replace(/\.(safetensors|sft|gguf|ckpt|pt|pth|bin)$/i, "");
 
-const inForce = (loras) => (loras ?? []).filter((entry) => entry?.name
-  && entry.enabled !== false && Math.round((Number(entry.strength ?? 1) || 0) * 100) !== 0);
+/**
+ * The LoRAs of a stack that are in the run, as `activeLoras` reads them: not
+ * muted, not at zero, and on a family that routes between checkpoints, claimed
+ * for one of the checkpoints the setup is about. A LoRA claimed for the
+ * reference checkpoint on a piece pinned to the plain one patches nothing, and
+ * counting it made the same run two setups depending on a chip that did not
+ * matter.
+ */
+const inForce = (loras, family, slots) => (loras ?? []).filter((entry) => entry?.name
+  && entry.enabled !== false && Math.round((Number(entry.strength ?? 1) || 0) * 100) !== 0
+  && (!slots || S.loraModes(entry, family).some((mode) => slots.includes(mode))));
+
+/** The checkpoint slots of a piece a setup is about: the one the route names,
+ *  or every one there is to route between. Null on a family with none, where
+ *  a LoRA claims nothing and every enabled one is in the run. */
+function pieceSlots(family, models) {
+  const routed = S.checkpointsOf(family);
+  if (!routed.length) return null;
+  return routed.includes(models?.route) ? [models.route] : routed;
+}
 
 /** The checkpoint files a setup is about. The encoder and the VAEs are not in
  *  it: nobody is comparing those. */
@@ -56,10 +74,7 @@ function checkpointFiles({ scope, family, models, turbo }) {
     const swapped = turbo?.on && !turbo.lora && S.turboOfArch(family)?.checkpoint;
     return [models?.[swapped ? "turbo_model" : "model"]].filter(Boolean);
   }
-  const routed = S.checkpointsOf(family);
-  const route = models?.route;
-  const slots = routed.includes(route) ? [route]
-    : routed.length ? routed : S.modelFields(family).slice(0, 1);
+  const slots = pieceSlots(family, models) ?? S.modelFields(family).slice(0, 1);
   return slots.map((slot) => models?.[slot]).filter(Boolean);
 }
 
@@ -78,7 +93,7 @@ const widgetsFor = (scope, family) =>
  * The row is filled in with the family's defaults: a field nobody touched is
  * absent from the blob, and absent has to compare equal to the default it means.
  */
-function setupOf({ scope, family, models, turbo, loras, quality }, value) {
+function setupOf({ scope, family, models, turbo, stacks, quality }, value) {
   const fields = Object.keys(scope === "prestage" ? S.stillRowFields(family)
                                                   : S.samplingFields(family));
   const defaults = Object.fromEntries(widgetsFor(scope, family).map((w) => [w.id, w.default]));
@@ -93,7 +108,15 @@ function setupOf({ scope, family, models, turbo, loras, quality }, value) {
   // A VDN stage changes what samples, so it is one of the files rather than one
   // of the numbers.
   if (row.vdn && row.vdn !== "off") files.push(row.vdn);
-  const worn = new Map(inForce(loras).map((entry) => [entry.name, entry]));
+  // A file is worn if any stack runs it; the first stack to run it says at
+  // what strength.
+  const slots = scope === "prestage" ? null : pieceSlots(family, models);
+  const worn = new Map();
+  for (const stack of stacks) {
+    for (const entry of inForce(stack, family, slots)) {
+      if (!worn.has(entry.name)) worn.set(entry.name, entry);
+    }
+  }
   const base = JSON.stringify([scope, family, files, Boolean(turbo?.on)]);
   return {
     key: JSON.stringify([base, [...worn.keys()].sort()]),
@@ -104,17 +127,39 @@ function setupOf({ scope, family, models, turbo, loras, quality }, value) {
   };
 }
 
-/** A piece's lone shot keeps its LoRAs on the shot; a strip's shots are theirs. */
-const loneLoras = (segments) => ((segments ?? []).length === 1 ? segments[0].loras ?? [] : []);
+/**
+ * What a piece runs, one stack per shot: the piece's LoRAs under the shot's
+ * own, the shot's copy winning where both name a file, as `compile.merge_loras`
+ * has it. Merged before anything is filtered, or a file muted on the shot and
+ * live on the piece read as worn when the shot's mute is what runs.
+ *
+ * Every shot of a strip counts. Only a lone shot's used to, so a strip with a
+ * LoRA on a card and the same strip without it were one setup, and running
+ * either wrote over what the other had been kept at.
+ */
+const pieceStacks = (loras, segments) => ((segments ?? []).length
+  ? segments.map((segment) => S.mergeLoras(loras ?? [], segment?.loras ?? []))
+  : [loras ?? []]);
+
+/** The shots' own LoRAs, each file once: a lone shot's stack, or every card's
+ *  of a strip, which is what puts a strip's setup back on one shot. */
+const shotLoras = (segments) => {
+  const seen = new Set();
+  return (segments ?? []).flatMap((segment) => segment?.loras ?? []).filter((entry) => {
+    if (!entry?.name || seen.has(entry.name)) return false;
+    seen.add(entry.name);
+    return true;
+  });
+};
 
 export const setupOfPiece = (timeline, io) => setupOf({
   scope: "piece", family: S.pieceFamily(timeline), models: timeline.models, turbo: timeline.turbo,
-  loras: [...(timeline.loras ?? []), ...loneLoras(timeline.segments)],
+  stacks: pieceStacks(timeline.loras, timeline.segments),
 }, io.value);
 
 export const setupOfStill = (state, io) => setupOf({
   scope: "prestage", family: state.arch, models: state.models?.[state.arch],
-  turbo: state.turbo?.[state.arch], loras: state.loras, quality: state.quality,
+  turbo: state.turbo?.[state.arch], stacks: [state.loras ?? []], quality: state.quality,
 }, io.value);
 
 /** The same off a preset body, which is what a node's capture and a finished
@@ -124,12 +169,12 @@ export function setupOfData(data, scope) {
   if (scope === "prestage") {
     const arch = data.weights?.arch;
     return setupOf({ scope, family: arch, models: data.weights?.models?.[arch],
-                     turbo: data.speed?.turbo?.[arch], loras: data.loras,
+                     turbo: data.speed?.turbo?.[arch], stacks: [data.loras ?? []],
                      quality: data.weights?.quality }, value);
   }
   return setupOf({ scope: "piece", family: data.speed?.family, models: data.weights,
                    turbo: data.speed?.turbo,
-                   loras: [...(data.loras ?? []), ...loneLoras(data.strip?.segments)] }, value);
+                   stacks: pieceStacks(data.loras, data.strip?.segments) }, value);
 }
 
 /**
@@ -146,7 +191,7 @@ export function setupBody(data, scope) {
   if (scope !== "prestage") {
     const { devices, ...weights } = clone(data.weights) ?? {};
     return { scope: "piece", family: setup.family, weights,
-             loras: clone(data.loras) ?? [], shotLoras: clone(loneLoras(data.strip?.segments)),
+             loras: clone(data.loras) ?? [], shotLoras: clone(shotLoras(data.strip?.segments)),
              speed: { turbo: clone(data.speed?.turbo), family: setup.family, row } };
   }
   const arch = setup.family;
@@ -200,17 +245,53 @@ let reading = null;
 /** The setups this machine has run, newest first, or null before they are read. */
 export const setups = () => held;
 
-const tidy = (raw) => (Array.isArray(raw?.setups) ? raw.setups : [])
-  .filter((row) => typeof row?.key === "string" && row.row && row.body);
+/** A kept setup's body as the preset body `setupOfData` reads: the shots'
+ *  LoRAs as one shot, which is how `setupBody` cut them out. */
+const dataOfBody = (body) => (body.scope === "prestage" ? body
+  : { ...body, strip: { segments: [{ loras: body.shotLoras ?? [] }] } });
+
+/**
+ * Read again from its body, so a record kept under older rules for what makes
+ * two setups the same is filed under today's. The row stays the one that ran.
+ */
+function rekey(record) {
+  try {
+    const { key, base, files, turbo, loras } = setupOfData(dataOfBody(record.body), record.body.scope);
+    return { ...record, key, base, files, turbo, loras };
+  } catch {
+    return record;
+  }
+}
+
+/** The list as read, re-keyed, each setup once: the newest run of it, starred
+ *  if any copy of it was. */
+function tidy(raw) {
+  const rows = (Array.isArray(raw?.setups) ? raw.setups : [])
+    .filter((row) => typeof row?.key === "string" && row.row && row.body)
+    .map(rekey);
+  const starred = new Set(rows.filter((row) => row.star).map((row) => row.key));
+  const seen = new Set();
+  return rows.filter((row) => !seen.has(row.key) && seen.add(row.key))
+    .map((row) => (starred.has(row.key) ? { ...row, star: true } : row));
+}
+
+const readLocal = () => {
+  try { return JSON.parse(localStorage.getItem(KEY) ?? "null"); } catch { return null; }
+};
 
 export function loadSetups() {
   reading ??= (async () => {
+    // The file is the truth and the browser's copy the fallback, for any
+    // answer but the file itself or its plain absence. Starting empty on a
+    // server that was only slow or erroring meant the next queue wrote an
+    // empty list over the file, starred setups and all.
     let raw = null;
     try {
       const response = await api.getUserData(FILE);
       if (response.status === 200) raw = await response.json();
+      else if (response.status !== 404) raw = readLocal();
     } catch {
-      try { raw = JSON.parse(localStorage.getItem(KEY) ?? "null"); } catch { /* fresh */ }
+      raw = readLocal();
     }
     held = tidy(raw);
     return held;

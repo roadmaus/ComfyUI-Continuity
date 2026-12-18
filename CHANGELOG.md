@@ -6,6 +6,16 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Setups no longer overwrite each other when a LoRA is on in one and off in the other.** Putting back a
+setup that ran with a pinned LoRA muted (or without it) brought the pin back live on the next redraw, so
+the node held one setup's numbers under another's LoRAs and the next render filed them over that other
+setup. A setup put back now keeps its pins as they ran, and a pin it ran without goes on muted. What
+counts as a LoRA being worn now matches what the render does: a card's LoRA on a strip makes it another
+setup, a file muted on the shot is not worn even when the piece wears it, and a LoRA claimed for the
+checkpoint the piece is not routed to does not count. The saved list is re-filed under these rules when
+it loads, and a failed read of the file falls back to the browser's copy instead of starting empty and
+writing that empty list over the file, starred setups included.
+
 **Stagehand on the pre-stage knows the video model too.** It used to get only the image model's card,
 so after making a still it could not animate it: asked for the video model's card, it guessed the
 wrong name and the load failed. Now the pre-stage sends both cards, one marked for stills and one

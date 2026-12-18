@@ -33,7 +33,7 @@ import { openPicker } from "./picker.js";
 import { setupPills } from "./setuppill.js";
 import { applySetupToStill, setupOfStill } from "./setups.js";
 import { screenChips, screenTool, screenMentions, uncitedScreens } from "./screens.js";
-import { openLoras, loraBlock, loraBase, settlePins, watchPins } from "./loras.js";
+import { claimPins, openLoras, loraBlock, loraBase, settlePins, watchPins } from "./loras.js";
 import { openFrameGrab } from "./framegrab.js";
 import { openContactSheet } from "./contact.js";
 import { openWeightChoice } from "./weights.js";
@@ -2382,6 +2382,9 @@ export class PreStageBody {
   useSetup(body) {
     this.setArch(body.family);
     applySetupToStill(body, this.state, this.widgetIO());
+    // The arch's pins as the setup ran them, before the mount settles them
+    // back to the record. See `claimPins`.
+    claimPins(this.state, S.preStageFamilyId(this.state.arch));
     this.onCommit?.();
     this.mount();
   }
