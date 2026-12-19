@@ -2299,13 +2299,24 @@ export class PreStageBody {
   }
 
   /** The pre-stage's Clear. Remounts rather than re-rendering: the chips come
-   *  off state a mount reads once. */
+   *  off state a mount reads once.
+   *
+   *  The finished still goes off the stage too. Stagehand reads "the picture
+   *  the pre-stage shows" off `stage.result` (`painter.picture`), so a still
+   *  left up after Clear was shown to it in the next conversation as if it
+   *  were still the work. The still stays in the gallery. A render still
+   *  running is left alone: resetting it would drop the run it is tracking. */
   clearTool() {
     return clearButton({
       written: S.preStageWritten(this.state),
       what: t("Empty the prompt, the init image and the references — everything you wrote "
             + "for this still. The architecture, the canvas, the LoRAs and the sampler stay."),
-      run: () => { S.clearPreStage(this.state); this.onCommit?.(); this.mount(); },
+      run: () => {
+        S.clearPreStage(this.state);
+        if (["done", "failed"].includes(this.stage?.state)) this.stage.reset();
+        this.onCommit?.();
+        this.mount();
+      },
     });
   }
 

@@ -6,6 +6,11 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Clearing the pre-stage takes its last still away from Stagehand too.** Clear emptied the prompt and the
+references but left the finished still on the stage, and Stagehand reads the pre-stage's picture from there,
+so the next conversation was still shown the last thing you made. Clear now takes the still off the stage as
+well (it stays in the gallery), and Stagehand sees an empty pre-stage. A render still running is not touched.
+
 **A muted pinned LoRA can be read again.** Its tile went flat grey with its letters struck through in grey,
 so finding the one to switch back on meant hovering each in turn. The tile now keeps a washed-out accent,
 the letters stay unstruck in a softer accent, and the pin itself goes grey and hollow to say it is off. Hovered, the chip it unfolds is solid rather than see-through, so the tiles
