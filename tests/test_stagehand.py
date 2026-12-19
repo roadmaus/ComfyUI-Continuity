@@ -85,6 +85,21 @@ with tempfile.TemporaryDirectory() as root:
     assert stagehand.fenced_system([]).startswith(system["content"])
 del asked[:]
 
+# An edited earlier message cuts the conversation back: the log says where, and
+# logs the new message, which without the flag would wait for the conversation
+# to grow past where it was before the cut.
+with tempfile.TemporaryDirectory() as root:
+    first = [{"role": "user", "content": "one"}, {"role": "assistant", "content": "a"},
+             {"role": "user", "content": "two"}, {"role": "assistant", "content": "b"}]
+    stagehand.turn("2026-rw", "m", first[:3], [], 0, root=root, ask=ask)
+    edited = first[:2] + [{"role": "user", "content": "two, but red"}]
+    stagehand.turn("2026-rw", "m", edited, [], 2, root=root, ask=ask, rewound=True)
+    log = entries(root, "2026-rw")
+    assert [entry["to"] for entry in log if entry["kind"] == "rewound"] == [2], log
+    said = [entry["message"]["content"] for entry in log if entry["kind"] == "message"]
+    assert said == ["one", "a", "two", "two, but red"], said
+del asked[:]
+
 # ---- the prompt, and the log ------------------------------------------------------
 
 with tempfile.TemporaryDirectory() as root:

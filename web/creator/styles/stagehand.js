@@ -46,7 +46,9 @@ export const css = `
 .mmc-sh-pill[hidden] { display: none; }
 .mmc-sh-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--mmc-dim); }
 .mmc-sh-pill.working i { background: var(--mmc-accent); animation: mmc-sh-pulse 1.1s ease-in-out infinite; }
-.mmc-sh-undo { display: flex; justify-content: flex-start; }
+/* The end of the newest turn: ask it again, undo what it did. */
+.mmc-sh-turnbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-top: -4px; }
+.mmc-sh-retry { display: inline-flex; align-items: center; gap: 5px; }
 /* A render it offered: the person's to press. Pressed or passed, it goes quiet. */
 .mmc-sh-render { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: calc(10px * var(--mmc-round));
   border: 1px solid var(--mmc-edge); background: var(--mmc-wash); }
@@ -91,6 +93,31 @@ export const css = `
 .mmc-sh-quiet { text-align: center; }
 .mmc-sh-user { align-self: flex-end; max-width: 88%; padding: 9px 12px; border-radius: calc(12px * var(--mmc-round)) calc(12px * var(--mmc-round)) calc(3px * var(--mmc-round)) calc(12px * var(--mmc-round)); background: var(--mmc-wash); color: var(--mmc-strong); }
 .mmc-sh-words, .mmc-sh-say { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* What was said can be selected and copied, whatever the pack's rule for its
+   own controls is; what it reasoned and what a tool answered too. */
+.mmc-sh-words, .mmc-sh-say, .mmc-sh-say *, .mmc-sh-live-text, .mmc-sh-answer, .mmc-sh-what { user-select: text; -webkit-user-select: text; cursor: text; }
+/* A message with its doors under it: the person's on the right, Stagehand's on the left. */
+.mmc-sh-msg { display: flex; flex-direction: column; gap: 3px; min-width: 0; max-width: 92%; align-self: flex-start; align-items: flex-start; }
+.mmc-sh-msg.mine { align-self: flex-end; align-items: flex-end; max-width: 88%; }
+.mmc-sh-msg > .mmc-sh-user, .mmc-sh-msg > .mmc-sh-say { max-width: 100%; align-self: auto; }
+.mmc-sh-acts { display: flex; gap: 2px; opacity: 0; transition: opacity .12s; }
+.mmc-sh-msg:hover > .mmc-sh-acts, .mmc-sh-msg:focus-within > .mmc-sh-acts, .mmc-sh-log > .mmc-sh-msg:last-of-type > .mmc-sh-acts { opacity: 1; }
+@media (hover: none) { .mmc-sh-acts { opacity: 1; } }
+.mmc-sh-act { width: 26px; height: 24px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: calc(6px * var(--mmc-round));
+  background: none; color: var(--mmc-dim); cursor: pointer; }
+.mmc-sh-act:hover:not(:disabled) { background: var(--mmc-wash); color: var(--mmc-strong); }
+.mmc-sh-act:disabled { opacity: .35; cursor: default; }
+.mmc-sh-act.done { color: var(--mmc-role-voice); }
+/* A message of the person's being rewritten, in its own place. */
+.mmc-sh-editor { align-self: stretch; display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: calc(12px * var(--mmc-round));
+  border: 1px solid var(--mmc-accent); background: var(--mmc-bg); }
+.mmc-sh-editor .mmc-sh-files { margin-bottom: 0; }
+.mmc-sh-editfield { box-sizing: border-box; width: 100%; min-height: 40px; max-height: 240px; resize: none; padding: 6px 8px; border: 0; background: none;
+  color: var(--mmc-strong); font: inherit; line-height: 1.4; outline: none; }
+.mmc-sh-editrestore { display: flex; align-items: center; gap: 7px; color: var(--mmc-text); font-size: calc(12px * var(--mmc-type)); cursor: pointer; }
+.mmc-sh-editrestore input { margin: 0; accent-color: var(--mmc-accent); }
+.mmc-sh-editrow { display: flex; align-items: center; gap: 6px; }
+.mmc-sh-editnote { flex: 1; min-width: 0; color: var(--mmc-dim); font-size: calc(11.5px * var(--mmc-type)); }
 .mmc-sh-say { align-self: flex-start; max-width: 92%; padding: 9px 12px; border-radius: calc(12px * var(--mmc-round)) calc(12px * var(--mmc-round)) calc(12px * var(--mmc-round)) calc(3px * var(--mmc-round)); background: var(--mmc-surface); color: var(--mmc-strong); }
 .mmc-sh-call { font-size: calc(12px * var(--mmc-type)); color: var(--mmc-dim); }
 .mmc-sh-call summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; list-style: none; }

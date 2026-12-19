@@ -3226,6 +3226,27 @@ export class Stagehand {
     }
   }
 
+  /** Cut the conversation back to its first `length` messages: the person
+   *  edited or retried the message that was next. What was made and attached
+   *  stays, under the names it had, so a new picture or file never takes an
+   *  old one's name; the model simply no longer hears of the later ones.
+   *  What it was told about the screen and the library went with the cut, so
+   *  the next message tells it again. */
+  rewind(length) {
+    if (this.abort) throw new Error("it is still working");
+    const at = Math.max(0, Math.min(this.messages.length, Number(length) || 0));
+    this.messages.length = at;
+    this.logged = Math.min(this.logged, at);
+    this.rewound = true;
+    this.where = "";
+    this.known = "";
+    this.seen = new Set();
+    this.briefed = new Set();
+    this.queried = new Set();
+    this.memoryDone = null;
+    this.libraryDone = null;
+  }
+
   /** Ask, answer its calls, and ask again, until it calls nothing. -> its last words. */
   async work() {
     for (let turn = 0; turn < MOST_TURNS; turn++) {
@@ -3289,7 +3310,7 @@ export class Stagehand {
     let body;
     try {
       const asked = runJob(ROUTE, { session: this.session, ...this.asking, messages: this.messages, tools: tools(this.allowed(), loadedIn(this.messages)), seen: this.logged,
-        family: this.family(), film: this.filmFamily() },
+        family: this.family(), film: this.filmFamily(), rewound: this.rewound === true },
         { onQueued: (id) => { this.queued = id; } });
       // Left behind by a Stop, it still ends, and nobody is listening.
       asked.catch(() => {});
@@ -3300,6 +3321,8 @@ export class Stagehand {
       api.removeEventListener(STREAM, hear);
     }
     this.queued = null;
+    // The server's log has followed the cut.
+    this.rewound = false;
     const { message } = body.choices[0];
     this.usage = body.usage;
     // Something the server half has to say about how it asked, said once.

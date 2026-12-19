@@ -26,7 +26,15 @@ export const css = `
 .mmc-md s { opacity: .7; }
 .mmc-md a { color: var(--mmc-accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
 .mmc-md a:hover { text-decoration-color: currentColor; }
-.mmc-md ul, .mmc-md ol { padding-left: 1.4em; }
+/* ComfyUI's own sheet takes every list's markers and indent away (a reset
+   for its menus), so a reply's list says them again, or it reads as lines
+   of text run together. */
+.mmc-md ul, .mmc-md ol { margin-left: 0; margin-right: 0; padding-left: 1.4em; }
+.mmc-md ul { list-style: disc outside; }
+.mmc-md ol { list-style: decimal outside; }
+.mmc-md ul ul { list-style-type: circle; }
+.mmc-md ul ul ul { list-style-type: square; }
+.mmc-md li { display: list-item; }
 .mmc-md li + li { margin-top: .25em; }
 .mmc-md li::marker { color: var(--mmc-dim); }
 .mmc-md li.mmc-md-task { list-style: none; position: relative; }

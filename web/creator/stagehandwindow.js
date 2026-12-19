@@ -19,7 +19,7 @@
 // window's own commit (`Reel.land`) and is drawn before the next is answered,
 // editing waits while the agent works, and a whole message is one step back.
 
-import { el, icon } from "./dom.js";
+import { el, icon, copyText } from "./dom.js";
 import { markdown } from "./markdown.js";
 import { t } from "./i18n.js";
 import * as S from "./state.js";
@@ -289,6 +289,11 @@ export class Talk {
     this.pinned = false;
     this.news = "";          // what the person did with a render card, said with their next message
     this.allowed = {};       // the groups the person has refused here, as {group: false}
+    // The piece and the pre-stage as each of the person's messages found them,
+    // by its item: what editing or retrying that message can put back. Only
+    // for this sitting; a conversation opened from the list has none, and
+    // going back in it leaves the piece as it is.
+    this.before = new WeakMap();
     this.hand = this.fresh();
     if (!memorySwitch.read) readMemorySwitch();
   }
@@ -545,8 +550,94 @@ export class Talk {
     if (this.working || !refinerRequest().model) return null;
     // The names the agent will give them, in the order it holds them.
     const next = this.hand.attached.length;
-    this.items.push({ kind: "user", text: words, files: files.map((file, at) => ({ ...file, handle: `a${next + at + 1}` })) });
+    // `at`: where in the model's messages this one goes, which is where an
+    // edit of it cuts the conversation back to.
+    const item = { kind: "user", text: words, at: this.hand.messages.length, files: files.map((file, at) => ({ ...file, handle: `a${next + at + 1}` })) };
+    const painter = this.painter?.() ?? null;
+    this.before.set(item, {
+      state: structuredClone(this.timeline), text: S.serializeTimeline(this.timeline),
+      pre: painter?.snapshot ? { painter, text: painter.snapshot() } : null,
+    });
+    this.items.push(item);
     return this.run(() => this.hand.send(words, files));
+  }
+
+  // ---- going back to an earlier message ----------------------------------------------
+
+  /** Where in the model's messages a message of the person's starts, or -1.
+   *  A conversation saved before messages knew their place is read by its
+   *  words: each message the model was sent starts with what was typed. */
+  messageAt(item) {
+    const messages = this.hand.messages;
+    if (Number.isInteger(item?.at)) return item.at <= messages.length ? item.at : -1;
+    const words = (message) => (typeof message.content === "string" ? message.content
+      : message.content?.find?.((part) => part.type === "text")?.text ?? "");
+    let from = 0;
+    for (const one of this.items) {
+      if (one.kind !== "user") continue;
+      const found = messages.findIndex((message, at) => at >= from && message.role === "user" && words(message).startsWith(one.text));
+      if (found < 0) return -1;
+      if (one === item) return found;
+      from = found + 1;
+    }
+    return -1;
+  }
+
+  /** Whether this message can be edited or asked again: nothing is being
+   *  worked on and its place in the conversation is known. */
+  editable(item) {
+    return !this.working && item?.kind === "user" && this.items.includes(item) && this.messageAt(item) >= 0;
+  }
+
+  /** Whether going back to this message could also put the piece back: it
+   *  was sent in this sitting and the piece or the pre-stage changed since. */
+  canRestore(item) {
+    const back = this.before.get(item);
+    if (!back) return false;
+    return back.text !== S.serializeTimeline(this.timeline) || Boolean(back.pre && back.pre.painter.snapshot() !== back.pre.text);
+  }
+
+  /** The person's newest message, which Retry sends again. */
+  get lastAsked() {
+    return this.items.findLast((item) => item.kind === "user") ?? null;
+  }
+
+  /**
+   * Say `words` in place of an earlier message: that message and everything
+   * after it leave the conversation and the model's memory of it, and the new
+   * words are sent from there, with the files the message carried. `restore`
+   * also puts the piece and the pre-stage back as they were when the message
+   * was first sent, as one step the bench can undo.
+   */
+  rewind(item, words, { restore = false } = {}) {
+    const text = String(words ?? "").trim();
+    if (!text || !this.editable(item) || !refinerRequest().model) return null;
+    const cut = this.messageAt(item);
+    const back = restore ? this.before.get(item) : null;
+    if (back) {
+      const held = { state: structuredClone(this.timeline), text: S.serializeTimeline(this.timeline) };
+      if (back.text !== held.text) {
+        this.land(structuredClone(back.state));
+        this.bench?.oneStep(held);
+      }
+      if (back.pre && back.pre.painter.snapshot() !== back.pre.text) back.pre.painter.restore(back.pre.text);
+    }
+    this.items = this.items.slice(0, this.items.indexOf(item));
+    this.hand.rewind(cut);
+    this.undo = null;
+    this.preUndo = null;
+    // A saved conversation from before attachments were files kept only
+    // their pictures, which cannot be sent again.
+    const files = (item.files ?? []).map(({ handle, ...file }) => file);
+    return this.send(text, files);
+  }
+
+  /** Ask the newest message again from where it was asked, with the piece put
+   *  back as it was then where that is known. */
+  retryLast() {
+    const item = this.lastAsked;
+    if (!item) return null;
+    return this.rewind(item, item.text, { restore: this.canRestore(item) });
   }
 
   /** Whether the message that ended last can be gone on with: it failed, or
@@ -909,6 +1000,15 @@ const ALLOW_TITLES = {
   memory: "Saving, changing and removing what it remembers about you for later conversations.",
 };
 
+/** The doors under a message, as 18-unit paths for `glyph`. */
+const ACT = {
+  copy: "M6.5 6.5h8v8h-8z M11.5 6.5v-3h-8v8h3",
+  done: "M3.5 9.5l3.5 3.5 7.5-8",
+  failed: "M5 5l8 8M13 5l-8 8",
+  edit: "M11.5 3.5l3 3-8 8h-3v-3z M10 5l3 3",
+  retry: "M14.5 9a5.5 5.5 0 1 1-1.6-3.9 M13 2.5v3h-3",
+};
+
 function glyph(path, size = 18) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   for (const [key, value] of Object.entries({ width: size, height: size, viewBox: "0 0 18 18", fill: "none", stroke: "currentColor",
@@ -1019,6 +1119,15 @@ export class StagehandWindow {
       event.stopImmediatePropagation();
       this.take(files);
     }, true);
+    // Up in an empty box edits the last message, as in any chat.
+    this.box.root.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowUp" || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || this.box.menu) return;
+      if (this.box.getValue().trim() || this.talk.files.length) return;
+      const last = this.talk.lastAsked;
+      if (!last || !this.talk.editable(last)) return;
+      event.preventDefault();
+      this.startEditing(last);
+    });
     this.sendButton = el("button", { class: "mmc-sh-send", onclick: () => this.press() });
     this.note = el("div", { class: "mmc-sh-note", hidden: true });
     this.head = this.buildHead();
@@ -1058,7 +1167,8 @@ export class StagehandWindow {
     this.node.addEventListener("keydown", (event) => {
       // Escape is the @ menu's while it is up, and a picture's while one is
       // enlarged; with an overlay open, the overlay's own handler has it first.
-      if (event.key !== "Escape" || this.mentioning || this.node.querySelector(".mmc-sh-zoom")
+      // A message being edited takes Escape to stop editing.
+      if (event.key !== "Escape" || this.mentioning || this.editing || this.node.querySelector(".mmc-sh-zoom")
         || document.querySelector(".mmc-overlay")) return;
       event.stopPropagation();
       this.toggle(false);
@@ -1494,14 +1604,20 @@ export class StagehandWindow {
 
   renderLog() {
     const { working, trying } = this.talk;
+    // A message being edited that left the conversation (New, another one
+    // opened) is not edited any more.
+    if (this.editing && !this.talk.items.includes(this.editing)) this.editing = null;
     const items = this.folded();
     const rows = items.map((item, at) => {
       if (item.redraw) { this.transcript.forget(item); item.redraw = false; }
       // A failure's doors are there only while nothing was said after it.
       const live = item.kind === "error" && at === items.length - 1 && !working;
       // A render card's doors wait while it works.
+      // A message of the person's has doors that close while it works, and
+      // turns into a field while it is edited.
       const key = live ? "live" : item.kind === "render" && item.state === "offered" ? `offer-${working}`
-        : item.kind === "run" ? `run-${item.calls.length}` : "";
+        : item.kind === "run" ? `run-${item.calls.length}`
+        : item.kind === "user" ? `${this.editing === item ? "edit" : "said"}-${working}` : "";
       return { of: item, key, draw: () => this.draw(item, live) };
     });
     if (working && this.paintLive(false)) rows.push(this.liveRow);
@@ -1514,11 +1630,8 @@ export class StagehandWindow {
       this.workingLine.title = trying?.text ?? "";
       rows.push(this.workingLine);
     }
-    if ((this.talk.undo || this.talk.preUndo) && !working) {
-      this.undoRow ??= el("div", { class: "mmc-sh-undo" }, [el("button", { class: "mmc-sh-btn", text: t("Undo what it did"),
-        title: t("Puts the piece and the pre-stage back as they were before the last message."), onclick: () => this.talk.undoLast() })]);
-      rows.push(this.undoRow);
-    }
+    const bar = !working && this.turnBar(items.at(-1));
+    if (bar) rows.push(bar);
     if (!rows.length) {
       this.empty ??= el("div", { class: "mmc-sh-empty" });
       this.empty.textContent = t("Say what the film is, who is in it and what the shots are. Stagehand builds it while you watch, and never shoots it on its own. Attach a picture or a clip with +, ask for a picture and it makes one, or ask what is wrong with a render and it watches it.");
@@ -1539,7 +1652,7 @@ export class StagehandWindow {
     if (!this.liveRow) {
       this.liveThinking = el("div", { class: "mmc-sh-live-text" });
       this.liveThought = el("div", { class: "mmc-sh-thought live" }, [el("div", { class: "mmc-sh-thought-head", text: t("Thinking") }), this.liveThinking]);
-      this.liveWords = el("div", { class: "mmc-sh-say" });
+      this.liveWords = el("div", { class: "mmc-sh-say mmc-md" });
       this.liveCalls = el("pre", { class: "mmc-sh-live-calls" });
       this.liveRow = el("div", { class: "mmc-sh-live" }, [this.liveThought, this.liveWords, this.liveCalls]);
     }
@@ -1549,9 +1662,16 @@ export class StagehandWindow {
     }
     this.liveThinking.textContent = live.thinking;
     this.liveThought.hidden = !live.thinking;
-    // Its words, as they come; drawn as markdown once the reply is whole.
-    this.liveWords.textContent = withoutTrace(live.words);
-    this.liveWords.hidden = !this.liveWords.textContent;
+    // Its words, as they come, drawn as markdown already: a list or a table
+    // is one while it is written, not a wall of marks until the reply is whole.
+    // Read again only when the words changed, since the stream also carries
+    // the reasoning and the calls.
+    const words = withoutTrace(live.words);
+    if (words !== this.liveSaid) {
+      this.liveSaid = words;
+      this.liveWords.replaceChildren(...markdown(words));
+    }
+    this.liveWords.hidden = !words;
     this.liveCalls.textContent = live.calls;
     this.liveCalls.hidden = !live.calls;
     // The newest of the reasoning stays in view inside its own box.
@@ -1575,10 +1695,23 @@ export class StagehandWindow {
         el("img", { src: attachmentUrl(file), alt: "" }),
         el("span", { text: `${file.kind === "video" ? "▶ " : ""}@${file.handle}` }),
       ])))] : [];
+      if (this.editing === item) return this.drawEditor(item, files);
       // A conversation saved before attachments were files kept their pictures.
-      return el("div", { class: "mmc-sh-user" }, [...files, ...thumbs(item.pictures ?? [], t("A picture you sent")), el("div", { class: "mmc-sh-words", text: item.text })]);
+      const bubble = el("div", { class: "mmc-sh-user" }, [...files, ...thumbs(item.pictures ?? [], t("A picture you sent")), el("div", { class: "mmc-sh-words", text: item.text })]);
+      const editable = this.talk.editable(item);
+      return el("div", { class: "mmc-sh-msg mine" }, [bubble, this.acts([
+        this.copyButton(item.text, t("Copy your message")),
+        this.actButton(ACT.edit, t("Edit"), editable ? t("Edit and send again. What came after it is taken out of the conversation.")
+          : this.talk.working ? t("Wait until Stagehand is done, or stop it.") : t("This message cannot be edited."),
+        () => this.startEditing(item), !editable),
+      ])]);
     }
-    if (item.kind === "say") return el("div", { class: "mmc-sh-say mmc-md" }, markdown(item.text));
+    if (item.kind === "say") {
+      return el("div", { class: "mmc-sh-msg theirs" }, [
+        el("div", { class: "mmc-sh-say mmc-md" }, markdown(item.text)),
+        this.acts([this.copyButton(item.text, t("Copy what Stagehand said"))]),
+      ]);
+    }
     if (item.kind === "thought") {
       return el("details", { class: "mmc-sh-thought" }, [
         el("summary", { class: "mmc-sh-thought-head", text: t("Thought") }),
@@ -1616,6 +1749,115 @@ export class StagehandWindow {
       ]),
       ...(item.made ? [el("div", { class: "mmc-sh-cards" }, item.made.map((made) => this.drawMade(made)))]
         : thumbs(item.pictures, t("What Stagehand looked at"))),
+    ]);
+  }
+
+  // ---- what can be done with a message ------------------------------------------------
+
+  /** A message's row of small doors, under it: shown on hover and to the
+   *  keyboard, and always under the newest. */
+  acts(buttons) {
+    return el("div", { class: "mmc-sh-acts" }, buttons.filter(Boolean));
+  }
+
+  actButton(path, label, title, onclick, disabled = false) {
+    return el("button", { class: "mmc-sh-act", "aria-label": label, title, onclick, disabled }, [glyph(path, 15)]);
+  }
+
+  /** Copy these words; the door says it did for a moment. */
+  copyButton(text, label) {
+    const button = this.actButton(ACT.copy, label, label, async () => {
+      const done = await copyText(text);
+      button.replaceChildren(glyph(done ? ACT.done : ACT.failed, 15));
+      button.title = done ? t("Copied") : t("Could not copy");
+      button.classList.toggle("done", done);
+      clearTimeout(button.timer);
+      button.timer = setTimeout(() => { button.replaceChildren(glyph(ACT.copy, 15)); button.title = label; button.classList.remove("done"); }, 1400);
+    });
+    return button;
+  }
+
+  /** What ends the newest turn, once it is over: ask it again, and undo what
+   *  it did where the surface has no undo of its own. A failure's line has
+   *  doors of its own, so it gets only the undo. -> the row, or null. */
+  turnBar(last) {
+    const asked = this.talk.lastAsked;
+    const retry = asked && last?.kind !== "error" && this.talk.editable(asked);
+    const undo = this.talk.undo || this.talk.preUndo;
+    if (!retry && !undo) return null;
+    this.turnRow ??= el("div", { class: "mmc-sh-turnbar" });
+    this.turnRow.replaceChildren(...[
+      retry ? el("button", { class: "mmc-sh-quietbtn mmc-sh-retry", title: this.talk.canRestore(asked)
+        ? t("Ask your last message again. The piece is put back as it was when you sent it, and Stagehand starts over from there.")
+        : t("Ask your last message again. Stagehand's answer is taken out of the conversation and it starts over."),
+      onclick: () => this.talk.retryLast() }, [glyph(ACT.retry, 14), el("span", { text: t("Retry") })]) : null,
+      undo ? el("button", { class: "mmc-sh-quietbtn", text: t("Undo what it did"),
+        title: t("Puts the piece and the pre-stage back as they were before the last message."), onclick: () => this.talk.undoLast() }) : null,
+    ].filter(Boolean));
+    return this.turnRow;
+  }
+
+  /** Turn a message of the person's into a field to rewrite it in. */
+  startEditing(item) {
+    if (!this.talk.editable(item)) return;
+    this.editing = item;
+    this.editText = item.text;
+    this.editRestore = this.talk.canRestore(item);
+    this.render();
+    const field = this.log.querySelector(".mmc-sh-editfield");
+    if (field) {
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(field.value.length, field.value.length);
+      field.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  stopEditing() {
+    if (!this.editing) return;
+    this.editing = null;
+    this.render();
+    focusEnd(this.box.root);
+  }
+
+  /** Send the rewritten message in place of the old one. */
+  submitEdit() {
+    const item = this.editing;
+    const words = String(this.editText ?? "").trim();
+    if (!item || !words || this.talk.working) return;
+    const restore = this.editRestore && this.talk.canRestore(item);
+    this.editing = null;
+    if (this.talk.rewind(item, words, { restore }) === null) this.render();
+  }
+
+  /** The field a message is rewritten in, with what it carries kept above it. */
+  drawEditor(item, files) {
+    const { working } = this.talk;
+    const send = el("button", { class: "mmc-sh-btn primary", text: t("Send"), onclick: () => this.submitEdit(),
+      disabled: working || !refinerRequest().model || !String(this.editText ?? "").trim() });
+    const fit = () => { field.style.height = "auto"; field.style.height = `${Math.min(field.scrollHeight, 240)}px`; };
+    const field = el("textarea", { class: "mmc-sh-editfield", rows: 1, "aria-label": t("Your message, to edit"),
+      oninput: (event) => { this.editText = event.target.value; send.disabled = working || !event.target.value.trim(); fit(); },
+      onkeydown: (event) => {
+        // The message box's rule: ComfyUI's shortcuts do not fire while typing.
+        event.stopPropagation();
+        if (event.key === "Escape") { event.preventDefault(); this.stopEditing(); return; }
+        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); this.submitEdit(); }
+      } });
+    field.value = this.editText ?? "";
+    requestAnimationFrame(fit);
+    const restore = this.talk.canRestore(item) ? el("label", { class: "mmc-sh-editrestore" }, [
+      el("input", { type: "checkbox", checked: this.editRestore, onchange: (event) => { this.editRestore = event.target.checked; } }),
+      el("span", { text: t("Put the piece back as it was when I sent this") }),
+    ]) : null;
+    return el("div", { class: "mmc-sh-editor" }, [
+      ...files,
+      field,
+      restore,
+      el("div", { class: "mmc-sh-editrow" }, [
+        el("span", { class: "mmc-sh-editnote", text: t("What came after this message is taken out of the conversation.") }),
+        el("button", { class: "mmc-sh-btn", text: t("Cancel"), onclick: () => this.stopEditing() }),
+        send,
+      ]),
     ]);
   }
 

@@ -299,7 +299,7 @@ def _sweep(root):
 
 
 def turn(session, model, messages, tools, seen, backend="remote", eject=False, reasoning=None,
-         root=None, ask=None, write=None, fenced=False, heard=None, family=None, film=None):
+         root=None, ask=None, write=None, fenced=False, heard=None, family=None, film=None, rewound=False):
     """One exchange -> the reply, as a chat-completions server gives one.
 
     `ask(model, conversation, tools, reasoning=, held=)` is a server asked with
@@ -323,6 +323,11 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
     `family` is the family on the person's screen; its light card goes after
     the system prompt (`prompt`). `film` is the film's video family, sent when
     it differs from the screen's (the pre-stage); its card goes in too.
+
+    `rewound` says the person edited or retried an earlier message, so the
+    browser cut the conversation back to `seen` messages before adding the new
+    one. The log is told where, and counts from there again: otherwise it would
+    wait for the conversation to grow past where it was before the cut.
     """
     if not SESSION.fullmatch(session):
         raise ValueError("bad session id")
@@ -340,7 +345,8 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
         if backend != "remote" and write is None:
             raise refine.RefineError("a model in ComfyUI is asked on ComfyUI's queue")
         body = _exchange(state, session, model, messages, tools, seen, backend, reasoning,
-                         root or log_root(), ask or refine_remote.converse, held, write, fenced, heard, family, film)
+                         root or log_root(), ask or refine_remote.converse, held, write, fenced, heard, family, film,
+                         rewound)
         over = not body["choices"][0]["message"].get("tool_calls")
         return body
     finally:
@@ -353,7 +359,8 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
             refine_remote.unload(model)
 
 
-def _exchange(state, session, model, messages, tools, seen, backend, reasoning, root, ask, held, write, fenced, heard, family=None, film=None):
+def _exchange(state, session, model, messages, tools, seen, backend, reasoning, root, ask, held, write, fenced, heard, family=None, film=None,
+              rewound=False):
     folder = os.path.join(root, session)
     new = not os.path.isdir(folder)
     os.makedirs(folder, exist_ok=True)
@@ -364,6 +371,9 @@ def _exchange(state, session, model, messages, tools, seen, backend, reasoning, 
             log.write(json.dumps({"at": time.time(), "kind": kind, **entry}, ensure_ascii=False) + "\n")
             log.flush()
 
+        if rewound:
+            write_log("rewound", to=int(seen))
+            state.logged = min(state.logged, int(seen))
         start = max(int(seen), state.logged)
         if state.memory is None:
             # Taken once, so the front of the conversation holds still; what

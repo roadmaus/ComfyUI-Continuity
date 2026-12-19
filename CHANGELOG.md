@@ -6,6 +6,14 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stagehand's chat lets you edit, retry and copy messages, and draws its markdown properly.** Every message
+now has a Copy button, and its text can be selected. You can edit any of your own messages, or press Up in an
+empty box to edit the last one. Sending the edit removes that message and everything after it, and the
+conversation goes on from there with the same attachments. If the message was sent in this session, you can
+also put the piece and the pre-stage back to how they were when you sent it. Retry under the newest answer
+asks your last message again. Lists in replies have their bullets and numbers back, which ComfyUI's
+stylesheet had removed, and a reply shows as markdown while it is still being written.
+
 **Clearing the pre-stage takes its last still away from Stagehand too.** Clear emptied the prompt and the
 references but left the finished still on the stage, and Stagehand reads the pre-stage's picture from there,
 so the next conversation was still shown the last thing you made. Clear now takes the still off the stage as
