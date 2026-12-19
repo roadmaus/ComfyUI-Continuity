@@ -305,7 +305,7 @@ check("...with nothing to save and no node to save with, and a LoRA to hang for 
 check("...under a tab per family, the piece's first", (made.get("tabs") or [])[:3],
       ["MiniMax H3 this piece", "LTX 2.5", "Krea 2"])
 check("the page's legends are sentences", made.get("legends"),
-      ["Who they are", "What a picture cannot say", "Made out of"])
+      ["Who they are", "What a picture cannot say", "How they look", "Made out of"])
 
 card = report.get("card") or {}
 check("the card's facts name the file", card.get("facts"), ["refmod:vanellope_example"])
