@@ -33,6 +33,7 @@ import { EVENT as LIBRARY_EVENT, loadLibrary, previewUrl, writeLibrary } from ".
 import { openPicker } from "./picker.js";
 import { openLoupe } from "./loupe.js";
 import { findingsOf } from "./stagehandcheck.js";
+import { PERSONA, attachedPersona, attachPersona, onPersonas, personas, readPersonas } from "./personas.js";
 import { followRender } from "./stagehandrender.js";
 import { remoteStatus, openSettings as openRefinerSettings } from "./refine.js";
 import { Transcript, failRow, failureOf, againWords, scaled, enlarge, PICTURE_EDGE } from "./talk.js";
@@ -133,6 +134,8 @@ export function statusOf(name, args = {}) {
     read_sampling: () => t("reading the sampler row"),
     ask_render: () => t("offering a render"),
     find_presets: () => t("looking through the presets"),
+    read_personas: () => t("reading the personas"),
+    save_persona: () => t("writing a persona"),
     use_preset: () => t("applying {name}", { name: args.name ?? "" }),
     save_preset: () => t("keeping the film as {name}", { name: args.name ?? "" }),
   }[name] ?? (() => t("working")))();
@@ -217,6 +220,8 @@ export function lineOf(name, args = {}, content = "", set = "") {
     read_prompt: () => (args.shot == null ? t("Read what the model is given") : t("Read what the model is given for shot {n}", shot)),
     read_sampling: () => t("Read the sampler row"),
     ask_render: () => t("Offered a render"),
+    read_personas: () => t("Read the personas"),
+    save_persona: () => t("Saved the persona {name}", { name: args.name ?? args.id ?? "" }),
     find_presets: () => (args.query ? t("Looked for presets: {query}", { query: args.query }) : t("Looked through the presets")),
     use_preset: () => (args.shot == null ? t("Applied {name}", { name: args.name ?? "" }) : t("Applied {name} to shot {n}", { name: args.name ?? "", n: args.shot })),
     save_preset: () => t("Kept the film as {name}", { name: args.name ?? "" }),
@@ -296,6 +301,7 @@ export class Talk {
     this.before = new WeakMap();
     this.hand = this.fresh();
     if (!memorySwitch.read) readMemorySwitch();
+    readPersonas();
   }
 
   /** Which piece this is, as a saved conversation remembers it: its first
@@ -386,6 +392,9 @@ export class Talk {
       windowState: () => [this.news, this.refusedLine()].filter(Boolean).join(" "),
       screen: () => this.bench?.agentScreen?.() ?? null,
       checking: () => checkingOn(),
+      // Attached on the machine, not to the conversation: whoever is attached
+      // when a message is sent answers it.
+      persona: () => attachedPersona(),
       // Memory switched off in the panel takes its tools away as its chip does.
       allowed: () => (memorySwitch.on ? this.allowed : { ...this.allowed, memory: false }),
       told: (event) => this.heard(event),
@@ -770,7 +779,7 @@ export class Talk {
    *  person wants something changed, let the model change it. Waits for
    *  whatever is being worked on; a conversation left behind is not checked. */
   async checkRender(made, session) {
-    if (this.hand.session !== session || !refinerRequest().model || !checkingOn()) return;
+    if (this.hand.session !== session || !refinerRequest().model || !(checkingOn() || this.hand.judging())) return;
     if (this.working) {
       const wait = () => {
         if (this.working) return;
@@ -780,7 +789,8 @@ export class Talk {
       this.listeners.add(wait);
       return;
     }
-    this.items.push({ kind: "note", text: t("The render landed. Checking it.") });
+    this.items.push({ kind: "note", text: checkingOn() ? t("The render landed. Checking it.")
+      : t("The render landed. {name} is looking at it.", { name: attachedPersona()?.name ?? "" }) });
     this.win?.restore();
     await this.run(async () => {
       const outcome = await this.hand.checkRender(made);
@@ -1093,6 +1103,16 @@ export class StagehandWindow {
     this.allows = el("div", { class: "mmc-sh-allows", role: "group", "aria-label": t("What Stagehand may do here"), hidden: true });
     this.allowButton = el("button", { class: "mmc-sh-quietbtn", "aria-expanded": "false",
       onclick: () => { this.allows.hidden = !this.allows.hidden; this.allowButton.setAttribute("aria-expanded", String(!this.allows.hidden)); } });
+    // Who it works as: the persona attached, and a chip per persona to attach
+    // another, behind one control as the groups are.
+    this.personaStrip = el("div", { class: "mmc-sh-allows mmc-sh-personas", role: "group", "aria-label": t("Who Stagehand works as"), hidden: true });
+    this.personaButton = el("button", { class: "mmc-sh-quietbtn mmc-sh-personabtn", "aria-expanded": "false",
+      onclick: () => {
+        this.personaStrip.hidden = !this.personaStrip.hidden;
+        this.personaButton.setAttribute("aria-expanded", String(!this.personaStrip.hidden));
+        if (!this.personaStrip.hidden) readPersonas().then(() => this.renderPersona());
+      } });
+    onPersonas(() => this.renderPersona());
     this.modelName = el("span", { class: "mmc-sh-model" });
     this.changeButton = el("button", { class: "mmc-sh-quietbtn mmc-sh-modelbtn",
       onclick: () => this.openSettings(this.changeButton) }, [this.modelName]);
@@ -1147,11 +1167,12 @@ export class StagehandWindow {
       this.memoryPanel = el("nav", { class: "mmc-sh-history mmc-sh-memory", hidden: true, "aria-label": t("What Stagehand remembers") }),
       this.log,
       el("div", { class: "mmc-sh-foot" }, [
+        this.personaStrip,
         this.allows,
         el("div", { class: "mmc-sh-composer" }, [
           this.chips,
           this.box.root,
-          el("div", { class: "mmc-sh-row" }, [this.addButton, this.allowButton, this.changeButton, this.sendButton]),
+          el("div", { class: "mmc-sh-row" }, [this.addButton, this.personaButton, this.allowButton, this.changeButton, this.sendButton]),
         ]),
         this.note,
       ]),
@@ -1543,6 +1564,7 @@ export class StagehandWindow {
     this.restartButton.disabled = working || !this.talk.items.length;
     this.renderLog();
     this.renderAllows();
+    this.renderPersona();
     // The composer: free unless it is working, and shut only by having no
     // model. An open question can be answered by typing.
     const writable = Boolean(model) && (!working || Boolean(this.talk.pending));
@@ -1938,8 +1960,11 @@ export class StagehandWindow {
   /** What a check found. */
   drawReview(item) {
     const { found, name } = item;
+    const opinion = found.opinion ? [this.drawOpinion(name, found.opinion, item.file)] : [];
+    // Looked at by the persona alone: nothing was checked, and nothing is said about that.
+    if (found.skipped && opinion.length) return opinion[0];
     if (!found.checked) {
-      return el("div", { class: "mmc-sh-review" }, [el("div", { class: "mmc-sh-verdict", text: t("{name} was not checked: {why}", { name, why: found.why ?? "" }) })]);
+      return el("div", { class: "mmc-sh-review" }, [el("div", { class: "mmc-sh-verdict", text: t("{name} was not checked: {why}", { name, why: found.why ?? "" }) }), ...opinion]);
     }
     const { ok, missing, unlike, faults, notes } = findingsOf(found);
     const line = (mark, kind, words, where) => el("li", { class: kind }, [el("i", { "aria-hidden": "true", text: mark }),
@@ -1955,6 +1980,20 @@ export class StagehandWindow {
         ...notes.map((words) => line("?", "unsure", words)),
       ]),
       ...(found.frames ? [el("div", { class: "mmc-sh-quiet", text: t("Judged from frames, not from the video.") })] : []),
+      ...opinion,
+    ]);
+  }
+
+  /** What the persona attached thought of a result, in its own words. */
+  drawOpinion(name, opinion, file = "") {
+    if (opinion.failed) {
+      return el("div", { class: "mmc-sh-opinion" }, [el("div", { class: "mmc-sh-quiet", text: t("{persona} could not look at {name}: {why}", { persona: opinion.name, name, why: opinion.failed }) })]);
+    }
+    return el("div", { class: `mmc-sh-opinion${opinion.again ? " again" : ""}` }, [
+      el("div", { class: "mmc-sh-verdict" }, [el("span", { text: t(opinion.again ? "{persona} would make {name} again" : "{persona} would keep {name}", { persona: opinion.name, name }) }),
+        ...(file ? [el("button", { class: "mmc-sh-link", text: t("Look"), onclick: () => this.look(file, /\.(mp4|webm|mov|mkv)( \[\w+\])?$/i.test(file) ? "video" : "image") })] : [])]),
+      el("blockquote", { text: opinion.says }),
+      ...(opinion.again && opinion.change ? [el("div", { class: "mmc-sh-quiet", text: t("Would change: {change}", { change: opinion.change }) })] : []),
     ]);
   }
 
@@ -2030,6 +2069,10 @@ export class StagehandWindow {
   /** A family's name for a scope, from the list the panel last read. */
   scopeLabel(scope) {
     if (scope === "general") return t("General");
+    if (String(scope).startsWith("persona:")) {
+      const who = String(scope).slice("persona:".length);
+      return t("As {name}", { name: this.memory?.personas?.find((persona) => persona.id === who)?.label ?? personas()?.personas.find((persona) => persona.id === who)?.name ?? who });
+    }
     const id = String(scope).replace(/^family:/, "");
     return this.memory?.families?.find((family) => family.id === id)?.label ?? id;
   }
@@ -2081,7 +2124,8 @@ export class StagehandWindow {
       onclick: () => this.memoryDo(() => setMemoryOn(!memory.enabled), memory.enabled ? "The person switched memory off." : "The person switched memory on.") });
     const meter = el("span", { class: "mmc-sh-memmeter", title: t("How much of the room for memory is used") }, [
       el("i", { style: { width: `${Math.min(100, Math.round((100 * memory.used) / Math.max(1, memory.cap)))}%` } })]);
-    const scopes = [["general", t("General")], ...memory.families.map((family) => [`family:${family.id}`, family.label])];
+    const scopes = [["general", t("General")], ...(memory.personas ?? []).map((persona) => [`persona:${persona.id}`, t("As {name}", { name: persona.label })]),
+      ...memory.families.map((family) => [`family:${family.id}`, family.label])];
     const groups = scopes.map(([scope, label]) => [label, memory.entries.filter((entry) => entry.scope === scope)]).filter(([, rows]) => rows.length);
     const rows = groups.flatMap(([label, entries]) => [el("div", { class: "mmc-sh-group", text: label }),
       ...entries.map((entry) => this.memoryRow(entry))]);
@@ -2115,6 +2159,30 @@ export class StagehandWindow {
       el("button", { class: "mmc-sh-icon", "aria-label": t("Delete"), title: t("Delete"),
         onclick: () => this.memoryDo(() => forgetMemory(entry.id), `The person removed a memory: "${entry.text}".`) }, [glyph("M5 5l8 8M13 5l-8 8")]),
     ]);
+  }
+
+  /** Who it works as: the button names the persona attached, and the strip
+   *  has a chip for each, one lit. Pressing the lit one takes it off. The
+   *  change counts from the next message, in this conversation and every
+   *  other. */
+  renderPersona() {
+    const now = attachedPersona();
+    this.personaButton.textContent = now ? t("As {name}", { name: now.name }) : t("No persona");
+    this.personaButton.title = now ? [now.name, now.role].filter(Boolean).join(", ")
+      : t("Attach a persona: Stagehand then works as them, with their kit, their taste and their own memory.");
+    this.personaButton.classList.toggle("on", Boolean(now));
+    if (this.personaStrip.hidden) return;
+    const attach = (id) => attachPersona(id).then((attached) => {
+      const who = personas()?.personas.find((persona) => persona.id === attached);
+      // Only a conversation under way has to be told; a new one starts as them.
+      if (this.talk.hand.messages.length) this.talk.memoryNews(who ? `The person attached the persona ${who.name}: you work as them from here.` : "The person took the persona off: you are Stagehand again from here.");
+    }, (problem) => this.say(problem.message));
+    this.personaStrip.replaceChildren(
+      ...(personas()?.personas ?? []).map((persona) => el("button", { class: "mmc-sh-allow mmc-sh-persona", "aria-pressed": String(persona.id === now?.id), "data-persona": persona.id,
+        text: persona.name, title: [persona.role, ...persona.kit].filter(Boolean).join("\n"),
+        onclick: () => attach(persona.id === now?.id ? "" : persona.id) })),
+      el("button", { class: "mmc-sh-link", text: t("Edit personas"), title: t("Open the Library's Personas: make one, or change a card or a kit."),
+        onclick: () => this.openEntry({ category: PERSONA, id: now?.id ?? null }) }));
   }
 
   /** The chips: one per group of tools. Off, its tools are refused for the

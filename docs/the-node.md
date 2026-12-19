@@ -530,6 +530,48 @@ and the new shots and the joins that continue after a render started from its
 render card. It is off until you turn it on, and this browser remembers it.
 The check can be wrong in both directions, so look for yourself.
 
+### Personas
+
+A persona is somebody Stagehand works as: a director or a photographer with a
+way of working, a kit and a taste of their own. Four ship: **Vera**, a
+documentary photographer; **Marcus**, a studio and fashion photographer;
+**Ines**, a director of quiet drama; and **Jun**, a genre and music-video
+director. You make your own in the Library tab under **Personas**, or ask
+Stagehand for one ("make me a photographer who shoots night streets on fast
+film").
+
+The persona button in the message box (**No persona**, or **As Vera**) opens a
+chip per persona. Press one to attach it; press it again to take it off. A
+persona is attached on this machine, not in the workflow, and stays attached
+in every conversation until you take it off. The change counts from your next
+message.
+
+A persona has:
+
+- a **card**: how they work, write and speak, written to them ("You ...");
+- a **kit**: their camera, lenses, stock or grade, light and movement, a line
+  each. The kit is the persona's own and is not linked to library entries;
+- **what they judge a result by**, and what they reject;
+- **memory of their own**: what you correct while they are attached is saved
+  for that persona alone and listed on their page and in the Memory panel.
+
+With a persona attached, Stagehand writes more freely: what you leave open
+(framing, lens, light, mood) it decides from the persona's kit and taste and
+writes out in full. It answers in the persona's voice. It still makes a
+picture, changes the film or offers a render only when you ask.
+
+The persona also judges what it made. After each picture, and after a render
+started from its render card, a separate request shows the persona the result
+without the conversation and asks what they think. Their words appear in the
+conversation. Where they would make it again you are asked, with their change
+as an option; nothing is made again unless you choose it. **Judging** on a
+persona's page turns this off for that persona. It is independent of **Check
+its work**, which looks for faults and leaves taste out.
+
+Edit a persona's card or kit and send the next message to try the change. A
+shipped persona can be edited too; **Reset to the shipped one** puts it back.
+Personas live in the user directory, in `continuity/stagehand/personas.json`.
+
 ### Questions
 
 Where a choice is yours, Stagehand asks it as a card with options. Pick one,

@@ -37,7 +37,8 @@
 import { api } from "../../../scripts/api.js";
 import { JSON_HEADERS, viewUrl, loadLoraPrefs, compiledPrompt, probe } from "./api.js";
 import { t, language } from "./i18n.js";
-import { readQuestions, answeredText, checkedText, checkQuestion, checkChoice } from "./stagehandcheck.js";
+import { readQuestions, answeredText, checkedText, opinionText, checkQuestion, checkChoice } from "./stagehandcheck.js";
+import { loadPersonas, savePersona, personaLine } from "./personas.js";
 import { videoFamily } from "./manifest.js";
 import { keepSubject, leadWithStyle, styleLeadOf, listPresets, loadBody, savePreset, capturePiece, crossable as presetCrossable, applyToPiece, applyToShot, SECTION } from "./presets.js";
 import { STYLE, loadLibrary, search as searchLibrary, strays, withEntry, without, worn, writeLibrary } from "./library.js";
@@ -1873,10 +1874,12 @@ async function referenceList(wanted) {
 }
 
 /** The pictures a call made, as things to check: only where the person has
- *  switched checking on. Otherwise `check` is a tool they ask for. */
-const madeThings = (hand, args, ready) => (!hand.checking() ? [] : ready.made.slice(0, MOST_CHECKED).map((item, at) => ({
+ *  switched checking on, or a persona that judges is attached, which then
+ *  looks at them alone (`faults` false). Otherwise `check` is a tool they ask
+ *  for. */
+const madeThings = (hand, args, ready) => (!hand.checking() && !hand.judging() ? [] : ready.made.slice(0, MOST_CHECKED).map((item, at) => ({
   name: item.name, result: { url: ready.shown[at] }, file: item.file, references: ready.references,
-  made_from: ready.words, request: hand.lastWords, change: ready.edit,
+  made_from: ready.words, request: hand.lastWords, change: ready.edit, faults: hand.checking(),
 })).filter((thing) => thing.result.url));
 
 /** A tool's answer: what was said, then each picture small. */
@@ -2660,7 +2663,7 @@ async function memoryPost(path, body) {
   return answer;
 }
 
-const scopeWords = (scope) => (scope === "general" ? "general" : String(scope).replace(/^family:/, ""));
+const scopeWords = (scope) => (scope === "general" ? "general" : String(scope).startsWith("persona:") ? "persona" : String(scope).replace(/^family:/, ""));
 
 const MEMORY_TOOLS = {
   remember: {
@@ -2677,14 +2680,20 @@ Write one instruction in plain words, with the reason when it is not obvious. Us
 
 Args:
     text (str): One line, at most 300 characters.
-    scope (str): "general", or a family id (h3, krea2, moss, ...) for something about one model.
+    scope (str): "general", or a family id (h3, krea2, moss, ...) for something about one model, or "persona" for something about how the persona you are working as should work, write or judge (only while you work as one; it is then theirs alone).
 
 Returns:
     str: The entry with its id, or why it was not saved.`,
     properties: { text: { type: "string" }, scope: { type: "string" } },
     required: ["text", "scope"],
     ready: async (hand, args) => {
-      const { entry } = await memoryPost("add", { text: String(args.text ?? ""), scope: String(args.scope ?? ""), session: hand.session, agent: true });
+      let scope = String(args.scope ?? "").trim();
+      if (scope.toLowerCase() === "persona") {
+        const persona = hand.persona();
+        if (!persona) throw new Error('no persona is attached: the scope is "general" or a family id');
+        scope = `persona:${persona.id}`;
+      }
+      const { entry } = await memoryPost("add", { text: String(args.text ?? ""), scope, session: hand.session, agent: true });
       hand.memoryDone = { name: "remember", entry };
       return entry;
     },
@@ -2727,9 +2736,71 @@ Returns:
   },
 };
 
+/** A persona in full, as the model reads one. */
+function personaText(persona, attached) {
+  return [`${persona.id}: ${personaLine(persona)}${persona.id === attached ? " (attached: you are working as them)" : ""}`,
+    persona.card,
+    persona.kit.length ? `Kit:\n${persona.kit.map((line) => `- ${line}`).join("\n")}` : "No kit.",
+    persona.judges ? `Judges by: ${persona.judges}` : "Nothing said about what they judge by.",
+    persona.judging ? "" : "Does not judge results unless asked."].filter(Boolean).join("\n");
+}
+
+/** The personas Stagehand can work as (`creator/stagehand_personas.py`): the
+ *  Library's Personas page, for the model. The person attaches one; a tool
+ *  never does. */
+const PERSONA_TOOLS = {
+  read_personas: {
+    doc: `Read the personas there are: somebody you work as when the person attaches one, each with a way of working, a kit of their own and what they judge a result by. Without an id, every one in a line; with one, that persona in full.
+
+Args:
+    id (str, optional): The persona to read in full.
+
+Returns:
+    str: The personas, and which one is attached.`,
+    properties: { id: { type: "string" } },
+    ready: () => loadPersonas(),
+    run: (hand, draft, args, held) => {
+      const id = String(args.id ?? "").trim();
+      if (id) {
+        const persona = held.personas.find((one) => one.id === id);
+        if (!persona) throw new Error(`there is no persona "${id}": they are ${held.personas.map((one) => one.id).join(", ")}`);
+        return personaText(persona, held.attached);
+      }
+      return [...held.personas.map((one) => `${one.id}: ${personaLine(one)}${one.id === held.attached ? " (attached)" : ""}`),
+        held.attached ? "" : "None is attached."].filter(Boolean).join("\n");
+    },
+  },
+  save_persona: {
+    doc: `Make a persona, or change one: somebody you work as when the person attaches them, with a way of working, a kit of their own and a taste they judge results by. Only when the person asks for it ("make me a photographer who ...", "give Vera a longer lens"). A new one is kept in the Library's Personas and is not attached: the person attaches it there or in this window. A change to the one you are working as counts from your next reply on.
+
+Write the card to the persona, as "You ...": what they make, what they look for, how they write a picture or a shot (what they name first, what they leave out), and how they speak. Habits that can be followed, not praise: "nobody looks into the lens", not "a master of candid photography". A way of working, with a name of its own; not a real, named person. The kit is theirs: what they would carry, a line each, in plain words that suit any model. What they judge by is what they look for in a result and what they reject.
+
+Args:
+    id (str, optional): The persona to change, as read_personas gives it. Left out, a new one is made.
+    name (str, optional): Their name. Needed for a new one.
+    role (str, optional): What they are, in a few words: "documentary photographer".
+    card (str, optional): How they work, write and speak, said to them. At most 2400 characters. Needed for a new one.
+    kit (list[str], optional): Their kit, a line each: camera, lenses, stock or grade, light, movement. At most 10 lines. Given, it replaces the kit there was.
+    judges (str, optional): What they judge a result by, and what they reject. At most 800 characters.
+
+Returns:
+    str: The persona as it is now.`,
+    properties: { id: { type: "string" }, name: { type: "string" }, role: { type: "string" }, card: { type: "string" },
+      kit: { type: "array", items: { type: "string" } }, judges: { type: "string" } },
+    ready: async (hand, args) => {
+      const id = String(args.id ?? "").trim();
+      const given = Object.fromEntries(["name", "role", "card", "kit", "judges"].filter((key) => args[key] !== undefined && args[key] !== null).map((key) => [key, args[key]]));
+      if (!Object.keys(given).length) throw new Error("nothing to save: give the fields that change");
+      const persona = await savePersona(given, id || null, true);
+      return { persona, made: !id, attached: hand.persona()?.id ?? "" };
+    },
+    run: (hand, draft, args, { persona, made, attached }) => `${made ? "Made" : "Changed"}:\n${personaText(persona, attached)}${made ? "\nIt is in the Library's Personas, not attached. The person attaches it there, or with the persona chip in this window." : ""}`,
+  },
+};
+
 /** Every tool, by name. The order is the order they are listed and sent in. */
 const ALL_TOOLS = { load_tools: null, ...FILM_TOOLS, ...TOOLS, look_at, check, put_clip, ask_person, keep_cast, ...LORA_TOOLS, ...LIBRARY_TOOLS,
-  ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, load_model_skill, ...PRESET_TOOLS, ...RENDER_TOOLS, ...MEMORY_TOOLS };
+  ...PERSONA_TOOLS, ...PICTURE_TOOLS, ...SETTINGS_TOOLS, ...READ_TOOLS, load_model_skill, ...PRESET_TOOLS, ...RENDER_TOOLS, ...MEMORY_TOOLS };
 
 /**
  * What the person can allow or refuse in one conversation, and the tools each
@@ -2752,14 +2823,14 @@ export const GROUPS = {
   model: ["set_model", "set_route"],
   pictures: ["make_picture", "put_picture", "take_off", "change_picture"],
   loras: ["set_lora", "remove_lora"],
-  library: ["save_to_library", "make_category", "draw_library_preview"],
+  library: ["save_to_library", "make_category", "draw_library_preview", "save_persona"],
   render: ["ask_render"],
   memory: ["remember", "change_memory", "forget_memory"],
 };
 
 /** The tools that only read, in no group. */
 export const READ_ONLY = ["load_tools", "see_film", "see_shot", "see_set", "look_overview", "look_from", "look_through_camera", "look_at", "check",
-  "find_loras", "read_lora", "find_in_library", "read_settings", "read_prompt", "read_sampling", "load_model_skill", "find_presets", "ask_person"];
+  "find_loras", "read_lora", "find_in_library", "read_personas", "read_settings", "read_prompt", "read_sampling", "load_model_skill", "find_presets", "ask_person"];
 
 const GROUP_OF = Object.fromEntries(Object.entries(GROUPS).flatMap(([group, names]) => names.map((name) => [name, group])));
 
@@ -2837,6 +2908,8 @@ const INDEX = [
     save_to_library: "keep a phrase you wrote, or this look, in the library",
     make_category: "make a library category for something that fits none",
     draw_library_preview: "have an entry's preview drawn again",
+    read_personas: "read the personas you can be asked to work as, or one in full",
+    save_persona: "make a persona with a way of working, a kit and a taste of its own, or change one",
   }],
   ["Settings, presets and renders", {
     read_settings: "read the video model, frame, checkpoint route and seeds",
@@ -3038,14 +3111,16 @@ export function streamed(was, change) {
 
 export class Stagehand {
   constructor({ timeline, apply, request = refinerRequest, windowState = () => "", screen = () => null, told = () => {}, library = LIBRARY, shelves = SHELVES,
-    painter = () => null, seed = () => null, allowed = () => ({}), presets = PRESETS, question = null, checking = () => false }) {
+    painter = () => null, seed = () => null, allowed = () => ({}), presets = PRESETS, question = null, checking = () => false, persona = () => null }) {
     // `question(questions)`: put them to the person and wait; null where there
     // is nobody to ask.
     // `allowed()`: the conversation's groups, `{group: false}` for one refused.
     // `screen()`: what the person has open, `{name, text, pictures}` (the
     // `*Screen` functions), or null.
     // `checking()`: whether what is made is checked without being asked.
-    Object.assign(this, { timeline, apply, request, windowState, screen, told, library, shelves, painter, seed, allowed, presets, question, checking });
+    // `persona()`: the persona attached, `{id, name, judging}`, or null. Asked
+    // again for every message, so one attached meanwhile answers the next.
+    Object.assign(this, { timeline, apply, request, windowState, screen, told, library, shelves, painter, seed, allowed, presets, question, checking, persona });
     this.attached = [];     // what the person attached to messages: {name, file, clip, trim, crop}
     this.film = "";         // the finished film of the last render started here
     this.lastWords = "";    // the person's last message, which a check holds a result to
@@ -3077,6 +3152,12 @@ export class Stagehand {
    *  closes what it has out, and drops the model if the settings ask for that. */
   release() {
     api.fetchApi(`${ROUTE}/stop`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ session: this.session }) }).catch(() => {});
+  }
+
+  /** Whether a persona is attached that looks at what is made without being
+   *  asked (`creator/stagehand_review.py` `opinion`). */
+  judging() {
+    return this.persona()?.judging === true;
   }
 
   /** A picture made in this conversation, kept under the next name. The
@@ -3310,7 +3391,7 @@ export class Stagehand {
     let body;
     try {
       const asked = runJob(ROUTE, { session: this.session, ...this.asking, messages: this.messages, tools: tools(this.allowed(), loadedIn(this.messages)), seen: this.logged,
-        family: this.family(), film: this.filmFamily(), rewound: this.rewound === true },
+        family: this.family(), film: this.filmFamily(), persona: this.persona()?.id ?? null, rewound: this.rewound === true },
         { onQueued: (id) => { this.queued = id; } });
       // Left behind by a Stop, it still ends, and nobody is listening.
       asked.catch(() => {});
@@ -3350,9 +3431,11 @@ export class Stagehand {
     const { signal } = this.abort;
     signal.throwIfAborted();
     const { name, file, ...task } = thing;
+    // A persona that judges looks at it too, in a request of its own.
+    const persona = this.judging() ? this.persona().id : null;
     this.queued = null;
     try {
-      const asked = runJob(`${ROUTE}/review`, { session: this.session, ...this.asking, task: { ...task, language: language() } },
+      const asked = runJob(`${ROUTE}/review`, { session: this.session, ...this.asking, task: { ...task, language: language(), ...(persona ? { persona } : {}) } },
         { onQueued: (id) => { this.queued = id; } });
       asked.catch(() => {});
       return await Promise.race([asked, new Promise((_, reject) => {
@@ -3360,7 +3443,7 @@ export class Stagehand {
       })]);
     } catch (exc) {
       if (signal.aborted) throw signal.reason;
-      return { checked: false, why: String(exc.message ?? exc) };
+      return { checked: false, why: String(exc.message ?? exc), ...(task.faults === false ? { skipped: true } : {}) };
     } finally {
       this.queued = null;
     }
@@ -3376,19 +3459,27 @@ export class Stagehand {
       results.push({ name: thing.name, found });
       this.told({ kind: "checked", name: thing.name, file: thing.file ?? "", found });
     }
-    const lines = results.map(({ name, found }) => checkedText(name, found));
-    const lead = "Checked by a second viewer, which saw each at full size beside what was asked.";
+    // A result the persona looked at alone was not checked, and is not said
+    // to have been; one that could not be asked at all is.
+    const lines = results.flatMap(({ name, found }) => [
+      found.skipped && found.opinion ? "" : checkedText(name, found), opinionText(name, found.opinion)]).filter(Boolean);
+    const judged = results.some(({ found }) => found.opinion && !found.opinion.failed);
+    // The server half cuts older reports by how these two open (`creator/stagehand.py` `CHECKED`, `JUDGED`).
+    const lead = results.some(({ found }) => !found.skipped) ? "Checked by a second viewer, which saw each at full size beside what was asked."
+      : judged ? `Looked at again by you as ${this.persona()?.name ?? "the persona"}, apart from this conversation.` : "";
     const question = checkQuestion(results, t);
     if (!question) {
-      const all = results.every(({ found }) => found.checked);
-      return { fix: false, results, text: [lead, ...lines, all ? "Say in a sentence what you made; the person judges it." : ""].filter(Boolean).join("\n") };
+      const all = results.every(({ found }) => found.checked || found.skipped);
+      const close = judged ? "Say what you made and what you think of it, in your own voice and briefly. Make nothing again unless the person asks."
+        : all ? "Say in a sentence what you made; the person judges it." : "";
+      return { fix: false, results, text: [lead, ...lines, close].filter(Boolean).join("\n") };
     }
     if (!this.question) {
-      return { fix: false, results, text: [lead, ...lines, "Do not make it again on your own. Ask the person what to do with ask_person."].join("\n") };
+      return { fix: false, results, text: [lead, ...lines, "Do not make it again on your own. Ask the person what to do with ask_person."].filter(Boolean).join("\n") };
     }
     const [answer] = await this.askPerson([question]);
     const choice = checkChoice(question, answer);
-    return { fix: choice.fix, results, text: [lead, ...lines, choice.text].join("\n") };
+    return { fix: choice.fix, results, text: [lead, ...lines, choice.text].filter(Boolean).join("\n") };
   }
 
   /**
@@ -3430,8 +3521,10 @@ export class Stagehand {
           references: await shotReferences(timeline, 0), made_from: [timeline.prompt, ...timeline.segments.map((segment) => segment.prompt)].filter(Boolean).join("\n"), request: "" });
       }
       if (!things.length) return null;
+      // With checking off, the persona attached looks at them alone.
+      if (!this.checking()) for (const thing of things) thing.faults = false;
       const { fix, text: found } = await this.judge(things);
-      const report = `[From the app, not from the person. The render started from your card finished and was checked.]\n${found}`;
+      const report = `[From the app, not from the person. The render started from your card finished and was ${this.checking() ? "checked" : "looked at"}.]\n${found}`;
       return { fix, report: fix ? `${report}\nMake that change to the film and offer a render card. Change nothing else; this message asks for no pictures.` : report };
     } finally {
       this.abort = null;

@@ -21,6 +21,7 @@ import { css as refine } from "./styles/refine.js";
 import { css as prestage } from "./styles/prestage.js";
 import { css as presets } from "./styles/presets.js";
 import { css as library } from "./styles/library.js";
+import { css as personas } from "./styles/personas.js";
 import { css as fullscreen } from "./styles/fullscreen.js";
 import { css as bench } from "./styles/bench.js";
 import { css as control } from "./styles/control.js";
@@ -60,6 +61,7 @@ const CSS = [
   presets,
   // After the window it is a tab of, whose grid and cards it reshapes.
   library,
+  personas,
   // After the picker's: a bench rides on the picker's overlay and undoes the
   // three things a centred modal wants that a whole room does not. The shared
   // sheet is the room; the two after it are what each bench has of its own, so

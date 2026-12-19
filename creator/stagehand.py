@@ -7,10 +7,12 @@ not do: hold the server's key, and keep a log. There is one prompt,
 `prompts/stagehand/stagehand.txt`, and it goes in front of every exchange as it
 is, wherever the person is talking from: the browser sends one list of tools
 from everywhere, and says where the person is in the conversation itself.
-After the prompt comes the light card of the family on the person's screen,
-when that family has one (`stagehand_skills`, read from disk each exchange),
-and after that what is remembered about the person (`stagehand_memory`),
-taken once when the conversation starts so the front holds still.
+After the prompt comes the persona Stagehand works as, when one is attached
+(`stagehand_personas`, read each exchange, so an edit of one counts from the
+next message), then the light card of the family on the person's screen, when
+that family has one (`stagehand_skills`, read from disk each exchange), and
+after that what is remembered about the person (`stagehand_memory`), taken
+once when the conversation starts so the front holds still.
 
 **Two ways of asking.** A server is asked with native tool calls: the
 conversation goes as the browser holds it, with the tools as `tools`. A model
@@ -40,7 +42,7 @@ import shutil
 import threading
 import time
 
-from . import refine_remote, stagehand_clip, stagehand_memory, stagehand_skills
+from . import refine_remote, stagehand_clip, stagehand_memory, stagehand_personas, stagehand_skills
 from .families import refine
 
 SESSION = re.compile(r"[a-z0-9-]{4,64}")
@@ -62,6 +64,8 @@ CLIPS_KEPT = 2
 # A check's report starts with `CHECKED` (written by `web/creator/stagehand.js`).
 CHECKS_KEPT = 2
 CHECKED = "Checked by a second viewer"
+# What a persona thought of a result, where it looked at it alone, starts so.
+JUDGED = "Looked at again by you as"
 EARLIER_CHECK = "(it was checked; what was found is no longer shown)"
 
 NO_VIDEO = "This server cannot play video; Stagehand's model is shown frames of a clip instead."
@@ -211,22 +215,25 @@ def system():
     return _read["system"]
 
 
-def prompt(family=None, memory=None, film=None):
-    """The system text of one exchange: the prompt, then the card of the
-    family the person is working with, read from disk now
-    (`stagehand_skills`), then what is remembered about the person
-    (`stagehand_memory`): the general entries and the family's own. A family
-    with no card, and no memory, add nothing. `film` is the film's video
-    family when the screen's is another (the pre-stage): its card goes in
-    beside the still family's, for when a picture is to be animated."""
+def prompt(family=None, memory=None, film=None, persona=None):
+    """The system text of one exchange: the prompt, then the persona Stagehand
+    works as (`stagehand_personas.block`), then the card of the family the
+    person is working with, read from disk now (`stagehand_skills`), then what
+    is remembered about the person (`stagehand_memory`): the general entries,
+    the family's own and the persona's own. A family with no card, no persona
+    and no memory add nothing. `film` is the film's video family when the
+    screen's is another (the pre-stage): its card goes in beside the still
+    family's, for when a picture is to be animated. `persona` is one as
+    `stagehand_personas.find` gives it."""
     card = stagehand_skills.card(family, film=film) if family or film else ""
+    role = stagehand_personas.block(persona) if persona else ""
     kept = ""
     if memory:
         try:
-            kept = stagehand_memory.block(memory, family)
+            kept = stagehand_memory.block(memory, family, persona=persona)
         except Exception:  # the registry could not be read: say it without labels
-            kept = stagehand_memory.block(memory, family, {})
-    return "\n\n".join(part for part in (system(), card, kept) if part)
+            kept = stagehand_memory.block(memory, family, {}, persona=persona)
+    return "\n\n".join(part for part in (system(), role, card, kept) if part)
 
 
 def fenced_prompt():
@@ -299,7 +306,8 @@ def _sweep(root):
 
 
 def turn(session, model, messages, tools, seen, backend="remote", eject=False, reasoning=None,
-         root=None, ask=None, write=None, fenced=False, heard=None, family=None, film=None, rewound=False):
+         root=None, ask=None, write=None, fenced=False, heard=None, family=None, film=None, rewound=False,
+         persona=None):
     """One exchange -> the reply, as a chat-completions server gives one.
 
     `ask(model, conversation, tools, reasoning=, held=)` is a server asked with
@@ -324,6 +332,9 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
     the system prompt (`prompt`). `film` is the film's video family, sent when
     it differs from the screen's (the pre-stage); its card goes in too.
 
+    `persona` is the id of the persona attached, or None; it is read now, so
+    one edited since the last message is the one that answers.
+
     `rewound` says the person edited or retried an earlier message, so the
     browser cut the conversation back to `seen` messages before adding the new
     one. The log is told where, and counts from there again: otherwise it would
@@ -346,7 +357,7 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
             raise refine.RefineError("a model in ComfyUI is asked on ComfyUI's queue")
         body = _exchange(state, session, model, messages, tools, seen, backend, reasoning,
                          root or log_root(), ask or refine_remote.converse, held, write, fenced, heard, family, film,
-                         rewound)
+                         rewound, persona)
         over = not body["choices"][0]["message"].get("tool_calls")
         return body
     finally:
@@ -360,7 +371,7 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
 
 
 def _exchange(state, session, model, messages, tools, seen, backend, reasoning, root, ask, held, write, fenced, heard, family=None, film=None,
-              rewound=False):
+              rewound=False, persona=None):
     folder = os.path.join(root, session)
     new = not os.path.isdir(folder)
     os.makedirs(folder, exist_ok=True)
@@ -382,9 +393,10 @@ def _exchange(state, session, model, messages, tools, seen, backend, reasoning, 
                 state.memory = stagehand_memory.snapshot(root)
             except OSError:
                 state.memory = []
-        front = prompt(family, state.memory, film)
+        front = prompt(family, state.memory, film, stagehand_personas.find(persona, root))
         # Again when the tools changed (the render chip takes one out), or the
-        # system text did (another family's card, or a card edited on disk).
+        # system text did (another family's card, a card edited on disk, or
+        # another persona).
         names = ",".join(str((tool.get("function") or {}).get("name", "")) for tool in tools if isinstance(tool, dict))
         if not start or state.tools != names or state.system != front:
             write_log("tools", backend=backend, model=model, system=front, tools=tools)
@@ -537,11 +549,15 @@ def _fewer_checks(messages):
     """The conversation with what the older checks found cut to a line.
 
     A check's report ends in what the person chose to have done about it, which
-    stops being an instruction once it has been followed.
+    stops being an instruction once it has been followed. What a persona
+    thought of a result (`JUDGED`) is a report of the same kind.
     """
+    def marked(text):
+        places = [text.find(mark) for mark in (CHECKED, JUDGED)]
+        return min((place for place in places if place >= 0), default=-1)
+
     def cut(text):
-        head, found, _ = text.partition(CHECKED)
-        return head + EARLIER_CHECK if found else text
+        return text[:marked(text)] + EARLIER_CHECK if marked(text) >= 0 else text
 
     def texts(message):
         content = message.get("content")
@@ -550,7 +566,7 @@ def _fewer_checks(messages):
         return [part.get("text", "") for part in content or [] if part.get("type") == "text"]
 
     checked = [at for at, message in enumerate(messages)
-               if message.get("role") == "tool" and any(CHECKED in text for text in texts(message))]
+               if message.get("role") == "tool" and any(marked(text) >= 0 for text in texts(message))]
     older = set(checked[:-CHECKS_KEPT])
     if not older:
         return messages

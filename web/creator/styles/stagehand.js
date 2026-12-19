@@ -178,6 +178,16 @@ summary.mmc-sh-thought-head { cursor: pointer; }
 .mmc-sh-allow { height: 24px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--mmc-edge); background: none; color: var(--mmc-dim);
   font: inherit; font-size: calc(11.5px * var(--mmc-type)); cursor: pointer; text-decoration: line-through; }
 .mmc-sh-allow[aria-pressed="true"] { background: var(--mmc-wash); color: var(--mmc-strong); text-decoration: none; }
+/* Who it works as: the button is lit while a persona is attached, and a
+   persona's chip is never struck through, since the others are not refused. */
+.mmc-sh-personabtn.on { color: var(--mmc-accent); }
+.mmc-sh-persona { text-decoration: none; }
+.mmc-sh-persona[aria-pressed="true"] { border-color: var(--mmc-accent); color: var(--mmc-accent); }
+/* What the persona thought of a result: its words, set apart from a check's findings. */
+.mmc-sh-opinion { display: flex; flex-direction: column; gap: 6px; padding: 9px 12px; border-left: 2px solid var(--mmc-role-voice); }
+.mmc-sh-opinion.again { border-left-color: var(--mmc-accent); }
+.mmc-sh-review > .mmc-sh-opinion { padding: 6px 0 0; border-left: 0; border-top: 1px solid var(--mmc-line); }
+.mmc-sh-opinion blockquote { margin: 0; color: var(--mmc-text); font-style: italic; overflow-wrap: anywhere; }
 .mmc-sh-chips[hidden], .mmc-sh-note[hidden] { display: none; }
 .mmc-sh-chip { display: flex; align-items: center; gap: 7px; max-width: 100%; padding: 3px 4px; border-radius: calc(8px * var(--mmc-round)); background: var(--mmc-wash); font-size: calc(12px * var(--mmc-type)); }
 .mmc-sh-chip img { width: 40px; height: 30px; border-radius: calc(4px * var(--mmc-round)); object-fit: cover; }

@@ -91,6 +91,8 @@ checked = [{"role": "tool", "tool_call_id": str(n), "content": f"Made p{n}.\n\n{
 checked[0] = {**checked[0], "content": [{"type": "text", "text": checked[0]["content"]}]}
 kept = stagehand.thinned(checked)
 assert kept[0]["content"][0]["text"] == f"Made p0.\n\n{stagehand.EARLIER_CHECK}", kept[0]
+judged = [{"role": "tool", "tool_call_id": str(n), "content": f"Made p{n}.\n\n{stagehand.JUDGED} Vera. p{n}: posed."} for n in range(3)]
+assert stagehand._fewer_checks(judged)[0]["content"] == f"Made p0.\n\n{stagehand.EARLIER_CHECK}", "a persona's older opinions are cut the same way"
 assert kept[1] == checked[1] and kept[2] == checked[2]
 
 # ---- whether a server sees video ------------------------------------------------
@@ -176,5 +178,46 @@ with tempfile.TemporaryDirectory() as root:
     review.review("2026-check", "m", task, ask=checker(said("A woman."), said(json.dumps(good))), root=root)
     line = json.loads(open(os.path.join(root, "2026-check", "log.jsonl")).read())
     assert line["kind"] == "review" and line["found"]["passed"]
+
+# ---- a persona's opinion ---------------------------------------------------------
+
+personas = pkg.stagehand_personas
+vera = personas.find("vera", tempfile.gettempdir() + "/no-such-folder")
+assert vera and vera["name"] == "Vera"
+think = {"says": "The light has no source. She is posing.", "again": True, "change": "light her from the shop window only"}
+took.clear()
+got = review.opinion(task, vera, ask=checker(said(json.dumps(think))), model="m")
+assert got == {"name": "Vera", **think}, got
+system_text, user = took[0][0][0]["content"], took[0][0][1]["content"]
+assert system_text.startswith("You are Vera, documentary photographer.") and "35mm rangefinder" in system_text
+assert "What you judge a result by:" in system_text and '"again"' in system_text and "{thing}" not in system_text
+assert user[0]["type"] == "image_url" and "red umbrella" in user[-1]["text"] and "Mara in the rain" in user[-1]["text"]
+assert len(took[0][0]) == 2, "none of the conversation goes with it"
+took.clear()
+kept = review.opinion(task, vera, ask=checker(said(json.dumps({"says": "Good.", "again": False, "change": "more grain"}))), model="m")
+assert kept["again"] is False and kept["change"] == "", "a change is only kept with again"
+took.clear()
+assert "failed" in review.opinion(task, vera, ask=checker(said("Lovely!")), model="m"), "no object is no opinion"
+wrote.clear()
+got = review.opinion(clip_task, vera, write=lambda system, turns: wrote.append((system, turns)) or json.dumps(think), video=False)
+assert got["again"] and len(wrote[0][1][0]["images"]) == clips.FRAMES and "a clip" in wrote[0][0]
+
+with tempfile.TemporaryDirectory() as root:
+    took.clear()
+    found = review.review("2026-judge", "m", {**task, "persona": "vera"},
+                          ask=checker(said("A woman."), said(json.dumps(good)), said(json.dumps(think))), root=root)
+    assert found["passed"] and found["opinion"]["change"] == think["change"], found
+    assert len(took) == 3, "the check's two requests, then the persona's"
+    took.clear()
+    found = review.review("2026-judge", "m", {**task, "persona": "vera", "faults": False},
+                          ask=checker(said(json.dumps(think))), root=root)
+    assert found["checked"] is False and found["skipped"] and found["opinion"]["again"], found
+    assert len(took) == 1, "with checking off the persona judges alone"
+    took.clear()
+    found = review.review("2026-judge", "m", {**task, "persona": "nobody", "faults": False},
+                          ask=checker(said("A woman."), said(json.dumps(good))), root=root)
+    assert found["checked"] and "opinion" not in found, "a persona that is gone leaves the check"
+    lines = [json.loads(line) for line in open(os.path.join(root, "2026-judge", "log.jsonl"))]
+    assert lines[0]["persona"] == "vera" and "persona" not in lines[2]
 
 print("all stagehand review tests passed")

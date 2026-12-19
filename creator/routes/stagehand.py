@@ -9,7 +9,8 @@ import json
 from aiohttp import web
 from server import PromptServer
 
-from .. import jobs, models as core_models, refine_local, stagehand, stagehand_memory, stagehand_review, stagehand_skills
+from .. import (jobs, models as core_models, refine_local, stagehand, stagehand_memory, stagehand_personas, stagehand_review,
+                stagehand_skills)
 from ..families import refine
 from ..guard import same_origin
 
@@ -62,6 +63,12 @@ def _film(body):
     return film if isinstance(film, str) and film else None
 
 
+def _persona(body):
+    """The id of the persona attached, or None."""
+    persona = body.get("persona")
+    return persona if isinstance(persona, str) and persona else None
+
+
 def _local(body):
     """One exchange on the model in ComfyUI. -> the reply, as a server gives one.
 
@@ -72,7 +79,7 @@ def _local(body):
     write = _writer(body, stagehand.FENCED_TEMPERATURE, heard)
     return stagehand.turn(body["session"], body["model"], body["messages"], body["tools"], int(body["seen"]),
                           backend="local", write=write, heard=heard, family=_family(body), film=_film(body),
-                          rewound=body.get("rewound") is True)
+                          rewound=body.get("rewound") is True, persona=_persona(body))
 
 
 def _job(body):
@@ -133,11 +140,12 @@ async def review(request):
 @PromptServer.instance.routes.post("/continuity/stagehand")
 @same_origin
 async def take_turn(request):
-    """`{session, backend, model, device, eject, messages, tools, seen, family, film, rewound, client_id}`
+    """`{session, backend, model, device, eject, messages, tools, seen, family, film, persona, rewound, client_id}`
     -> an id, and the reply on the socket. `family` is the family on the
     person's screen, whose light card goes in front (`stagehand_skills`);
     `film` the film's video family, whose card goes in beside it on the
-    pre-stage.
+    pre-stage; `persona` the id of the persona attached
+    (`stagehand_personas`).
 
     As a chat turn is answered, and for its reasons (`jobs.py`). A server is off
     the queue: `{"answer_id": id}`, and the reply as `mmc_answer`, since a model
@@ -169,7 +177,7 @@ async def take_turn(request):
     answer_id = jobs.answer_later(
         lambda: stagehand.turn(session, model, messages, tools, seen, backend=backend,
                                eject=body.get("eject") is True, heard=heard, family=_family(body), film=_film(body),
-                               rewound=body.get("rewound") is True),
+                               rewound=body.get("rewound") is True, persona=_persona(body)),
         body.get("client_id"), (refine.RefineError, ValueError))
     return web.json_response({"answer_id": answer_id})
 
@@ -299,12 +307,13 @@ def _memory_state():
     families = stagehand_memory.known_families()
     return {"enabled": data["enabled"], "entries": data["entries"],
             "used": stagehand_memory.used(data["entries"], families), "cap": stagehand_memory.TOKENS_MAX,
-            "families": [{"id": ident, "label": label} for ident, label in families.items()]}
+            "families": [{"id": ident, "label": label} for ident, label in families.items()],
+            "personas": [{"id": ident, "label": name} for ident, name in stagehand_personas.known(root).items()]}
 
 
 @PromptServer.instance.routes.get("/continuity/stagehand/memory")
 async def memory_list(request):
-    """-> `{enabled, entries, used, cap, families}`."""
+    """-> `{enabled, entries, used, cap, families, personas}`."""
     return web.json_response(await _off_loop(_memory_state))
 
 
@@ -365,3 +374,56 @@ async def memory_restore(request):
 async def memory_enabled(request):
     """`{on}` -> `{enabled}`."""
     return await _memory_write(request, ("on",), lambda on, root: {"enabled": stagehand_memory.set_enabled(on is True, root)})
+
+
+# ---- personas --------------------------------------------------------------------
+#
+# Somebody Stagehand works as (`creator/stagehand_personas.py`). The Library
+# tab's Personas page and the window's persona chip both write through these.
+# The file sits beside the log, as memory's does.
+
+@PromptServer.instance.routes.get("/continuity/stagehand/personas")
+async def persona_list(request):
+    """-> `{personas, attached}`."""
+    return web.json_response(await _off_loop(lambda: stagehand_personas.state(stagehand.log_root())))
+
+
+@PromptServer.instance.routes.post("/continuity/stagehand/personas/save")
+@same_origin
+async def persona_save(request):
+    """`{persona, id?, agent?}` -> `{persona}`. Without `id` a new one; with
+    it, only the fields given change. `agent`: Stagehand made it."""
+    try:
+        body = await request.json()
+        persona, ident = body["persona"], body.get("id")
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return web.json_response({"error": "expected a JSON body"}, status=400)
+    origin = "stagehand" if body.get("agent") is True else "user"
+    try:
+        saved = await _off_loop(stagehand_personas.save, persona, stagehand.log_root(),
+                                ident if isinstance(ident, str) and ident else None, origin)
+    except ValueError as problem:
+        return web.json_response({"error": str(problem)}, status=400)
+    return web.json_response({"persona": saved})
+
+
+@PromptServer.instance.routes.post("/continuity/stagehand/personas/remove")
+@same_origin
+async def persona_remove(request):
+    """`{id}` -> `{removed, persona}`: one of the person's own is deleted, and
+    its memory with it; an edited shipped one goes back to what ships and
+    keeps its memory."""
+    def work(ident, root):
+        out = stagehand_personas.remove(ident, root)
+        if out["removed"]:
+            stagehand_memory.drop_scope(f"{stagehand_memory.PERSONA}{ident}", root)
+        return out
+
+    return await _memory_write(request, ("id",), work)
+
+
+@PromptServer.instance.routes.post("/continuity/stagehand/personas/attach")
+@same_origin
+async def persona_attach(request):
+    """`{id}` -> `{attached}`; "" attaches none."""
+    return await _memory_write(request, ("id",), lambda ident, root: {"attached": stagehand_personas.attach(ident, root)})

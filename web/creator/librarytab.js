@@ -20,6 +20,11 @@
 // does; Save waits for that and goes back to the cards. A new one is a draft
 // until it has a title and words, because the server draws a picture of it the
 // moment it exists.
+//
+// **Personas are in the rail too**, under the categories, though one is not an
+// entry: it is somebody Stagehand works as. While Personas is picked,
+// `PersonaShelf` (`personatab.js`) fills the bar, the cards, the right-hand
+// side and the page in this class's place.
 
 import { api } from "../../../scripts/api.js";
 import { el, icon } from "./dom.js";
@@ -27,6 +32,8 @@ import { t } from "./i18n.js";
 import { styleLeadOf } from "./presets.js";
 import { FAMILY_LABEL, PRESTAGE_ARCH_LABEL } from "./state.js";
 import { EVENT, STYLE, familyInUse, loadLibrary, previewFamilies, previewUrl, search, withEntry, without, worn, writeLibrary } from "./library.js";
+import { PERSONA } from "./personas.js";
+import { PersonaShelf } from "./personatab.js";
 
 const ALL = "all", PINNED = "fav";
 /** The most tags the strip offers; the search reads them all. */
@@ -68,12 +75,16 @@ export class LibraryTab {
     this.head = el("label", { class: "mmc-lib-model" });
     this.sheet = el("section", { class: "mmc-lib-page" });
     this.hear = ({ detail }) => this.heard(detail);
+    this.people = new PersonaShelf(this);
   }
+
+  /** Whether Personas is picked in the rail, and `PersonaShelf` draws. */
+  get onPeople() { return this.category === PERSONA; }
 
   /** Whether this class draws the window just now. */
   get active() { return this.host.scope === STYLE && this.category !== STYLE; }
   /** Whether an entry's page stands where the cards are. */
-  get editing() { return this.host.scope === STYLE && Boolean(this.draft ?? this.entry(this.opened)); }
+  get editing() { return this.host.scope === STYLE && (this.onPeople ? this.people.editing : Boolean(this.draft ?? this.entry(this.opened))); }
 
   get entries() { return this.data?.entries ?? []; }
   get kinds() { return this.data?.categories ?? []; }
@@ -111,6 +122,7 @@ export class LibraryTab {
       this.failed = error.message;
       this.host.say(t("Could not read the library — {error}", { error: error.message }));
     }
+    if (!quiet) await this.people.load();
     if (this.host.scope !== STYLE) return;
     this.host.ownStyles();
     if (!quiet) { this.redraw(); return; }
@@ -173,6 +185,11 @@ export class LibraryTab {
         this.host.renderInspector();
       } }),
       el("div", { class: "mmc-lib-rule" }),
+      el("div", { class: "mmc-lib-eyebrow", text: t("Stagehand") }),
+      el("div", { class: "mmc-lib-cats" }, [el("button", { class: "mmc-lib-cat", "data-category": PERSONA, "aria-selected": this.onPeople,
+        title: t("Who Stagehand works as: a way of working, a kit and a taste of their own"), onclick: () => this.go(PERSONA) },
+      [el("span", { class: "mmc-lib-cat-name" }, [el("span", { text: t("Personas") })]), el("span", { class: "mmc-lib-count", text: String(this.people.count) })])]),
+      el("div", { class: "mmc-lib-rule" }),
       el("div", { class: "mmc-lib-eyebrow", text: t("Origin") }),
       el("div", { class: "mmc-lib-origins" }, ["builtin", "user", "stagehand"].map(origin)),
       ...(this.data ? [el("div", { class: "mmc-lib-rule" }),
@@ -213,6 +230,7 @@ export class LibraryTab {
   /** The bar over the cards: the category, what its previews show, the search
    *  (the window's own), whose body, and a new entry. */
   renderBar() {
+    if (this.onPeople) return this.people.bar();
     const { kind } = this;
     const made = kind && kind.origin !== "builtin" ? kind : null;
     const shown = kind && t(kind.id === STYLE ? "A rendering look, one at a time" : SHOWN[kind.preview_preset] ?? "");
@@ -255,6 +273,7 @@ export class LibraryTab {
     this.form = null;
     this.armed = "";
     this.page = null;
+    this.people.leave();
     this.host.modal?.classList.remove("mmc-lib-editing");
   }
 
@@ -325,6 +344,7 @@ export class LibraryTab {
 
   /** The strip under the bar: all, pinned, the tags, and the previews there are none of yet. */
   shelves() {
+    if (this.onPeople) return [];
     const tags = new Map();
     for (const item of this.entries) {
       if (item.category === this.category) for (const tag of item.tags ?? []) tags.set(tag, (tags.get(tag) ?? 0) + 1);
@@ -353,6 +373,7 @@ export class LibraryTab {
 
   renderGrid() {
     this.syncs = [];
+    if (this.onPeople) { this.people.renderGrid(); return; }
     const rows = this.data ? this.visible() : [];
     const on = new Set(this.wornNow().map((item) => item.id));
     const { grid } = this.host;
@@ -493,6 +514,7 @@ export class LibraryTab {
 
   /** An entry's page over the cards, or the right-hand side beside them. */
   renderInspector() {
+    if (this.onPeople) { this.people.renderInspector(); return; }
     const held = this.draft ?? this.entry(this.opened);
     this.host.modal.classList.toggle("mmc-lib-editing", Boolean(held));
     if (held) { this.sheet.replaceChildren(...this.entryPage(held)); return; }

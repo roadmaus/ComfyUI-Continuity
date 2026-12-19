@@ -4,7 +4,9 @@ Spec: `specs/stagehand-memory-spec.md`. One file, `memory.json`, beside the
 conversation log (`stagehand.log_root()`, under ComfyUI's `user/`), holding
 short one-line entries. Each entry is `general` or belongs to one family
 (`family:<id>`), so a lesson about one model's prompting is only in front of
-the model when that family is on the person's screen.
+the model when that family is on the person's screen, or belongs to one
+persona (`persona:<id>`, `stagehand_personas`), and is in front of the model
+only while Stagehand works as that persona: a persona has memory of its own.
 
 The model writes entries itself (`remember`, `change_memory`, `forget_memory`
 in `web/creator/stagehand.js`), and the person sees every write in the chat
@@ -35,6 +37,7 @@ TEXT_MAX = 300
 TOKENS_MAX = 1500
 
 GENERAL = "general"
+PERSONA = "persona:"
 _ID = re.compile(r"m-[0-9a-f]{6}")
 _LOCK = threading.Lock()
 
@@ -114,12 +117,18 @@ def _clean_text(text):
     return text
 
 
-def scope_of(scope, families=None):
-    """`general`, a family id, or `family:<id>` -> the stored scope. Raises
-    for a family that is not registered: no free-form scopes."""
+def scope_of(scope, families=None, personas=None):
+    """`general`, a family id, `family:<id>` or `persona:<id>` -> the stored
+    scope. Raises for a family that is not registered, and for a persona
+    there is none of (`personas` is `{id: name}`): no free-form scopes."""
     scope = str(scope or "").strip()
     if scope.lower() == GENERAL:
         return GENERAL
+    if scope.startswith(PERSONA):
+        persona = scope[len(PERSONA):]
+        if persona not in (personas or {}):
+            raise ValueError(f'there is no persona "{persona}"')
+        return scope
     family = scope[len("family:"):] if scope.startswith("family:") else scope
     families = known_families() if families is None else families
     if family not in families:
@@ -131,52 +140,67 @@ def _family(scope):
     return scope[len("family:"):] if scope.startswith("family:") else None
 
 
+def _persona(scope):
+    return scope[len(PERSONA):] if scope.startswith(PERSONA) else None
+
+
+def known_personas(root):
+    """`{id: name}` of every persona there is."""
+    from . import stagehand_personas
+
+    return stagehand_personas.known(root)
+
+
 def _same(a, b):
     return " ".join(a.lower().split()) == " ".join(b.lower().split())
 
 
-def block(items, family, families=None):
+def block(items, family, families=None, persona=None):
     """The text that goes after the family card, or "" when there is nothing
-    to say. `items` are the entries, `family` the family on screen."""
+    to say. `items` are the entries, `family` the family on screen, `persona`
+    the persona Stagehand works as (`{id, name}`), whose own entries follow."""
     general = [entry for entry in items if entry["scope"] == GENERAL]
     own = [entry for entry in items if family and entry["scope"] == f"family:{family}"]
-    if not general and not own:
+    theirs = [entry for entry in items if persona and entry["scope"] == f"{PERSONA}{persona['id']}"]
+    if not general and not own and not theirs:
         return ""
     families = known_families() if families is None else families
     parts = [LEAD]
-    for title, rows in (("General", general), (families.get(family, family), own)):
+    for title, rows in (("General", general), (families.get(family, family), own),
+                        (f"As {persona['name']}" if persona else "", theirs)):
         if rows:
             parts.append(f"{title}:\n" + "\n".join(f"- [{entry['id']}] {entry['text']}" for entry in rows))
     return "\n\n".join(parts)
 
 
-def size(items, family, families=None):
+def size(items, family, families=None, persona=None):
     """Estimated tokens of `block`: characters over four."""
-    return len(block(items, family, families)) // 4
+    return len(block(items, family, families, persona)) // 4
 
 
 def _cost(items, scope, families):
     """The most the prompt can carry for `scope`: the general entries with
-    the heaviest family, or with `scope`'s own family."""
-    family = _family(scope)
-    if family:
-        return size(items, family, families)
-    heaviest = max((size(items, _family(entry["scope"]), families) for entry in items if _family(entry["scope"])), default=0)
-    return max(heaviest, size(items, None, families))
+    the heaviest family and the heaviest persona, or with `scope`'s own."""
+    present = {entry["scope"] for entry in items}
+    fams = [_family(scope)] if _family(scope) else [None, *(_family(one) for one in present if _family(one))]
+    pers = [_persona(scope)] if _persona(scope) else [None, *(_persona(one) for one in present if _persona(one))]
+    return max(size(items, family, families, {"id": persona, "name": persona} if persona else None)
+               for family in fams for persona in pers)
 
 
 def used(items, families=None):
-    """The most the prompt carries for any family: what the panel's meter shows."""
+    """The most the prompt carries for any family and persona: what the
+    panel's meter shows."""
     families = known_families() if families is None else families
     return _cost(items, GENERAL, families)
 
 
-def add(text, scope, session="", root=None, families=None):
+def add(text, scope, session="", root=None, families=None, personas=None):
     """Save one entry -> it. Refused when off, empty, too long, a duplicate in
     the same scope, or when the prompt would carry too much."""
     text = _clean_text(text)
     families = known_families() if families is None else families
-    scope = scope_of(scope, families)
+    scope = scope_of(scope, families, known_personas(root) if personas is None else personas)
     with _LOCK:
         data = load(root)
         if not data["enabled"]:
@@ -239,13 +263,13 @@ def remove(ident, root=None, agent=False):
     return entry
 
 
-def restore(entry, root=None, families=None):
+def restore(entry, root=None, families=None, personas=None):
     """Put back an entry `remove` returned, with its own id and dates. An id
     taken since is refused rather than doubled."""
     if not _sound(entry):
         raise ValueError("that is not a memory entry")
     text = _clean_text(entry["text"])
-    scope = scope_of(entry["scope"], families)
+    scope = scope_of(entry["scope"], families, known_personas(root) if personas is None else personas)
     with _LOCK:
         data = load(root)
         if any(other["id"] == entry["id"] for other in data["entries"]):
@@ -271,3 +295,16 @@ def snapshot(root):
     """What a conversation starts with: the entries, or [] when off."""
     data = load(root)
     return list(data["entries"]) if data["enabled"] else []
+
+
+def drop_scope(scope, root=None):
+    """Take out every entry of one scope -> how many: a persona that was
+    deleted takes its memory with it."""
+    with _LOCK:
+        data = load(root)
+        kept = [entry for entry in data["entries"] if entry["scope"] != scope]
+        gone = len(data["entries"]) - len(kept)
+        if gone:
+            data["entries"] = kept
+            _save(root, data)
+    return gone

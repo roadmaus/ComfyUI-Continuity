@@ -6,6 +6,18 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stagehand can work as a persona: a director or a photographer with a kit, a taste and a memory of their own.**
+A persona has a card (how they work, write and speak), a kit of its own in lines (camera, lenses, stock, light), and
+what it judges a result by. Four ship: Vera, a documentary photographer; Marcus, a studio and fashion photographer;
+Ines, a director of quiet drama; and Jun, a genre and music-video director. They are in the Library tab under
+Personas, where you can edit them, reset a shipped one, or make your own; Stagehand can also write one when asked.
+The persona button in Stagehand's message box attaches one, on the machine, for every conversation until it is taken
+off. Attached, Stagehand writes freely from the persona's kit and taste and answers in their voice, but still makes
+pictures and changes the film only when asked. The persona also looks at each picture it made, and at a render
+started from its card, in a separate request without the conversation, and says what it thinks; where it would make
+something again you are asked, with its change as an option. What you correct while a persona is attached is saved
+as that persona's own memory. An edit to a persona counts from the next message.
+
 **Stagehand's chat lets you edit, retry and copy messages, and draws its markdown properly.** Every message
 now has a Copy button, and its text can be selected. You can edit any of your own messages, or press Up in an
 empty box to edit the last one. Sending the edit removes that message and everything after it, and the
