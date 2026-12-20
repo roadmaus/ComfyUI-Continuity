@@ -10,6 +10,13 @@ faults and then write "pass".
 What cannot be checked is said to be unchecked and is never a pass: a reply
 cut off or unreadable, and a clip whose description does not end near the
 clip's own length, which is what a server that dropped the video produces.
+
+**A persona's opinion is another request again** (`opinion`). The check above
+leaves taste out on purpose; a persona attached to Stagehand
+(`stagehand_personas`) is there for its taste, and looks at the result as its
+own work: the persona's card, the result and what it was made from, without
+the conversation, so that it is not the one who just made it that is asked.
+It says what it thinks and whether it would make it again; the person decides.
 """
 
 import json
@@ -17,12 +24,15 @@ import os
 import re
 import time
 
-from . import refine_remote, stagehand, stagehand_clip
+from . import refine_remote, stagehand, stagehand_clip, stagehand_personas
 from .families import refine
 
 MOST_ASKED, MOST_SAME, MOST_FAULTS, MOST_REFERENCES = 8, 4, 6, 4
 TEMPERATURE = 0.2
 DESCRIBE_TOKENS, CHECK_TOKENS = 320, 800
+# A persona's opinion is prose in a voice, so warmer, and short.
+OPINION_TEMPERATURE, OPINION_TOKENS = 0.5, 500
+SAYS_MAX, CHANGE_MAX = 900, 160
 
 CLIP = ("You are shown a few frames a second of the clip, without sound. Do not judge sound, speech, lip "
         "movement, flicker or smoothness. The strip under the picture with a time counter was added for you "
@@ -146,7 +156,27 @@ def _unchecked(why):
     return {"checked": False, "why": why}
 
 
-def check(task, ask=None, write=None, model="", held=None, video=None):
+def _shown(task, ask=None, write=None, model="", held=None, video=None):
+    """The result as the model is shown it -> `(media, clip, seconds, video)`.
+    Raises what `check` and `opinion` say as "not checked"."""
+    result = task.get("result") or {}
+    clip = result.get("clip")
+    seconds, media = 0.0, []
+    if clip:
+        url, seconds = stagehand_clip.encoded(clip.get("file"), clip.get("start"), clip.get("end"))
+        if video is None:
+            video = write is None and stagehand.sees_video(ask or refine_remote.converse, model, held)
+        if video:
+            media = [{"type": "video_url", "video_url": {"url": url}}]
+        else:
+            for at, picture in stagehand_clip.frames(url):
+                media.extend([{"type": "text", "text": f"t = {at:g} s"}, _picture(picture)])
+    else:
+        media = [_picture(result["url"])]
+    return media, bool(clip), seconds, bool(video)
+
+
+def check(task, ask=None, write=None, model="", held=None, video=None, shown=None):
     """One result checked. -> `{checked, passed, asked, same, faults, seen}`, or
     `{checked: False, why}`.
 
@@ -154,30 +184,18 @@ def check(task, ask=None, write=None, model="", held=None, video=None):
     or `{"clip": {file, start, end, name}}`; `references`, `[{label, url}]`;
     `request`, `made_from`, `change` and `language`. A server is asked twice
     through `ask`; the model in ComfyUI once, through `write(system, turns)`.
+    `shown` is what `_shown` gave, where the caller has it already.
     """
-    result = task.get("result") or {}
-    clip = result.get("clip")
-    task = {**task, "clip": bool(clip)}
     references = [r for r in task.get("references") or [] if isinstance(r, dict) and r.get("url")]
-    seconds, media = 0.0, []
     try:
-        if clip:
-            url, seconds = stagehand_clip.encoded(clip.get("file"), clip.get("start"), clip.get("end"))
-            if video is None:
-                video = write is None and stagehand.sees_video(ask or refine_remote.converse, model, held)
-            if video:
-                media = [{"type": "video_url", "video_url": {"url": url}}]
-            else:
-                for at, picture in stagehand_clip.frames(url):
-                    media.extend([{"type": "text", "text": f"t = {at:g} s"}, _picture(picture)])
-        else:
-            media = [_picture(result["url"])]
+        media, clip, seconds, video = shown or _shown(task, ask, write, model, held, video)
     except refine_remote.ServerError as exc:
         return _unchecked(str(exc))
     except Exception as exc:  # noqa: BLE001 — a file that cannot be read is said
         return _unchecked(f"it could not be read: {exc}")
+    task = {**task, "clip": clip}
 
-    prompt = system(bool(clip), str(task.get("language") or ""))
+    prompt = system(clip, str(task.get("language") or ""))
     label = {"type": "text", "text": "The result:"}
     try:
         if write is not None:
@@ -191,7 +209,74 @@ def check(task, ask=None, write=None, model="", held=None, video=None):
         if held is not None and held.closed:
             raise stagehand.Stopped("Stopped.") from None
         return _unchecked(str(exc))
-    return {"checked": True, "passed": verdict(found), "frames": bool(clip) and not video, **found}
+    return {"checked": True, "passed": verdict(found), "frames": clip and not video, **found}
+
+
+# ---- a persona's opinion ----------------------------------------------------------
+
+OPINION_SCHEMA = _object({"says": _STR, "again": {"type": "boolean"}, "change": _STR})
+
+
+def _made_for(task):
+    """What the result was made from, said to the persona that wrote it."""
+    lines = []
+    asked = str(task.get("request") or "").strip()
+    made_from = str(task.get("made_from") or "").strip()
+    if asked:
+        lines.append(f'What the person asked for: "{asked}"')
+    if made_from:
+        lines.append(f'The words it was made from: "{made_from}"')
+    lines.append("What do you think of it? Answer with the JSON object.")
+    return "\n".join(lines)
+
+
+def read_opinion(reply):
+    """The reply's object -> `{says, again, change}`. Raises `ValueError`
+    where it says nothing. A change is only kept with `again`."""
+    try:
+        data = refine.json_object(refine.THINK_RE.sub("", reply or ""))
+    except refine.RefineError as exc:
+        raise ValueError(str(exc)) from None
+    says = " ".join(str((data or {}).get("says") or "").split()) if isinstance(data, dict) else ""
+    if not says:
+        raise ValueError("the reply holds no opinion")
+    again = data.get("again") is True
+    change = " ".join(str(data.get("change") or "").split())[:CHANGE_MAX] if again else ""
+    return {"says": says[:SAYS_MAX], "again": again, "change": change}
+
+
+def opinion(task, persona, ask=None, write=None, model="", held=None, video=None, shown=None):
+    """What a persona thinks of one result. -> `{name, says, again, change}`,
+    or `{name, failed: why}`. `persona` is one as `stagehand_personas.find`
+    gives it; `task` and the rest as for `check`."""
+    name = persona["name"]
+    try:
+        media, clip, _seconds, _video = shown or _shown(task, ask, write, model, held, video)
+    except Exception as exc:  # noqa: BLE001
+        return {"name": name, "failed": f"it could not be read: {exc}"}
+    prompt = stagehand_personas.judge_system(persona, clip, str(task.get("language") or ""))
+    words = _made_for(task)
+    try:
+        if write is not None:
+            images = [part["image_url"]["url"] for part in media if part["type"] == "image_url"]
+            times = [part["text"] for part in media if part["type"] == "text"]
+            lead = (f"The {len(images)} pictures are frames of the clip at {', '.join(t[4:] for t in times)}.\n" if times else "")
+            reply = write(prompt, [{"role": "user", "text": lead + words, "images": images}])
+        else:
+            options = {"temperature": OPINION_TEMPERATURE, "max_tokens": OPINION_TOKENS,
+                       "response_format": {"type": "json_schema", "json_schema": {"name": "opinion", "schema": OPINION_SCHEMA}}}
+            body = (ask or refine_remote.converse)(model, [
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": [*media, {"type": "text", "text": words}]}], None,
+                reasoning=False, held=held, options=options)
+            reply = refine_remote._content(body)[0]
+        return {"name": name, **read_opinion(reply)}
+    except ValueError as exc:
+        return {"name": name, "failed": str(exc)}
+    except refine.RefineError as exc:
+        if held is not None and held.closed:
+            raise stagehand.Stopped("Stopped.") from None
+        return {"name": name, "failed": str(exc)}
 
 
 def _twice(task, ask, model, held, prompt, media, references, seconds):
@@ -237,7 +322,13 @@ def _once(task, write, prompt, media, references):
 
 def review(session, model, task, backend="remote", ask=None, write=None, root=None):
     """`check` as one of a conversation's exchanges: Stop reaches it, and what
-    was asked and answered is in the conversation's log."""
+    was asked and answered is in the conversation's log.
+
+    `task["persona"]` is the id of the persona attached, whose opinion is
+    asked for too and comes back as `opinion`. `task["faults"]` false leaves
+    the check itself out (`{checked: False, skipped: True}`): the person has
+    not switched checking on, and the persona judges alone.
+    """
     held = refine_remote.Held()
     with stagehand._LOCK:
         state = stagehand._SESSIONS.setdefault(session, stagehand._Session())
@@ -245,18 +336,35 @@ def review(session, model, task, backend="remote", ask=None, write=None, root=No
             raise refine.RefineError("Stagehand is still working on this conversation.")
         state.held = held
     started = time.time()
+    root = root or stagehand.log_root()
+    local = backend != "remote"
+    persona = stagehand_personas.find(task.get("persona"), root)
+    faults = task.get("faults") is not False or persona is None
     try:
-        found = check(task, ask=ask, write=write if backend != "remote" else None, model=model, held=held,
-                      video=False if backend != "remote" else None)
+        shown = None
+        if persona is not None and faults:
+            # Read once for both. One that cannot be read is said by each.
+            try:
+                shown = _shown(task, ask, write if local else None, model, held, False if local else None)
+            except Exception:  # noqa: BLE001
+                shown = None
+        found = {"checked": False, "skipped": True}
+        if faults:
+            found = check(task, ask=ask, write=write if local else None, model=model, held=held,
+                          video=False if local else None, shown=shown)
+        if persona is not None:
+            found = {**found, "opinion": opinion(task, persona, ask=ask, write=write if local else None, model=model,
+                                                 held=held, video=False if local else None, shown=shown)}
         if held.closed:
             raise stagehand.Stopped("Stopped.")
     finally:
         with stagehand._LOCK:
             state.held = None
-    folder = os.path.join(root or stagehand.log_root(), session)
+    folder = os.path.join(root, session)
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, "log.jsonl"), "a", encoding="utf-8") as log:
         log.write(json.dumps({"at": time.time(), "kind": "review", "seconds": time.time() - started,
                               "request": task.get("request"), "made_from": task.get("made_from"),
+                              **({"persona": persona["id"]} if persona else {}),
                               "found": found}, ensure_ascii=False) + "\n")
     return found

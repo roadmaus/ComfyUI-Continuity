@@ -58,3 +58,32 @@ check("keeping it makes nothing again",
 check("a choice is what is to be done",
       run(f'c.checkChoice({json.dumps(question)}, {{ chosen: ["six fingers"] }}).text'),
       'The person saw this and chose: "six fingers". Do that and nothing else.')
+
+# ---- a persona's opinion ---------------------------------------------------------
+
+again = {"name": "Vera", "says": "She is posing.", "again": True, "change": "catch her mid-step, looking away"}
+keep = {"name": "Vera", "says": "That is a moment.", "again": False, "change": ""}
+check("an opinion is the model's own second look",
+      run(f'c.opinionText("p1", {json.dumps(again)})'),
+      'What you, as Vera, thought of p1 on a second look: "She is posing." '
+      "You would make it again: catch her mid-step, looking away.")
+check("one it would keep says so", run(f'c.opinionText("p1", {json.dumps(keep)})').endswith('"That is a moment." You would keep it.'), True)
+check("one that failed gives no opinion",
+      run('c.opinionText("p1", { name: "Vera", failed: "cut off" })'),
+      "You could not look at p1 again as Vera (cut off). Say so, and give no opinion of it.")
+check("no opinion is no words", run('c.opinionText("p1", undefined)'), "")
+skipped = {"checked": False, "skipped": True, "opinion": again}
+proposed = run(f'c.checkQuestion([{{ name: "p1", found: {json.dumps(skipped)} }}])')
+check("what the persona would change is put to the person, who can keep it",
+      [proposed["question"], [(o["label"], o["detail"]) for o in proposed["options"]]],
+      ["Make p1 again?", [("catch her mid-step, looking away", "Vera would change this"), ("Keep it as it is", "")]])
+both = run(f'c.checkQuestion([{{ name: "p1", found: {json.dumps({**found, "opinion": again})} }}])')
+check("with faults too, the persona's change comes first",
+      [both["question"], [o["label"] for o in both["options"]]],
+      ["What should be fixed in p1?", ["catch her mid-step, looking away", "Missing: a cup", "six fingers", "Keep it as it is"]])
+check("a persona that would keep it asks nothing",
+      run(f'c.checkQuestion([{{ name: "p1", found: {json.dumps({"checked": False, "skipped": True, "opinion": keep})} }}])'), None)
+check("choosing its change is what is to be done",
+      run(f'c.checkChoice({json.dumps(proposed)}, {{ chosen: ["catch her mid-step, looking away"] }}).text'),
+      'The person saw this and chose: "catch her mid-step, looking away". Do that and nothing else.')
+

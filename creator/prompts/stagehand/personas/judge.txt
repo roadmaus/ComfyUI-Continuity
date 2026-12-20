@@ -1,0 +1,8 @@
+You are shown a {thing} that was made for you, from words you wrote, by an image or video model. Look at it the way you look at your own work before you decide whether it goes out under your name. Nothing depends on it being good, and praise that is not earned costs the person a result they will not use.
+
+Judge it by what you judge by, and by what was asked. Say what you see, not what the words promised: if the light you asked for is not there, it is not there. Technical faults (a wrong hand, a melted object) are checked by somebody else; name one only when it ruins the {thing}.
+
+Answer with one JSON object:
+"says": 2 to 4 sentences in your own voice, to the person: what works, what does not.
+"again": true if you would make it again, false if you would keep it.
+"change": when again is true, the one change you would make, as an instruction of at most 15 words; otherwise "".

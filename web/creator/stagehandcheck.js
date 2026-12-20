@@ -87,20 +87,46 @@ export function checkedText(name, found) {
     notes.length && `Could not tell: ${notes.join("; ")}.`].filter(Boolean).join(" ");
 }
 
+// ---- a persona's opinion ----------------------------------------------------------
+//
+// With a persona attached (`creator/stagehand_personas.py`), each result is
+// also looked at by the persona, in a request of its own
+// (`stagehand_review.opinion`): `found.opinion` is `{name, says, again, change}`
+// or `{name, failed}`. The model is that persona, so the words are its own
+// second look; and a change it would make is put to the person, as a fault is.
+
+/** One opinion in the model's words, `name` being what was looked at, or "". */
+export function opinionText(name, opinion) {
+  if (!opinion) return "";
+  if (opinion.failed) return `You could not look at ${name} again as ${opinion.name} (${clip(opinion.failed, 200)}). Say so, and give no opinion of it.`;
+  return `What you, as ${opinion.name}, thought of ${name} on a second look: "${opinion.says}" `
+    + (opinion.again ? `You would make it again${opinion.change ? `: ${opinion.change}` : ""}.` : "You would keep it.");
+}
+
+/** What a persona would change, each a few words: the first choices of the question. */
+const proposalsOf = (results, many) => results.filter(({ found }) => found?.opinion?.again && found.opinion.change)
+  .map(({ name, found }) => ({ label: clip(many ? `${name}: ${found.opinion.change}` : found.opinion.change, 80), by: found.opinion.name }));
+
 export const KEEP = "Keep it as it is";
 
-/** The question after a check that failed, or null where nothing did.
- *  `results` is `[{name, found}]`; `say(label)` puts the app's own labels in
+/** The question after a check that failed or a persona that would make
+ *  something again, or null where neither. `results` is `[{name, found}]`; `say(label)` puts the app's own labels in
  *  the person's language. */
 export function checkQuestion(results, say = (words) => words) {
-  const failed = results.filter(({ found }) => found?.checked && !found.passed);
+  const wrong = ({ found }) => (found?.checked && !found.passed) || Boolean(found?.opinion?.again && found.opinion.change);
+  const failed = results.filter(wrong);
   if (!failed.length) return null;
   const many = failed.length > 1;
-  const problems = failed.flatMap(({ name, found }) => problemsOf(found).map((what) => (many ? `${name}: ${what}` : what)));
-  const options = problems.slice(0, MOST_OPTIONS - 1).map((what) => ({ label: clip(what, 80), detail: "", picture: "" }));
+  // What the persona would change comes first: it is one line each, and the
+  // faults of a picture can be many.
+  const proposals = proposalsOf(failed, many);
+  const problems = failed.filter(({ found }) => found.checked && !found.passed)
+    .flatMap(({ name, found }) => problemsOf(found).map((what) => (many ? `${name}: ${what}` : what)));
+  const options = [...proposals.map(({ label, by }) => ({ label, detail: say("{name} would change this").replace("{name}", by), picture: "" })),
+    ...problems.map((what) => ({ label: clip(what, 80), detail: "", picture: "" }))].slice(0, MOST_OPTIONS - 1);
   options.push({ label: say(KEEP), detail: "", picture: "", keep: true });
   return {
-    question: say("What should be fixed in {name}?").replace("{name}", failed.map(({ name }) => name).join(", ")),
+    question: say(problems.length ? "What should be fixed in {name}?" : "Make {name} again?").replace("{name}", failed.map(({ name }) => name).join(", ")),
     options, several: true,
   };
 }
