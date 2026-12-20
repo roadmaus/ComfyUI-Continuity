@@ -619,8 +619,7 @@ class SettingsPage {
             el("a", {
               href: "https://github.com/roadmaus/ComfyUI-Continuity",
               target: "_blank", rel: "noopener noreferrer",
-              text: "github.com/roadmaus/ComfyUI-Continuity",
-            }),
+            }, ["github.com/roadmaus/", el("wbr"), "ComfyUI-Continuity"]),
           ]),
         ]),
         this.page,

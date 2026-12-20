@@ -19,7 +19,7 @@ export const css = `
    dim so it reads as a colophon rather than as a seventh group. */
 .mmc-set-about { margin-top: auto; padding: 16px 12px 0; display: flex; flex-direction: column; gap: 4px;
   font-size: calc(11px * var(--mmc-type)); line-height: 1.45; color: var(--mmc-dim); }
-.mmc-set-about a { color: var(--mmc-dim); text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
+.mmc-set-about a { color: var(--mmc-dim); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .mmc-set-about a:hover { color: var(--mmc-strong); }
 .mmc-set-body { display: grid; grid-template-columns: 200px 1fr; flex: 1; min-height: 0; }
 /* The index: one press per group, the current one lifted. It follows the

@@ -36,4 +36,25 @@ from .creator.routes import upscale  # noqa: F401  (registers /continuity/upscal
 
 WEB_DIRECTORY = "./web"
 
+
+def _announce():
+    """One line in the startup log: which build loaded, and where it lives."""
+    import logging
+    import os
+    import re
+
+    version = ""
+    try:
+        with open(os.path.join(os.path.dirname(__file__), "pyproject.toml"), encoding="utf-8") as handle:
+            found = re.search(r'^version\s*=\s*"([^"]+)"', handle.read(), re.M)
+        version = f" {found.group(1)}" if found else ""
+    except OSError:
+        pass
+    logging.getLogger("Continuity").info(
+        "[Continuity]%s loaded. Free and open source: https://github.com/roadmaus/ComfyUI-Continuity",
+        version)
+
+
+_announce()
+
 __all__ = ["comfy_entrypoint", "WEB_DIRECTORY"]
