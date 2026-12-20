@@ -161,6 +161,7 @@ export const zh = {
  "Gallery": "图库",
  "Preferences for this ComfyUI — output quality. Not saved into the workflow.": "此 ComfyUI 的偏好设置——输出质量。不会保存进工作流。",
  "Settings": "设置",
+ "Continuity is free and open source.": "Continuity 是免费的开源软件。",
  "{name} — set to {modes}, but this graph routes to {target}.": "{name}——设为{modes}，但此图路由到 {target}。",
  "Strength, and which checkpoint this LoRA belongs to": "强度，以及此 LoRA 属于哪个检查点",
  "both": "两者",

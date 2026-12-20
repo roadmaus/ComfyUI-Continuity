@@ -160,6 +160,7 @@ export const ja = {
  "Gallery": "ギャラリー",
  "Preferences for this ComfyUI — output quality. Not saved into the workflow.": "この ComfyUI の環境設定 — 出力品質。ワークフローには保存されません。",
  "Settings": "設定",
+ "Continuity is free and open source.": "Continuity は無料のオープンソースです。",
  "{name} — set to {modes}, but this graph routes to {target}.": "{name} — {modes} に設定されていますが、このグラフは {target} にルーティングされます。",
  "Strength, and which checkpoint this LoRA belongs to": "強度と、この LoRA が属するチェックポイント",
  "both": "両方",

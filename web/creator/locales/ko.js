@@ -160,6 +160,7 @@ export const ko = {
  "Gallery": "갤러리",
  "Preferences for this ComfyUI — output quality. Not saved into the workflow.": "이 ComfyUI의 환경 설정 — 출력 품질. 워크플로에는 저장되지 않습니다.",
  "Settings": "설정",
+ "Continuity is free and open source.": "Continuity는 무료 오픈 소스입니다.",
  "{name} — set to {modes}, but this graph routes to {target}.": "{name} — {modes}(으)로 설정되어 있지만 이 그래프는 {target}(으)로 라우팅됩니다.",
  "Strength, and which checkpoint this LoRA belongs to": "강도와 이 LoRA가 속한 체크포인트",
  "both": "둘 다",

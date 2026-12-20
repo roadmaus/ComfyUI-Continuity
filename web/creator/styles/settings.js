@@ -15,6 +15,12 @@ export const css = `
    on a page of rounded rectangles. */
 .mmc-settings .mmc-close { background: none; width: 36px; height: 36px; margin-right: -10px; color: var(--mmc-dim); }
 .mmc-settings .mmc-close:hover { color: var(--mmc-strong); }
+/* The foot of the index: what the pack is and where it lives, set small and
+   dim so it reads as a colophon rather than as a seventh group. */
+.mmc-set-about { margin-top: auto; padding: 16px 12px 0; display: flex; flex-direction: column; gap: 4px;
+  font-size: calc(11px * var(--mmc-type)); line-height: 1.45; color: var(--mmc-dim); }
+.mmc-set-about a { color: var(--mmc-dim); text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
+.mmc-set-about a:hover { color: var(--mmc-strong); }
 .mmc-set-body { display: grid; grid-template-columns: 200px 1fr; flex: 1; min-height: 0; }
 /* The index: one press per group, the current one lifted. It follows the
    scroll rather than driving it — the page is one page, and the index only
@@ -37,7 +43,7 @@ export const css = `
 }
 .mmc-set-ix:focus-visible { outline: 2px solid var(--mmc-blue); outline-offset: -2px; }
 /* The inventory is not a group of settings: a step of air sets it apart. */
-.mmc-set-ix:last-child { margin-top: 20px; }
+.mmc-set-ix:last-of-type { margin-top: 20px; }
 .mmc-set-page { overflow-y: auto; min-height: 0; padding: 0 24px 48px; }
 /* A refusal, beside the title: the one place on a page this long that is
    always on screen. */
@@ -232,7 +238,8 @@ export const css = `
 @media (max-width: 720px) {
   .mmc-set-body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .mmc-set-index { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--mmc-line); padding: 10px 12px; }
-  .mmc-set-ix:last-child { margin-top: 0; margin-left: auto; }
+  .mmc-set-ix:last-of-type { margin-top: 0; margin-left: auto; }
+  .mmc-set-about { margin-top: 0; flex-basis: 100%; flex-direction: row; flex-wrap: wrap; gap: 0 6px; padding: 6px 12px 0; }
   .mmc-set-row, .mmc-set-dest { grid-template-columns: 1fr; }
   .mmc-set-ctl { justify-self: start; max-width: 100%; }
   .mmc-set-seg-row { max-width: 100%; flex-wrap: wrap; }

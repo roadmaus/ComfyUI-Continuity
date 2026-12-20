@@ -610,7 +610,19 @@ class SettingsPage {
         el("button", { class: "mmc-close", text: "✕", title: t("Close"), onclick: () => this.close() }),
       ]),
       el("div", { class: "mmc-set-body" }, [
-        el("nav", { class: "mmc-set-index", "aria-label": t("Sections") }, this.links),
+        el("nav", { class: "mmc-set-index", "aria-label": t("Sections") }, [
+          ...this.links,
+          // Where the pack comes from, at the foot of the index: the one place
+          // that is on screen however far the page is scrolled.
+          el("div", { class: "mmc-set-about" }, [
+            el("span", { text: t("Continuity is free and open source.") }),
+            el("a", {
+              href: "https://github.com/roadmaus/ComfyUI-Continuity",
+              target: "_blank", rel: "noopener noreferrer",
+              text: "github.com/roadmaus/ComfyUI-Continuity",
+            }),
+          ]),
+        ]),
         this.page,
       ]),
     ]);
