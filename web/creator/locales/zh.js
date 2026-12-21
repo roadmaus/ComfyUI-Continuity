@@ -630,6 +630,8 @@ export const zh = {
  "follows the card's guides: a start frame picks I2V, an end frame L2V, both FL2V, neither T2V.": "跟随卡片的引导帧：有起始帧选 I2V，有结束帧选 L2V，两者皆有选 FL2V，都没有则选 T2V。",
  "text only — the scene is described from nothing.": "仅文本 —— 从零开始描述场景。",
  "first frame — the caption opens on the attached image and develops forward.": "首帧 —— 描述从附加的图像开始，并向前展开。",
+ "a capture for the Splats bench — the scene holds perfectly still while the camera arcs slowly around it, one shot, even light, everything sharp. Works on top of a first frame or a bare prompt; feed the clip to Splats › Scene.": "为 Splats 工作台拍摄的素材 —— 场景完全静止，镜头缓慢地围绕它做弧线运动；单一镜头，光线均匀，处处清晰。可配合首帧或仅用提示词；把片段交给 Splats › Scene。",
+ "a capture for the Splats bench — the scene holds perfectly still while the camera circles slowly around it, one take, even light, everything sharp. Works on top of a first frame or a bare prompt; feed the clip to Splats › Scene.": "为 Splats 工作台拍摄的素材 —— 场景完全静止，镜头缓慢地环绕它移动；一镜到底，光线均匀，处处清晰。可配合首帧或仅用提示词；把片段交给 Splats › Scene。",
  "last frame — the caption arrives at the attached image at the end.": "末帧 —— 描述在结尾抵达附加的图像。",
  "first and last frame — the caption is the path between the two.": "首末帧 —— 描述是两者之间的路径。",
  "follows what is attached: frames pick I2VA / L2VA / FL2VA, @ references pick REF2VA, a bare prompt picks T2VA.": "跟随附加内容：帧选 I2VA / L2VA / FL2VA，@ 参考选 REF2VA，纯提示词选 T2VA。",

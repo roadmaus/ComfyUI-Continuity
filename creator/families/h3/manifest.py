@@ -187,6 +187,9 @@ _TEMPLATE_HELP = {
     "FL2VA": "first and last frame — the rewrite is the motion path between the two.",
     "REF2VA": "@ references — the six-section form that defines and tracks them. "
               "Pinnable on any request, but without references it may degrade quality.",
+    "SPLAT": "a capture for the Splats bench — the scene holds perfectly still while "
+             "the camera arcs slowly around it, one shot, even light, everything sharp. "
+             "Works on top of a first frame or a bare prompt; feed the clip to Splats › Scene.",
 }
 
 

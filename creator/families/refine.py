@@ -674,6 +674,14 @@ class Prompting:
     #: serves these with their help text; the route validates a pin against them.
     templates = ()
 
+    #: capture templates: name -> a section that binds over the mode's own
+    #: template, for footage made to be measured rather than watched (SPLAT,
+    #: frames the Splats bench poses and trains on). Not a mode: the mode is
+    #: still derived from what is attached, so a start frame still opens the
+    #: video, and the section goes after the mode's template as `STILL_RULE`
+    #: does. Listed in `templates` after the modes.
+    captures = {}
+
     #: section names a declared cast writes itself, which a rewrite must not
     #: also carry. Empty on a family with no subject grammar.
     cast_sections = ()
@@ -703,6 +711,11 @@ class Prompting:
         rather than a code edit.
         """
         raise NotImplementedError(f"{self.id}.choose_template")
+
+    def capture(self, choice):
+        """The capture section a pinned template names, or "" when it names a
+        mode, `auto` or nothing. See `captures`."""
+        return self.captures.get(str(choice or "").strip().upper(), "")
 
     def representative(self, modes):
         """The one mode the system prompt is written for, across a strip.
@@ -752,8 +765,11 @@ class Prompting:
         raise NotImplementedError(f"{self.id}.reply_shape")
 
     def system_prompt(self, mode, language="English", shape=None, cuts=0, extra="",
-                      cast=(), still=False, attached=True):
+                      cast=(), still=False, attached=True, capture=""):
         """The whole instruction: rules, craft, the mode's template, the contract.
+
+        `capture` is a section from `captures`, placed after the mode's
+        template; only a family that declares captures is ever handed one.
 
         `attached` is whether the request carries anything at all — a file
         on a shot, the piece's pool, a cast. A family that teaches handles

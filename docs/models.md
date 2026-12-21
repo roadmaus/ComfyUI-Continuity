@@ -383,6 +383,26 @@ under `models/`.
 All of them are on Comfy-Org's Hugging Face pages (Pixal3D, TRELLIS.2, MoGe
 and BiRefNet). See [tools.md](tools.md#image-to-3d).
 
+## Splats
+
+The tool says which of these are missing and links each one. The folder is
+under `models/`. Object uses one model's pair of files; Scene uses only
+Depth Anything 3, plus gsplat (see [tools.md](tools.md#splats)).
+
+| File | Folder | Needed for |
+|---|---|---|
+| `triposplat_fp16.safetensors` | `diffusion_models` | Object, TripoSplat |
+| `triposplat_vae_decoder_fp16.safetensors` | `vae` | Object, TripoSplat |
+| `idol_fp16.safetensors` | `diffusion_models` | Object, Idol |
+| `idol_decoder_fp16.safetensors` | `vae` | Object, Idol |
+| `dino_v3_vit_h.safetensors` (or `dino_v3_vit_h_bf16.safetensors`) | `clip_vision` | every Object build |
+| `flux2-vae.safetensors` | `vae` | every Object build |
+| `birefnet.safetensors` | `background_removal` | Object with Background: Remove it |
+| `depth_anything_3_base.safetensors` (or `depth_anything_3_small.safetensors`) | `geometry_estimation` | Scene (only Base and Small can work out camera positions) |
+
+TripoSplat is on VAST-AI's Hugging Face page; Idol, BiRefNet and Depth
+Anything 3 are on Comfy-Org's.
+
 ## The neural refiner (DLSS 5)
 
 No download. The weights are NVIDIA's, inside `nvngx_dlssnr.dll` file

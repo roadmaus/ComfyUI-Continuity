@@ -113,6 +113,12 @@ MODE_TEMPLATE = {mode: (_MODE_DIR / f"{mode.lower()}.txt").read_text(encoding="u
 # cast the template is swapped rather than annotated.
 CAST_TEMPLATE = (_MODE_DIR / "cast.txt").read_text(encoding="utf-8").strip()
 
+# Footage made to be measured rather than watched — see `harness.Prompting
+# .captures`. Each binds over the mode's template, so it is a section after
+# it, never a replacement for it: the mode still says what the frames are.
+CAPTURE_TEMPLATE = {name.upper(): (_PROMPTS / "capture" / f"{name}.txt").read_text(encoding="utf-8").strip()
+                    for name in ("splat",)}
+
 
 # ---- the instructions -------------------------------------------------------
 #
@@ -479,7 +485,7 @@ def reply_shape(mode, shots, cuts=0, shown=(), piece=False, ref_shots=(), cast=(
 
 
 def system_prompt(mode, language="English", shape=None, cuts=0, extra="", cast=(),
-                  still=False, attached=True):
+                  still=False, attached=True, capture=""):
     """The whole instruction: rules, craft, the mode's template, the contract.
 
     With a `cast`, the reference form's template and mode note are the cast
@@ -516,6 +522,10 @@ def system_prompt(mode, language="English", shape=None, cuts=0, extra="", cast=(
     parts.append(f"MODE\nThis request is {mode}. {note}")
     parts.append(CRAFT)
     parts.append(CAST_TEMPLATE if with_cast else MODE_TEMPLATE[mode])
+    # After the template, so it binds over the worked example's movement; a
+    # still's rule after it, because a still has no camera to move.
+    if (capture or "").strip():
+        parts.append(capture.strip())
     if still:
         parts.append(harness.STILL_RULE)
     if (extra or "").strip():
@@ -1104,7 +1114,8 @@ class H3Prompting(harness.Prompting):
 
     # "auto" first, then the five modes, in the order the pill offers them:
     # the shapes a request can be, from nothing attached to everything.
-    templates = ("auto",) + tuple(MODE_TEMPLATE)
+    templates = ("auto",) + tuple(MODE_TEMPLATE) + tuple(CAPTURE_TEMPLATE)
+    captures = CAPTURE_TEMPLATE
 
     # The two a declared cast writes for itself. `compile.compile_request`
     # writes both from the cast and would override whatever the model returned,
@@ -1174,9 +1185,9 @@ class H3Prompting(harness.Prompting):
                            ref_shots=ref_shots, cast=cast)
 
     def system_prompt(self, mode, language="English", shape=None, cuts=0, extra="",
-                      cast=(), still=False, attached=True):
+                      cast=(), still=False, attached=True, capture=""):
         return system_prompt(mode, language, shape=shape, cuts=cuts, extra=extra,
-                             cast=cast, still=still, attached=attached)
+                             cast=cast, still=still, attached=attached, capture=capture)
 
     def user_message(self, shots, seconds=None, shown=(), mode=None, piece=None,
                      pool=None, footage=(), cast=()):

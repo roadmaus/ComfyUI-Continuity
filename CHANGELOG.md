@@ -6,6 +6,37 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Splats › Scene trains instead of stopping with "does not require grad".** ComfyUI runs every node with gradients
+switched off, and the trainer never switched them back on, so every scene build failed at its first step, after the
+cameras had been worked out. It now turns them on for the training and leaves the queue as it found it.
+
+**Splats stand the right way up in the bench's viewer.** An object was shown upside down: splat files are Y-down, and
+the viewer drew them as if they were Y-up. It now turns them as it reads them, as ComfyUI's own 3D preview does, so
+splats already on the shelf are fixed too. A scene's `.ply` and `.spz` are written in that same frame, so they open
+upright in ComfyUI's 3D preview.
+
+**The preset library ships a splat capture for H3 and LTX 2.5.** **Splat capture — 10 s orbit** puts one
+ten-second shot on the piece: a frozen scene the camera slowly circles, evenly lit and sharp throughout. Replace the
+first line with your subject, attach a start frame if you have one, render, and drop the clip on Splats › Scene. It
+carries no sampler row and no weights, so the piece keeps its own family and settings.
+
+**A splat template for H3 and LTX 2.5 writes a clip the Splats bench can turn into a scene.** Pin **splat** in
+the prompt refiner's templates and the rewrite describes a capture rather than a film: nothing in the scene moves,
+the camera circles it slowly at a constant distance and height in one continuous shot, the light is even, the focus
+deep and the score empty. It is not a mode: what is attached still decides the mode, so a start frame still opens
+the video and the camera circles out from it. A twelve-second H3 card is no longer offered cuts under it, because a
+cut is a jump the bench cannot pose across. Render the card and drop the take on Splats › Scene.
+
+**A Splats bench makes gaussian splats from a picture of a thing, or from a clip or photographs of a place.**
+It is a new card under Tools on the dashboard. Object builds one picture with core's TripoSplat (or Comfy-Org's
+Idol fine-tune), cut out with BiRefNet, at the template's settings; the back is the model's guess. Scene takes a clip
+or 4 to 96 photographs: the sharpest frames are picked, Depth Anything 3 works out each camera and the depth, and
+gsplat trains a splat to match every view, with the training shown on the stage as it goes. Scene needs gsplat and
+an NVIDIA GPU. When gsplat is missing the drawer has an Install button, which runs pip with ComfyUI's own Python with
+your PyTorch pinned so it cannot be replaced, then builds the kernels once. It also shows the same command to run
+yourself, with links to prebuilt wheels. Splats are written to `output/continuity/splats/` as `.ply` (full colour)
+and `.spz` (small), and shown in a viewer you can turn, zoom and take stills from.
+
 **Stagehand can work as a persona: a director or a photographer with a kit, a taste and a memory of their own.**
 A persona has a card (how they work, write and speak), a kit of its own in lines (camera, lenses, stock, light), and
 what it judges a result by. Four ship: Vera, a documentary photographer; Marcus, a studio and fashion photographer;

@@ -146,6 +146,27 @@ export function storyboard(firstLine, count) {
 const STORYBOARD_CHARACTER =
   "Character: (describe the character here, or attach a picture of them and name it with @)";
 
+/** The splat capture's prompt: footage the Splats bench can pose and train on.
+ *  The first line is the subject and is meant to be overwritten; the rest is the
+ *  capture. Plain sentences in neither family's markup, because the one card
+ *  serves H3 and LTX 2.5 alike, and said as what is there rather than what is
+ *  not: a video model paints "no wind" as wind. The refiner's SPLAT template
+ *  (`families/<id>/prompts/capture/splat.txt`) is the same brief for a rewrite. */
+export const SPLAT_CAPTURE = [
+  "Subject: (describe the subject and the place around it, or attach a start frame and say what it shows)",
+  "",
+  "One continuous take of that subject, frozen in place as if time has stopped. Everything in the "
+  + "scene holds perfectly still, the subject and its surroundings alike; the camera is the only "
+  + "thing that moves.",
+  "",
+  "The camera circles slowly around the subject in one smooth, steady arc, at a constant distance "
+  + "and a constant height, with the whole subject centred in frame. It passes the front, the side, "
+  + "the back and the other side, while the background slides past behind with clear parallax.",
+  "",
+  "Soft, even light that stays the same from every angle, constant exposure and colour, deep focus "
+  + "with the subject and the background both sharp, crisp surface detail.",
+].join("\n");
+
 export const BUILTIN = [
   builtin({
     id: "native-row",
@@ -203,6 +224,30 @@ export const BUILTIN = [
       // whichever piece the preset lands on. Omitted, `applyToPiece` leaves the
       // piece's own — which `lookDefaults` sets to its family's native.
       look: { aspect: "9:16", upscale: "two_pass" },
+    },
+  }),
+
+  // A piece of one card rather than a shot: on a lone generation the library's
+  // target is the piece, and a shot's length cannot cross onto one. The shape is
+  // `capturePiece`'s own for a lone shot — the words on the card, the standing
+  // prompt empty — so `applyToShot` finds them there when it lands on a card of
+  // a strip. No row and no weights: those would tie it to one family.
+  builtin({
+    id: "splat-capture",
+    name: "Splat capture — 10 s orbit",
+    scope: "piece",
+    note: "One slow orbit of a frozen scene, on H3 or LTX 2.5, to turn into a gaussian "
+        + "splat: render it, then drop the clip on Splats › Scene. Replace the first line "
+        + "with your subject. It replaces the piece's shots, so attach a start frame after "
+        + "applying it. For a room or a street, rewrite the camera lines as a slow move "
+        + "through the place. If you refine it, pin the splat template.",
+    data: {
+      prompt: { prompt: "" },
+      strip: {
+        render: "chained",
+        // Ten seconds is inside the length both families were trained on.
+        segments: [{ prompt: SPLAT_CAPTURE, duration_s: 10, assets: [], loras: [] }],
+      },
     },
   }),
 

@@ -134,7 +134,7 @@ function plate(item) {
  *  something else, and nothing smaller than a bar has to survive two hundred
  *  and thirty pixels. The Go-to cards fall back to a drawing too, on the day
  *  the piece has no frame yet. */
-const DRAWN = new Set(["frame", "reel", "chat", "dials", "edges", "blocks", "grow", "lift", "forge"]);
+const DRAWN = new Set(["frame", "reel", "chat", "dials", "edges", "blocks", "grow", "lift", "splat", "forge"]);
 
 /** A drawn plate: one static SVG in the plate's 16:9, built from the constants
  *  in this module and nothing else — no outside text reaches `innerHTML`. */
@@ -169,6 +169,15 @@ const scene = (x, y, w, h, shift = 0, sun = 4) => {
  *  from one figure by a seeded generator (seed 555472) and are kept as data —
  *  the sprite is that figure rasterised mode-of-cell, so it is the mannequin
  *  in pixels rather than a second drawing that happens to match. */
+/** The splat card's cloud: [cx, cy, rx, ry, turn, tone], a rough jug of
+ *  overlapping ellipses — tone 0 the body, 1 the light side, 2 the shadow. */
+const SPLAT_BLOBS = [
+  [108, 46, 13, 17, 0, 0], [100, 34, 6, 4, -20, 1], [116, 33, 5, 3.5, 25, 2], [96, 50, 5, 9, 10, 1],
+  [121, 51, 5, 9, -8, 2], [108, 64, 11, 3.5, 0, 2], [108, 27, 7, 2.5, 0, 1], [125, 42, 3.5, 6, 30, 2],
+  [130, 44, 3, 5, 60, 2], [104, 42, 4, 6, -15, 1], [113, 55, 4.5, 4, 35, 0], [92, 40, 2.5, 4, -30, 1],
+  [138, 30, 2, 1.4, 20, 1], [80, 60, 1.8, 1.2, -10, 2], [142, 62, 1.6, 1.1, 40, 1],
+];
+
 const WALK = [
   { head: [-0.7, 6, 5.2], limbs: [[0, 28.6, -3.4, 40.6, 7.3, 1], [-3.4, 40.6, -9.1, 49.7, 6.2, 1], [-0.7, 17.2, 3, 23.9, 5.7, 1], [3, 23.9, 7.7, 31.2, 5.2, 1], [-0.7, 18.7, 0, 27, 11.4], [0, 28.6, 6.6, 39.2, 7.3], [6.6, 39.2, 9.1, 47.4, 6.2], [-0.7, 17.2, -4.4, 23.9, 5.7], [-4.4, 23.9, -7.1, 31.2, 5.2]] },
   { head: [-0.7, 6, 5.2], limbs: [[0, 28.2, -1.7, 38.5, 7.3, 1], [-1.7, 38.5, -5.9, 46.2, 6.2, 1], [-0.7, 17.2, 1.7, 23.9, 5.7, 1], [1.7, 23.9, 5.1, 31.2, 5.2, 1], [-0.7, 18.7, 0, 26.7, 11.4], [0, 28.2, 4.8, 40.6, 7.3], [4.8, 40.6, 5.9, 49.7, 6.2], [-0.7, 17.2, -3.1, 23.9, 5.7], [-3.1, 23.9, -4.5, 31.2, 5.2]] },
@@ -375,6 +384,27 @@ const TREATMENTS = {
       <path d="M112 25l17 9.5v19L112 63l-17-9.5v-19z"/>
       <path d="M112 44.5L95 34.5M112 44.5l17-10M112 44.5V63"/>
     </g>`),
+
+  /** Three frames along a camera's path and the splat their rays meet in.
+   *
+   *  What the tool makes is a cloud of soft ellipses that only reads as a
+   *  thing once enough of them agree, so the card draws exactly that: the
+   *  ellipses scattered and faint at rest, the rays from three viewpoints
+   *  converging on them, and under the pointer the cloud drawing together
+   *  and filling in, which is the training happening. */
+  splat: () => {
+    const blobs = SPLAT_BLOBS.map(([x, y, rx, ry, turn, tone]) =>
+      `<ellipse class="mmc-dash-blob mmc-dash-blob-${tone}" cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" transform="rotate(${turn} ${x} ${y})"/>`).join("");
+    return drawn("splat", `
+    <g class="mmc-dash-rays">
+      <line x1="26" y1="22" x2="108" y2="44"/><line x1="18" y1="46" x2="108" y2="46"/>
+      <line x1="26" y1="70" x2="108" y2="48"/>
+    </g>
+    <rect class="mmc-dash-pic" x="14" y="14" width="22" height="15" rx="1.5"/>
+    <rect class="mmc-dash-pic" x="6" y="39" width="22" height="15" rx="1.5"/>
+    <rect class="mmc-dash-pic" x="14" y="63" width="22" height="15" rx="1.5"/>
+    <g class="mmc-dash-cloud">${blobs}</g>`);
+  },
 
   /** A walk, as the forge renders one: four frames in one grid on one
    *  baseline.

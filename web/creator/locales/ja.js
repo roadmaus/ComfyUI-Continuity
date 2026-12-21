@@ -629,6 +629,8 @@ export const ja = {
  "follows the card's guides: a start frame picks I2V, an end frame L2V, both FL2V, neither T2V.": "カードのガイドに従います: 開始フレームは I2V、終了フレームは L2V、両方あれば FL2V、どちらもなければ T2V になります。",
  "text only — the scene is described from nothing.": "テキストのみ — シーンをゼロから記述します。",
  "first frame — the caption opens on the attached image and develops forward.": "先頭フレーム — 記述は添付画像から始まり、そこから展開します。",
+ "a capture for the Splats bench — the scene holds perfectly still while the camera arcs slowly around it, one shot, even light, everything sharp. Works on top of a first frame or a bare prompt; feed the clip to Splats › Scene.": "Splats ベンチ用の撮影 — シーンは完全に静止し、カメラがその周りをゆっくりと弧を描いて回ります。ワンショット、均一な光、すべてにピントが合った状態。先頭フレームでもプロンプトだけでも使えます。クリップは Splats › Scene に渡してください。",
+ "a capture for the Splats bench — the scene holds perfectly still while the camera circles slowly around it, one take, even light, everything sharp. Works on top of a first frame or a bare prompt; feed the clip to Splats › Scene.": "Splats ベンチ用の撮影 — シーンは完全に静止し、カメラがその周りをゆっくりと一周します。ワンテイク、均一な光、すべてにピントが合った状態。先頭フレームでもプロンプトだけでも使えます。クリップは Splats › Scene に渡してください。",
  "last frame — the caption arrives at the attached image at the end.": "最終フレーム — 記述は最後に添付画像へ到達します。",
  "first and last frame — the caption is the path between the two.": "先頭と最終フレーム — 記述は両者をつなぐ経路です。",
  "follows what is attached: frames pick I2VA / L2VA / FL2VA, @ references pick REF2VA, a bare prompt picks T2VA.": "添付に従います: フレームは I2VA / L2VA / FL2VA、@ リファレンスは REF2VA、プロンプトのみなら T2VA になります。",
