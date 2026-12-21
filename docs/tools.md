@@ -468,7 +468,9 @@ There are two kinds, and they are made in different ways:
   camera moves around the place rather than turning on the spot, with
   nothing in the shot moving.
 
-**Make the clip with H3 or LTX 2.5.** Pin the **splat** template in the prompt
+**Make the clip with H3 or LTX 2.5.** The quickest way is the **Splat
+capture — 10 s orbit** [preset](#presets): apply it, name your subject in the
+first line, render. To have the refiner write it from your own words, pin the **splat** template in the prompt
 refiner's settings (next to the mode templates), write what you want captured
 — "the lion statue, walk around it" — and refine. The rewrite keeps everything
 in the scene frozen, has the camera circle it slowly at one distance and
@@ -1015,6 +1017,13 @@ more often than right, and the grid fixes the reading order without them.
 the frame you already have and `@` it in the first line, which says who stays
 the same; write what changes in the second — pose, angle, place, light — and
 the render starts from that picture rather than from noise.
+
+**Splat capture — 10 s orbit** is a piece preset for H3 and LTX 2.5: one shot
+in which the scene is frozen and the camera slowly circles the subject, made
+to be turned into a [gaussian splat](#splats). Replace the first line with your
+subject and render, then drop the clip on Splats › Scene. It replaces the
+piece's shots, so attach a start frame after applying it. On one card of a
+strip it brings only the words; set the length yourself.
 
 ## The library
 

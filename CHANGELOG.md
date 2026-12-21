@@ -6,6 +6,11 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**The preset library ships a splat capture for H3 and LTX 2.5.** **Splat capture — 10 s orbit** puts one
+ten-second shot on the piece: a frozen scene the camera slowly circles, evenly lit and sharp throughout. Replace the
+first line with your subject, attach a start frame if you have one, render, and drop the clip on Splats › Scene. It
+carries no sampler row and no weights, so the piece keeps its own family and settings.
+
 **A splat template for H3 and LTX 2.5 writes a clip the Splats bench can turn into a scene.** Pin **splat** in
 the prompt refiner's templates and the rewrite describes a capture rather than a film: nothing in the scene moves,
 the camera circles it slowly at a constant distance and height in one continuous shot, the light is even, the focus

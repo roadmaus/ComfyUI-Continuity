@@ -895,6 +895,26 @@ try {
     // file is a card with a broken picture on every machine.
     covers: BUILTIN.filter((row) => row.picture).map((row) => row.picture),
   };
+  // The splat capture, landed on a lone piece of each family and on one card of
+  // a strip: the same words, once, and the piece's own family left alone.
+  const { SPLAT_CAPTURE } = await import("./web/creator/presets/builtin.js");
+  const splat = BUILTIN.find((row) => row.id === "builtin.splat-capture");
+  const noRow = { value: (name, fallback) => fallback, set: () => {} };
+  const landing = (key) => P.crossable(key, "piece", "shot").ok;
+  out.splat = { lone: {} };
+  for (const family of ["h3", "ltx25"]) {
+    const piece = S.parseTimeline(JSON.stringify({ version: 2, family,
+      segments: [{ prompt: "old words", duration_s: 5, assets: [], loras: [] }] }));
+    P.applyToPiece(splat.data, splat.sections, piece, noRow, { from: "piece" });
+    const saved = JSON.parse(S.serializeTimeline(piece));
+    out.splat.lone[family] = [S.pieceFamily(piece), piece.prompt, saved.segments.length,
+      saved.segments[0].prompt === SPLAT_CAPTURE, saved.segments[0].duration_s];
+  }
+  const strip = S.parseTimeline(JSON.stringify({ version: 2,
+    segments: [{ prompt: "one", duration_s: 5 }, { prompt: "two", duration_s: 5 }] }));
+  P.applyToShot(splat.data, splat.sections.filter(landing), strip.segments[1], noRow,
+                { from: "piece", piece: strip });
+  out.splat.card = [strip.segments[0].prompt, strip.segments[1].prompt === SPLAT_CAPTURE];
 } catch (error) {
   out.errors.push(`builtin: ${error.stack}`);
 }
@@ -1171,5 +1191,12 @@ for url in covers:
 check("...under scopes the library knows", builtin.get("scopesKnown"), True)
 check("...holding only sections that scope can take", builtin.get("sectionsAllowed"), True)
 check("...and naming no file that is only on one machine", builtin.get("namesNoFiles"), True)
+
+splat = report.get("splat", {})
+for family in ("h3", "ltx25"):
+    check(f"the splat capture lands on a lone {family} piece",
+          splat.get("lone", {}).get(family), [family, "", 1, True, 10])
+check("...and its words on one card of a strip, the others untouched",
+      splat.get("card"), ["one", True])
 
 passed(f"presets round-trip, cross scopes and draw — {builtin.get('count', 0)} starters ship")
