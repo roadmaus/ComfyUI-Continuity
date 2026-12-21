@@ -1821,6 +1821,20 @@ export const css = `
 }
 .mmc-dash-card:hover .mmc-dash-cube, .mmc-dash-card:focus-visible .mmc-dash-cube { transform: rotate(-8deg) scale(1.06); }
 
+/* The splat card: three frames on a camera path, their amber rays, and the
+   cloud of ellipses they meet in. At rest the cloud is loose and faint; under
+   the pointer it draws together and fills in, which is the training. */
+.mmc-dash-blob { stroke: none; transition: opacity 420ms ease; }
+.mmc-dash-blob-0 { fill: color-mix(in srgb, var(--mmc-ink) 50%, transparent); opacity: .45; }
+.mmc-dash-blob-1 { fill: color-mix(in srgb, var(--mmc-ink) 72%, transparent); opacity: .4; }
+.mmc-dash-blob-2 { fill: color-mix(in srgb, var(--mmc-ink) 30%, transparent); opacity: .45; }
+.mmc-dash-cloud {
+  transform-box: fill-box; transform-origin: 50% 50%; transform: scale(1.12);
+  transition: transform 520ms cubic-bezier(.2, .7, .3, 1);
+}
+.mmc-dash-card:hover .mmc-dash-cloud, .mmc-dash-card:focus-visible .mmc-dash-cloud { transform: scale(1); }
+.mmc-dash-card:hover .mmc-dash-blob, .mmc-dash-card:focus-visible .mmc-dash-blob { opacity: .92; }
+
 /* The forge card: a walk in four cells on one ground, mannequin into sprite.
    The amber is the playhead only, and only under the pointer, where it steps
    a cell a beat. Its travel is four cells of the drawing's 34 units. */

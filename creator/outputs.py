@@ -45,6 +45,10 @@ UPSCALED = "continuity/upscaled"
 # its mesh itself (`liftnode.py`), so this is a directory rather than a prefix.
 MESHES = "continuity/meshes"
 
+# And the splat bench's, for the same reason as the meshes: it writes its
+# `.ply` and `.spz` itself (`splat.py`), so this is a directory too.
+SPLATS = "continuity/splats"
+
 # And the fifth: Game Forge's projects (`creator/forge/`). A project is a folder
 # of finished, engine-ready files somebody goes looking for, so it sits on a
 # shelf beside the renders — and like the two above it is written by the pack

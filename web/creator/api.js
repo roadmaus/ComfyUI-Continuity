@@ -1389,6 +1389,42 @@ export async function liftRun(body) {
   return answer;
 }
 
+// ---- the splat bench ---------------------------------------------------------
+//
+// A queued job like the benches' (`creator/splat.py`), plus the two questions
+// asked before anything is pressed: which models are here, and where gsplat
+// stands. Installing gsplat is answered off the queue (`jobs.answer_later`).
+
+/** `{models, gsplat, quality}` — see `routes/splat.py`. */
+export async function splatStatus() {
+  const response = await api.fetchApi("/continuity/splat/status");
+  if (!response.ok) throw new Error(t("the splat bench could not be read ({status})", { status: response.status }));
+  return await response.json();
+}
+
+/** Every splat on the shelf, newest first. */
+export async function splatShelf() {
+  const response = await api.fetchApi("/continuity/splat/shelf");
+  if (!response.ok) throw new Error(t("the splat shelf could not be read ({status})", { status: response.status }));
+  return (await response.json()).splats ?? [];
+}
+
+/**
+ * Build one splat. Queued, with `{onProgress, onQueued}`; resolves to the
+ * job's result (`splat.save`), or throws the server's sentence. What is
+ * missing is shown before the press, from `splatStatus`.
+ */
+export async function splatRun(body, options) {
+  const answer = await runJob("/continuity/splat/run", body, options);
+  invalidate("output");
+  return answer;
+}
+
+/** Install gsplat and build its kernels. -> the new gsplat status. */
+export async function splatInstall() {
+  return await runJob("/continuity/splat/install", {});
+}
+
 // ---- the DLSS 5 refiner -----------------------------------------------------
 //
 // Not a bench: the refiner runs inside renders and on the upscale bench. What

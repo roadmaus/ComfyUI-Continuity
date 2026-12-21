@@ -32,6 +32,7 @@ from .creator.routes import plate  # noqa: F401  (registers /continuity/plate)
 from .creator.routes import refmod  # noqa: F401  (registers /continuity/refmod)
 from .creator.routes import render  # noqa: F401  (registers /continuity/render)
 from .creator.routes import reveal  # noqa: F401  (registers /continuity/reveal)
+from .creator.routes import splat  # noqa: F401  (registers /continuity/splat)
 from .creator.routes import upscale  # noqa: F401  (registers /continuity/upscale)
 
 WEB_DIRECTORY = "./web"

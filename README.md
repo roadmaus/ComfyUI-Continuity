@@ -86,7 +86,8 @@ everything lands in the same output folder. [Chat](docs/tools.md#chat).
 The wordmark opens a dashboard of tools that work over the piece: presets, a
 ControlNet bench, a blockout bench that stages the whole piece in 3D (sets,
 blocking and a camera for every shot, rendered along guides it derives), and
-an upscale bench. [Tools](docs/tools.md).
+an upscale bench, and a splat bench that turns a picture of a thing, or a
+clip of a place, into a gaussian splat. [Tools](docs/tools.md).
 
 ![The tool dashboard](docs/img/dashboard.png)
 
@@ -122,7 +123,8 @@ git clone https://github.com/roadmaus/ComfyUI-Continuity
 ```
 
 That leaves one folder, `ComfyUI-Continuity`, inside `custom_nodes/`. Restart
-ComfyUI. Nothing to pip install.
+ComfyUI. Nothing to pip install. (The one optional extra is gsplat, for
+splats of places; the splat bench offers to install it when you first need it.)
 
 ### Already have MiniMax Creator installed
 

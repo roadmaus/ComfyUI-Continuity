@@ -6,6 +6,16 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**A Splats bench makes gaussian splats from a picture of a thing, or from a clip or photographs of a place.**
+It is a new card under Tools on the dashboard. Object builds one picture with core's TripoSplat (or Comfy-Org's
+Idol fine-tune), cut out with BiRefNet, at the template's settings; the back is the model's guess. Scene takes a clip
+or 4 to 96 photographs: the sharpest frames are picked, Depth Anything 3 works out each camera and the depth, and
+gsplat trains a splat to match every view, with the training shown on the stage as it goes. Scene needs gsplat and
+an NVIDIA GPU. When gsplat is missing the drawer has an Install button, which runs pip with ComfyUI's own Python with
+your PyTorch pinned so it cannot be replaced, then builds the kernels once. It also shows the same command to run
+yourself, with links to prebuilt wheels. Splats are written to `output/continuity/splats/` as `.ply` (full colour)
+and `.spz` (small), and shown in a viewer you can turn, zoom and take stills from.
+
 **Stagehand can work as a persona: a director or a photographer with a kit, a taste and a memory of their own.**
 A persona has a card (how they work, write and speak), a kit of its own in lines (camera, lenses, stock, light), and
 what it judges a result by. Four ship: Vera, a documentary photographer; Marcus, a studio and fashion photographer;

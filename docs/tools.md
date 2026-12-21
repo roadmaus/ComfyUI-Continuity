@@ -439,6 +439,69 @@ shot.
 
 Files: [models.md](models.md#image-to-3d).
 
+## Splats
+
+Makes a gaussian splat: a cloud of soft, coloured blobs that looks like a
+photograph from any angle, which you can orbit, put in a 3D scene or open in
+SuperSplat, Blender or a game engine. It opens on the piece's still or take
+when there is one; a clip opens on Scene and a picture on Object. Drop a
+picture or a clip anywhere to add it.
+
+There are two kinds, and they are made in different ways:
+
+- **Object.** One picture of one thing, built by core's TripoSplat pipeline
+  with the template's settings. It is generative: the sides the picture does
+  not show are the model's guess. The choices are the **Model** (**TripoSplat**,
+  or **Idol**, Comfy-Org's fine-tune with a sharper read on stylised
+  characters and props), the **Background** (**Remove it** with BiRefNet, or
+  **Already cut out** to read the picture's own transparency), the **Density**
+  (262k is the model's own; more is denser, not more detailed) and the
+  **Seed**. Object needs nothing beyond ComfyUI.
+- **Scene.** A clip that moves through a place, or 4 to 96 photographs of it.
+  Nothing is invented. The sharpest frames are picked from the clip, Depth
+  Anything 3 works out where each one was taken from and how far away
+  everything is, and gsplat trains a splat until it matches every view. What
+  the camera never saw is not there. **Quality** is how many views it uses, at
+  what size, for how many steps, and the most gaussians it may grow to:
+  **Draft** is 16 views at 720 px for 3,000 steps; **Standard** is 32 at 1080
+  for 7,000; **High** is 48 at 1440 for 15,000. Scenes work best when the
+  camera moves around the place rather than turning on the spot, with
+  nothing in the shot moving.
+
+Scene needs [gsplat](https://docs.gsplat.studio/main/), which ComfyUI does
+not ship, and an NVIDIA GPU. Without it the drawer shows **Install gsplat**,
+which runs pip with ComfyUI's own Python and then builds gsplat's CUDA kernels
+once. This takes a few minutes and needs the CUDA toolkit (`nvcc`). If it is
+installed but the kernels were never built, the button is **Build gsplat's
+kernels**. **Or install it yourself** shows the exact command for your
+install, to run with ComfyUI's own Python before restarting ComfyUI:
+
+```
+python -m pip install "gsplat>=1.5,<2" "torch==<your PyTorch version>"
+```
+
+Both name your installed PyTorch, so pip cannot swap it out while installing
+gsplat. With no toolkit, use a
+[prebuilt wheel](https://docs.gsplat.studio/whl) for your PyTorch and CUDA;
+the drawer names both versions.
+
+**Build splat** queues the build like any other render, so Cancel and the
+progress bar work. While a scene trains, the stage shows what the splat
+looks like from one of the views, with the step, the gaussian count and how
+closely it matches (in dB). The finished splat appears on the stage: drag to
+turn it, right-drag or Shift-drag to pan, scroll to zoom, double-click to go
+back to the starting view (a scene starts from its first camera). **Take a
+still** writes the view to `input/continuity/splat/shots/`, ready to cite with
+`@` in a shot.
+
+Each splat is written to `output/continuity/splats/` twice: a `.ply` with
+every view-dependent colour, for SuperSplat, Blender or a game engine, and a
+smaller `.spz` with base colour only, for the web and ComfyUI's own 3D
+preview. **On the shelf** lists earlier splats; press one to put it back on
+the stage.
+
+Files: [models.md](models.md#splats).
+
 ## Game Forge
 
 Keeps a game's art in one **project**: its look, the engines it exports to,

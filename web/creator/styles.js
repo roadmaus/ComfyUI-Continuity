@@ -38,6 +38,7 @@ import { css as chat } from "./styles/chat.js";
 import { css as director } from "./styles/director.js";
 import { css as lift } from "./styles/lift.js";
 import { css as forge } from "./styles/forge.js";
+import { css as splat } from "./styles/splat.js";
 
 const CSS = [
   base,
@@ -98,6 +99,9 @@ const CSS = [
   lift,
   // A bench, so after the room it adds to.
   forge,
+  // The splat room: the image-to-3D room's shape under its own prefix, so
+  // after the bar and overlay it borrows, like that room.
+  splat,
   // Last: the shell hosts every body in the pack and lifts the caps the node
   // face put on them, so its rules have to win over the sections that set them.
   fullscreen,
