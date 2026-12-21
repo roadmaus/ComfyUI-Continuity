@@ -69,9 +69,19 @@ with mock.patch.dict(sys.modules, {"gsplat": gsplat, "gsplat.strategy": gsplat.s
                                 {"steps": 30, "cap": 100}, {"seed": 0, "token": None}, lambda fraction: None)
     check("inference mode is back on afterwards", torch.is_inference_mode_enabled(), True)
 
+    # Photographs of two shapes, one of them taken a stop darker.
+    mixed = [np.full((16, 16, 3), 200, dtype=np.uint8), np.full((12, 20, 3), 100, dtype=np.uint8)] * 2
+    _, plain = splat._train(points, rgb, np.full(n, 0.01, dtype=np.float32), mixed, poses, Ks, 1.0,
+                                 {"steps": 200, "cap": 100}, {"seed": 0, "token": None}, lambda fraction: None)
+    mixed_arrays, tinted = splat._train(points, rgb, np.full(n, 0.01, dtype=np.float32), mixed, poses, Ks, 1.0,
+                                  {"steps": 200, "cap": 100}, {"seed": 0, "token": None}, lambda fraction: None, True)
+
 check("every gaussian comes back", [a.shape for a in arrays],
       [(n, 3), (n, 3), (n, 4), (n, 1), (n, 16, 3)])
 check("training moved the colour toward the frames",
       float(arrays[4][:, 0].mean()) > (0.2 - 0.5) / splat.SH_C0, True)
+
+check("views of different shapes train together", len(mixed_arrays[0]), n)
+check("a view's own exposure is not left to the scene", tinted > plain + 1, True)
 
 passed("splat trainer under inference mode")

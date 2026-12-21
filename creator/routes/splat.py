@@ -1,8 +1,9 @@
 """`/continuity/splat/*`: the splat bench, served.
 
 Four routes. `status` answers the two questions the bench asks before anybody
-presses anything: which of the models this machine has, and where gsplat
-stands (`splat.status`). `install` puts gsplat there. `run` validates a
+presses anything: which of the models this machine has, and where gsplat and
+COLMAP stand (`splat.status`, `splat.colmap_status`). `install` puts either
+there. `run` validates a
 request and queues it. `shelf` lists what has been made, for opening again.
 
 **Install is not on the queue.** It runs pip and a compiler, neither of which
@@ -31,7 +32,8 @@ async def get_status(request):
     loop = asyncio.get_running_loop()
     models = await loop.run_in_executor(None, splat.catalogue)
     gsplat = await loop.run_in_executor(None, splat.status)
-    return web.json_response({"models": models, "gsplat": gsplat, "quality": splat.QUALITY})
+    colmap = await loop.run_in_executor(None, splat.colmap_status)
+    return web.json_response({"models": models, "gsplat": gsplat, "colmap": colmap, "quality": splat.QUALITY})
 
 
 @PromptServer.instance.routes.get("/continuity/splat/shelf")
@@ -47,7 +49,8 @@ async def post_install(request):
         body = await request.json()
     except (json.JSONDecodeError, ValueError):
         body = {}
-    answer_id = jobs.answer_later(splat.install, body.get("client_id"), expected=(splat.SplatError,))
+    work = splat.install_colmap if body.get("what") == "colmap" else splat.install
+    answer_id = jobs.answer_later(work, body.get("client_id"), expected=(splat.SplatError,))
     return web.json_response({"answer_id": answer_id})
 
 
@@ -94,10 +97,15 @@ async def post_run(request):
         if state["state"] != "ready":
             return web.json_response({"error": state.get("reason") or "gsplat is not ready",
                                       "gsplat": state}, status=400)
+        if settings["cameras"] == "colmap":
+            state = await loop.run_in_executor(None, splat.colmap_status)
+            if state["state"] != "ready":
+                return web.json_response({"error": state.get("reason") or "COLMAP is not ready",
+                                          "colmap": state}, status=400)
 
     # The request as the job will read it again: only the keys `spec` reads,
     # so nothing the browser added rides into the queue's history.
-    job = {key: body.get(key) for key in ("mode", "model", "background", "quality", "gaussians",
+    job = {key: body.get(key) for key in ("mode", "model", "background", "quality", "cameras", "gaussians",
                                           "seed", "sources", "kinds", "trim", "name", "token")}
     try:
         prompt_id = await jobs.submit("splat", job, body.get("client_id"))

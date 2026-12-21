@@ -1395,7 +1395,7 @@ export async function liftRun(body) {
 // asked before anything is pressed: which models are here, and where gsplat
 // stands. Installing gsplat is answered off the queue (`jobs.answer_later`).
 
-/** `{models, gsplat, quality}` — see `routes/splat.py`. */
+/** `{models, gsplat, colmap, quality}` — see `routes/splat.py`. */
 export async function splatStatus() {
   const response = await api.fetchApi("/continuity/splat/status");
   if (!response.ok) throw new Error(t("the splat bench could not be read ({status})", { status: response.status }));
@@ -1420,9 +1420,9 @@ export async function splatRun(body, options) {
   return answer;
 }
 
-/** Install gsplat and build its kernels. -> the new gsplat status. */
-export async function splatInstall() {
-  return await runJob("/continuity/splat/install", {});
+/** Install `what`: "gsplat", kernels and all, or "colmap". -> its new status. */
+export async function splatInstall(what = "gsplat") {
+  return await runJob("/continuity/splat/install", { what });
 }
 
 // ---- the DLSS 5 refiner -----------------------------------------------------

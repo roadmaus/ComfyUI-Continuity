@@ -67,6 +67,15 @@ check("object with the cut-out", splat.needs(settings),
 check("idol, background kept", splat.needs(dict(settings, model="idol", background="keep")),
       ["idol", "idol_decoder", "dino", "flux2_vae"])
 check("a scene needs DA3 alone", splat.needs(clip), ["da3"])
+check("a scene left to COLMAP needs no model", splat.needs(dict(clip, cameras="colmap")), [])
+refused("a bad way to pose", {"mode": "scene", "sources": ["a.mp4"], "kinds": ["video"], "cameras": "gps"}, "cameras")
+check("footage brought in is COLMAP's", splat.poser(photos, True), "colmap")
+check("without COLMAP it is DA3's", splat.poser(photos, False), "da3")
+check("what was rendered here is DA3's", splat.poser(dict(clip, sources=["shelf/take.mp4 [output]"]), True), "da3")
+check("unless somebody says otherwise",
+      splat.poser(dict(clip, sources=["shelf/take.mp4 [output]"], cameras="colmap"), True), "colmap")
+for who in ("da3", "colmap"):
+    check(f"{who} has every quality", tuple(splat.QUALITY[who]), splat.CHOICES["quality"])
 for role in splat.needs(settings) + splat.needs(clip):
     check(f"{role} is a known model", role in splat.MODELS, True)
 check("DA3 asks for a variant that can pose", splat.MODELS["da3"][1][0], "depth_anything_3_base.safetensors")
@@ -81,6 +90,9 @@ check("pip runs in ComfyUI's own interpreter", command[:4], ["/opt/comfy/python"
 check("gsplat is bounded", splat.GSPLAT_REQUIREMENT in command, True)
 check("the installed torch is pinned exactly", command[-1], "torch==2.7.1+cu128")
 check("no torch, no pin", splat.install_command(None, python="py")[-1], splat.GSPLAT_REQUIREMENT)
+command = splat.install_command("2.7.1+cu128", python="py", requirement=splat.COLMAP_REQUIREMENT)
+check("COLMAP's line pins torch too", command[-2:], [splat.COLMAP_REQUIREMENT, "torch==2.7.1+cu128"])
+check("COLMAP's status is one of its own", splat.colmap_status()["state"] in ("ready", "missing"), True)
 line = splat.shell_line(["C:/Program Files/py.exe", "-m", "pip", "install", "gsplat>=1.5,<2", "torch==2.7.1"])
 check("a pasteable line quotes what a shell would split",
       line, '"C:/Program Files/py.exe" -m pip install "gsplat>=1.5,<2" "torch==2.7.1"')

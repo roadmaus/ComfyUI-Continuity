@@ -6,6 +6,16 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Shift-click picks a run of files in the picker.** It worked only in Organize; now it also works when attaching, up to
+the slots there are. Splats › Scene has **Select all** as well, for a folder of photographs.
+
+**Splats › Scene builds from hundreds of photographs, posed by COLMAP.** Until now every view had to fit in one Depth
+Anything 3 pass, so a scene was at most 48 views however many you added. A new **Cameras** setting chooses who poses
+them. COLMAP solves real footage exactly, takes up to 500 pictures of mixed shapes and lenses, and corrects lens
+distortion and each picture's exposure. Depth Anything stays for generated clips. **Auto**, the default, uses Depth
+Anything for what was rendered here and COLMAP for what you bring in, and turns to Depth Anything if COLMAP cannot
+place half the views. COLMAP is optional, with an Install button like gsplat's; without it Scene works as before.
+
 **Splats › Scene trains instead of stopping with "does not require grad".** ComfyUI runs every node with gradients
 switched off, and the trainer never switched them back on, so every scene build failed at its first step, after the
 cameras had been worked out. It now turns them on for the training and leaves the queue as it found it.

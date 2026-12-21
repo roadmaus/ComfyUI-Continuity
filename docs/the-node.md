@@ -21,7 +21,9 @@ folder. Picking a file that isn't attached yet attaches it.
 
 The rail buttons open the same library as a full picker: a tab per kind,
 search, shelves, favourites and upload, plus a **Renders** tab over your
-output folder, so a clip you just made can go straight back in as a reference.
+output folder, so a clip you just made can go straight back in as a reference. Click
+one file and Shift-click another to pick everything between them, as far as there
+are slots.
 
 A shelf is a folder on disk and nothing else. The "+" makes the directory,
 dragging a thumbnail onto a chip moves the file into it, and the row shows what
