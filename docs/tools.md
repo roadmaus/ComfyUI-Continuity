@@ -457,16 +457,47 @@ There are two kinds, and they are made in different ways:
   **Already cut out** to read the picture's own transparency), the **Density**
   (262k is the model's own; more is denser, not more detailed) and the
   **Seed**. Object needs nothing beyond ComfyUI.
-- **Scene.** A clip that moves through a place, or 4 to 96 photographs of it.
-  Nothing is invented. The sharpest frames are picked from the clip, Depth
-  Anything 3 works out where each one was taken from and how far away
-  everything is, and gsplat trains a splat until it matches every view. What
-  the camera never saw is not there. **Quality** is how many views it uses, at
-  what size, for how many steps, and the most gaussians it may grow to:
-  **Draft** is 16 views at 720 px for 3,000 steps; **Standard** is 32 at 1080
-  for 7,000; **High** is 48 at 1440 for 15,000. Scenes work best when the
-  camera moves around the place rather than turning on the spot, with
+- **Scene.** A clip that moves through a place, or 4 to 500 photographs of it.
+  Nothing is invented. The sharpest frames are picked, the bench works out
+  where each one was taken from, and gsplat trains a splat until it matches
+  every view. What the camera never saw is not there. Scenes work best when
+  the camera moves around the place rather than turning on the spot, with
   nothing in the shot moving.
+
+**Cameras** is who works out where each view was taken from:
+
+- **COLMAP** is photogrammetry, the way scanning apps do it: it finds the same
+  details across the pictures and solves for every camera exactly. It takes
+  hundreds of views, of mixed shapes and lenses, and corrects lens distortion.
+  It needs real footage that overlaps by more than half and holds still.
+- **Depth Anything** poses a few dozen views at once from what they look like.
+  It copes with generated clips, whose frames never quite agree, and with a
+  few pictures COLMAP cannot match. Photographs must all be one shape.
+- **Auto** uses Depth Anything for anything rendered here (files in
+  `output/`) and COLMAP for what you bring in. If COLMAP places fewer than half
+  the views, or is not installed, it uses Depth Anything, and the line under
+  the finished splat says so when COLMAP was tried. A generated clip you
+  downloaded from elsewhere counts as brought in: choose Depth Anything for it.
+
+**Quality** is the most views it uses, at what size, for how many steps, and
+the most gaussians it may grow to:
+
+| | COLMAP | Depth Anything |
+|---|---|---|
+| **Draft** | 80 views, 720 px, 5,000 steps, 500k | 16 views, 720 px, 3,000 steps, 300k |
+| **Standard** | 200 views, 1080 px, 15,000 steps, 1.5M | 32 views, 1080 px, 7,000 steps, 1M |
+| **High** | 500 views, 1600 px, 30,000 steps, 3M | 48 views, 1440 px, 15,000 steps, 2M |
+
+A clip gives COLMAP about six frames for each second. COLMAP runs on the
+processor and takes minutes: 128 photographs took under five on four cores.
+
+**Photographing a place for COLMAP.** Walk around it in overlapping steps, 50
+to 200 pictures, at two or three heights. Move your feet between pictures
+instead of turning on the spot. Keep the exposure and zoom fixed if your camera
+lets you, and avoid blur, mirrors and bare walls.
+
+COLMAP is optional. **Install COLMAP** in the drawer runs pip with ComfyUI's
+own Python (`pycolmap`, a small download with nothing to compile).
 
 **Make the clip with H3 or LTX 2.5.** The quickest way is the **Splat
 capture — 10 s orbit** [preset](#presets): apply it, name your subject in the

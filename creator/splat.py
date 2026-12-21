@@ -15,8 +15,17 @@ real 3DGS trainer, gsplat, fits them to the frames.
   invention, and it is labelled as invention: the side nobody photographed is a
   guess.
 - **Scene** asks "what did this place look like from where the camera was".
-  A clip or a handful of photographs of one place, posed by DA3, trained by
-  gsplat. Nothing is invented, so what was never filmed is simply not there.
+  A clip or photographs of one place, posed, then trained by gsplat. Nothing
+  is invented, so what was never filmed is simply not there.
+
+**A scene is posed one of two ways, because footage is one of two things.**
+Real footage agrees with itself, and COLMAP (`sfm.py`) turns that into cameras
+good to a fraction of a pixel, from hundreds of views of any shape. A
+generated clip only nearly agrees, and COLMAP may place a few of its frames or
+none; DA3 answers for all of them, from a few dozen views at once. `auto` reads
+which it is from where the file is (`poser`): what this ComfyUI rendered goes
+to DA3, what was brought in goes to COLMAP, and to DA3 after all when COLMAP
+could not place it.
 
 **gsplat is optional, and the bench installs it.** It is a compiled CUDA
 library, and the pack's rule is that nothing needs installing — so the Object
@@ -102,9 +111,10 @@ CHOICES = {
     "model": ("triposplat", "idol"),
     "background": ("remove", "keep"),
     "quality": ("draft", "standard", "high"),
+    "cameras": ("auto", "colmap", "da3"),
 }
 DEFAULTS = {"mode": "object", "model": "triposplat", "background": "remove",
-            "quality": "standard", "gaussians": 262144, "seed": 46}
+            "quality": "standard", "cameras": "auto", "gaussians": 262144, "seed": 46}
 
 # TripoSplat's decode density. 262144 is the octree's own point count (the
 # template's note: more oversamples the same points); the floor and ceiling
@@ -119,21 +129,30 @@ OBJECT_STEPS, OBJECT_CFG = 20, 3.0
 OBJECT_SAMPLER = ("dpmpp_2m", "simple")
 OBJECT_SIZE, OBJECT_ERODE = 1024, 1
 
-# What each Scene quality costs. `frames` is how many views DA3 poses at once
-# (it holds them all in one forward pass, so this is the memory dial);
-# `long_edge` is the size gsplat trains at; `steps` and `cap` are the
-# trainer's length and its ceiling on gaussians. Draft is a look at whether the
-# footage works at all; High is the one to keep.
+# What each Scene quality costs, by who poses it. `frames` is how many views are
+# used: DA3 holds them all in one forward pass, so there it is the memory dial;
+# COLMAP does not, so there it is time. `long_edge` is the size gsplat trains
+# at; `steps` and `cap` are the trainer's length and its ceiling on gaussians,
+# both higher under COLMAP because there are more views to visit and more in
+# them to describe. Draft is a look at whether the footage works at all; High
+# is the one to keep.
 QUALITY = {
-    "draft": {"frames": 16, "long_edge": 720, "steps": 3000, "cap": 300_000},
-    "standard": {"frames": 32, "long_edge": 1080, "steps": 7000, "cap": 1_000_000},
-    "high": {"frames": 48, "long_edge": 1440, "steps": 15000, "cap": 2_000_000},
+    "da3": {
+        "draft": {"frames": 16, "long_edge": 720, "steps": 3000, "cap": 300_000},
+        "standard": {"frames": 32, "long_edge": 1080, "steps": 7000, "cap": 1_000_000},
+        "high": {"frames": 48, "long_edge": 1440, "steps": 15000, "cap": 2_000_000},
+    },
+    "colmap": {
+        "draft": {"frames": 80, "long_edge": 720, "steps": 5000, "cap": 500_000},
+        "standard": {"frames": 200, "long_edge": 1080, "steps": 15000, "cap": 1_500_000},
+        "high": {"frames": 500, "long_edge": 1600, "steps": 30000, "cap": 3_000_000},
+    },
 }
 
 # The fewest views a scene can be posed from. Two is DA3's minimum; four is
 # the fewest that gives the trainer anything to triangulate against.
 MIN_VIEWS = 4
-MAX_PHOTOS = 96
+MAX_PHOTOS = 500
 
 # DA3's working size: its own default, on its 14-pixel patch grid.
 DA3_RESOLUTION = 504
@@ -198,7 +217,7 @@ def spec(body):
             raise SplatError(f"a scene needs at least {MIN_VIEWS} pictures of the same place, "
                              "or one clip moving through it")
         if len(sources) > MAX_PHOTOS:
-            raise SplatError(f"at most {MAX_PHOTOS} pictures; a clip carries more views than that")
+            raise SplatError(f"at most {MAX_PHOTOS} pictures")
     out["sources"] = sources
     out["kinds"] = kinds
     out["trim"] = _trim(body.get("trim"))
@@ -225,12 +244,27 @@ def stem(name):
 def needs(settings):
     """The model roles a request needs on disk, in the order they load."""
     if settings["mode"] == "scene":
-        return ["da3"]
+        # Auto may still end at DA3, so it is asked for before COLMAP is tried.
+        return [] if settings["cameras"] == "colmap" else ["da3"]
     model = settings["model"]
     roles = [model, f"{model}_decoder", "dino", "flux2_vae"]
     if settings["background"] == "remove":
         roles.append("cutout")
     return roles
+
+
+def poser(settings, installed):
+    """Who works out a scene's cameras: `colmap` or `da3`. `installed` is
+    whether COLMAP is here.
+
+    A file under output/ was rendered by this ComfyUI, and a generated place
+    does not hold still the way COLMAP needs. What was brought in is taken for
+    real footage; `_scene` turns to DA3 when it proves not to be.
+    """
+    if settings["cameras"] != "auto":
+        return settings["cameras"]
+    rendered = any(source.endswith("[output]") for source in settings["sources"])
+    return "colmap" if installed and not rendered else "da3"
 
 
 def catalogue():
@@ -299,8 +333,8 @@ def _torch_facts():
     return torch.__version__, getattr(torch.version, "cuda", None), available
 
 
-def install_command(torch_version=None, python=None):
-    """The one line that installs gsplat into this ComfyUI, as a list.
+def install_command(torch_version=None, python=None, requirement=GSPLAT_REQUIREMENT):
+    """The one line that installs gsplat (or `requirement`) into this ComfyUI, as a list.
 
     The installed torch is named beside gsplat, exactly as it is (`+cu128`
     and all): pip then has to keep it, and fails rather than replacing it.
@@ -308,7 +342,7 @@ def install_command(torch_version=None, python=None):
     permission to fetch a newer, CPU-only one from PyPI over a working CUDA
     build — the one way this button could break somebody's install.
     """
-    command = [python or sys.executable, "-m", "pip", "install", GSPLAT_REQUIREMENT]
+    command = [python or sys.executable, "-m", "pip", "install", requirement]
     if torch_version:
         command.append(f"torch=={torch_version}")
     return command
@@ -381,7 +415,7 @@ def status():
     command = install_command(torch_version)
     out = {"version": version, "torch": torch_version, "cuda": cuda,
            "command": shell_line(command), "docs": GSPLAT_DOCS, "wheels": GSPLAT_WHEELS}
-    if _STATE["busy"]:
+    if _STATE["busy"] in ("install", "build"):
         return dict(out, state="busy", doing=_STATE["busy"])
     if not torch_version or not cuda or not available:
         return dict(out, state="unsupported",
@@ -402,6 +436,74 @@ def status():
                        "That takes a few minutes.")
 
 
+# COLMAP's own Python build. The plain package rather than `pycolmap-cuda12`:
+# this one asks for numpy and nothing else, on Windows, Linux and Apple silicon
+# alike, where the other brings a second set of CUDA libraries in beside
+# torch's. Bounded below by the release `sfm.py` was written against.
+COLMAP_REQUIREMENT = "pycolmap>=4.2,<5"
+COLMAP_DOCS = "https://colmap.github.io/pycolmap/index.html"
+
+
+def _version_of(package):
+    importlib.invalidate_caches()
+    try:
+        return importlib.metadata.version(package)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def colmap_status():
+    """Where COLMAP stands: `ready`, `missing` or `busy`. Never imports it."""
+    version = _version_of("pycolmap") or _version_of("pycolmap-cuda12")
+    out = {"version": version, "docs": COLMAP_DOCS,
+           "command": shell_line(install_command(_torch_facts()[0], requirement=COLMAP_REQUIREMENT))}
+    if _STATE["busy"] == "colmap":
+        return dict(out, state="busy")
+    try:
+        numbers = tuple(int(part) for part in version.split(".")[:2]) if version else None
+    except ValueError:
+        numbers = (4, 2)    # a source build with a name of its own: believed
+    if numbers is None:
+        return dict(out, state="missing", reason="COLMAP is not installed.")
+    if not (4, 2) <= numbers < (5, 0):
+        return dict(out, state="missing", reason=f"COLMAP {version} is installed; this needs 4.2 or newer.")
+    return dict(out, state="ready")
+
+
+def _pip(command, what):
+    """Run a pip line, or raise with what it said."""
+    log.info("[Continuity] installing %s: %s", what, shell_line(command))
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=INSTALL_SECONDS)
+    except FileNotFoundError:
+        raise SplatError("this ComfyUI's Python could not be started to run pip") from None
+    except subprocess.TimeoutExpired:
+        raise SplatError("pip did not finish in twenty minutes") from None
+    if done.returncode != 0:
+        said = _tail(done.stderr or done.stdout)
+        if "No module named pip" in said:
+            raise SplatError(f"this ComfyUI's Python has no pip; install {what} by hand with the line below")
+        raise SplatError(f"pip could not install {what}:\n{said}")
+
+
+def install_colmap():
+    """Install COLMAP. -> `colmap_status()`. Off the queue, like `install`,
+    and under the same lock: two pips in one Python undo each other."""
+    if not _INSTALLING.acquire(blocking=False):
+        raise SplatError("something is already being installed")
+    try:
+        if colmap_status()["state"] != "ready":
+            _STATE["busy"] = "colmap"
+            _pip(install_command(_torch_facts()[0], requirement=COLMAP_REQUIREMENT), "COLMAP")
+    finally:
+        _STATE["busy"] = None
+        _INSTALLING.release()
+    state = colmap_status()
+    if state["state"] != "ready":
+        raise SplatError("pip finished but COLMAP is still not found; restart ComfyUI and try again")
+    return state
+
+
 def _tail(text, lines=12):
     return "\n".join(str(text or "").strip().splitlines()[-lines:])
 
@@ -420,7 +522,7 @@ def install(notify=None):
     where its last lines can be said under the button.
     """
     if not _INSTALLING.acquire(blocking=False):
-        raise SplatError("gsplat is already being installed")
+        raise SplatError("something is already being installed")
     try:
         torch_version, cuda, available = _torch_facts()
         if not torch_version or not cuda or not available:
@@ -429,19 +531,7 @@ def install(notify=None):
             _STATE["busy"] = "install"
             if notify:
                 notify("install")
-            command = install_command(torch_version)
-            log.info("[Continuity] installing gsplat: %s", shell_line(command))
-            try:
-                done = subprocess.run(command, capture_output=True, text=True, timeout=INSTALL_SECONDS)
-            except FileNotFoundError:
-                raise SplatError("this ComfyUI's Python could not be started to run pip") from None
-            except subprocess.TimeoutExpired:
-                raise SplatError("pip did not finish in twenty minutes") from None
-            if done.returncode != 0:
-                said = _tail(done.stderr or done.stdout)
-                if "No module named pip" in said:
-                    raise SplatError("this ComfyUI's Python has no pip; install gsplat by hand with the line below")
-                raise SplatError(f"pip could not install gsplat:\n{said}")
+            _pip(install_command(torch_version), "gsplat")
             if _gsplat_version() is None:
                 raise SplatError("pip finished but gsplat is still not importable; restart ComfyUI and try again")
         warm_up(notify)
@@ -639,8 +729,7 @@ def save(gaussians, settings, extra):
     kept = os.path.join(directory, KEPT)
     _write(kept, f"{name}.splat", splat_bytes(*gaussians))
     record = {"mode": settings["mode"], "count": int(len(positions)),
-              "settings": {key: settings[key] for key in ("mode", "model", "background", "quality",
-                                                          "gaussians", "seed")},
+              "settings": {key: settings[key] for key in DEFAULTS},
               "sources": settings["sources"], "made": time.time(), **extra}
     _write(kept, f"{name}.json", json.dumps(record, indent=1, sort_keys=True).encode("utf-8"))
     folder = SPLATS
@@ -921,6 +1010,60 @@ def _clip_frames(path, count, trim):
     return frames
 
 
+# COLMAP is handed this many frames of each second of a clip. A slow orbit
+# moves a few degrees between two of them, which is close enough to match and
+# far enough apart to triangulate; every frame would be the same view again.
+FRAMES_A_SECOND = 6
+# The corners COLMAP looks for in a picture. Its default is twice this, at four
+# times the matching, for cameras no better.
+FEATURES = 4096
+FOCAL_35MM = 0xA405       # EXIF: the focal length a 35 mm camera would need
+
+
+def _clip_seconds(path, trim):
+    import av
+
+    with av.open(path) as container:
+        stream = container.streams.video[0]
+        whole = float(stream.duration * stream.time_base) if stream.duration and stream.time_base else (
+            float(container.duration) / 1e6 if container.duration else 0.0)
+    if trim:
+        return max(0.0, min(trim[1], whole or trim[1]) - trim[0])
+    return whole
+
+
+def lens(size, exif):
+    """What tells one camera from another: pictures that agree on all of it
+    share their focal length and distortion, which is what lets forty views
+    settle one lens instead of one view guessing its own. `exif` is the EXIF
+    sub-block."""
+    # As text: a camera that wrote 0/0 for its focal length has written NaN,
+    # which as a number equals nothing, itself included.
+    return (*size, *(str(exif.get(tag) or "") for tag in (0x920A, FOCAL_35MM, 0xA434)))
+
+
+def _photo_work(paths, folder):
+    """The photographs as COLMAP reads them: upright, one folder a camera,
+    named in the order they were given, and still saying their focal length.
+    Any shape and any mix, unlike `_photo_frames`."""
+    from PIL import Image, ImageOps
+
+    cameras = {}
+    for index, path in enumerate(paths):
+        _interrupted()
+        with Image.open(path) as opened:
+            block = dict(opened.getexif().get_ifd(0x8769))
+            picture = ImageOps.exif_transpose(opened).convert("RGB")
+        key = lens(picture.size, block)
+        picture.thumbnail((DECODE_LONG_EDGE, DECODE_LONG_EDGE), Image.LANCZOS)
+        camera = cameras.setdefault(key, f"c{len(cameras):03d}")
+        os.makedirs(os.path.join(folder, camera), exist_ok=True)
+        exif = Image.Exif()
+        if block.get(FOCAL_35MM):
+            exif.get_ifd(0x8769)[FOCAL_35MM] = int(block[FOCAL_35MM])
+        picture.save(os.path.join(folder, camera, f"{index:05d}.jpg"), "JPEG", quality=97, exif=exif)
+
+
 def _photo_frames(paths):
     """Several photographs of one place, upright, all one size.
 
@@ -1082,29 +1225,67 @@ SH_EVERY = 1000           # one more SH degree each this many steps
 SSIM_WEIGHT = 0.2
 OPACITY_REG, SCALE_REG = 0.01, 0.01
 INIT_OPACITY = 0.5
+EXPOSURE_LR, EXPOSURE_REG = 1e-3, 0.1
 TRAIN_DEVICE = "cuda"     # gsplat has no other; the suite trains a stand-in on the CPU
 PREVIEW_EVERY = 250       # steps between the pictures the bench is sent while training
 
 
 def _scene(settings, files, tell):
     import comfy.model_management as mm
+
+    token = settings["token"]
+    paths = [_resolve(path) for path in settings["sources"]]
+    who = poser(settings, colmap_status()["state"] == "ready")
+    said = {}
+    if who == "colmap":
+        try:
+            posed = _by_colmap(paths, settings, tell)
+        except SplatError as exc:
+            if settings["cameras"] != "auto":
+                raise
+            # Said in the record too, so the bench can say why a folder of
+            # photographs was built from three dozen of them.
+            log.info("[Continuity] COLMAP could not pose this scene, using Depth Anything 3: %s", exc)
+            said = {"fallback": str(exc)}
+            who = "da3"
+            try:
+                posed = _by_da3(paths, settings, files, tell)
+            except SplatError as also:
+                raise SplatError(f"{exc}. Depth Anything 3 could not either: {also}") from None
+    else:
+        posed = _by_da3(paths, settings, files, tell)
+    points, rgb, footprint, images, w2c, Ks, counted = posed
+    quality = QUALITY[who][settings["quality"]]
+    scale = scene_scale(w2c, points)
+    preview = _jpeg(images[0])
+
+    # The GPU is the trainer's now: DA3 and anything a render left loaded go.
+    mm.unload_all_models()
+    mm.soft_empty_cache()
+
+    _say(token, "train", steps=quality["steps"], picture=preview)
+    gaussians, psnr = _train(points, rgb, footprint, images, w2c.astype(np.float32), Ks, scale,
+                             quality, settings, tell, who == "colmap")
+    return gaussians, {
+        "views": len(images), "steps": quality["steps"], "psnr": round(psnr, 2), "cameras": who,
+        "size": [int(images[0].shape[1]), int(images[0].shape[0])], "picture": preview,
+        "camera": first_camera(w2c[0], gaussians[0]), **counted, **said}
+
+
+def _by_da3(paths, settings, files, tell):
+    """A few dozen views, posed by DA3 in one pass, seeded from its depth.
+    -> what `_scene` trains from: (points, rgb, footprint, images, w2c, Ks,
+    what to add to the record)."""
     import torch
     from PIL import Image
 
     token = settings["token"]
-    quality = QUALITY[settings["quality"]]
-    rng = np.random.default_rng(settings["seed"])
-
+    quality = QUALITY["da3"][settings["quality"]]
     _say(token, "frames")
-    paths = [_resolve(path) for path in settings["sources"]]
     if settings["kinds"][0] == "video":
         frames = _clip_frames(paths[0], quality["frames"], settings["trim"])
     else:
-        frames = _photo_frames(paths)
-        if len(frames) > quality["frames"]:
-            keep = pick([sharpness(np.asarray(Image.fromarray(f).convert("L").resize((160, 90)), np.float32))
-                         for f in frames], quality["frames"])
-            frames = [frames[i] for i in keep]
+        frames = _photo_frames(_sharpest(paths, quality["frames"]))
     tell(0.05)
     _interrupted()
 
@@ -1120,28 +1301,130 @@ def _scene(settings, files, tell):
     # colour of the pixel whose depth placed it.
     colours = np.stack([np.asarray(Image.fromarray(f).resize(pose_size, Image.BILINEAR)) for f in frames])
     points, rgb, footprint = seed_points(depth, confidence, w2c, K_pose, colours,
-                                         budget=min(quality["cap"] // 2, 600_000), rng=rng)
-    scale = scene_scale(w2c, points)
-    del depth, confidence, colours
-
+                                         budget=min(quality["cap"] // 2, 600_000),
+                                         rng=np.random.default_rng(settings["seed"]))
     # The trainer's own view of the frames: shrunk to the quality's size, the
     # cameras restated for that size.
-    width, height = train_size(frames[0].shape[1], frames[0].shape[0], quality["long_edge"])
-    images = np.stack([np.asarray(Image.fromarray(f).resize((width, height), Image.LANCZOS)) for f in frames])
-    Ks = np.stack([scaled_intrinsics(K, pose_size, (width, height)) for K in K_pose]).astype(np.float32)
-    preview = _jpeg(frames[0])
-    del frames
+    size = train_size(frames[0].shape[1], frames[0].shape[0], quality["long_edge"])
+    images = [np.asarray(Image.fromarray(f).resize(size, Image.LANCZOS)) for f in frames]
+    Ks = np.stack([scaled_intrinsics(K, pose_size, size) for K in K_pose]).astype(np.float32)
+    return points, rgb, footprint, images, w2c, Ks, {}
 
-    # The GPU is the trainer's now: DA3 and anything a render left loaded go.
-    mm.unload_all_models()
-    mm.soft_empty_cache()
 
-    _say(token, "train", steps=quality["steps"], picture=preview)
-    gaussians, psnr = _train(points, rgb, footprint, images, w2c.astype(np.float32), Ks, scale,
-                             quality, settings, tell)
-    return gaussians, {
-        "views": int(len(images)), "steps": quality["steps"], "psnr": round(psnr, 2),
-        "size": [width, height], "picture": preview, "camera": first_camera(w2c[0], gaussians[0])}
+def _sharpest(paths, count):
+    """At most `count` of the photographs, evenly through them, the sharpest of
+    each stretch. Read one at a time and small: there may be five hundred."""
+    if len(paths) <= count:
+        return paths
+    from PIL import Image
+
+    scores = []
+    for path in paths:
+        _interrupted()
+        with Image.open(path) as opened:
+            opened.draft("L", (JUDGE_LONG_EDGE, JUDGE_LONG_EDGE))
+            small = opened.convert("L")
+        small.thumbnail((JUDGE_LONG_EDGE, JUDGE_LONG_EDGE))
+        scores.append(sharpness(np.asarray(small, dtype=np.float32)))
+    return [paths[i] for i in pick(scores, count)]
+
+
+def _by_colmap(paths, settings, tell):
+    """Up to hundreds of views, posed by COLMAP, seeded from its points.
+    -> as `_by_da3`."""
+    import tempfile
+
+    from PIL import Image
+
+    token = settings["token"]
+    quality = QUALITY["colmap"][settings["quality"]]
+    work = tempfile.mkdtemp(prefix="continuity-sfm-")
+    try:
+        _say(token, "frames")
+        images = os.path.join(work, "images")
+        film = settings["kinds"][0] == "video"
+        if film:
+            wanted = int(math.ceil(_clip_seconds(paths[0], settings["trim"]) * FRAMES_A_SECOND))
+            count = min(quality["frames"], max(48, wanted))
+            os.makedirs(os.path.join(images, "c000"))
+            for index, frame in enumerate(_clip_frames(paths[0], count, settings["trim"])):
+                Image.fromarray(frame).save(os.path.join(images, "c000", f"{index:05d}.jpg"), "JPEG", quality=97)
+        else:
+            _photo_work(_sharpest(paths, quality["frames"]), images)
+        tell(0.03)
+        with open(os.path.join(work, "job.json"), "w", encoding="utf-8") as handle:
+            json.dump({"features": FEATURES, "sequence": film}, handle)
+        _photogrammetry(work, token, tell)
+        with np.load(os.path.join(work, "result.npz")) as answer:
+            solved = {key: answer[key] for key in answer.files}
+        placed, total = len(solved["names"]), int(solved["total"])
+        # A folder with some strangers in it is still a scene; one where most
+        # pictures found no place is not the scene somebody meant.
+        if placed < MIN_VIEWS or (settings["cameras"] == "auto" and placed < total / 2):
+            raise SplatError(f"COLMAP could place only {placed} of {total} views — it needs pictures that overlap "
+                             "by more than half, taken from different spots, with nothing moving in them")
+        from . import sfm
+
+        w2c, points = sfm.level(solved["w2c"], solved["points"], scene_scale)
+        if len(points) < 100:
+            raise SplatError("COLMAP found too few points in this scene to start from")
+        frames, Ks = [], []
+        for name, K, was in zip(solved["names"], solved["K"], solved["size"]):
+            with Image.open(os.path.join(work, "flat", "images", *str(name).split("/"))) as opened:
+                size = train_size(*opened.size, quality["long_edge"])
+                frames.append(np.asarray(opened.convert("RGB").resize(size, Image.LANCZOS)))
+            Ks.append(scaled_intrinsics(K, tuple(was), size))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    points = points.astype(np.float32)
+    return (points, solved["rgb"].astype(np.float32) / 255.0, spacing(points), frames, w2c,
+            np.stack(Ks).astype(np.float32), {"placed": placed, "given": total})
+
+
+def spacing(points, share=0.1):
+    """How wide each of COLMAP's points starts: a tenth of the way to its three
+    nearest neighbours, gsplat's own start for the MCMC strategy."""
+    from scipy.spatial import cKDTree
+
+    distance = cKDTree(points).query(points, k=4)[0][:, 1:]
+    return (np.sqrt((distance ** 2).mean(axis=1)) * share).clip(1e-6).astype(np.float32)
+
+
+# Where each of COLMAP's steps sits on the job's bar, and what it is called.
+SFM_BAR = {"features": (0.03, 0.06), "match": (0.06, 0.10), "map": (0.10, 0.14), "flatten": (0.14, 0.15)}
+
+
+def _photogrammetry(work, token, tell):
+    """Run `sfm.py` on a work folder, saying how far it is, and stop it when
+    the queue is stopped."""
+    command = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "sfm.py"), work]
+    log_path = os.path.join(work, "log.txt")
+    said = None
+    with open(log_path, "wb") as output:
+        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
+        try:
+            while child.poll() is None:
+                time.sleep(0.25)
+                _interrupted()
+                try:
+                    with open(os.path.join(work, "progress.json"), encoding="utf-8") as handle:
+                        now = json.load(handle)
+                except (OSError, ValueError):
+                    continue
+                if now != said:
+                    said = now
+                    low, high = SFM_BAR[now["stage"]]
+                    tell(low + (high - low) * now["done"] / max(now["total"], 1))
+                    _say(token, now["stage"], done=now["done"], total=now["total"])
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.wait()
+    if child.returncode != 0 or not os.path.exists(os.path.join(work, "result.npz")):
+        with open(log_path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+        log.warning("[Continuity] COLMAP stopped:\n%s", _tail(text, 40))
+        raise SplatError(f"COLMAP stopped before it finished:\n{_tail(text, 4)}")
 
 
 def first_camera(w2c, positions):
@@ -1172,9 +1455,15 @@ def _train(*args):
         return _fit(*args)
 
 
-def _fit(points, rgb, footprint, images, w2c, Ks, scale, quality, settings, tell):
+def _fit(points, rgb, footprint, images, w2c, Ks, scale, quality, settings, tell, exposure=False):
     """gsplat, fitting the seed gaussians to the frames. -> (activated arrays
-    in the frames' frame, the last stretch's mean PSNR)."""
+    in the frames' frame, the last stretch's mean PSNR).
+
+    `images` is one (H, W, 3) uint8 array a view, of any size each. They stay
+    in system memory and go over one at a time: five hundred of them are more
+    than the scene. `exposure` gives each view a colour correction of its own,
+    for footage whose camera set its own exposure as it went; without it the
+    difference between two frames of one wall becomes haze in front of it."""
     import torch
     from gsplat import rasterization
     from gsplat.strategy import MCMCStrategy
@@ -1206,16 +1495,23 @@ def _fit(points, rgb, footprint, images, w2c, Ks, scale, quality, settings, tell
     strategy.check_sanity(params, optimizers)
     state = strategy.initialize_state()
 
-    frames = torch.from_numpy(images).to(device)                    # (S, H, W, 3) uint8
+    views = len(images)
+    # A 3x3 and an offset a view, held near "no change" so the scene keeps
+    # its own colours rather than drifting with all of them together.
+    neutral = torch.eye(3, 4, device=device)
+    tint = torch.nn.Parameter(neutral.repeat(views, 1, 1)) if exposure else None
+    if exposure:
+        tinting = torch.optim.Adam([tint], lr=EXPOSURE_LR)
     viewmats = torch.from_numpy(w2c).to(device)
     Kt = torch.from_numpy(Ks).to(device)
-    views, height, width = frames.shape[:3]
     order = []
     recent = []
     for step in range(steps):
         if not order:
             order = torch.randperm(views).tolist()
         view = order.pop()
+        target = torch.from_numpy(np.array(images[view])).to(device).unsqueeze(0).float() / 255.0
+        height, width = target.shape[1:3]
         degree = min(step // SH_EVERY, SH_DEGREE)
         colours = torch.cat([params["sh0"], params["shN"]], 1)
         render, _alpha, info = rasterization(
@@ -1223,14 +1519,20 @@ def _fit(points, rgb, footprint, images, w2c, Ks, scale, quality, settings, tell
             opacities=torch.sigmoid(params["opacities"]), colors=colours,
             viewmats=viewmats[view:view + 1], Ks=Kt[view:view + 1], width=width, height=height,
             sh_degree=degree, packed=False, rasterize_mode="antialiased")
-        target = frames[view:view + 1].float() / 255.0
+        if exposure:
+            render = render @ tint[view, :, :3].T + tint[view, :, 3]
         render = render.clamp(0.0, 1.0)
         l1 = (render - target).abs().mean()
         ssim = _ssim(render.permute(0, 3, 1, 2), target.permute(0, 3, 1, 2))
         loss = (1 - SSIM_WEIGHT) * l1 + SSIM_WEIGHT * (1 - ssim)
         loss = loss + OPACITY_REG * torch.sigmoid(params["opacities"]).mean()
         loss = loss + SCALE_REG * torch.exp(params["scales"]).mean()
+        if exposure:
+            loss = loss + EXPOSURE_REG * ((tint[view] - neutral) ** 2).sum()
         loss.backward()
+        if exposure:
+            tinting.step()
+            tinting.zero_grad(set_to_none=True)
         for optimizer in optimizers.values():
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)
@@ -1257,6 +1559,6 @@ def _fit(points, rgb, footprint, images, w2c, Ks, scale, quality, settings, tell
         out = (params["means"][alive], torch.exp(params["scales"][alive]), quats,
                opacity[alive].unsqueeze(-1), torch.cat([params["sh0"], params["shN"]], 1)[alive])
         arrays = tuple(t.float().cpu().numpy() for t in out)
-    del params, optimizers, frames
+    del params, optimizers
     torch.cuda.empty_cache()
     return arrays, (sum(recent) / len(recent) if recent else 0.0)

@@ -387,7 +387,7 @@ and BiRefNet). See [tools.md](tools.md#image-to-3d).
 
 The tool says which of these are missing and links each one. The folder is
 under `models/`. Object uses one model's pair of files; Scene uses only
-Depth Anything 3, plus gsplat (see [tools.md](tools.md#splats)).
+Depth Anything 3 (nothing when Cameras is set to COLMAP), plus gsplat (see [tools.md](tools.md#splats)).
 
 | File | Folder | Needed for |
 |---|---|---|

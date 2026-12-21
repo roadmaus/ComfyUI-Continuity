@@ -123,8 +123,8 @@ git clone https://github.com/roadmaus/ComfyUI-Continuity
 ```
 
 That leaves one folder, `ComfyUI-Continuity`, inside `custom_nodes/`. Restart
-ComfyUI. Nothing to pip install. (The one optional extra is gsplat, for
-splats of places; the splat bench offers to install it when you first need it.)
+ComfyUI. Nothing to pip install. (The optional extras are gsplat and COLMAP, for
+splats of places; the splat bench offers to install them when you first need them.)
 
 ### Already have MiniMax Creator installed
 

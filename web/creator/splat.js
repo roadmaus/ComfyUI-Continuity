@@ -9,7 +9,8 @@
 // **Two modes, said up front, because they promise different things.**
 // Object reads one picture and invents the sides it cannot see (TripoSplat, or
 // Idol). Scene reads a clip or several photographs of one place and invents
-// nothing: DA3 poses the frames and gsplat fits a splat to them. The mode
+// nothing: COLMAP or DA3 poses the frames (`posesWith`: real footage is
+// COLMAP's, a generated clip DA3's) and gsplat fits a splat to them. The mode
 // switch is the first thing in the drawer and the empty stage says which
 // promise is being made.
 //
@@ -40,9 +41,9 @@ const PREFS_KEY = "mmc.splat";
 
 const MODES = ["object", "scene"];
 const DEFAULTS = { mode: "object", model: "triposplat", background: "remove", quality: "standard",
-                   gaussians: 262144, seed: 46 };
+                   cameras: "auto", gaussians: 262144, seed: 46 };
 const GAUSSIANS = [131072, 262144, 524288, 1048576];
-const MAX_PHOTOS = 96;
+const MAX_PHOTOS = 500;
 const MIN_VIEWS = 4;
 
 /** What each stage of the job is called on the foot. */
@@ -53,6 +54,10 @@ const STAGE_WORDS = {
   sample: () => t("Sampling the splat"),
   decode: () => t("Decoding the gaussians"),
   frames: () => t("Choosing the sharpest frames"),
+  features: (m) => t("COLMAP — reading picture {done} of {total}", { done: m.done, total: m.total }),
+  match: (m) => t("COLMAP — comparing pair {done} of {total}", { done: m.done, total: m.total }),
+  map: (m) => t("COLMAP — placing camera {done} of {total}", { done: m.done, total: m.total }),
+  flatten: () => t("COLMAP — taking out the lens distortion"),
   pose: (m) => t("Posing {n} views with Depth Anything 3", { n: m.views ?? "" }),
   train: () => t("Training"),
   save: () => t("Writing the files"),
@@ -80,7 +85,7 @@ export function openSplat(options = {}) {
 export function requestOf(settings, sources, token) {
   const body = {
     mode: settings.mode, model: settings.model, background: settings.background,
-    quality: settings.quality, gaussians: settings.gaussians, seed: settings.seed,
+    quality: settings.quality, cameras: settings.cameras, gaussians: settings.gaussians, seed: settings.seed,
     sources: sources.map((source) => source.path), kinds: sources.map((source) => source.kind),
     token,
   };
@@ -97,8 +102,9 @@ export function blocker(settings, sources, status) {
     const clips = sources.filter((source) => source.kind === "video").length;
     if (clips && sources.length > 1) return t("A scene is one clip or several pictures, not both.");
     if (!clips && sources.length < MIN_VIEWS) return t("A scene needs at least {n} pictures of the same place.", { n: MIN_VIEWS });
-    if (sources.length > MAX_PHOTOS) return t("At most {n} pictures; a clip carries more views than that.", { n: MAX_PHOTOS });
+    if (sources.length > MAX_PHOTOS) return t("At most {n} pictures.", { n: MAX_PHOTOS });
     if (status?.gsplat && status.gsplat.state !== "ready") return t("gsplat is not ready yet.");
+    if (settings.cameras === "colmap" && status?.colmap && status.colmap.state !== "ready") return t("COLMAP is not ready yet.");
   }
   if (status?.models) {
     const absent = needs(settings).filter((role) => status.models[role] && !status.models[role].found);
@@ -109,10 +115,17 @@ export function blocker(settings, sources, status) {
 
 /** The model roles a request needs — the frontend's half of `splat.needs`. */
 export function needs(settings) {
-  if (settings.mode === "scene") return ["da3"];
+  if (settings.mode === "scene") return settings.cameras === "colmap" ? [] : ["da3"];
   const roles = [settings.model, `${settings.model}_decoder`, "dino", "flux2_vae"];
   if (settings.background === "remove") roles.push("cutout");
   return roles;
+}
+
+/** Who works out a scene's cameras — the frontend's half of `splat.poser`.
+ *  What this ComfyUI rendered is DA3's; what was brought in is COLMAP's. */
+export function posesWith(settings, sources, installed) {
+  if (settings.cameras !== "auto") return settings.cameras;
+  return installed && !sources.some((source) => source.path.endsWith("[output]")) ? "colmap" : "da3";
 }
 
 class SplatRoom {
@@ -251,7 +264,7 @@ class SplatRoom {
     // An install started in another tab, or before a reload, is still running:
     // look again until it is not.
     clearTimeout(this.poll);
-    if (this.status?.gsplat?.state === "busy" && !this.installing) {
+    if ((this.status?.gsplat?.state === "busy" || this.status?.colmap?.state === "busy") && !this.installing) {
       this.poll = setTimeout(() => this.refresh(), 5000);
     }
   }
@@ -296,7 +309,7 @@ class SplatRoom {
       el("span", {
         text: object
           ? t("Drop a picture of one thing. TripoSplat cuts it out and builds it as a splat; the sides the picture does not show are its guess.")
-          : t("Drop a clip that moves through a place, or several photographs of it. Depth Anything 3 finds where each frame was taken from and gsplat trains a splat to match them. Nothing is invented: what the camera never saw is not there."),
+          : t("Drop a clip that moves through a place, or photographs of it. COLMAP or Depth Anything 3 finds where each frame was taken from and gsplat trains a splat to match them. Nothing is invented: what the camera never saw is not there."),
       }),
     );
   }
@@ -353,7 +366,7 @@ class SplatRoom {
       })), s.mode, (mode) => this.setMode(mode)),
       el("p", { class: "mmc-sp-hint", text: object
         ? t("One picture of one thing. Generative: the back is a guess.")
-        : t("A clip, or 4 to 96 pictures of one place. Reconstructed: nothing is made up.") }),
+        : t("A clip, or 4 to {n} pictures of one place. Reconstructed: nothing is made up.", { n: MAX_PHOTOS }) }),
       this.sourcesField(),
     ];
     if (object) {
@@ -374,14 +387,21 @@ class SplatRoom {
         this.seedField(),
       );
     } else {
-      const q = this.status?.quality?.[s.quality];
+      const who = posesWith(s, this.sources, this.status?.colmap?.state === "ready");
+      const q = this.status?.quality?.[who]?.[s.quality];
       parts.push(
+        this.segment(t("Cameras"), [
+          { value: "auto", label: t("Auto") },
+          { value: "colmap", label: "COLMAP" },
+          { value: "da3", label: "Depth Anything" },
+        ], s.cameras, (cameras) => this.set({ cameras }), this.camerasNote(who)),
+        this.colmapCard(),
         this.segment(t("Quality"), [
           { value: "draft", label: t("Draft") },
           { value: "standard", label: t("Standard") },
           { value: "high", label: t("High") },
         ], s.quality, (quality) => this.set({ quality }),
-        q ? t("{frames} views, trained at {edge} px for {steps} steps, up to {cap} gaussians.",
+        q ? t("Up to {frames} views, trained at {edge} px for {steps} steps, up to {cap} gaussians.",
               { frames: q.frames, edge: q.long_edge, steps: q.steps.toLocaleString(), cap: count(q.cap) }) : null),
         this.gsplatCard(),
       );
@@ -389,7 +409,7 @@ class SplatRoom {
     const absent = this.status?.models ? needs(s).filter((role) => !this.status.models[role]?.found) : [];
     if (absent.length) parts.push(this.missingField(absent));
     if (this.shelf.length) parts.push(this.shelfField());
-    this.drawerBody.replaceChildren(...parts);
+    this.drawerBody.replaceChildren(...parts.filter(Boolean));
   }
 
   segment(label, options, value, choose, note = null) {
@@ -449,6 +469,50 @@ class SplatRoom {
     ]);
   }
 
+  camerasNote(who) {
+    if (this.settings.cameras === "colmap") return t("For real photographs and footage. Exact, and takes hundreds of views; they have to overlap, with nothing moving.");
+    if (this.settings.cameras === "da3") return t("For generated clips, and for a few pictures COLMAP cannot match.");
+    if (!this.sources.length) return t("COLMAP for footage you bring in, Depth Anything for clips rendered here.");
+    return who === "colmap"
+      ? t("This will use COLMAP, and Depth Anything if COLMAP cannot place the views.")
+      : t("This will use Depth Anything.");
+  }
+
+  /** COLMAP's install, while it is not here and could be wanted. */
+  colmapCard() {
+    const c = this.status?.colmap;
+    if (!c || c.state === "ready" || this.settings.cameras === "da3") return null;
+    const parts = [el("div", { class: "mmc-sp-cardtitle", text: t("COLMAP is not installed") })];
+    if (c.state === "busy" || this.installing === "colmap") {
+      parts.push(el("div", { class: "mmc-sp-busy" }, [spinner(), el("span", { text: t("Installing COLMAP with pip.") })]));
+      return el("div", { class: "mmc-sp-card" }, parts);
+    }
+    parts.push(
+      el("p", { class: "mmc-sp-hint", text: t("It makes far better scenes from real photographs. A small download, with nothing to compile.") }),
+      el("button", {
+        class: "mmc-sp-install", disabled: this.running || Boolean(this.installing), text: t("Install COLMAP"),
+        onclick: () => this.install("colmap"),
+      }),
+      el("details", { class: "mmc-sp-manual" }, [
+        el("summary", { text: t("Or install it yourself") }),
+        el("code", { class: "mmc-sp-command", text: c.command }),
+        el("div", { class: "mmc-sp-links" }, [this.copyButton(c.command)]),
+      ]));
+    if (this.colmapError) parts.push(el("pre", { class: "mmc-sp-said", text: this.colmapError }));
+    return el("div", { class: "mmc-sp-card warn" }, parts);
+  }
+
+  copyButton(command) {
+    return el("button", {
+      class: "mmc-sp-small", text: t("Copy"),
+      onclick: async (event) => {
+        const button = event.currentTarget;
+        button.textContent = (await copyText(command)) ? t("Copied") : t("Could not copy");
+        setTimeout(() => { button.textContent = t("Copy"); }, 1400);
+      },
+    });
+  }
+
   gsplatCard() {
     const g = this.status?.gsplat;
     if (!g) return el("div", { class: "mmc-sp-card" }, [el("p", { class: "mmc-sp-hint", text: t("Checking for gsplat…") })]);
@@ -457,7 +521,7 @@ class SplatRoom {
         el("div", { class: "mmc-sp-cardtitle", text: t("gsplat {version} is ready", { version: g.version }) }),
       ]);
     }
-    const busy = g.state === "busy" || this.installing;
+    const busy = g.state === "busy" || (this.installing && this.installing !== "colmap");
     const parts = [el("div", { class: "mmc-sp-cardtitle", text: t("Scene splats need gsplat") })];
     if (busy) {
       const doing = (this.installing ?? g.doing) === "build"
@@ -469,7 +533,7 @@ class SplatRoom {
     if (g.reason) parts.push(el("p", { class: "mmc-sp-hint", text: g.reason }));
     if (g.state === "missing" || g.state === "build") {
       parts.push(el("button", {
-        class: "mmc-sp-install", disabled: this.running,
+        class: "mmc-sp-install", disabled: this.running || Boolean(this.installing),
         text: g.state === "missing" ? t("Install gsplat") : t("Build gsplat's kernels"),
         onclick: () => this.install(),
       }));
@@ -480,14 +544,7 @@ class SplatRoom {
         el("p", { class: "mmc-sp-hint", text: t("Run this with ComfyUI's own Python, then restart ComfyUI. It names your PyTorch so pip keeps it.") }),
         el("code", { class: "mmc-sp-command", text: g.command }),
         el("div", { class: "mmc-sp-links" }, [
-          el("button", {
-            class: "mmc-sp-small", text: t("Copy"),
-            onclick: async (event) => {
-              const button = event.currentTarget;
-              button.textContent = (await copyText(g.command)) ? t("Copied") : t("Could not copy");
-              setTimeout(() => { button.textContent = t("Copy"); }, 1400);
-            },
-          }),
+          this.copyButton(g.command),
           el("a", { href: g.wheels, target: "_blank", rel: "noopener", text: t("Prebuilt wheels") }),
           el("a", { href: g.docs, target: "_blank", rel: "noopener", text: t("gsplat docs") }),
         ]),
@@ -592,19 +649,21 @@ class SplatRoom {
     this.render();
   }
 
-  // ---- gsplat -----------------------------------------------------------------------
+  // ---- gsplat and COLMAP -----------------------------------------------------------------------
 
-  async install() {
+  async install(what = "gsplat") {
     if (this.installing) return;
-    this.installError = null;
-    this.installing = this.status?.gsplat?.state === "build" ? "build" : "install";
+    const colmap = what === "colmap";
+    this.installError = this.colmapError = null;
+    this.installing = colmap ? "colmap" : this.status?.gsplat?.state === "build" ? "build" : "install";
     this.render();
     try {
-      const gsplat = await splatInstall();
-      if (this.status) this.status.gsplat = gsplat;
-      this.toast(t("gsplat is ready."));
+      const state = await splatInstall(what);
+      if (this.status) this.status[what] = state;
+      this.toast(colmap ? t("COLMAP is ready.") : t("gsplat is ready."));
     } catch (error) {
-      this.installError = String(error.message || error);
+      if (colmap) this.colmapError = String(error.message || error);
+      else this.installError = String(error.message || error);
     }
     this.installing = null;
     await this.refresh();
@@ -634,6 +693,8 @@ class SplatRoom {
   summary(result) {
     const parts = [count(result.count ?? 0) + " " + t("gaussians")];
     if (result.psnr) parts.push(`${result.psnr} dB`);
+    if (result.given) parts.push(t("COLMAP placed {placed} of {given} views", { placed: result.placed, given: result.given }));
+    if (result.fallback) parts.push(t("Depth Anything, because COLMAP could not place enough views"));
     if (result.seconds) parts.push(seconds(result.seconds));
     return parts.join(" · ");
   }
