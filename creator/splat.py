@@ -30,10 +30,11 @@ that says so rather than inside the first Build (`install`, `warm_up`).
 Without an NVIDIA GPU there is no gsplat to install, and the bench says that
 instead of offering a button that cannot work.
 
-**Every splat is written Y-up**, the way glTF, ComfyUI's 3D preview and
-TripoSplat's own output stand. DA3's cameras are OpenCV's (Y down, Z ahead),
-so a trained scene is turned half a turn about X on the way out — positions,
-rotations and the view-dependent colour with them (`to_y_up`).
+**Every splat is written in 3DGS's own frame: Y down, Z ahead.** TripoSplat
+answers in it, DA3's cameras and so the trained scenes are in it, and whatever
+opens a splat (ComfyUI's 3D preview, SuperSplat) expects it and turns it
+upright on load. The bench's viewer does the same (`splatview.js`), so nothing
+is turned here; only a scene's opening camera is recorded Y-up (`first_camera`).
 
 Import-light at the top, like `lift.py`: the planning, the writers and the
 status check need no torch, so the suite reads them without ComfyUI. Everything
@@ -471,49 +472,6 @@ def warm_up(notify=None):
 
 
 # ---- the arithmetic that needs no model ----------------------------------------
-
-# The real spherical-harmonic basis gsplat and the INRIA format use, degrees 1
-# to 3, each term's sign when the world is turned half a turn about X: (x, y, z)
-# -> (x, -y, -z). A term flips when it carries an odd count of y and z between
-# them. In the order the coefficients are stored after the DC term.
-SH_HALF_TURN_X = np.array([
-    -1, -1, 1,                    # y, z, x
-    -1, 1, 1, -1, 1,              # xy, yz, 3z²-1, xz, x²-y²
-    -1, 1, -1, -1, 1, -1, 1,      # y(3x²-y²), xyz, y(5z²-1), z(5z²-3), x(5z²-1), z(x²-y²), x(x²-3y²)
-], dtype=np.float32)
-
-# The half turn as a quaternion (w, x, y, z).
-_HALF_TURN_X = np.array([0.0, 1.0, 0.0, 0.0], dtype=np.float32)
-
-
-def _quat_multiply(a, b):
-    """Hamilton product of (…, 4) wxyz quaternions."""
-    aw, ax, ay, az = np.moveaxis(a, -1, 0)
-    bw, bx, by, bz = np.moveaxis(b, -1, 0)
-    return np.stack([
-        aw * bw - ax * bx - ay * by - az * bz,
-        aw * bx + ax * bw + ay * bz - az * by,
-        aw * by - ax * bz + ay * bw + az * bx,
-        aw * bz + ax * by - ay * bx + az * bw,
-    ], axis=-1)
-
-
-def to_y_up(positions, rotations, sh):
-    """An OpenCV-frame splat (Y down, Z ahead) turned to stand Y-up.
-
-    A half turn about X: the points move, each gaussian's orientation is
-    pre-multiplied by the same turn, and the view-dependent colour is turned
-    with them — which for a half turn about an axis is only a sign per
-    coefficient (`SH_HALF_TURN_X`). -> new arrays; the inputs are not touched.
-    """
-    positions = np.asarray(positions, dtype=np.float32) * np.array([1.0, -1.0, -1.0], dtype=np.float32)
-    rotations = _quat_multiply(_HALF_TURN_X, np.asarray(rotations, dtype=np.float32))
-    sh = np.array(sh, dtype=np.float32, copy=True)
-    rest = sh.shape[1] - 1
-    if rest > 0:
-        sh[:, 1:, :] *= SH_HALF_TURN_X[:rest, None]
-    return positions, rotations.astype(np.float32), sh
-
 
 SH_C0 = 0.28209479177387814
 
@@ -1124,6 +1082,7 @@ SH_EVERY = 1000           # one more SH degree each this many steps
 SSIM_WEIGHT = 0.2
 OPACITY_REG, SCALE_REG = 0.01, 0.01
 INIT_OPACITY = 0.5
+TRAIN_DEVICE = "cuda"     # gsplat has no other; the suite trains a stand-in on the CPU
 PREVIEW_EVERY = 250       # steps between the pictures the bench is sent while training
 
 
@@ -1180,37 +1139,47 @@ def _scene(settings, files, tell):
     _say(token, "train", steps=quality["steps"], picture=preview)
     gaussians, psnr = _train(points, rgb, footprint, images, w2c.astype(np.float32), Ks, scale,
                              quality, settings, tell)
-    positions, scales_, rotations, opacities, sh = gaussians
-    positions, rotations, sh = to_y_up(positions, rotations, sh)
-    return (positions, scales_, rotations, opacities, sh), {
+    return gaussians, {
         "views": int(len(images)), "steps": quality["steps"], "psnr": round(psnr, 2),
-        "size": [width, height], "picture": preview, "camera": first_camera(w2c[0], positions)}
+        "size": [width, height], "picture": preview, "camera": first_camera(w2c[0], gaussians[0])}
 
 
 def first_camera(w2c, positions):
-    """Where the first frame was taken from, in the Y-up frame the splat is
-    written in: `{eye, forward, distance}` — what the viewer opens on, so a
-    scene is first seen the way the footage saw it."""
+    """Where the first frame was taken from: `{eye, forward, distance}` — what
+    the viewer opens on, so a scene is first seen the way the footage saw it.
+    The pose and the points are in the splat's frame (Y down); the answer is
+    Y-up, the frame the viewer stands the splat in."""
     c2w = np.linalg.inv(np.asarray(w2c, dtype=np.float64))
     flip = np.array([1.0, -1.0, -1.0])
-    eye = c2w[:3, 3] * flip
-    forward = c2w[:3, 2] * flip            # OpenCV looks down +Z
+    eye = c2w[:3, 3]
+    forward = c2w[:3, 2]                   # OpenCV looks down +Z
     ahead = np.asarray(positions, dtype=np.float64) - eye
     depth = ahead @ forward
     in_front = depth[depth > 0]
     distance = float(np.median(in_front)) if in_front.size else 1.0
-    return {"eye": [round(float(v), 5) for v in eye], "forward": [round(float(v), 5) for v in forward],
+    return {"eye": [round(float(v), 5) for v in eye * flip],
+            "forward": [round(float(v), 5) for v in forward * flip],
             "distance": round(distance, 5)}
 
 
-def _train(points, rgb, footprint, images, w2c, Ks, scale, quality, settings, tell):
+def _train(*args):
+    """`_fit`, with autograd on. The queue runs every node under inference
+    mode, where nothing records a gradient and `loss.backward()` cannot run;
+    the parameters have to be made outside it too, not only the loss."""
+    import torch
+
+    with torch.inference_mode(False), torch.set_grad_enabled(True):
+        return _fit(*args)
+
+
+def _fit(points, rgb, footprint, images, w2c, Ks, scale, quality, settings, tell):
     """gsplat, fitting the seed gaussians to the frames. -> (activated arrays
     in the frames' frame, the last stretch's mean PSNR)."""
     import torch
     from gsplat import rasterization
     from gsplat.strategy import MCMCStrategy
 
-    device = torch.device("cuda")
+    device = torch.device(TRAIN_DEVICE)
     token = settings["token"]
     steps = quality["steps"]
     torch.manual_seed(settings["seed"])

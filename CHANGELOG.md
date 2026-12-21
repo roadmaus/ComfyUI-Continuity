@@ -6,6 +6,15 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Splats › Scene trains instead of stopping with "does not require grad".** ComfyUI runs every node with gradients
+switched off, and the trainer never switched them back on, so every scene build failed at its first step, after the
+cameras had been worked out. It now turns them on for the training and leaves the queue as it found it.
+
+**Splats stand the right way up in the bench's viewer.** An object was shown upside down: splat files are Y-down, and
+the viewer drew them as if they were Y-up. It now turns them as it reads them, as ComfyUI's own 3D preview does, so
+splats already on the shelf are fixed too. A scene's `.ply` and `.spz` are written in that same frame, so they open
+upright in ComfyUI's 3D preview.
+
 **The preset library ships a splat capture for H3 and LTX 2.5.** **Splat capture — 10 s orbit** puts one
 ten-second shot on the piece: a frozen scene the camera slowly circles, evenly lit and sharp throughout. Replace the
 first line with your subject, attach a start frame if you have one, render, and drop the clip on Splats › Scene. It

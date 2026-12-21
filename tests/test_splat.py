@@ -90,49 +90,18 @@ check("the status always says a state", state["state"] in
       ("ready", "build", "missing", "no_toolkit", "unsupported", "busy"), True)
 check("the status always carries the manual line", "pip install" in state["command"], True)
 
-# ---- turning a scene Y-up -------------------------------------------------------------
+# ---- a scene's opening camera ---------------------------------------------------------
 
-
-def sh_basis(d):
-    """The real SH basis gsplat evaluates, degrees 1-3, at unit directions (M,3)."""
-    x, y, z = d[:, 0], d[:, 1], d[:, 2]
-    xx, yy, zz = x * x, y * y, z * z
-    return np.stack([
-        -y, z, -x,
-        x * y, y * z, 2 * zz - xx - yy, x * z, xx - yy,
-        y * (3 * xx - yy), x * y * z, y * (4 * zz - xx - yy), z * (2 * zz - 3 * xx - 3 * yy),
-        x * (4 * zz - xx - yy), z * (xx - yy), x * (xx - 3 * yy),
-    ], axis=1)
-
+# A camera at (1, 2, 3) looking down its own +Z, in the splat's Y-down frame,
+# is recorded where the viewer stands the splat: Y-up, looking down -Z.
+pose = np.eye(4)
+pose[:3, 3] = [-1.0, -2.0, -3.0]
+opening = splat.first_camera(pose, np.array([[1.0, 2.0, 7.0], [1.0, 2.0, 0.0]]))
+check("the opening camera's eye is turned Y-up", opening["eye"], [1.0, -2.0, -3.0])
+check("the opening camera looks down -Z", opening["forward"], [0.0, 0.0, -1.0])
+check("its distance is to what is in front of it", opening["distance"], 4.0)
 
 rng = np.random.default_rng(7)
-dirs = rng.normal(size=(64, 3))
-dirs /= np.linalg.norm(dirs, axis=1, keepdims=True)
-coeffs = rng.normal(size=(1, 16, 3)).astype(np.float32)
-quat = rng.normal(size=(1, 4)).astype(np.float32)
-quat /= np.linalg.norm(quat)
-pos = np.array([[1.0, 2.0, 3.0]], dtype=np.float32)
-turned_pos, turned_quat, turned_sh = splat.to_y_up(pos, quat, coeffs)
-check("positions turn half about X", turned_pos.tolist(), [[1.0, -2.0, -3.0]])
-# The colour a turned splat shows looking along the turned direction is the
-# colour the original showed along the original one.
-before = sh_basis(dirs) @ coeffs[0, 1:, :]
-after = sh_basis(dirs * np.array([1.0, -1.0, -1.0])) @ turned_sh[0, 1:, :]
-check("view-dependent colour turns with the world", bool(np.allclose(before, after, atol=1e-5)), True)
-check("the DC term does not change", bool(np.allclose(turned_sh[0, 0], coeffs[0, 0])), True)
-check("the inputs are left alone", float(coeffs[0, 1, 0]) == float(turned_sh[0, 1, 0]) * -1, True)
-
-
-def rotation(q):
-    w, x, y, z = q
-    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-                     [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-                     [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
-
-
-flip = np.diag([1.0, -1.0, -1.0])
-check("orientations turn with the world",
-      bool(np.allclose(rotation(turned_quat[0]), flip @ rotation(quat[0]), atol=1e-5)), True)
 
 # ---- the writers ---------------------------------------------------------------------
 

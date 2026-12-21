@@ -22,7 +22,9 @@
 // opacity as bytes, rotation as four bytes w-first. Base colour only: the
 // view-dependent part is in the `.ply`, for tools that render it.
 //
-// Y is up. An Object is turned around its middle; a Scene opens where its
+// The file is in 3DGS's frame, Y down and Z ahead, as every splat is; it is
+// turned half a turn about X as it is read, as ComfyUI's own 3D preview does,
+// and from there on Y is up. An Object is turned around its middle; a Scene opens where its
 // first camera stood, looking the way it looked, and turns around a point
 // in front of it.
 
@@ -165,7 +167,7 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 const normalize = (a) => { const n = Math.hypot(...a) || 1; return [a[0] / n, a[1] / n, a[2] / n]; };
 
 /**
- * Parse a `.splat` buffer into what the GPU and the sorter hold.
+ * Parse a `.splat` buffer into what the GPU and the sorter hold, stood Y-up.
  * -> `{count, data (Float32Array, 12 floats a gaussian), colour (Uint8Array),
  *      positions (Float32Array)}`. Exported for the suite.
  */
@@ -198,9 +200,10 @@ export function parseSplat(buffer) {
     const yy = m[3] * m[3] + m[4] * m[4] + m[5] * m[5];
     const yz = m[3] * m[6] + m[4] * m[7] + m[5] * m[8];
     const zz = m[6] * m[6] + m[7] * m[7] + m[8] * m[8];
-    data.set([x, y, z, 1, xx, xy, xz, yy, yz, zz, 0, 0], 12 * i);
+    // Half a turn about X: (x, y, z) -> (x, -y, -z), and Σ's x-cross terms with it.
+    data.set([x, -y, -z, 1, xx, -xy, -xz, yy, yz, zz, 0, 0], 12 * i);
     colour.set(bytes.subarray(32 * i + 24, 32 * i + 28), 4 * i);
-    positions[3 * i] = x; positions[3 * i + 1] = y; positions[3 * i + 2] = z;
+    positions[3 * i] = x; positions[3 * i + 1] = -y; positions[3 * i + 2] = -z;
   }
   return { count, data, colour, positions };
 }
