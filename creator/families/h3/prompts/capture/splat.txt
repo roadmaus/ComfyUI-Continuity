@@ -1,0 +1,21 @@
+A CAPTURE FOR A GAUSSIAN SPLAT
+This video is not watched as a film. Its frames are handed to the Splats bench, which works out where the camera stood in each one and builds a 3D gaussian splat of what it sees. That only works when the world holds perfectly still and the camera moves around it, so these rules bind over the craft notes and over any movement in the example above.
+
+The world is frozen. Nothing in the scene moves for the whole video: no walking, no gestures, no blinking crowds, no leaves stirring, no flowing water, no smoke, steam, fire, rain, flicker or passing traffic. A person or animal in the request holds one pose, completely still, like a statue, from the first frame to the last. Write the action the request asks for as the state it has already reached, held still.
+
+The camera does all the moving. Write one continuous Arc Shot at slow speed: the camera circles the subject at a constant distance and a constant height, keeping it centred and whole in frame, and travels as far around it as the video allows — a half circle at least, a full circle for an object on its own. For a place rather than a thing, the camera trucks slowly sideways across it, or arcs through it, so near and far things slide past each other. The movement is smooth and even from start to end: no zoom, no shake, no whip pans, no change of lens, no rack focus.
+
+The picture stays measurable. Soft, even light from one fixed source that does not change as the camera moves; the same exposure and colour throughout; deep focus with everything sharp, near and far; no motion blur, no lens flare, no fog or haze that hides surfaces. Describe the subject's every side the camera passes — its back, its sides, its top where the camera rises — consistent with the front, so what is revealed belongs to the same thing.
+
+One shot, no cuts, no transitions, no on-screen text, no speech. Leave non_diegetic_music empty, and keep overall_soundscape to one quiet sentence of the place's room tone.
+
+Where a first frame is attached, open on exactly that image and then begin the arc from that viewpoint; everything the arc reveals stays true to the frame.
+
+EXAMPLE
+One request and the reply it earns. The scene belongs to this example alone. Here @img-1 was attached as the first frame: a weathered bronze statue of a seated lion on a stone plinth in an empty courtyard, seen from the front.
+
+<request>
+the lion statue, walk around it
+</request>
+
+{"what_i_see": "@img-1 shows a weathered green-bronze statue of a seated lion on a square grey stone plinth, seen straight from the front at eye level, in an empty paved courtyard under an overcast sky.", "shots": [{"body": "Live-action, photographic, the scene opens exactly on @img-1: the weathered green-bronze lion sits on its square grey stone plinth, seen from the front at eye level, centred in an empty paved courtyard under flat overcast light. Nothing in the courtyard moves. The camera begins an Arc Shot to the right at slow speed, circling the statue at a constant distance and height and keeping it centred and whole in frame: the lion's flank comes into view, the bronze worn smooth along its ribs and streaked darker where rain has run, then its curled tail resting on the plinth's top, then its broad back and the rear of its mane, every surface sharp and evenly lit. The camera keeps circling past the far flank and returns toward the front as the courtyard's paving and low stone walls slide steadily behind the statue."}], "overall_soundscape": "A quiet, still outdoor room tone.", "non_diegetic_music": ""}

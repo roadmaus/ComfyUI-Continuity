@@ -629,6 +629,8 @@ export const ko = {
  "follows the card's guides: a start frame picks I2V, an end frame L2V, both FL2V, neither T2V.": "카드의 가이드를 따릅니다: 시작 프레임은 I2V, 끝 프레임은 L2V, 둘 다면 FL2V, 없으면 T2V를 선택합니다.",
  "text only — the scene is described from nothing.": "텍스트만 — 장면을 아무것도 없는 상태에서 묘사합니다.",
  "first frame — the caption opens on the attached image and develops forward.": "첫 프레임 — 묘사가 첨부된 이미지에서 시작해 앞으로 전개됩니다.",
+ "a capture for the Splats bench — the scene holds perfectly still while the camera arcs slowly around it, one shot, even light, everything sharp. Works on top of a first frame or a bare prompt; feed the clip to Splats › Scene.": "Splats 벤치용 촬영 — 장면은 완전히 멈춰 있고 카메라가 그 주위를 천천히 호를 그리며 돕니다. 한 샷, 고른 조명, 모든 곳에 초점. 첫 프레임이나 프롬프트만으로도 쓸 수 있으며, 클립은 Splats › Scene에 넣으세요.",
+ "a capture for the Splats bench — the scene holds perfectly still while the camera circles slowly around it, one take, even light, everything sharp. Works on top of a first frame or a bare prompt; feed the clip to Splats › Scene.": "Splats 벤치용 촬영 — 장면은 완전히 멈춰 있고 카메라가 그 주위를 천천히 돕니다. 한 테이크, 고른 조명, 모든 곳에 초점. 첫 프레임이나 프롬프트만으로도 쓸 수 있으며, 클립은 Splats › Scene에 넣으세요.",
  "last frame — the caption arrives at the attached image at the end.": "마지막 프레임 — 묘사가 끝에서 첨부된 이미지에 도달합니다.",
  "first and last frame — the caption is the path between the two.": "첫 프레임과 마지막 프레임 — 묘사는 둘 사이의 경로입니다.",
  "follows what is attached: frames pick I2VA / L2VA / FL2VA, @ references pick REF2VA, a bare prompt picks T2VA.": "첨부된 것을 따릅니다: 프레임은 I2VA / L2VA / FL2VA를, @ 레퍼런스는 REF2VA를, 프롬프트만 있으면 T2VA를 선택합니다.",

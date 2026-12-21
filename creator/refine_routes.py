@@ -719,7 +719,14 @@ def _run(body):
     # including each shot's own mode note, so the message cannot contradict the
     # system prompt about what kind of request this is. What is *attached* is
     # untouched: the glossary and the queue-time alignment line stay real.
-    mode, forced = prompting.choose_template(body.get("template"), derived)
+    #
+    # A capture template (SPLAT) is not a mode: the mode stays the derived one,
+    # so a start frame still opens the video, and the capture's section binds
+    # over the mode's template from inside the system prompt.
+    capture = prompting.capture(body.get("template"))
+    pinned = str(body.get("template")).strip().upper() if capture else None
+    mode, forced = prompting.choose_template(None if capture else body.get("template"),
+                                             derived)
     if forced:
         for shot in shots:
             shot["mode"] = mode
@@ -743,7 +750,9 @@ def _run(body):
     # branch samples to get it.
     still = kind == "still"
     lone = not still and len(compiler.timeline_segments(body.get("data") or {})) == 1
-    cuts = prompting.shot_limit(seconds) if lone else 0
+    # A capture is one continuous move by definition — a cut is a jump in
+    # camera position the Splats bench cannot pose across.
+    cuts = prompting.shot_limit(seconds) if lone and not capture else 0
 
     # Who owns the global prompt. A whole-timeline refine rewrites it — it is
     # the piece's standing description and the shots are written to inherit
@@ -771,7 +780,8 @@ def _run(body):
     attached = bool(pool or cast or any(shot.get("slots") for shot in shots))
     system = prompting.system_prompt(mode, body.get("language") or "English",
                                      shape=shape, cuts=cuts, extra=extra, cast=cast,
-                                     still=still, attached=attached)
+                                     still=still, attached=attached,
+                                     **({"capture": capture} if capture else {}))
     message = prompting.user_message(
         shots,
         seconds=seconds,
@@ -988,9 +998,9 @@ def _run(body):
         # own mode or the user's pin — the panel shows it either way, because
         # "which form is this prose in" should be readable off the result rather
         # than deduced from what was attached.
-        "template": mode,
+        "template": pinned or mode,
         "derived": derived,
-        "forced": forced,
+        "forced": forced or bool(capture),
         "shots": out,
         "soundscape": parsed["soundscape"],
         "music": parsed["music"],

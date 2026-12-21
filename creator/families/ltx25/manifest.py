@@ -236,6 +236,9 @@ _TEMPLATE_HELP = {
     "I2V": "first frame — the caption opens on the attached image and develops forward.",
     "L2V": "last frame — the caption arrives at the attached image at the end.",
     "FL2V": "first and last frame — the caption is the path between the two.",
+    "SPLAT": "a capture for the Splats bench — the scene holds perfectly still while "
+             "the camera circles slowly around it, one take, even light, everything sharp. "
+             "Works on top of a first frame or a bare prompt; feed the clip to Splats › Scene.",
 }
 
 

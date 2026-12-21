@@ -56,7 +56,7 @@ def expect_error(label, fn, fragment):
 check("the family declares the four guide configurations and the reference form",
       sorted(refine.MODE_TEMPLATE), ["FL2V", "I2V", "L2V", "REF2V", "T2V"])
 check("...and offers them under auto in the pill's order",
-      refine.PROMPTING.templates, ("auto", "REF2V", "T2V", "I2V", "L2V", "FL2V"))
+      refine.PROMPTING.templates, ("auto", "REF2V", "T2V", "I2V", "L2V", "FL2V", "SPLAT"))
 # The reference form is the superset a whole-strip refine is written under: a
 # card with no references writes no handles, where a strip written under a guide
 # template would have nowhere to put the sheet at all.

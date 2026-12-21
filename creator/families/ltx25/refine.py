@@ -80,6 +80,12 @@ MULTISHOT = (_PROMPTS / "multishot.txt").read_text(encoding="utf-8").strip()
 MODE_TEMPLATE = {mode: (_MODE_DIR / f"{mode.lower()}.txt").read_text(encoding="utf-8").strip()
                  for mode in ("REF2V", "T2V", "I2V", "L2V", "FL2V")}
 
+# Footage made to be measured rather than watched — see `harness.Prompting
+# .captures`. A section after the mode's template, as H3's is: the mode still
+# says what the frames are, and this binds over the example's movement.
+CAPTURE_TEMPLATE = {name.upper(): (_PROMPTS / "capture" / f"{name}.txt").read_text(encoding="utf-8").strip()
+                    for name in ("splat",)}
+
 # The section the reference form writes, and the only one this family has. H3
 # has three, because Context-IR is a document with named parts; here it is one
 # half of a two-part caption (`grammar.SHEET_LEAD`), so there is one name and it
@@ -279,7 +285,7 @@ def reply_shape(shots, shown=(), piece=False, sheet=False):
     return "\n".join(lines)
 
 
-def system_prompt(mode, language="English", shape=None, extra="", still=False):
+def system_prompt(mode, language="English", shape=None, extra="", still=False, capture=""):
     """The whole instruction: rules, craft, cuts, the mode's template, the contract.
 
     Recency does the heavy lifting on a small model — whatever it read last is
@@ -296,6 +302,8 @@ def system_prompt(mode, language="English", shape=None, extra="", still=False):
     parts.append(CRAFT)
     parts.append(MULTISHOT)
     parts.append(MODE_TEMPLATE[mode])
+    if (capture or "").strip():
+        parts.append(capture.strip())
     if still:
         parts.append(harness.STILL_RULE)
     if (extra or "").strip():
@@ -549,7 +557,8 @@ class LTX25Prompting(harness.Prompting):
     id = "ltx25"
 
     # "auto" first, then the four guide configurations the segment node builds.
-    templates = ("auto",) + tuple(MODE_TEMPLATE)
+    templates = ("auto",) + tuple(MODE_TEMPLATE) + tuple(CAPTURE_TEMPLATE)
+    captures = CAPTURE_TEMPLATE
 
     def choose_template(self, choice, mode):
         return choose_template(choice, mode)
@@ -593,8 +602,9 @@ class LTX25Prompting(harness.Prompting):
                            sheet=mode == self.modes_reference())
 
     def system_prompt(self, mode, language="English", shape=None, cuts=0, extra="",
-                      cast=(), still=False, attached=True):
-        return system_prompt(mode, language, shape=shape, extra=extra, still=still)
+                      cast=(), still=False, attached=True, capture=""):
+        return system_prompt(mode, language, shape=shape, extra=extra, still=still,
+                             capture=capture)
 
     def user_message(self, shots, seconds=None, shown=(), mode=None, piece=None,
                      pool=None, footage=(), cast=()):

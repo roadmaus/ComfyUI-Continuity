@@ -6,6 +6,13 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**A splat template for H3 and LTX 2.5 writes a clip the Splats bench can turn into a scene.** Pin **splat** in
+the prompt refiner's templates and the rewrite describes a capture rather than a film: nothing in the scene moves,
+the camera circles it slowly at a constant distance and height in one continuous shot, the light is even, the focus
+deep and the score empty. It is not a mode: what is attached still decides the mode, so a start frame still opens
+the video and the camera circles out from it. A twelve-second H3 card is no longer offered cuts under it, because a
+cut is a jump the bench cannot pose across. Render the card and drop the take on Splats › Scene.
+
 **A Splats bench makes gaussian splats from a picture of a thing, or from a clip or photographs of a place.**
 It is a new card under Tools on the dashboard. Object builds one picture with core's TripoSplat (or Comfy-Org's
 Idol fine-tune), cut out with BiRefNet, at the template's settings; the back is the model's guess. Scene takes a clip

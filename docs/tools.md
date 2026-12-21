@@ -468,6 +468,16 @@ There are two kinds, and they are made in different ways:
   camera moves around the place rather than turning on the spot, with
   nothing in the shot moving.
 
+**Make the clip with H3 or LTX 2.5.** Pin the **splat** template in the prompt
+refiner's settings (next to the mode templates), write what you want captured
+— "the lion statue, walk around it" — and refine. The rewrite keeps everything
+in the scene frozen, has the camera circle it slowly at one distance and
+height in one continuous shot, and asks for even light, deep focus and no
+music. Attach a start frame and the video opens on it and circles from there,
+so a still from the pre-stage becomes a scene: render the card, then drop the
+take on Scene. The longer the clip, the further around the camera gets. Unpin the template when you are done: it
+is per family and stays pinned until changed.
+
 Scene needs [gsplat](https://docs.gsplat.studio/main/), which ComfyUI does
 not ship, and an NVIDIA GPU. Without it the drawer shows **Install gsplat**,
 which runs pip with ComfyUI's own Python and then builds gsplat's CUDA kernels

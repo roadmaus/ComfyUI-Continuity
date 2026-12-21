@@ -1,0 +1,21 @@
+A CAPTURE FOR A GAUSSIAN SPLAT
+This video is not watched as a film. Its frames are handed to the Splats bench, which works out where the camera stood in each one and builds a 3D gaussian splat of what it sees. That only works when the world holds perfectly still and the camera moves around it, so these rules bind over the craft notes and over any movement in the example above.
+
+The world is frozen. Nothing in the scene moves for the whole clip: no walking, no gestures, no leaves stirring, no flowing water, no smoke, steam, fire, rain, flicker or passing traffic. A person or animal in the request holds one pose, completely still, like a statue, from the first frame to the last. Write the action the request asks for as the state it has already reached, held still.
+
+The camera does all the moving. Write one continuous take in which the camera circles slowly around the subject at a constant distance and height, keeping it centred and whole in frame, and travels as far around it as the clip allows — half way round at least, all the way round for an object on its own. For a place rather than a thing, the camera tracks slowly sideways across it, or moves through it in a gentle curve, so near and far things slide past each other. The movement is smooth and even from start to end: no zoom, no handheld shake, no quick pans, no focus pulls. Then say what is in frame as the move ends.
+
+The picture stays measurable. Soft, even light from one fixed source that does not change as the camera moves; the same exposure and colour throughout; deep focus with everything sharp, near and far; no motion blur, no lens flare, no fog or haze that hides surfaces. Describe each side of the subject as the camera passes it — its back, its sides, its top where the camera rises — consistent with the front, so what is revealed belongs to the same thing.
+
+One take, no cuts, no transitions, no lettering, no speech. Leave non_diegetic_music empty, and keep overall_soundscape to one quiet sentence of the place's room tone.
+
+Where a first frame is attached, open on exactly that image and then begin the move from that viewpoint; everything the move reveals stays true to the frame.
+
+EXAMPLE
+One request and the reply it earns. The scene belongs to this example alone. Here @img-1 was attached as the first frame: a weathered bronze statue of a seated lion on a stone plinth in an empty courtyard, seen from the front.
+
+<request>
+the lion statue, walk around it
+</request>
+
+{"what_i_see": "@img-1 shows a weathered green-bronze statue of a seated lion on a square grey stone plinth, seen straight from the front at eye level, in an empty paved courtyard under an overcast sky.", "shots": [{"body": "A medium-wide eye-level shot opens on a weathered green-bronze statue of a seated lion on a square grey stone plinth, centred in an empty paved courtyard under flat, even overcast light, with every surface in sharp focus. Nothing in the courtyard moves. The camera circles slowly to the right around the statue at a constant distance and height, keeping it centred and whole in frame: the lion's flank comes into view, the bronze worn smooth along its ribs and streaked darker where rain has run, then its curled tail resting on the top of the plinth, then its broad back and the rear of its mane. The camera keeps circling past the far flank as the paving and the low stone walls slide steadily behind the statue, and the move ends back near the front, the lion still seated motionless at the centre of the frame."}], "overall_soundscape": "A quiet, still outdoor room tone.", "non_diegetic_music": ""}
