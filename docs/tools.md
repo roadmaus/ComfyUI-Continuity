@@ -488,7 +488,9 @@ the most gaussians it may grow to:
 | **Standard** | 200 views, 1080 px, 15,000 steps, 1.5M | 32 views, 1080 px, 7,000 steps, 1M |
 | **High** | 500 views, 1600 px, 30,000 steps, 3M | 48 views, 1440 px, 15,000 steps, 2M |
 
-A clip gives COLMAP about six frames for each second. COLMAP runs on the
+A clip gives COLMAP about six frames for each second, at least 48. In the
+picker, **Select all** takes every picture in the open folder and Shift-click
+takes a run. COLMAP runs on the
 processor and takes minutes: 128 photographs took under five on four cores.
 
 **Photographing a place for COLMAP.** Walk around it in overlapping steps, 50

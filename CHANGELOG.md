@@ -6,6 +6,9 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Shift-click picks a run of files in the picker.** It worked only in Organize; now it also works when attaching, up to
+the slots there are. Splats › Scene has **Select all** as well, for a folder of photographs.
+
 **Splats › Scene builds from hundreds of photographs, posed by COLMAP.** Until now every view had to fit in one Depth
 Anything 3 pass, so a scene was at most 48 views however many you added. A new **Cameras** setting chooses who poses
 them. COLMAP solves real footage exactly, takes up to 500 pictures of mixed shapes and lenses, and corrects lens

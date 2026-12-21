@@ -80,6 +80,8 @@ function chevron(cls) {
  *   counts what is selected instead of pricing it against a maximum. It used to
  *   be read unconditionally, so a caller that had no slots to report crashed the
  *   modal on mount rather than being told it had to invent some.
+ * @param {boolean} options.bulk          the opener takes pictures by the folder:
+ *   offer Select all beside the counter
  * @param {boolean} options.single        pick exactly one (start/end frame)
  * @param {string} options.only           show only this kind, on every tab the
  *   renders one included — a swap has to be the kind whose handle it inherits
@@ -444,11 +446,7 @@ export class Picker {
     this.renderShelves();
     this.renderGrid();
     // Uploaded here is picked here, as far as there is room for it.
-    if (!this.organize) {
-      for (const asset of added) {
-        if (asset.kind === this.kind && !this.selected.some((a) => a.path === asset.path)) this.toggle(asset);
-      }
-    }
+    if (!this.organize) this.take(added.filter((asset) => asset.kind === this.kind));
   }
 
   /** Which root the tab is browsing, as the server names it. */
@@ -1089,6 +1087,8 @@ export class Picker {
   }
 
   renderGrid() {
+    // Select all is about what the grid shows, so it is redrawn with it.
+    if (this.options.bulk && this.foot && !this.committing) this.renderFoot();
     this.observer?.disconnect();
     this.observer = null;
     this.cells.clear();
@@ -1293,7 +1293,7 @@ export class Picker {
       // second click re-toggles first, so viewing leaves the selection exactly
       // where it stood, and viewOnly grids get a single-click view.
       // A shift-click would start selecting the page's text and images.
-      onmousedown: (event) => { if (event.shiftKey && this.organize) event.preventDefault(); },
+      onmousedown: (event) => { if (event.shiftKey && !this.options.viewOnly) event.preventDefault(); },
       onclick: (event) => {
         if (this.organize && event.shiftKey) { this.markRun(asset); return; }
         const now = Date.now();
@@ -1309,6 +1309,7 @@ export class Picker {
           if (!double) this.view(asset);
           return;
         }
+        if (event.shiftKey) { this.lastClick = null; this.toggleRun(asset); return; }
         this.toggle(asset);
         if (double) this.view(asset);
       },
@@ -1316,7 +1317,7 @@ export class Picker {
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
         if (this.organize) (event.shiftKey ? this.markRun(asset) : this.mark(asset));
-        else this.toggle(asset);
+        else (event.shiftKey ? this.toggleRun(asset) : this.toggle(asset));
       },
     });
 
@@ -2213,8 +2214,41 @@ export class Picker {
     schedule();
   }
 
+  /** Select every one of `assets` that is not selected yet and still fits, in
+   *  the order given. One redraw for the lot: a folder can be hundreds. */
+  take(assets) {
+    if (this.options.viewOnly || !assets.length) return;
+    if (this.options.single) { this.toggleTo(assets[assets.length - 1]); return; }
+    const known = new Set(this.selected.map((a) => a.path));
+    for (const asset of assets) {
+      if (known.has(asset.path) || !this.room(this.targetKind(asset))) continue;
+      known.add(asset.path);
+      this.selected.push(asset);
+    }
+    this.syncSelected();
+    this.renderFoot();
+  }
+
+  toggleTo(asset) {
+    if (!this.selected.some((a) => a.path === asset.path)) this.toggle(asset);
+  }
+
+  /** Shift-click while picking: `markRun`'s rules, for the selection. Taken
+   *  from the anchor outwards, so the order is the way it was dragged and a run
+   *  longer than the slots fills them from the end it started at. */
+  toggleRun(asset) {
+    const rows = this.visible();
+    const from = rows.findIndex((a) => a.path === this.anchor);
+    const to = rows.findIndex((a) => a.path === asset.path);
+    if (this.options.single || from < 0 || to < 0) { this.toggle(asset); return; }
+    const run = rows.slice(Math.min(from, to), Math.max(from, to) + 1);
+    this.anchor = asset.path;
+    this.take(from > to ? run.reverse() : run);
+  }
+
   toggle(asset) {
     if (this.options.viewOnly) return;
+    this.anchor = asset.path;
     const at = this.selected.findIndex((a) => a.path === asset.path);
     if (at >= 0) this.selected.splice(at, 1);
     else if (this.options.single) this.selected = [asset];
@@ -2297,6 +2331,21 @@ export class Picker {
       el("button", { class: "mmc-ghost", text: t("Cancel"), onclick: () => this.close(null) }),
       this.addButton,
     ];
+    // Every picture in sight, for an opener that wants a folder of them. Clips
+    // are left out: the renders tab holds both, and a set is one or the other.
+    const pictures = this.options.bulk ? this.visible().filter((asset) => asset.kind === "image") : [];
+    if (pictures.length) {
+      const all = pictures.every((asset) => this.selected.some((a) => a.path === asset.path));
+      row.splice(1, 0, el("button", {
+        class: "mmc-ghost mmc-all", text: all ? t("Select none") : t("Select all"),
+        onclick: () => {
+          if (!all) { this.take(pictures); return; }
+          this.selected = [];
+          this.syncSelected();
+          this.renderFoot();
+        },
+      }));
+    }
     // Combine: lay the selected pictures out as one sheet, which then attaches
     // as a single reference and stays paired until it is taken off the piece.
     // Only where that is a choice — a sheet family has no button because its
@@ -2343,6 +2392,7 @@ export class Picker {
         + (elsewhere ? t(" · {used} / {max} audio", { used: audio.used + this.claimed("audio"), max: audio.max }) : "");
       this.slots.classList.toggle("full", filled >= max);
     }
+    if (this.options.bulk && !this.selected.length) this.slots.textContent += t(" · shift-click for a run");
     // The group is one of the slots, and the counter says which.
     if (panels.length > 1) {
       this.slots.textContent += t(" · sheet of {count}", { count: panels.length });

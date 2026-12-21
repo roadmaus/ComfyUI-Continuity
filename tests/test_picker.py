@@ -128,6 +128,45 @@ out.full = await laid([
   runs.foot = find("mmc-slots")?.textContent ?? null;
   out.runs = runs;
 }
+
+// Picking for real: the same runs, bounded by the slots, and Select all.
+{
+  const open = (options, names = ["a", "b", "c", "d", "e", "f"]) => {
+    document.body.children.length = 0;
+    const picker = new Picker({ kinds: ["image", "renders"], kind: "image", ...options }, () => {});
+    picker.mount();
+    picker.assets = names.map((n) => ({ path: `${n}.png`, name: `${n}.png`, kind: "image",
+                                       subfolder: n < "d" ? "one" : "two", mtime: 1 }));
+    picker.renderGrid();
+    return picker;
+  };
+  const paths = (picker) => picker.selected.map((a) => a.path[0]).join("");
+  const room = (max) => () => ({ used: 0, max, filesLeft: max });
+  const picks = {};
+  let p = open({ capacity: room(9) });
+  p.toggle(p.assets[1]); p.toggleRun(p.assets[4]);
+  picks.run = paths(p);
+  p.toggleRun(p.assets[0]);
+  picks.chained = paths(p);
+  picks.noButton = find("mmc-all") === null;
+  p = open({ capacity: room(3) });
+  p.toggle(p.assets[4]); p.toggleRun(p.assets[0]);
+  picks.bounded = paths(p);
+  p = open({ single: true });
+  p.toggle(p.assets[1]); p.toggleRun(p.assets[4]);
+  picks.single = paths(p);
+  p = open({ capacity: room(500), bulk: true });
+  p.shelf = "one"; p.renderGrid();
+  find("mmc-all").listeners.click[0]();
+  picks.shelf = paths(p);
+  picks.label = find("mmc-all").textContent;
+  p.renders = [{ path: "x.png", name: "x", kind: "image", subfolder: "", mtime: 1 },
+               { path: "y.mp4", name: "y", kind: "video", subfolder: "", mtime: 1 }];
+  p.kind = "renders"; p.shelf = "all"; p.selected = []; p.renderGrid();
+  find("mmc-all").listeners.click[0]();
+  picks.mixed = paths(p);
+  out.picks = picks;
+}
 console.log(JSON.stringify(out));
 """
 
@@ -160,6 +199,17 @@ check("a plain click inside a run unmarks that one file",
 check("a run never unmarks — it fills the gap and reaches the end",
       runs["additive"], ["a.png", "b.png", "c.png", "d.png", "e.png", "f.png"])
 check("the foot counts", runs["foot"], "6 marked")
+
+# ---- picking: runs and Select all --------------------------------------------
+
+picks = got["picks"]
+check("a shift-click picks the run", picks["run"], "bcde")
+check("...and the next one goes on from there", picks["chained"], "bcdea")
+check("a run stops at the slots, from the end it started at", picks["bounded"], "edc")
+check("a single pick stays single", picks["single"], "e")
+check("Select all is only for who asked for it", picks["noButton"], True)
+check("Select all takes the open folder", (picks["shelf"], picks["label"]), ("abc", "Select none"))
+check("...and leaves clips out of a set of pictures", picks["mixed"], "x")
 
 # ---- and what the lane does with the picks -----------------------------------
 

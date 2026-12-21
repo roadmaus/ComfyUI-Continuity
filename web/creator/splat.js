@@ -401,8 +401,11 @@ class SplatRoom {
           { value: "standard", label: t("Standard") },
           { value: "high", label: t("High") },
         ], s.quality, (quality) => this.set({ quality }),
-        q ? t("Up to {frames} views, trained at {edge} px for {steps} steps, up to {cap} gaussians.",
-              { frames: q.frames, edge: q.long_edge, steps: q.steps.toLocaleString(), cap: count(q.cap) }) : null),
+        q ? [t("Up to {frames} views, trained at {edge} px for {steps} steps, up to {cap} gaussians.",
+               { frames: q.frames, edge: q.long_edge, steps: q.steps.toLocaleString(), cap: count(q.cap) }),
+             who === "colmap" && this.sources[0]?.kind === "video"
+               ? t("COLMAP reads about 6 frames for each second of the clip, and at least 48.") : null,
+            ].filter(Boolean).join(" ") : null),
         this.gsplatCard(),
       );
     }
@@ -607,9 +610,15 @@ class SplatRoom {
     const max = object ? 1 : MAX_PHOTOS;
     const chosen = await openPicker({
       kinds: object ? ["image", "renders"] : ["video", "image", "renders"],
-      kind: object ? "image" : "video",
+      // More of what is there already; a clip is where a scene usually starts.
+      kind: object || this.sources.length ? "image" : "video",
       single: object,
-      capacity: () => ({ used: this.sources.length, max, filesLeft: max - this.sources.length }),
+      bulk: !object,
+      rendersBucket: "image",
+      // A scene is one clip or many pictures, so a clip fits only alone.
+      capacity: (kind) => (kind === "video"
+        ? { used: 0, max: 1, filesLeft: 1 }
+        : { used: this.sources.length, max, filesLeft: max - this.sources.length }),
     });
     if (!chosen?.length || !this.overlay.isConnected) return;
     this.add(chosen.map((asset) => ({ path: asset.path, kind: asset.kind })));
