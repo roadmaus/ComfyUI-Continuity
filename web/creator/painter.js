@@ -54,9 +54,11 @@ const outputName = (saved) => `${saved.subfolder ? `${saved.subfolder}/` : ""}${
  * the words, 0 on one that reads none; `edits` whether it can change a picture
  * in place; `magic` whether its render rewrites the prompt itself (Ideogram
  * 4.6's magic prompt), null on a model without that switch; `prompt` what its
- * prompt reads now; `refs` the pictures loaded into
- * it and `subjects` its cast; `picture` the file of the picture it shows, or
- * "". `make({text, pictures, cast,
+ * prompt reads now and `refined` the refiner's rewrite of it, or null; `refs` the pictures loaded into
+ * it and `subjects` its cast; `loras` the LoRAs on it and `turboLora` the one
+ * its turbo switch holds there while it is on, or ""; `picture` the file of the
+ * picture it shows, or "". `wear(loras)` puts a changed stack in place of the
+ * node's. `make({text, pictures, cast,
  * aspect, edit, signal})` writes the request into the node, renders one
  * picture and resolves the file it saved. `snapshot()` is the node's blob as
  * text and `restore(text)` puts one back; `lock(on)` makes the node wait or
@@ -77,8 +79,11 @@ export function painterOf(node) {
     get magic() { return S.PRESTAGE_MAGIC[own().arch] ? own().magic === true : null; },
     get aspect() { return own().aspect; },
     get prompt() { return own().prompt ?? ""; },
+    get refined() { return own().refined ?? null; },
     get refs() { return own().refs ?? []; },
     get subjects() { return own().subjects ?? []; },
+    get loras() { return own().loras ?? []; },
+    get turboLora() { const turbo = own().turbo?.[own().arch]; return (turbo?.on && turbo.lora) || ""; },
     get picture() { return shownPicture(body.stage?.result); },
     node,
     make: (request) => {
@@ -86,6 +91,7 @@ export function painterOf(node) {
       write(body, blob);
       return render(id, blob, request.signal);
     },
+    wear: (loras) => write(body, S.serializePreStage({ ...own(), loras })),
     snapshot: () => S.serializePreStage(own()),
     restore: (text) => write(body, text),
     lock: (on) => { if (body.root) body.root.inert = Boolean(on); },

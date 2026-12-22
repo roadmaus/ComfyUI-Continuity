@@ -129,8 +129,8 @@ function objectLine(piece) {
 
 /** A shot as the scene lists it: its line, then its camera and the paths of
  *  whatever moves in it, where it is staged in 3D. */
-function shotLines(timeline, segment, index) {
-  const out = [filmShotLine(timeline, segment, index)];
+function shotLines(timeline, segment, index, whole = false) {
+  const out = [filmShotLine(timeline, segment, index, whole)];
   const set = S.setOf(timeline, segment), staging = segment.staging;
   if (S.isClip(segment) || !set || !staging) return out;
   const at = (mark) => `${round(mark.t)} s (${[mark.x, mark.y ?? 0, mark.z].map(round).join(", ")})`;
@@ -143,10 +143,65 @@ function shotLines(timeline, segment, index) {
   return out;
 }
 
+/**
+ * What the refiner wrote for a shot, the film or the pre-stage, beside the text
+ * it was written from: "" where it wrote nothing. The rewrite is what renders
+ * while it is on, whatever the text says, so both are said and which one
+ * counts. `whole` gives a long one uncut; `how` says what changes it.
+ *
+ * The reference sections some families' rewrites have are named apart from the
+ * body, as `rewrite` takes them. A film's own rewrite is only those: they go
+ * with its text and stand in for nothing.
+ */
+function refinedWords(holder, whole = true, how = "change_shot's refined changes it") {
+  const refined = holder?.refined;
+  const cut = (words) => (whole ? words : quoted(words));
+  const body = String(refined?.body ?? "").trim();
+  const parts = Object.entries(refined?.sections ?? {}).map(([name, words]) => [name, String(words ?? "").trim()]).filter(([, words]) => words);
+  if (!body && !parts.length) return "";
+  const off = refined.enabled === false;
+  const said = parts.map(([name, words]) => `${name}: "${cut(words)}"`).join("; ");
+  if (!body) return `Refined parts (${off ? "switched off" : `these render with the text; ${how}`}): ${said}`;
+  const source = String(refined.source ?? "").trim();
+  const old = source && source !== String(holder.prompt ?? "").trim() ? "; the text was changed after it was written" : "";
+  const state = off ? "switched off, so the text renders" : `this is what renders in place of the text, and a change to the text alone does not reach it; ${how}`;
+  return `Refined version (${state}${old}): "${cut(body)}"${said ? ` Its parts: ${said}` : ""}`;
+}
+
+/** Longest refined text taken: a rewrite runs longer than what it is made from. */
+const MOST_REFINED = 12000;
+
+/** Change what the refiner wrote for a shot or the film, as a hand does in its
+ *  panel: the body, and any of the parts it has. A rewrite is never started
+ *  here, since one that no refiner wrote would hide the text for good. */
+function rewrite(holder, args, where) {
+  const given = (key) => args[key] !== undefined && args[key] !== null;
+  const refined = holder.refined;
+  if (given("refined")) {
+    if (!refined?.body) throw new Error(`${where} has no refined version: change its text`);
+    const words = text(args, "refined", undefined, MOST_REFINED).trim();
+    if (!words) throw new Error("refined cannot be empty: the person takes a refined version away with Revert");
+    refined.body = words;
+    // Both written at once say the same thing, so neither is the older one.
+    if (given("text")) refined.source = holder.prompt;
+  }
+  if (given("refined_parts")) {
+    const parts = args.refined_parts;
+    if (typeof parts !== "object" || Array.isArray(parts)) throw new Error("refined_parts has to be an object, each part's name with its words");
+    const names = Object.keys(refined?.sections ?? {});
+    if (!names.length) throw new Error(`${where} has no refined parts`);
+    for (const name of Object.keys(parts)) refined.sections[oneOf(name, names, "refined part")] = text(parts, name, undefined, MOST_REFINED).trim();
+  }
+}
+
+/** The words a shot, the film or the pre-stage renders from: its rewrite where
+ *  one is on, else its text. */
+const renderedWords = (holder) => S.refinedBody(holder) || (holder?.prompt ?? "");
+
 /** A film nobody has put a shot in yet still has one empty card. */
 function untouched({ segments }) {
   const [only] = segments;
-  return segments.length === 1 && !S.isClip(only) && !only.prompt && !only.staging && !only.assets?.length && !only.take;
+  return segments.length === 1 && !S.isClip(only) && !only.prompt && !S.refinedBody(only) && !only.staging && !only.assets?.length && !only.take;
 }
 
 /** Everything in the piece: its texts, who and what it cites, its sets in one
@@ -156,6 +211,10 @@ function untouched({ segments }) {
 export function sceneText(timeline, setId = null, staged = true) {
   return [
     timeline.prompt && `Film: ${timeline.prompt}`,
+    // Refining the whole film writes over its text and keeps what was there.
+    typeof timeline.refined?.replaced?.prompt === "string" && timeline.refined.replaced.prompt.trim() !== String(timeline.prompt ?? "").trim()
+      && `The film's text before it was refined: "${timeline.refined.replaced.prompt.trim()}"`,
+    refinedWords(timeline, true, "write_film_text's refined_parts changes them"),
     timeline.soundscape && `Sound: ${timeline.soundscape}`,
     timeline.music && `Music: ${timeline.music}`,
     timeline.subjects?.length && `Cast: ${timeline.subjects.map((member) => castWords(member, timeline)).join("; ")}`,
@@ -163,7 +222,7 @@ export function sceneText(timeline, setId = null, staged = true) {
     timeline.loras?.length && `On the whole film: ${loraList(timeline.loras)}`,
     timeline.sets?.length && `Sets: ${timeline.sets.map((set) => setWords(timeline, set, setId)).join(", ")}`,
     ...(untouched(timeline) ? ["There are no shots yet."]
-      : [...timeline.segments.flatMap((segment, index) => (staged ? shotLines(timeline, segment, index) : [filmShotLine(timeline, segment, index)])),
+      : [...timeline.segments.flatMap((segment, index) => (staged ? shotLines(timeline, segment, index, timeline.segments.length === 1) : [filmShotLine(timeline, segment, index, timeline.segments.length === 1)])),
         `The film is ${round(S.timelineSeconds(timeline))} s long.`]),
   ].filter(Boolean).join("\n");
 }
@@ -193,12 +252,12 @@ export function setText(timeline, setId) {
 export const SCREEN_WORDS = { prestage: "the pre-stage", shot: "the Shot step", timeline: "the timeline", blockout: "the blockout bench" };
 
 /** One shot as `see_shot` reads it. */
-export const shotText = (timeline, index) => shotLines(timeline, timeline.segments[index], index).join("\n");
+export const shotText = (timeline, index) => shotLines(timeline, timeline.segments[index], index, true).join("\n");
 
 /** The prompt as a screen quotes it: long ones cut. */
 const quoted = (words, most = 600) => (words.length > most ? `${words.slice(0, most)}…` : words);
 
-/** The pre-stage: its model, prompt, the pictures loaded into it, the cast it
+/** The pre-stage: its model, prompt, LoRAs, the pictures loaded into it, the cast it
  *  names, and the picture it shows. Nothing about the film. */
 export function preStageScreen(painter) {
   if (!painter) return { name: "prestage", text: "The person is on the pre-stage, but there is no pre-stage node beside this film, so no picture can be made.", pictures: [], family: null };
@@ -217,8 +276,10 @@ export function preStageScreen(painter) {
       painter.magic === true ? "Its magic prompt is on: the render writes the JSON caption itself, so the text has to be prose."
         : painter.magic === false ? "Its magic prompt is off." : "",
       prompt ? `Its prompt reads: "${quoted(prompt)}".` : "Its prompt is empty.",
+      refinedWords(painter, true, "the person changes it on the pre-stage"),
       refs.length ? `Loaded into it: ${refs.map((ref) => `prestage/@${ref.handle}`).join(", ")}.` : "",
       cast.length ? `Cast in it: ${cast.join("; ")}.` : "",
+      painter.loras?.length ? `On it: ${loraList(painter.loras)}.` : "",
       painter.picture ? "" : "It shows no picture yet.",
     ].filter(Boolean).join(" "),
     pictures,
@@ -261,18 +322,20 @@ function joinWords(timeline, segment, index) {
     + `the sound ${S.continuesAudio(segment) ? "carries over" : "starts fresh"}`;
 }
 
-function filmShotLine(timeline, segment, index) {
+function filmShotLine(timeline, segment, index, whole = false) {
   const join = index ? `, ${joinWords(timeline, segment, index)}` : "";
   if (S.isClip(segment)) return `Shot ${index + 1}: a finished clip, ${round(segment.duration_s)} s${join}`;
   const set = S.setOf(timeline, segment);
   const kept = S.takeOn(segment) ? `, has a kept take that a change to the shot releases` : "";
   // Who the video model is sent with this shot: whoever its text or the film's names.
   const cast = timeline.subjects ?? [];
-  const named = S.citedSubjects([segment.prompt, timeline.prompt], cast);
-  const sent = !cast.length || !segment.prompt ? "" : named.size ? ` Cast in it: ${cast.filter((member) => named.has(member.handle)).map((member) => `@${member.handle}`).join(", ")}.`
+  const named = S.citedSubjects([renderedWords(segment), timeline.prompt], cast);
+  const sent = !cast.length || !renderedWords(segment) ? "" : named.size ? ` Cast in it: ${cast.filter((member) => named.has(member.handle)).map((member) => `@${member.handle}`).join(", ")}.`
     : " Cast in it: nobody, since the text names no @handle.";
   const worn = segment.loras?.length ? ` On this shot: ${loraList(segment.loras)}.` : "";
-  return `Shot ${index + 1}: ${round(segment.duration_s)} s${join}${set ? `, staged in 3D on set "${set.name}"` : ""}${kept}. Text: ${segment.prompt || "none"}${sent}${attachedLine(timeline, segment)}${worn}`;
+  // On a line of its own, cut in an outline: see_shot reads all of it.
+  const refined = refinedWords(segment, whole);
+  return `Shot ${index + 1}: ${round(segment.duration_s)} s${join}${set ? `, staged in 3D on set "${set.name}"` : ""}${kept}. Text: ${segment.prompt || "none"}${sent}${attachedLine(timeline, segment)}${worn}${refined ? `\n  ${refined}` : ""}`;
 }
 
 /** A cast member as the film's text lists them, with the LoRAs they wear on
@@ -296,8 +359,8 @@ function loraWords(entry) {
 
 const loraList = (entries) => `LoRA${entries.length === 1 ? "" : "s"} ${entries.map(loraWords).join("; ")}`;
 
-/** Where a LoRA is attached in the piece, in words, or "". */
-function attachedWhere(timeline, name) {
+/** Where a LoRA is attached in the piece and on its pre-stage, in words, or "". */
+function attachedWhere(timeline, name, painter = null) {
   const where = [];
   if ((timeline.loras ?? []).some((entry) => entry.name === name)) where.push("the whole film");
   timeline.segments.forEach((segment, index) => {
@@ -306,12 +369,13 @@ function attachedWhere(timeline, name) {
   for (const member of timeline.subjects ?? []) {
     if (S.subjectLoras(member, S.pieceFamily(timeline)).some((entry) => entry.name === name)) where.push(`@${member.handle}`);
   }
+  if ((painter?.loras ?? []).some((entry) => entry.name === name)) where.push("the pre-stage");
   return where.join(", ");
 }
 
 /** A LoRA from a search, as one line. */
-function hitLine(timeline, hit) {
-  const on = attachedWhere(timeline, hit.name);
+function hitLine(timeline, hit, painter) {
+  const on = attachedWhere(timeline, hit.name, painter);
   // A title that is only the file's own name again says nothing.
   const titled = hit.title && ![hit.name, hit.name.split("/").pop().replace(/\.\w+$/, "")].includes(hit.title);
   return [`${hit.name}`, titled && `"${hit.title}"`, hit.base_model && `for ${hit.base_model}`,
@@ -451,9 +515,26 @@ function textTarget(draft, args) {
 }
 
 /** The list a LoRA is attached to: a shot's, a cast member's for the piece's
- *  family, or the film's. -> `{list, where, line}`, `line()` saying how it
- *  stands afterwards. */
-function loraTarget(draft, args, make) {
+ *  family, the pre-stage's, or the film's. -> `{list, where, family, line}`,
+ *  `line()` saying how it stands afterwards. The pre-stage is a node of its
+ *  own and not in the draft: its list is a copy, which `save()` writes to the
+ *  node once nothing can be refused any more. `turbo` is the entry its turbo
+ *  switch holds. */
+function loraTarget(hand, draft, args, make) {
+  const given = (key) => args[key] !== undefined && args[key] !== null && args[key] !== "";
+  if (given("prestage") && typeof args.prestage !== "boolean") throw new Error("prestage has to be true or false");
+  if (args.prestage === true) {
+    if (given("shot") || given("cast")) throw new Error("give the pre-stage, a shot or a cast member, only one of them");
+    const painter = painterIn(hand);
+    const list = structuredClone(painter.loras ?? []);
+    return { list, where: "the pre-stage", family: painter.family, turbo: painter.turboLora, save: () => painter.wear(list),
+      line: () => (list.length ? `The pre-stage: ${loraList(list)}` : "The pre-stage has no LoRAs") };
+  }
+  return { ...filmLoraTarget(draft, args, make), family: S.pieceFamily(draft) };
+}
+
+/** `loraTarget` for what is in the film. */
+function filmLoraTarget(draft, args, make) {
   const hasShot = args.shot !== undefined && args.shot !== null, hasCast = args.cast !== undefined && args.cast !== null && args.cast !== "";
   if (hasShot && hasCast) throw new Error("give a shot or a cast member, not both");
   if (hasShot) {
@@ -472,6 +553,14 @@ function loraTarget(draft, args, make) {
   draft.loras ??= [];
   return { list: draft.loras, where: "the whole film",
     line: () => (draft.loras.length ? `The whole film: ${loraList(draft.loras)}` : "The whole film has no LoRAs") };
+}
+
+/** The LoRA the pre-stage's turbo switch holds stays while the switch is on:
+ *  without it the sampler row would be left at turbo's few steps. */
+function keepTurbo(target, entry) {
+  if (target.turbo && entry.name === target.turbo) {
+    throw new Error(`${entry.name} is the LoRA of the pre-stage's turbo switch, which is on. The person switches turbo off on the pre-stage, and that takes it off`);
+  }
 }
 
 /** A strength the stack takes, or a sentence about it. */
@@ -699,7 +788,8 @@ function picture(timeline, objects, cam) {
 
 // ---- the tools -------------------------------------------------------------------------
 
-const num = { type: "number" }, str = { type: "string" }, whole = { type: "integer" }, flag = { type: "boolean" };
+const num = { type: "number" }, str = { type: "string" }, whole = { type: "integer" }, flag = { type: "boolean" },
+  named = { type: "object", additionalProperties: str };
 const items = (properties, required) => ({ type: "array", items: { type: "object", properties, required } });
 const modelSizes = MODEL_GROUPS.map((group) =>
   group.models.map((model) => `${model.id} ${model.w} x ${model.h} x ${model.d}`).join(", ")).join(", ");
@@ -1121,7 +1211,7 @@ Returns:
   },
 
   see_shot: {
-    doc: `Read one shot in full: its length, its join, its text, the cast it sends, what is attached to it, its LoRAs, and where it is staged in 3D its set, camera and paths.
+    doc: `Read one shot in full: its length, its join, its text and the refined version of it where the refiner wrote one, the cast it sends, what is attached to it, its LoRAs, and where it is staged in 3D its set, camera and paths.
 
 Args:
     shot (int): Number of the shot, from 1.
@@ -1191,14 +1281,16 @@ Args:
     look (str, optional): The look and setting of the film.
     sound (str, optional): What is heard.
     music (str, optional): The music.
+    refined_parts (dict, optional): New words for the named parts of the refined version, where reading it shows parts. Parts left out stay.
 
 Returns:
     str: "Done."`,
-    properties: { look: str, sound: str, music: str },
+    properties: { look: str, sound: str, music: str, refined_parts: named },
     run: (hand, draft, args) => {
       draft.prompt = text(args, "look", draft.prompt);
       draft.soundscape = text(args, "sound", draft.soundscape);
       draft.music = text(args, "music", draft.music);
+      rewrite(draft, args, "the film");
       return "Done.";
     },
   },
@@ -1239,23 +1331,26 @@ Returns:
   },
 
   change_shot: {
-    doc: `Change the text or the length of a shot. What is left out stays as it is.
+    doc: `Change the text, the refined version or the length of a shot. What is left out stays as it is. Where a shot has a refined version that is on, that is what renders: make the change there, and in the text too so the two agree. Read all of it with see_shot first, and keep its form and everything the change does not touch.
 
 Args:
     shot (int): Number of the shot, from 1.
     text (str, optional): What happens in the shot.
+    refined (str, optional): The whole refined version as it should read now, only for a shot that has one.
+    refined_parts (dict, optional): New words for the named parts of the refined version, where reading it shows parts. Parts left out stay.
     seconds (float, optional): How long it lasts, from 1 to the longest shot the film's model renders.
 
 Returns:
     str: The shot as it is now.`,
-    properties: { shot: whole, text: str, seconds: num },
+    properties: { shot: whole, text: str, refined: str, refined_parts: named, seconds: num },
     required: ["shot"],
     run: (hand, draft, args) => {
       const { segment, index } = shotIn(draft, args);
       segment.prompt = text(args, "text", segment.prompt);
+      rewrite(segment, args, `shot ${index + 1}`);
       if (args.seconds !== undefined && args.seconds !== null) segment.duration_s = number(args, "seconds", 1, longestShot(draft));
       S.syncTimeline(draft);
-      return shotLines(draft, segment, index).join("\n");
+      return shotLines(draft, segment, index, true).join("\n");
     },
   },
 
@@ -1340,13 +1435,14 @@ Returns:
 
 const WHERE = `    shot (int, optional): Number of the shot, from 1, for a LoRA on that shot alone.
     cast (str, optional): The handle of a cast member, for a LoRA they wear: it goes with every shot whose text names them.
-    Give neither for a LoRA on the whole film.`;
+    prestage (bool, optional): true for a LoRA on the pre-stage, where pictures are made. It goes with every picture made there and with nothing in the film.
+    Give none of these for a LoRA on the whole film.`;
 
 /** The tools for the LoRAs on this machine: a LoRA is a thing about the film,
- *  its shots and its cast. */
+ *  its shots and its cast, or the pre-stage beside it. */
 const LORA_TOOLS = {
   find_loras: {
-    doc: `Search the LoRAs on this machine. A LoRA is a small file of extra weights for the video model that gives it a look, a style, a kind of motion, an effect or a person. A LoRA works only with the base model it was trained for, and the answer says which video model the film renders with. Only when the person has asked for a LoRA in so many words; never reach for one on your own to get a look. Say which you chose.
+    doc: `Search the LoRAs on this machine. A LoRA is a small file of extra weights for the video model, or for the pre-stage's image model, that gives it a look, a style, a kind of motion, an effect or a person. A LoRA works only with the base model it was trained for, and the answer says which video model the film renders with and which image model the pre-stage makes pictures with. Only when the person has asked for a LoRA in so many words; never reach for one on your own to get a look. Say which you chose.
 
 Args:
     query (str, optional): Words to look for in the names, titles, trigger words and tags. Left out, the newest LoRAs.
@@ -1355,17 +1451,18 @@ Args:
     limit (int, optional): How many to answer with, 1 to 40. Default 12.
 
 Returns:
-    str: One line for each LoRA found, best first: its name, title, base model, trigger words, tags, the strength its author suggests, and where in the film it is attached already.`,
+    str: One line for each LoRA found, best first: its name, title, base model, trigger words, tags, the strength its author suggests, and where it is attached already.`,
     properties: { query: str, base_model: str, folder: str, limit: whole },
     required: [],
     ready: (hand, args) => hand.library.search({ query: text(args, "query", "", 200), base: text(args, "base_model", "", 80),
       folder: text(args, "folder", "", 300), limit: args.limit === undefined || args.limit === null ? 12 : count(args, "limit", 1, 40) }),
     run: (hand, draft, args, found) => {
       const hits = found?.hits ?? [];
-      const model = `The film renders with ${videoFamily(S.pieceFamily(draft)).label}.`;
+      const painter = hand.painter?.() ?? null;
+      const model = `The film renders with ${videoFamily(S.pieceFamily(draft)).label}.${painter ? ` The pre-stage makes pictures with ${painter.label}.` : ""}`;
       if (!hits.length) return `No LoRA in the library fits that. ${model}`;
       const more = (found.matched ?? hits.length) > hits.length ? `\n${found.matched - hits.length} more fit; narrow the search or ask for more.` : "";
-      return `${model}\n${hits.map((hit) => hitLine(draft, hit)).join("\n")}${more}`;
+      return `${model}\n${hits.map((hit) => hitLine(draft, hit, painter)).join("\n")}${more}`;
     },
   },
 
@@ -1381,7 +1478,7 @@ Returns:
     required: ["name"],
     ready: (hand, args) => libraryLora(hand, args.name, true),
     run: (hand, draft, args, { found, about = {} }) => {
-      const on = attachedWhere(draft, found.name);
+      const on = attachedWhere(draft, found.name, hand.painter?.());
       return [
         `${found.name}${about.title ? ` "${about.title}"` : ""}${about.version ? `, version ${about.version}` : ""}`,
         about.base_model && `Base model: ${about.base_model}`,
@@ -1402,7 +1499,7 @@ Returns:
     // Asked of the library before the draft is taken, so the piece is never
     // held open across a request.
     ready: (hand, args) => libraryLora(hand, args.name).then(async ({ found }) => ({ found, memory: await hand.library.memory(found.name) })),
-    doc: `Attach a LoRA, or change one that is attached. Only when the person has asked for it. What is left out stays as it is; a LoRA attached anew starts at the strength the person last used it at, or the one its author suggests, and with its trigger words, which are put in front of the text the video model reads.
+    doc: `Attach a LoRA, or change one that is attached. Only when the person has asked for it. What is left out stays as it is; a LoRA attached anew starts at the strength the person last used it at, or the one its author suggests, and with its trigger words, which are put in front of the text the model reads. A LoRA for the film goes with its video model, one for the pre-stage with its image model.
 
 Args:
     name (str): The LoRA's name, as find_loras gives it.
@@ -1413,27 +1510,28 @@ ${WHERE}
 
 Returns:
     str: What it is attached to, as that stands now.`,
-    properties: { name: str, shot: whole, cast: str, strength: num, on: flag, words: { type: "array", items: str } },
+    properties: { name: str, shot: whole, cast: str, prestage: flag, strength: num, on: flag, words: { type: "array", items: str } },
     required: ["name"],
     run: (hand, draft, args, { found, memory }) => {
       // Refused before anything is attached: a strength out of range is not
       // a LoRA at its default.
       if (args.strength !== undefined && args.strength !== null) strengthOf(args);
-      const target = loraTarget(draft, args, true);
-      const family = S.pieceFamily(draft);
+      const target = loraTarget(hand, draft, args, true);
       let entry = target.list.find((item) => item.name === found.name);
       if (!entry) {
         const strength = strengthOf(args, Number.isFinite(memory?.strength) ? memory.strength : found.strength ?? null);
-        entry = S.addLora({ loras: target.list }, found.name, memory?.on ?? found.trained_words ?? [], strength, family);
+        entry = S.addLora({ loras: target.list }, found.name, memory?.on ?? found.trained_words ?? [], strength, target.family);
       } else if (args.strength !== undefined && args.strength !== null) {
         entry.strength = strengthOf(args);
       }
       if (args.on !== undefined && args.on !== null) {
         if (typeof args.on !== "boolean") throw new Error("on has to be true or false");
+        if (!args.on) keepTurbo(target, entry);
         entry.enabled = args.on;
       }
       const words = triggerWords(args);
       if (words) entry.triggers = words;
+      target.save?.();
       return target.line();
     },
   },
@@ -1447,10 +1545,10 @@ ${WHERE}
 
 Returns:
     str: What it was attached to, as that stands now.`,
-    properties: { name: str, shot: whole, cast: str },
+    properties: { name: str, shot: whole, cast: str, prestage: flag },
     required: ["name"],
     run: (hand, draft, args) => {
-      const target = loraTarget(draft, args, false);
+      const target = loraTarget(hand, draft, args, false);
       const asked = text(args, "name", undefined, 400).trim().toLowerCase();
       const stem = (name) => name.toLowerCase().replace(/\.(safetensors|ckpt|pt|bin)$/, "");
       const at = target.list.findIndex((entry) => entry.name.toLowerCase() === asked);
@@ -1458,7 +1556,9 @@ Returns:
       if (index < 0) {
         throw new Error(`${target.where} has no LoRA "${args.name}"${target.list.length ? `: it has ${target.list.map((entry) => entry.name).join(", ")}` : ""}`);
       }
+      keepTurbo(target, target.list[index]);
       target.list.splice(index, 1);
+      target.save?.();
       return target.line();
     },
   },
@@ -2058,7 +2158,7 @@ const clipPart = (item, name) => ({ type: "clip", clip: { file: item.file, name,
   ...(item.trim && item.trim.end > item.trim.start ? { start: item.trim.start, end: item.trim.end } : {}) } });
 
 /** The words a shot is rendered from: the film's, then its own. */
-const shotWords = (timeline, index) => [timeline.prompt, timeline.segments[index]?.prompt].filter(Boolean).join("\n");
+const shotWords = (timeline, index) => [timeline.prompt, renderedWords(timeline.segments[index])].filter(Boolean).join("\n");
 
 /** What a shot is held to: its cast, its start and end frames, and for one
  *  that carries on, the last frame of the take before it. */
@@ -2066,7 +2166,7 @@ async function shotReferences(timeline, index) {
   const segment = timeline.segments[index];
   if (!segment || S.isClip(segment)) return [];
   const cast = timeline.subjects ?? [];
-  const named = S.citedSubjects([segment.prompt, timeline.prompt], cast);
+  const named = S.citedSubjects([renderedWords(segment), timeline.prompt], cast);
   const frames = (segment.assets ?? []).filter((asset) => isPicture(asset) && ["first_frame", "last_frame"].includes(S.roleOf(asset)))
     .map((asset) => ({ label: `the frame the clip had to ${S.roleOf(asset) === "first_frame" ? "open" : "end"} on`, file: asset.filename, crop: S.thumbCrop(asset) }));
   const before = index && S.continues(segment) ? timeline.segments[index - 1] : null;
@@ -2866,7 +2966,7 @@ const INDEX = [
     change_cast: "change a cast member's description, looks or pictures",
     keep_cast: "keep a cast member in the person's cast library for other films",
     add_shot: "add a shot with its text, length and join",
-    change_shot: "change a shot's text or length",
+    change_shot: "change a shot's text, refined version or length",
     move_shot: "move a shot to another place",
     remove_shot: "take a shot out",
     set_join: "change how a shot joins the one before: picture and sound",
@@ -2900,7 +3000,7 @@ const INDEX = [
   ["LoRAs and the library", {
     find_loras: "search the LoRAs on this machine",
     read_lora: "read about one LoRA",
-    set_lora: "attach or change a LoRA on the film, a shot or a cast member",
+    set_lora: "attach or change a LoRA on the film, a shot, a cast member or the pre-stage",
     remove_lora: "take a LoRA off",
     find_in_library: "search the person's phrases for outfits, poses, expressions, camera, light, places and styles",
     use_from_library: "put a library entry into the film's text or a shot's",
@@ -3511,14 +3611,14 @@ export class Stagehand {
           if (index && index <= MOST_JOINS_CHECKED && S.continues(timeline.segments[index])) {
             things.push({ name: `the join between shot ${index} and shot ${index + 1}`, file: film,
               result: { clip: { file: film, start: Math.max(0, at - 2), end: at + 2, name: "a join of the film" } }, references: [],
-              made_from: `Shot ${index} carries on into shot ${index + 1} with no cut.\n${shotWords(timeline, index - 1)}\n${timeline.segments[index].prompt ?? ""}`, request: "" });
+              made_from: `Shot ${index} carries on into shot ${index + 1} with no cut.\n${shotWords(timeline, index - 1)}\n${renderedWords(timeline.segments[index])}`, request: "" });
           }
           at += take.seconds;
         }
       }
       if (!things.length && film) {
         things.push({ name: "the film", file: film, result: { clip: { file: film, name: "the film" } },
-          references: await shotReferences(timeline, 0), made_from: [timeline.prompt, ...timeline.segments.map((segment) => segment.prompt)].filter(Boolean).join("\n"), request: "" });
+          references: await shotReferences(timeline, 0), made_from: [timeline.prompt, ...timeline.segments.map(renderedWords)].filter(Boolean).join("\n"), request: "" });
       }
       if (!things.length) return null;
       // With checking off, the persona attached looks at them alone.

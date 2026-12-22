@@ -37,7 +37,7 @@ const NAMES = ['load_tools', 'see_film', 'see_shot', 'add_cast', 'change_cast', 
   'add_objects', 'move_object', 'resize_object', 'describe_object', 'copy_object', 'remove_objects', 'use_set', 'see_set',
   'look_overview', 'look_from', 'look_through_camera', 'move_camera', 'keep_camera_on', 'shake_camera', 'walk',
   'look_at', 'check', 'put_clip', 'ask_person', 'keep_cast', 'find_loras', 'read_lora', 'set_lora', 'remove_lora',
-  'find_in_library', 'use_from_library', 'take_from_text', 'save_to_library', 'make_category', 'draw_library_preview', 'make_picture', 'put_picture', 'take_off', 'change_picture',
+  'find_in_library', 'use_from_library', 'take_from_text', 'save_to_library', 'make_category', 'draw_library_preview', 'read_personas', 'save_persona', 'make_picture', 'put_picture', 'take_off', 'change_picture',
   'read_settings', 'set_frame', 'set_model', 'set_route', 'set_seed', 'read_prompt', 'read_sampling', 'load_model_skill', 'find_presets', 'use_preset', 'save_preset', 'ask_render',
   'remember', 'change_memory', 'forget_memory'];
 // What a conversation starts with, in that order; the rest are loaded.
@@ -519,6 +519,44 @@ async function stopped(count) {
     assert.deepEqual([left.loras, left.segments[0].loras, left.subjects.map((member) => member.wears ?? null)], [[], [], [null, null]]);
   });
 
+  await check('a LoRA goes on the pre-stage and not on the film, and can be put back', async () => {
+    refusedWith(await one('set_lora', { name: 'neon_rain_v2', prestage: true }), 'there is no pre-stage beside this timeline');
+    await page.evaluate(async () => {
+      const P = await import('/ext/web/creator/painter.js');
+      const state = Object.assign(window.S.emptyPreStage(), { prompt: 'what the person wrote' });
+      window.preBody = { state, commits: 0, onCommit() { this.commits += 1; }, mount() {} };
+      window.painter = P.painterOf({ id: 7, mmcBody: window.preBody });
+      window.preBefore = window.painter.snapshot();
+    });
+    const pre = () => page.evaluate(() => ({ loras: window.preBody.state.loras.map(({ name, strength, enabled, triggers }) => ({ name, strength, enabled: enabled !== false, triggers })), commits: window.preBody.commits, prompt: window.preBody.state.prompt }));
+    const film = await piece();
+    const put = await say('go', [['set_lora', { name: 'neon_rain_v2', prestage: true }]]);
+    assert.deepEqual([put.applied, put.answers[0].text], [0, 'The pre-stage: LoRA style/neon_rain_v2.safetensors at 0.55, trigger words "neonrain, glow"']);
+    assert.deepEqual(await pre(), { loras: [{ name: 'style/neon_rain_v2.safetensors', strength: 0.55, enabled: true, triggers: ['neonrain', 'glow'] }], commits: 1, prompt: 'what the person wrote' });
+    assert.deepEqual(await piece(), film);
+    assert.match((await one('find_loras', { query: 'rain' })).text, /^The film renders with .+\. The pre-stage makes pictures with .+\.\n.*, attached to the pre-stage$/);
+    assert.match(await page.evaluate(() => window.H.preStageScreen(window.painter).text), /On it: LoRA style\/neon_rain_v2\.safetensors at 0\.55/);
+    assert.match((await one('set_lora', { name: 'neon_rain_v2', prestage: true, strength: 0.8, on: false })).text, /at 0\.8, switched off/);
+    // A refusal leaves the node as it was, half-made changes included.
+    const held = await pre();
+    refusedWith(await one('set_lora', { name: 'neon_rain_v2', prestage: true, strength: 0.3, on: 'yes' }), 'on has to be true or false');
+    refusedWith(await one('set_lora', { name: 'neon_rain_v2', prestage: true, shot: 1 }), 'only one of them');
+    refusedWith(await one('set_lora', { name: 'neon_rain_v2', prestage: 'yes' }), 'prestage has to be true or false');
+    refusedWith(await one('remove_lora', { name: 'anna_face', prestage: true }), 'the pre-stage has no LoRA "anna_face"');
+    assert.deepEqual(await pre(), held);
+    // The turbo switch's own LoRA stays while the switch is on.
+    await page.evaluate(() => { const { state } = window.preBody; Object.assign(state.turbo[state.arch], { on: true, lora: 'style/neon_rain_v2.safetensors' }); });
+    refusedWith(await one('remove_lora', { name: 'neon_rain_v2', prestage: true }), 'turbo switch, which is on');
+    refusedWith(await one('set_lora', { name: 'neon_rain_v2', prestage: true, on: false }), 'turbo switch, which is on');
+    await page.evaluate(() => { const { state } = window.preBody; state.turbo[state.arch].on = false; });
+    assert.equal((await one('remove_lora', { name: 'neon_rain_v2', prestage: true })).text, 'The pre-stage has no LoRAs');
+    // What the window's Undo does.
+    await one('set_lora', { name: 'neon_rain_v2', prestage: true });
+    assert.deepEqual(await page.evaluate(() => { window.painter.restore(window.preBefore); return [window.preBody.state.loras, window.painter.snapshot() === window.preBefore]; }), [[], true]);
+    assert.deepEqual(await piece(), film);
+    await page.evaluate(() => { window.painter = null; });
+  });
+
   await check('the library tools find, use and take off what ships, an entry by its words and a style at the front', async () => {
     const kept = await page.evaluate(() => window.S.serializeTimeline(window.piece()));
     const shelves = (await one('find_in_library')).text;
@@ -884,6 +922,57 @@ async function stopped(count) {
     sent.length = 0; thumbs.length = 0;
     await say('Make me a picture of a gull.', []);
     assert.deepEqual([thumbs, sent[0].messages[0].content], [[], 'Make me a picture of a gull.\n\nOpen: nothing is selected.']);
+  });
+
+  await check('a refined prompt is read beside the text it was written from, with which of them renders', async () => {
+    const long = `@anna crosses the wet pier. ${'Rain. '.repeat(150)}END`;
+    const shot = (refined, prompt = 'Somebody walks.') => ({ prompt, duration_s: 5, loras: [], assets: [], ...(refined ? { refined } : {}) });
+    const on = { body: long, scope: 'shot', source: 'Somebody walks.' };
+    await open({ version: 2, prompt: 'Grey.', models: {}, subjects: [{ handle: 'anna', from: [], takes: 'person', description: 'a woman' }],
+      segments: [shot(on), shot({ ...on, body: 'A slow walk.', enabled: false }), shot({ ...on, body: 'A quick walk.' }, 'Somebody runs.'), shot(null)] });
+    const film = (await one('see_film')).text;
+    assert.ok(film.includes('Text: Somebody walks. Cast in it: @anna.'), film);
+    assert.ok(film.includes('Refined version (this is what renders in place of the text,') && !film.includes('END'), film);
+    assert.equal(film.match(/Refined version/g).length, 3);
+    const whole = (await one('see_shot', { shot: 1 })).text;
+    assert.ok(whole.includes('Text: Somebody walks.') && whole.includes(`"${long}"`) && !whole.includes('changed after'), whole);
+    assert.match((await one('see_shot', { shot: 2 })).text, /Refined version \(switched off, so the text renders\): "A slow walk\."/);
+    assert.match((await one('see_shot', { shot: 3 })).text, /Text: Somebody runs\.[^]*the text was changed after it was written\): "A quick walk\."/);
+    assert.doesNotMatch((await one('see_shot', { shot: 4 })).text, /Refined/);
+    assert.match((await one('change_shot', { shot: 1, text: 'Somebody sits.' })).text, /Text: Somebody sits\.[^]*does not reach it[^]*changed after it was written/);
+    // Changed itself: alone, with the text so that the two agree, and refused where there is none.
+    assert.match((await one('change_shot', { shot: 1, refined: 'She sits on the pier.' })).text, /Text: Somebody sits\.[^]*changed after it was written\): "She sits on the pier\."/);
+    const both = (await one('change_shot', { shot: 1, text: 'Somebody naps.', refined: long })).text;
+    assert.ok(both.includes('Text: Somebody naps.') && both.includes(`"${long}"`) && !both.includes('changed after'), both);
+    const [one_, two] = (await piece()).segments;
+    assert.deepEqual([one_.refined.body, one_.refined.scope, one_.refined.source], [long, 'shot', 'Somebody naps.']);
+    await one('change_shot', { shot: 2, refined: 'A slower walk.' });
+    assert.deepEqual((await piece()).segments[1].refined, { ...two.refined, body: 'A slower walk.' }, 'one that is off stays off');
+    const held = await piece();
+    refusedWith(await one('change_shot', { shot: 4, refined: 'New.' }), 'shot 4 has no refined version');
+    refusedWith(await one('change_shot', { shot: 1, text: 'Lost.', refined: ' ' }), 'refined cannot be empty');
+    refusedWith(await one('change_shot', { shot: 1, refined_parts: { any: 'x' } }), 'shot 1 has no refined parts');
+    assert.deepEqual(await piece(), held);
+    // The parts of a reference rewrite, on a shot and on the film.
+    const sections = { subject_index: 'Anna, grey coat.', other: 'Kept.' };
+    await open({ version: 2, prompt: 'Grey.', models: {}, refined: { sections }, segments: [shot({ ...on, body: 'A walk.', sections }), shot(null)] });
+    assert.match((await one('see_film')).text, /Refined parts \(these render with the text; write_film_text's refined_parts changes them\): subject_index: "Anna, grey coat\."; other: "Kept\."/);
+    assert.match((await one('change_shot', { shot: 1, refined_parts: { subject_index: 'Anna, red coat.' } })).text, /"A walk\." Its parts: subject_index: "Anna, red coat\."; other: "Kept\."/);
+    await one('write_film_text', { refined_parts: { subject_index: 'Anna, blue coat.' } });
+    refusedWith(await one('write_film_text', { refined_parts: { nope: 'x' } }), 'there is no refined part "nope"');
+    const parts = await piece();
+    assert.deepEqual([parts.segments[0].refined.sections, parts.refined.sections, parts.prompt],
+      [{ subject_index: 'Anna, red coat.', other: 'Kept.' }, { subject_index: 'Anna, blue coat.', other: 'Kept.' }, 'Grey.']);
+    // A film of one shot is read whole on its screen, and so is the pre-stage.
+    const screens = await page.evaluate(async (body) => {
+      const P = await import('/ext/web/creator/painter.js');
+      const S = window.S;
+      const lone = S.parseTimeline(JSON.stringify({ version: 2, prompt: '', models: {}, segments: [{ prompt: 'Somebody walks.', duration_s: 5, loras: [], assets: [], refined: { body, source: 'Somebody walks.' } }] }));
+      const state = { ...S.emptyPreStage(), prompt: 'a gull', refined: { body, source: 'a gull' } };
+      return [window.H.shotScreen(lone).text, window.H.preStageScreen(P.painterOf({ id: 1, mmcBody: { state } })).text];
+    }, long);
+    assert.ok(screens[0].includes('Text: Somebody walks.') && screens[0].includes(long), screens[0]);
+    assert.ok(screens[1].includes('Its prompt reads: "a gull".') && screens[1].includes(long), screens[1]);
   });
 
   await check("the pre-stage says whether its magic prompt is on, only for a model whose render runs one", async () => {
