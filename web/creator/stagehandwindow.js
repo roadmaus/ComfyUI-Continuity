@@ -70,8 +70,9 @@ const count = (content, word) => (typeof content === "string" ? content : "").sp
 /** A LoRA as a line names it: the file, without its folder or extension. */
 const loraName = (name) => String(name ?? "").split("/").pop().replace(/\.(safetensors|ckpt|pt|bin)$/i, "");
 
-/** What a LoRA call was about: a shot, a cast member, or the whole film. */
+/** What a LoRA call was about: the pre-stage, a shot, a cast member, or the whole film. */
 function loraWhere(args) {
+  if (args.prestage === true) return t("the pre-stage");
   if (args.shot !== undefined && args.shot !== null) return t("shot {n}", { n: args.shot });
   if (args.cast) return `@${String(args.cast).replace(/^@/, "")}`;
   return t("the whole film");

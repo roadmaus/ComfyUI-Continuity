@@ -6,6 +6,15 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stagehand puts LoRAs on the pre-stage.** It could attach them only to the film, a shot or a cast member. Ask for one
+on the pre-stage and it goes on the stack there, where it can also be changed or taken off; **Undo what it did** covers
+it. Searching the LoRAs now names the pre-stage's image model too, so it can pick one that fits. The LoRA the
+pre-stage's turbo switch holds stays while turbo is on.
+
+**Stagehand reads refined prompts.** It saw only the text you typed, though the refined version is what renders. It now
+reads both, on a shot, the film and the pre-stage, and is told which one renders and whether the text was changed since.
+Checking a render holds it to the refined version too.
+
 **Shift-click picks a run of files in the picker.** It worked only in Organize; now it also works when attaching, up to
 the slots there are. Splats › Scene has **Select all** as well, for a folder of photographs.
 
