@@ -658,6 +658,37 @@ def _take_guide(data, family):
     return guides[0], {**data, "refs": [r for r in raw if r is not guides[0]]}
 
 
+# Which picture the canvas takes its shape from: absent for the rule that always
+# held (the init, or the picture edited in place, else the preset), "pill" for
+# the preset over either, or the handle of any attached picture. The shot's
+# `aspect_source`, under the same name.
+ASPECT_SOURCE_FIELD = "aspect_source"
+
+
+def aspect_source(data):
+    """The blob's aspect source -> None (the rule), "pill", or the attached
+    entry it names, as `{handle, filename, crop}`.
+
+    Read off the blob as it was written, before the cast is laid out and a
+    guide lifted off: a member's picture or a tracing can set the shape whether
+    or not this render ends up reading it.
+    """
+    named = data.get(ASPECT_SOURCE_FIELD) if isinstance(data, dict) else None
+    if not named or named == "auto":
+        return None
+    if named == "pill":
+        return "pill"
+    entry = next((r for r in data.get("refs") or []
+                  if isinstance(r, dict) and r.get("handle") == named), None)
+    if entry is None or not entry.get("filename"):
+        raise CompileError(f"the aspect ratio is set to come from @{named}, which is "
+                           f"not attached — pick another picture or a preset")
+    if refmod.is_mod(entry["filename"]):
+        raise CompileError(f"@{named} is a saved reference and has no picture to take "
+                           f"an aspect ratio from")
+    return {"handle": named, "filename": entry["filename"], "crop": entry.get("crop")}
+
+
 def _parse_control(guide, data, prompt):
     """The guide picture and the blob's `guide` block -> `payload.control`.
 
@@ -703,6 +734,7 @@ def compile_prestage(data, family, image_size_lookup=None):
         raise CompileError("prestage_data must be a JSON object")
 
     data = with_refined(data)
+    shape_of = aspect_source(data)
     space = (getattr(family, "REFMOD", None) or {}).get("space")
     # The cast, written into the still's own terms first: a member's picture
     # is a reference from here on, their name is its citation, and what they
@@ -813,12 +845,19 @@ def compile_prestage(data, family, image_size_lookup=None):
         if entry:
             framed["guide"] = entry
 
-    if init is not None and image_size_lookup is not None:
+    # The picture the canvas is shaped by, if any: the one named, else the one
+    # the render starts from. A preset chosen over that one crops it to the
+    # canvas, in `render_image.emit_latent`.
+    shape, owner = ((None, "") if shape_of == "pill"
+                    else (shape_of, f"@{shape_of['handle']}") if shape_of
+                    else (init, "the init image"))
+    from_picture = shape is not None and image_size_lookup is not None
+    if from_picture:
         from . import crop as framing
 
         source_w, source_h = framing.size(
-            image_size_lookup(init["filename"]),
-            framing.parse(init.get("crop"), "the init image"))
+            image_size_lookup(shape["filename"]),
+            framing.parse(shape.get("crop"), owner))
         ratio, ratio_clamped = clamp_ratio(source_w / source_h, limits)
     else:
         aspect = data.get("aspect", DEFAULT_ASPECT)
@@ -834,7 +873,7 @@ def compile_prestage(data, family, image_size_lookup=None):
         # canvas to that resize — see `qwen21.still.fit_canvas`. Handed the
         # picture's true ratio only when the canvas was taken off a picture:
         # a preset aspect has no picture the target has to line up with.
-        source = ratio if (init is not None and image_size_lookup is not None) else None
+        source = ratio if from_picture else None
         width, height, ref_resolution = fit(width, height, source)
 
     if screens:

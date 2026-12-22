@@ -381,6 +381,11 @@ def compile_still(data, image_size_lookup=None):
     edit = bool(payload.refs and payload.init is not None
                 and payload.init["denoise"] >= 1.0
                 and payload.init["filename"] == payload.refs[0])
+    # An edit on another shape than the picture's is a new picture made from it:
+    # there is no pixel for pixel to draw or to snap back to.
+    shape = compile_image.aspect_source(data)
+    if shape == "pill" or (shape and shape["filename"] != payload.refs[0]):
+        edit = False
     if edit:
         # Upstream's rule: the output is the first picture's size, generated at
         # the /32 floor of it and resized back by the snapback node.

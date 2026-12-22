@@ -249,6 +249,7 @@ export const zh = {
  "Tall": "竖向",
  "{missing} is outside this family's aspect range. {have} is the only way up this shape is offered.": "{missing} 超出该系列的画幅范围。此形状仅提供 {have} 这一方向。",
  "The standing rule: a start frame decides, then supplied footage, then the preset.": "默认规则：起始帧优先，其次是外部素材片段，最后才是预设。",
+ "The picture this render starts from decides, then the preset.": "本次渲染所依据的图片优先，其次是预设。",
  "The aspect ratio comes from this picture — the resolution slider still sets the scale. Click to take it from another input, or force a preset.": "宽高比来自这张画面——分辨率滑块仍决定尺寸。点击可改用其他输入，或强制使用预设。",
  "Aspect ratio, shared by every segment — taken from a picture the strip holds. Click to take it from another input, or force a preset.": "宽高比由所有段共享——取自时间线中的一张画面。点击可改用其他输入，或强制使用预设。",
  "start frame": "起始帧",

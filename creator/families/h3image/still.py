@@ -303,7 +303,8 @@ def compile_still(data, image_size_lookup=None):
         if not any(isinstance(r, dict) and r.get("role") != "guide"
                    for r in data.get("refs") or []):
             raise CompileError(INPAINT_NEEDS_PICTURE)
-        data = {**data, compile_image.EDIT_FIRST_FIELD: True}
+        data = {**data, compile_image.EDIT_FIRST_FIELD: True,
+                compile_image.ASPECT_SOURCE_FIELD: None}
     payload = compile_image.compile_prestage(data, sys.modules[__name__],
                                              image_size_lookup)
     if payload.control is not None and payload.refs and refmod.is_mod(payload.refs[0]):

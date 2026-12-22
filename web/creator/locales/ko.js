@@ -248,6 +248,7 @@ export const ko = {
  "Tall": "세로",
  "{missing} is outside this family's aspect range. {have} is the only way up this shape is offered.": "{missing}은(는) 이 패밀리의 화면비 범위를 벗어납니다. 이 형태는 {have} 방향으로만 제공됩니다.",
  "The standing rule: a start frame decides, then supplied footage, then the preset.": "기본 규칙: 시작 프레임이 우선, 다음은 가져온 푸티지, 마지막이 프리셋입니다.",
+ "The picture this render starts from decides, then the preset.": "이 렌더가 출발점으로 삼는 그림이 우선이고, 다음은 프리셋입니다.",
  "The aspect ratio comes from this picture — the resolution slider still sets the scale. Click to take it from another input, or force a preset.": "화면비는 이 그림을 따릅니다 — 해상도 슬라이더가 크기를 정합니다. 클릭하여 다른 입력에서 가져오거나 프리셋을 강제할 수 있습니다.",
  "Aspect ratio, shared by every segment — taken from a picture the strip holds. Click to take it from another input, or force a preset.": "화면비는 모든 세그먼트가 공유합니다 — 스트립의 그림에서 가져왔습니다. 클릭하여 다른 입력에서 가져오거나 프리셋을 강제할 수 있습니다.",
  "start frame": "시작 프레임",

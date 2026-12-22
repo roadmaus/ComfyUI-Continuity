@@ -402,6 +402,22 @@ try {
   for (const handler of pill.listeners.click ?? []) handler({ currentTarget: pill });
   const tiles = document.body.querySelectorAll(".mmc-aspect-tile");
   out.aspectPill = { found: pills.length, tiles: tiles.length };
+  // With pictures on it the pill lists them, over an edit's own as well.
+  document.body.replaceChildren?.();
+  const held = fakeNode("MiniMaxH3PreStage", "prestage_data", JSON.stringify({
+    arch: "flux2klein", prompt: "p", edit_first: true,
+    refs: [{ handle: "img-1", filename: "a.png" }, { handle: "img-2", filename: "b.png" }] }));
+  await ext.nodeCreated(held);
+  const saved = () => JSON.parse(held.widgets.find((w) => w.name === "prestage_data").value).aspect_source ?? null;
+  const press = (label) => {
+    held.mmcBody.editor.openAspect(pill);
+    const rows = document.body.querySelectorAll(".mmc-opt");
+    const words = (n) => [n.text ?? n.textContent ?? "", ...(n.children ?? []).map(words)].join(" ");
+    const row = [...rows].reverse().find((n) => words(n).includes(label));
+    for (const handler of row.listeners.click ?? []) handler({ currentTarget: row });
+    return saved();
+  };
+  out.aspectFrom = [press("@img-2"), press("Auto")];
 } catch (error) {
   out.errors.push(`aspectPill: ${error.stack}`);
 }
@@ -4378,6 +4394,8 @@ check("the press renders the other version", twin.get("label"),
       "Render it without the refiner")
 check("...with no dials over it, because taking the pass out has no settings",
       twin.get("dials"), 0)
+check("the pre-stage's aspect pill takes the shape of an attached picture, and lets go of it",
+      report.get("aspectFrom"), ["img-2", None])
 check("the pre-stage's aspect pill opens its grid",
       (report.get("aspectPill", {}).get("found"), (report.get("aspectPill", {}).get("tiles") or 0) > 0),
       (1, True))

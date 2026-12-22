@@ -448,6 +448,9 @@ export function aspectGrid(presets, checked, facing, apply, title = null) {
  *   can be taken from: `{ auto: {ratio, sub}, donors: [{value, label, tag,
  *   ratio, sub}] }`. Picking a donor writes its `value` to
  *   `target.aspect_source`; a preset writes `"pill"`; Auto removes the field.
+ *   `presets` is the ratio list where it is not the piece's family's, and
+ *   `rule` what Auto does where that is not the shot's rule. With `auto` given
+ *   the list is offered even with no donor: there is a picture deciding.
  *   `ratio` may be null while a probe is still out — the glyph then draws the
  *   frame square and says nothing it does not know.
  */
@@ -455,8 +458,8 @@ export function openAspectPopover(anchor, target, commit, sources = null) {
   // The ratios this family offers. The same set today for both, and read off
   // the piece anyway: an aspect envelope is a property of what the weights saw,
   // and the list is the manifest's to declare.
-  const presets = rulesFor(pieceFamily(target)).aspects;
-  const donors = sources?.donors?.length ? sources.donors : null;
+  const presets = sources?.presets ?? rulesFor(pieceFamily(target)).aspects;
+  const donors = sources?.donors?.length || sources?.auto ? sources.donors ?? [] : null;
   const current = target.aspect_source ?? "auto";
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   // `shut` is false for the orientation switch, which turns the choice without
@@ -478,7 +481,7 @@ export function openAspectPopover(anchor, target, commit, sources = null) {
     pop.appendChild(el("button", {
       class: "mmc-opt",
       "aria-checked": current === "auto",
-      title: t("The standing rule: a start frame decides, then supplied footage, then the preset."),
+      title: sources.rule ?? t("The standing rule: a start frame decides, then supplied footage, then the preset."),
       onclick: () => pick(undefined),
     }, [
       el("span", { class: "mmc-opt-label" }, [

@@ -5407,7 +5407,8 @@ export function emptyPreStage() {
  *  The machine — arch, canvas, LoRAs, turbo, the checkpoints — stays, the line
  *  the piece's Clear draws. `ref_lora` names a LoRA in the stack, so it is
  *  machine and stays; with no references it reads nothing. */
-const PRESTAGE_CLEARED_KEYS = ["prompt", "refined", "init", "refs", "subjects", "screens"];
+const PRESTAGE_CLEARED_KEYS = ["prompt", "refined", "init", "refs", "subjects", "screens",
+                               "aspect_source"];
 
 export function preStageWritten(state) {
   return Boolean((state.prompt || "").trim() || state.refined || state.init || state.refs?.length
@@ -5620,6 +5621,7 @@ export function parsePreStage(raw) {
       state.magic = state.magic === true;
       state.magic_seed = Number.isInteger(state.magic_seed) && state.magic_seed >= 0
         ? state.magic_seed : null;
+      if (typeof state.aspect_source !== "string") delete state.aspect_source;
       if (!PRESTAGE_EDITIONS.includes(state.edition)) {
         state.edition = PRESTAGE_DEFAULT_EDITION;
       }
@@ -5691,6 +5693,7 @@ export function serializePreStage(state) {
     prompt: state.prompt ?? "",
     ...serializeRefined(state.refined),
     aspect: state.aspect,
+    ...(preStageAspectSource(state) ? { aspect_source: preStageAspectSource(state) } : {}),
     short_edge: state.short_edge,
     ...(state.init ? { init: { filename: state.init.filename, denoise: round2(state.init.denoise),
       ...preStageFraming(state.init) } } : {}),
@@ -5810,9 +5813,53 @@ export function guessPreStageModels(models, byFolder) {
  *  here so the aspect pill says "from image" for the same renders the compile
  *  resolves that way — see `compile_image.compile_prestage`. */
 export function preStageSource(state) {
-  if (state.init) return state.init.filename;
-  if (preStageEditsFirst(state)) return preStagePlainRefs(state)[0]?.filename ?? null;
-  return null;
+  return preStageSourceChip(state)?.filename ?? null;
+}
+
+/** The same picture as the entry it is attached as, so its framing comes with
+ *  it: the one `aspect_source` names, none under a preset chosen over the
+ *  pictures, and otherwise the one the render starts from. */
+export function preStageSourceChip(state) {
+  const source = preStageAspectSource(state);
+  if (source === "pill") return null;
+  if (source) return preStageAspectDonors(state).find((ref) => ref.handle === source);
+  return preStageAutoSource(state);
+}
+
+/** The picture the canvas follows when nobody chose one, or null. */
+export function preStageAutoSource(state) {
+  if (state.init) return state.init;
+  return preStageEditsFirst(state) ? preStagePlainRefs(state)[0] ?? null : null;
+}
+
+/** The attached pictures an aspect ratio can be taken from: all of them, a
+ *  cast member's and a guide included. A saved reference is no picture. */
+export const preStageAspectDonors = (state) =>
+  (state.refs ?? []).filter((ref) => ref.handle && !isRefMod(ref));
+
+/** The chosen aspect source as it stands: a handle, "pill", or undefined for
+ *  the rule. A handle whose picture is gone, and a preset held over a picture
+ *  that no longer sets anything, both read as the rule. So does any choice under
+ *  a mask, which has to land where it was drawn on Picture 1. */
+export function preStageAspectSource(state) {
+  const source = state.aspect_source;
+  if (!source || source === "auto") return undefined;
+  if (preStageMasks(state) && preStageLiftedGuide(state)) return undefined;
+  if (source === "pill") return preStageAutoSource(state) ? "pill" : undefined;
+  return preStageAspectDonors(state).some((ref) => ref.handle === source) ? source : undefined;
+}
+
+/** Drop a choice that no longer means anything, in place. */
+export function settlePreStageAspect(state) {
+  const source = preStageAspectSource(state);
+  if (source === undefined) delete state.aspect_source;
+}
+
+/** Is the picture edited in place also the one the canvas follows? The edit is
+ *  drawn over its own pixels only then (`ideogram46.still.compile_still`). */
+export function preStageDrawnInPlace(state) {
+  return preStageEditsFirst(state)
+    && preStageSource(state) === preStagePlainRefs(state)[0]?.filename;
 }
 
 /** The attached pictures no cast member is built out of, in slot order — the
@@ -5981,7 +6028,7 @@ export function resolvedPreStage(state, initSize = null) {
   // On a family that draws an edit at its picture's own size, floored to its
   // grid — `ideogram46.still.compile_still` — the slider does not reach it.
   const fit = PRESTAGE_EDIT_FIT[state?.arch];
-  if (fit && fromImage && !state.init && preStageEditsFirst(state)) {
+  if (fit && fromImage && !state.init && preStageDrawnInPlace(state)) {
     [width, height] = editFitSize(fit, initSize.width, initSize.height);
   }
   return { width, height, ratio, fromImage };

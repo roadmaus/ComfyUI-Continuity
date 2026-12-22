@@ -29,6 +29,7 @@
 
 import { el, icon, ICONS, svg, dismissable, keepScroll, placeNear, swappable, fileFace } from "./dom.js";
 import { DEFAULT_STILL_ARCH, stillFamily } from "./manifest.js";
+import { describeRatio } from "./canvas.js";
 import { openPicker } from "./picker.js";
 import { setupPills } from "./setuppill.js";
 import { applySetupToStill, setupOfStill } from "./setups.js";
@@ -37,7 +38,7 @@ import { claimPins, openLoras, loraBlock, loraBase, settlePins, watchPins } from
 import { openFrameGrab } from "./framegrab.js";
 import { openContactSheet } from "./contact.js";
 import { openWeightChoice } from "./weights.js";
-import { openChoicePopover, stepperPill, aspectGlyph, aspectGrid, edgeSlider, PILL_GLYPH,
+import { openChoicePopover, stepperPill, aspectGlyph, openAspectPopover, edgeSlider, PILL_GLYPH,
          neuralPill } from "./pills.js";
 import { revealPreStage } from "./fullscreen.js";
 import { CastShelf, castLook } from "./cast.js";
@@ -267,6 +268,7 @@ export class PreStageEditor {
     // and both have exactly one thing that can be guessed at. See
     // `S.syncPreStageGuesses` for what is and is not guessed.
     S.syncPreStageGuesses(this.state);
+    S.settlePreStageAspect(this.state);
     this.onCommit?.();
     this.render();
     // Cheap after the first time — `probeInit` returns at once for a picture
@@ -851,24 +853,25 @@ export class PreStageEditor {
   }
 
   /** Which pictures this editor needs the shape of: the one the canvas
-   *  follows. The references used to be measured too, to warn when one's shape
+   *  follows, and the ones the aspect list offers. The references used to be measured too, to warn when one's shape
    *  disagreed with the canvas — Krea 2's adapters were trained on pairs that
    *  agreed — but the Krea 2 Edit V2 path fits each picture to the output's grid
    *  the way its training did, so a mismatch is no longer worth a word. */
   measurable() {
-    return [S.preStageSource(this.state)];
+    return [...new Set([S.preStageSource(this.state), S.preStageAutoSource(this.state)?.filename,
+                        ...S.preStageAspectDonors(this.state).map((ref) => ref.filename)])];
   }
 
   /** The measured size of that picture, or null while it is still loading. */
   sourceSize() {
-    const source = S.preStageSource(this.state);
-    if (!source) return null;
     // The size the canvas follows is the framed one: a source cropped to
-    // portrait is a portrait render. `preStageSource` names the file; the
-    // framing is on whichever chip carries it.
-    const chip = this.state.init?.filename === source ? this.state.init
-      : (this.state.refs ?? []).find((ref) => ref.filename === source);
-    return S.framedSize(this.sizes.get(source), chip?.crop);
+    // portrait is a portrait render.
+    return this.framedSizeOf(S.preStageSourceChip(this.state));
+  }
+
+  /** One attached picture's framed size, or null while it is unmeasured. */
+  framedSizeOf(chip) {
+    return chip ? S.framedSize(this.sizes.get(chip.filename), chip.crop) : null;
   }
 
   flash(message) {
@@ -1419,16 +1422,24 @@ export class PreStageEditor {
 
     const archPill = this.archPill?.() ?? el("span");
 
+    // Live even when a picture decides, as on the shot: the list is where the
+    // picture is chosen. Not under a mask, whose canvas has to be Picture 1's.
+    const masked = S.preStageMasks(state) && S.preStageLiftedGuide(state);
+    const chosen = S.preStageAspectSource(state);
     const aspectPill = el("button", {
       class: "mmc-pill",
-      disabled: geometry.fromImage || undefined,
-      title: geometry.fromImage
+      disabled: masked ? true : undefined,
+      title: masked
         ? t("The aspect follows the picture this render starts from — the resolution "
           + "pill still sets the scale.")
-        : t("Aspect Ratio"),
+        : geometry.fromImage
+          ? t("The aspect ratio comes from this picture — the resolution slider still sets the scale. Click to take it from another input, or force a preset.")
+          : t("Aspect Ratio"),
       onclick: (event) => this.openAspect(event.currentTarget),
     }, geometry.fromImage
-      ? [aspectGlyph(geometry.ratio, PILL_GLYPH), el("span", { class: "mmc-pill-sub", text: t("from image") })]
+      ? [aspectGlyph(geometry.ratio, PILL_GLYPH),
+         el("span", { text: describeRatio(geometry.ratio, { aspects: S.PRESTAGE_ASPECTS }) }),
+         el("span", { class: "mmc-pill-sub", text: chosen ? `@${chosen}` : t("from image") })]
       : [aspectGlyph(geometry.ratio, PILL_GLYPH), el("span", { text: state.aspect })]);
 
     const resPill = el("button", {
@@ -1603,7 +1614,7 @@ export class PreStageEditor {
     // `CreatorEditor.renderPills`.
     // Snapback, on the family with the pass, and only while the render edits
     // its first picture in place — it compares the render with that picture.
-    if (S.PRESTAGE_SNAPBACK[state.arch] && S.preStageEditsFirst(state)) {
+    if (S.PRESTAGE_SNAPBACK[state.arch] && S.preStageDrawnInPlace(state)) {
       const on = state.snapback !== false;
       pills.push(el("button", {
         class: `mmc-pill${on ? " mmc-guide-on" : ""}`,
@@ -1680,16 +1691,29 @@ export class PreStageEditor {
   }
 
   openAspect(anchor) {
-    const pop = el("div", { class: "mmc-pop" }, [el("div", { class: "mmc-pop-title", text: t("Aspect Ratio") })]);
-    pop.appendChild(aspectGrid(
-      S.PRESTAGE_ASPECTS, this.state.aspect, this.state.aspect, (label, shut) => {
-        this.state.aspect = label;
-        if (shut) close();
-        this.commit();
-      }));
-    document.body.appendChild(pop);
-    placeNear(pop, anchor);
-    const close = dismissable(pop);
+    const state = this.state;
+    const ratioOf = (chip) => {
+      const size = this.framedSizeOf(chip);
+      return size?.width ? size.width / size.height : null;
+    };
+    const donors = S.preStageAspectDonors(state).map((ref) => ({
+      value: ref.handle,
+      label: `@${ref.handle}`,
+      tag: S.tagIndex(ref.handle),
+      ratio: ratioOf(ref),
+      sub: ref.role === "guide" ? t("guide") : t("reference image"),
+    }));
+    const auto = S.preStageAutoSource(state);
+    openAspectPopover(anchor, state, () => this.commit(), {
+      presets: S.PRESTAGE_ASPECTS,
+      donors,
+      rule: t("The picture this render starts from decides, then the preset."),
+      ...(donors.length || auto ? {
+        auto: auto
+          ? { ratio: ratioOf(auto), sub: auto === state.init ? t("init") : `@${auto.handle}` }
+          : { ratio: S.resolvedPreStage({ ...state, aspect_source: undefined }).ratio, sub: state.aspect },
+      } : {}),
+    });
   }
 }
 

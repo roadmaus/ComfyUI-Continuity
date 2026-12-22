@@ -105,6 +105,13 @@ check("sixty pictures compile, read at a size that fits",
       (60, True, True))
 crowd = compile_(refs=["sq.png"] * 30, edit_first=True)
 check("...and an edit is still drawn at Picture 1's own size", (crowd.width, crowd.height), (2048, 2048))
+for source in ("pill", "img-2"):
+    moved = compile_(refs=[{"filename": "room.png", "handle": "img-1"},
+                           {"filename": "sq.png", "handle": "img-2"}],
+                     edit_first=True, aspect_source=source)
+    check(f"an edit shaped by {source} is a new picture, with nothing to snap back to",
+          (moved.width, moved.height, "edit" in moved.schedule, "snapback" in moved.schedule),
+          ((1824, 1024) if source == "pill" else (1024, 1024)) + (False, False))
 crop = compile_(refs=[{"filename": "room.png", "handle": "img-1",
                        "crop": {"x": 0, "y": 0, "w": 0.5, "h": 1}}], edit_first=True)
 check("a framed picture is sized by its crop", crop.schedule["refs"][0][0] < 992, True)

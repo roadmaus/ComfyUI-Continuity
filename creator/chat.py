@@ -1844,6 +1844,9 @@ def still_piece(action, ledger, rail, base=None, cast=None):
             canvas.pop("aspect", None)
 
     piece = json.loads(json.dumps(base)) if isinstance(base, dict) else {}
+    # The node's own choice of shape names a picture of the node's, or outranks
+    # the picture a turn changes. The room's shape is the room's.
+    piece.pop("aspect_source", None)
     # A guide already on the blob stays: it is not a picture the turn cites but
     # the drawing the node is aimed at (`compile_image._take_guide`), and the
     # turn's references replace only the pictures.

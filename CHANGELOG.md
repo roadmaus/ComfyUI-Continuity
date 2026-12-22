@@ -6,6 +6,10 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**The pre-stage's aspect can come from any attached picture.** Its aspect pill now lists them as the shot's does:
+**Auto**, each picture by its handle, or a preset. A preset can also be put over the picture an edit starts from, which
+locked the pill until now. Ideogram 4.6 draws such an edit as a new picture, so snapback does not apply to it.
+
 **Every image model takes references and edits a picture in place, with no limit on how many.** Krea 2 refused pictures
 without one of two named LoRAs, MOSS-Image and Ideogram 4.0 refused them outright, and the others stopped at three,
 nine or ten. All of that is gone, on the pre-stage, in the chat and for Stagehand. Any Krea 2 edit LoRA or checkpoint

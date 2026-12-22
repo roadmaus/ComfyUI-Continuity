@@ -36,6 +36,30 @@ cv = _pkg.canvas
 ms = _pkg.moss_still
 
 
+def _shaped(arch, *files, source=None, **extra):
+    return {"arch": arch, "prompt": "p", "aspect": "3:2", "short_edge": 1024,
+            "refs": [{"handle": f"img-{n}", **(f if isinstance(f, dict) else {"filename": f})}
+                     for n, f in enumerate(files, 1)],
+            **({"aspect_source": source} if source else {}), **extra}
+
+
+ASPECT_BLOBS = [
+    _shaped("flux2klein", "sq.png", "tall.png", source="img-2"),
+    _shaped("flux2klein", "sq.png", source="img-9"),
+    _shaped("flux2klein", "sq.png", "tall.png", source="img-2",
+            subjects=[{"handle": "anna", "from": ["img-2"], "takes": "person", "description": "a woman"}]),
+    _shaped("flux2klein", {"filename": "sq.png", "crop": {"x": 0, "y": 0, "w": 0.5, "h": 1}}, source="img-1"),
+    _shaped("flux2klein", "sq.png", source="pill", edit_first=True),
+    _shaped("flux2klein", "sq.png", source="pill"),
+    _shaped("minimax", "sq.png", {"filename": "wide.png", "role": "guide"}, source="img-2"),
+    _shaped("qwen21", "sq.png", "tall.png", source="img-2"),
+    _shaped("ideogram46", "sq.png", "tall.png", source="img-1", edit_first=True),
+    _shaped("ideogram46", "sq.png", "tall.png", source="pill", edit_first=True),
+    _shaped("ideogram46", "sq.png", "tall.png", source="img-2", edit_first=True),
+    _shaped("ideogram46", "sq.png", "tall.png", edit_first=True),
+    _shaped("flux2klein", "sq.png", source="pill", init={"filename": "tall.png", "denoise": 0.5}),
+]
+
 SCRIPT = """
 const s = await import(process.argv[1]);
 const out = { constants: {}, canvases: {}, ideogram: {}, turbo: s.PRESTAGE_TURBO_STEPS,
@@ -163,6 +187,18 @@ out.ref_edit = {
     return [blob.ref_boost, blob.ref_place];
   })(),
 };
+// Where the canvas takes its shape from, per blob: the resolved size, and what
+// a commit writes back.
+const SIZES = { "wide.png": [1920, 1080], "tall.png": [800, 1200], "sq.png": [1000, 1000] };
+out.aspect_from = __ASPECT_BLOBS__.map((raw) => {
+  const blob = s.parsePreStage(JSON.stringify(raw));
+  const chip = s.preStageSourceChip(blob);
+  const [width, height] = chip ? SIZES[chip.filename] : [];
+  const g = s.resolvedPreStage(blob, chip ? s.framedSize({ width, height }, chip.crop) : null);
+  const saved = s.serializePreStage(blob);
+  return { size: [g.width, g.height], saved: JSON.parse(saved).aspect_source ?? null,
+           inPlace: s.preStageDrawnInPlace(blob), blob: JSON.parse(saved) };
+});
 // Ideogram 4.6: the edit canvas is Picture 1's own size floored to /32, and
 // the switches round-trip written only off their defaults.
 const i46 = (extra) => ({ arch: "ideogram46", aspect: "16:9", short_edge: 1024, init: null,
@@ -192,7 +228,7 @@ out.i46 = {
 console.log(JSON.stringify(out));
 """
 
-reflected = layout.run(SCRIPT, MIRROR)
+reflected = layout.run(SCRIPT.replace("__ASPECT_BLOBS__", json.dumps(ASPECT_BLOBS)), MIRROR)
 
 from harness import FAILURES, passed
 
@@ -459,6 +495,29 @@ else:
 # Ideogram's weights drop a picture; it is cited like anywhere else all the same.
 check("a citation on Ideogram is written as its slot",
       "Picture 1" in ci.compile_prestage(still("lit like @ref-1", REFS, arch="ideogram4"), i4).prompt, True)
+
+# ---- where the canvas takes its shape from ------------------------------------
+
+_SIZES = {"wide.png": (1920, 1080), "tall.png": (800, 1200), "sq.png": (1000, 1000)}
+for _raw, _js in zip(ASPECT_BLOBS, reflected["aspect_from"]):
+    _what = f"{_raw['arch']} {_raw.get('aspect_source')}" + (" edit" if _raw.get("edit_first") else "")
+    _family = {"flux2klein": kl, "qwen21": q21, "ideogram46": i46, "minimax": h3i}[_raw["arch"]]
+    _still = _family.compile_still(_js["blob"], lambda name: _SIZES[name])
+    check(f"{_what}: the readout is the size rendered", _js["size"], [_still.width, _still.height])
+_from = reflected["aspect_from"]
+check("a named picture, a member's or a cropped one included, sets the shape",
+      [r["size"] for r in _from[:4]], [[1024, 1536], [1536, 1024], [1024, 1536], [1024, 2048]])
+check("a choice that means nothing any more is not written",
+      [r["saved"] for r in _from], ["img-2", None, "img-2", "img-1", "pill", None, None,
+                                    "img-2", "img-1", "pill", "img-2", None, "pill"])
+check("Ideogram 4.6 draws an edit in place only on its own picture's shape",
+      [r["inPlace"] for r in _from[8:12]], [True, False, False, True])
+for _raw, _named in (({"aspect_source": "img-9"}, "@img-9"),):
+    try:
+        ci.compile_prestage({"arch": "flux2klein", "prompt": "p", "refs": [], **_raw}, kl, lambda n: (8, 8))
+        check("a source that is not attached is refused", "compiled", _named)
+    except ci.CompileError as exc:
+        check("a source that is not attached is refused", _named in str(exc), True)
 
 passed(f"state.js mirrors compile_image.py across {len(reflected['canvases'])} canvases")
 

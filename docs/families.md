@@ -25,6 +25,11 @@ from helping is the model: each one costs memory and time, and most weights
 were trained on a handful. The numbers under each family below are what its
 weights were trained on or its publisher recommends.
 
+The aspect pill lists every attached picture beside the presets, so the canvas
+can take its shape from any of them, whether or not it is being edited. **Auto**
+follows the picture the render starts from, if there is one, and the preset
+otherwise. A preset picked over that picture crops it to the new shape.
+
 Every render files into a folder named after its family
 (`output/continuity/renders/ltx25/`, `output/continuity/stills/krea2/`) and
 carries the family name on the file.

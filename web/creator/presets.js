@@ -1751,7 +1751,10 @@ export function applyToPreStage(body, keys, state, io, { from = "prestage" } = {
   const chosen = new Set(keys);
 
   if (chosen.has("look")) {
-    if (body.look?.aspect) state.aspect = body.look.aspect;
+    if (body.look?.aspect) {
+      state.aspect = body.look.aspect;
+      delete state.aspect_source;
+    }
     if (body.look?.short_edge) state.short_edge = body.look.short_edge;
   }
   if (chosen.has("weights")) {
