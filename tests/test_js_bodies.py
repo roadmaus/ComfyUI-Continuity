@@ -2270,7 +2270,7 @@ try {
   out.takeBack = {
     // Drawn first and drawn at all: this node has no peer, and the three chips
     // that need one are the ones that are missing.
-    labels: chips.map((c) => String(c.text ?? c.textContent ?? "")),
+    labels: chips.map((c) => c.getAttribute("aria-label")),
     door: typeof body.takeGuide === "function",
     slots: body.state.refs.length,
     handle: body.state.refs[0].handle,
@@ -2283,7 +2283,7 @@ try {
   await ext.nodeCreated(drawn);
   press(drawn.mmcBody.renderResultChips(saved)[0]);
   out.takeBack.drawn = {
-    label: String(drawn.mmcBody.renderResultChips(saved)[0].text ?? ""),
+    label: drawn.mmcBody.renderResultChips(saved)[0].getAttribute("aria-label"),
     init: drawn.mmcBody.state.init?.filename ?? null,
     refs: drawn.mmcBody.state.refs.length,
   };
@@ -3482,13 +3482,13 @@ check("its turbo pill draws the Lightning ladder and names the LoRA",
 
 back = report.get("takeBack", {})
 check("the finished still can go back in, and the bench's door is on the body",
-      (back.get("labels"), back.get("door")), (["\u21bb edit"], True))
+      (back.get("labels"), back.get("door")), (["Edit again"], True))
 check("...replacing the picture being edited, handle and all",
       (back.get("slots"), back.get("handle"), back.get("filename")),
       (1, "ref-1", "continuity/stills/qwenedit/QwenEdit_00001_.png [output]"))
 check("...and landing in the init slot on weights that drop pictures",
       back.get("drawn"),
-      {"label": "\u21bb again", "refs": 0,
+      {"label": "Start again from this", "refs": 0,
        "init": "continuity/stills/qwenedit/QwenEdit_00001_.png [output]"})
 
 contact = report.get("contact", {})

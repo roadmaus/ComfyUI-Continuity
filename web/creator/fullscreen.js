@@ -68,7 +68,7 @@ import { openChat } from "./chat.js";
 import { openLoupe } from "./loupe.js";
 import { openPresetLibrary } from "./presetlib.js";
 import { takeSlate, turner } from "./slate.js";
-import { elapsed, stageSource, timingChips, watchFooterSize } from "./stage.js";
+import { doneReadout, elapsed, stageSource, timesDoor } from "./stage.js";
 import { t } from "./i18n.js";
 import { noteFullscreen } from "./styles.js";
 import * as S from "./state.js";
@@ -1309,7 +1309,7 @@ class Fullscreen {
    * The hand-off chips, on a take borrowed back from the lip.
    *
    * A still does not stop being usable because a newer one was made. The
-   * pre-stage's plate has carried "→ start / → end / → ref" since the pair
+   * pre-stage's plate has carried its start, end and reference doors since the pair
    * existed, but the moment the next queue retired that still to the lip the
    * only way to reach the row again was to re-render the picture you were
    * already looking at — which is the one thing the lip exists to make
@@ -1375,25 +1375,24 @@ class Fullscreen {
         });
     if (media.tagName === "VIDEO") media.muted = true;
 
-    const clocks = el("div", { class: "mmc-stage-side end mmc-stage-times" }, timingChips(result));
+    const times = timesDoor();
+    times.paint(result);
     this.reviewCard = el("div", {
       class: "mmc-fs-review-card", "data-media": result.isImage ? "image" : "video",
     }, [
       media,
 
-      // Same footer as the live video, outside the native seek controls.
-      // The result carries its own clocks; reviewing it during a later queue
-      // must not borrow that queue's timing.
-      el("div", { class: "mmc-stage-readout" }, [
-        el("div", { class: "mmc-stage-side mmc-stage-actions" }, [
-          el("button", {
-            class: "mmc-stage-chip mmc-fs-review-back",
-            onclick: () => this.endReview(),
-          }, [icon("rewind", 13), el("span", { text: t("Back to the render") })]),
-          ...this.reviewChips(result),
-        ]),
-        clocks,
-      ]),
+      // The live plate's own readout, up while the pointer is on the take. The
+      // result carries its own clocks; reviewing it during a later queue must
+      // not borrow that queue's timing.
+      el("div", { class: "mmc-stage-readout mmc-stage-bare" }, doneReadout({
+        tools: [el("button", {
+          class: "mmc-fs-review-back",
+          onclick: () => this.endReview(),
+        }, [icon("rewind", 13), el("span", { text: t("Back to the render") })])],
+        chips: this.reviewChips(result),
+        times,
+      })),
     ]);
     // The one control on the picture, as on a card in the chat: it turns the
     // take over to what made it, and the back can put that on the node.
@@ -1401,8 +1400,6 @@ class Fullscreen {
       source: stageSource(result), name: result.name, media, tookMs: result.tookMs,
       home: (scope) => this.takeHome(scope),
     })).button);
-    this.stopReviewFooterSize = watchFooterSize(this.reviewCard,
-      this.reviewCard.querySelector(".mmc-stage-readout"));
     this.reviewLayer = el("div", {
       class: "mmc-fs-review",
       // The room around the card, which is the same gesture as the room around
@@ -1426,7 +1423,7 @@ class Fullscreen {
           state.timingTicker = null;
           return;
         }
-        clocks.replaceChildren(...timingChips(result));
+        times.paint(result);
         if (!result.totalPending) {
           clearInterval(state.timingTicker);
           state.timingTicker = null;
@@ -1499,8 +1496,6 @@ class Fullscreen {
     if (!state) return;
     clearInterval(state.timingTicker);
     state.timingTicker = null;
-    this.stopReviewFooterSize?.();
-    this.stopReviewFooterSize = null;
     this.reviewing = null;
     const { tile } = state;
     const layer = this.reviewLayer;

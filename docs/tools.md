@@ -1224,7 +1224,7 @@ checkpoint, the encoder and the VAE are the render's own.
 ### Restyle
 
 The style file is the same pass with a picture. Press **Restyle** on a
-finished render (the chip beside Gallery), or *Pick a look from the style
+finished render (the palette among its tools, up while you point at it), or *Pick a look from the style
 atlas* in the pill's popover: the library opens on the Style tab as a picker,
 with your render's own frame on the left of a wipe and every look you press
 on the right. Under it is what the file is told, in the grammar it was

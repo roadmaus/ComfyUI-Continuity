@@ -27,7 +27,7 @@ import { openPresetLibrary, styleCastMember } from "./presetlib.js";
 import { castIntoPiece, keepSubject } from "./presets.js";
 import { openTrim, trimLabel } from "./trim.js";
 import { editPicture, asPick, applyPick, cropLabel } from "./picture.js";
-import { PromptBox, focusEnd, openEditorSheet } from "./prompt.js";
+import { PromptBox, openEditorSheet } from "./prompt.js";
 import { RefinePanel, refineButton, refine } from "./refine.js";
 import { openAspectPopover, openResolutionPopover, openChoicePopover, facesPill, motionPill, neuralPill, guideLoraPill, aspectGlyph,
          resolutionPillText,
@@ -1762,7 +1762,10 @@ export class CreatorEditor {
       title: this.overflowing
         ? t("This prompt is longer than the node can show. Open it in a window.")
         : t("Open this shot in a window — the prompt, its references, LoRAs and canvas."),
-      onclick: () => this.openEditor({ caret: "end" }),
+      // The press must not take the selection out of the box: where it is, is
+      // where the window opens.
+      onmousedown: (event) => event.preventDefault(),
+      onclick: () => this.openEditor(),
     }, [icon("expand", 14)]));
   }
 
@@ -1799,7 +1802,7 @@ export class CreatorEditor {
     // is drawn, and opening a window over a graph nobody has touched yet would
     // be the node shouting at the room.
     if (document.activeElement !== this.prompt.root) return;
-    this.openEditor({ caret: "end" });
+    this.openEditor();
   }
 
   /**
@@ -1819,8 +1822,10 @@ export class CreatorEditor {
    * nothing to keep in step — it is the same arrangement a timeline segment's
    * editor has always used.
    */
-  openEditor({ caret = null } = {}) {
+  openEditor() {
     if (this.sheet) return;
+    // Read before the window exists, while the caret is still in this box.
+    const at = this.prompt.writingAt();
     const editor = new CreatorEditor({
       state: this.state,
       onCommit: () => { this.onCommit?.(); this.render(); },
@@ -1867,8 +1872,7 @@ export class CreatorEditor {
         this.render();
       },
     });
-    if (caret === "end") focusEnd(editor.prompt.root);
-    else editor.prompt.root.focus();
+    editor.prompt.resumeAt(at);
   }
 
   /**

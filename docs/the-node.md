@@ -463,9 +463,14 @@ The pipeline eats stills: start frames, end frames, references. The
 canvas, with any of the stills families (Krea 2, Ideogram 4.0, Qwen Image
 Edit, Flux 2 Klein) or H3 itself. Its result card writes the finished still
 straight into the shot as a start frame, end frame or reference, or back into
-the pre-stage as the next edit's subject. With an edit model, `edit` on the
-result is one press, and editing the edit is most of what an edit model is
+the pre-stage as the next edit's subject. With an edit model, **Edit again** on
+the result is one press, and editing the edit is most of what an edit model is
 for.
+
+A finished render, still or clip, is only the picture. Point at it for its tools:
+Gallery, Download, Restyle or Edit again, and on a still **Use as** start, end or
+reference. The number among them is how long it took, loading included; press it
+to see the render on its own as well.
 
 One Queue runs both cards; an untouched pre-stage is a cache hit and doesn't
 re-render.

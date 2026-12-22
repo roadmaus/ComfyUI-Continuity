@@ -1972,6 +1972,39 @@ export class PromptBox {
     focusEnd(this.root);
   }
 
+  /** Where the writing is: the moving end of the selection as a character
+   *  offset, or null when it is not in this box. `caretOffset` answers for a
+   *  collapsed caret only, because a paste replaces a selection; this is for
+   *  handing the place over to another box on the same text. */
+  writingAt() {
+    const { focusNode: node, focusOffset: offset } = window.getSelection() ?? {};
+    if (!node || !this.root.contains(node)) return null;
+    return this.offsetOf(node, node.nodeType === Node.TEXT_NODE
+      ? bare(node.nodeValue.slice(0, offset)).length : offset);
+  }
+
+  /** Carry on writing at an offset another box gave (`writingAt`), or at the
+   *  end where it had none. A range set from script does not scroll, so in a
+   *  text longer than the box the caret would be somewhere off screen. */
+  resumeAt(offset) {
+    if (offset === null) focusEnd(this.root);
+    else this.placeCaret(offset);
+    const selection = window.getSelection();
+    if (!selection?.rangeCount) return;
+    const range = selection.getRangeAt(0).cloneRange();
+    let line = range.getBoundingClientRect();
+    // A collapsed range has no box at some line starts; the character before
+    // it does.
+    if (!line.height && range.startContainer.nodeType === Node.TEXT_NODE && range.startOffset) {
+      range.setStart(range.startContainer, range.startOffset - 1);
+      line = range.getBoundingClientRect();
+    }
+    if (!line.height) return;
+    const box = this.root.getBoundingClientRect();
+    if (line.top >= box.top && line.bottom <= box.bottom) return;
+    this.root.scrollTop += line.bottom - box.top - box.height / 2;
+  }
+
   insertText(text) {
     const selection = window.getSelection();
     if (!selection?.rangeCount) return;

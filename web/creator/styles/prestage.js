@@ -22,18 +22,6 @@ export const css = `
    transform); nothing else about the card changes side. */
 .mmc-satellite-left { transform-origin: 100% 0; }
 
-/* The hand-off chips on a finished still — real buttons in the readout row,
-   dressed like the gallery chip so the overlay stays one vocabulary. The
-   readout swallows the pointer (see above), so like the gallery chip these
-   have to opt back in or they are pictures of buttons. */
-.mmc-stage-send {
-  pointer-events: auto;
-  background: var(--mmc-scrim-2); border: 1px solid var(--mmc-edge); border-radius: var(--mmc-pill-r);
-  padding: 3px 10px; cursor: pointer; font-family: inherit; font-size: calc(12px * var(--mmc-type));
-  color: var(--mmc-text);
-}
-.mmc-stage-send:hover { border-color: var(--mmc-accent); color: var(--mmc-accent); }
-
 /* ---- the frame grab ---------------------------------------------------------
    The trim editor's scrubbing with a different ending; dressed like it too. */
 .mmc-grab-card {
