@@ -147,18 +147,51 @@ function shotLines(timeline, segment, index, whole = false) {
  * What the refiner wrote for a shot, the film or the pre-stage, beside the text
  * it was written from: "" where it wrote nothing. The rewrite is what renders
  * while it is on, whatever the text says, so both are said and which one
- * counts. `whole` gives a long one uncut.
+ * counts. `whole` gives a long one uncut; `how` says what changes it.
+ *
+ * The reference sections some families' rewrites have are named apart from the
+ * body, as `rewrite` takes them. A film's own rewrite is only those: they go
+ * with its text and stand in for nothing.
  */
-function refinedWords(holder, whole = true) {
+function refinedWords(holder, whole = true, how = "change_shot's refined changes it") {
   const refined = holder?.refined;
-  const parts = [refined?.body, ...Object.entries(refined?.sections ?? {}).map(([name, words]) => String(words ?? "").trim() && `${name}: ${String(words).trim()}`)]
-    .map((words) => String(words ?? "").trim()).filter(Boolean);
-  if (!parts.length) return "";
-  const words = parts.join("\n");
-  const state = refined.enabled === false ? "switched off, so the text renders"
-    : "this is what renders in place of the text; a change to the text does not reach it until the person refines again or switches it off";
-  const old = typeof refined.source === "string" && refined.source.trim() !== String(holder.prompt ?? "").trim() ? "; the text was changed after it was written" : "";
-  return `Refined version (${state}${old}): "${whole ? words : quoted(words)}"`;
+  const cut = (words) => (whole ? words : quoted(words));
+  const body = String(refined?.body ?? "").trim();
+  const parts = Object.entries(refined?.sections ?? {}).map(([name, words]) => [name, String(words ?? "").trim()]).filter(([, words]) => words);
+  if (!body && !parts.length) return "";
+  const off = refined.enabled === false;
+  const said = parts.map(([name, words]) => `${name}: "${cut(words)}"`).join("; ");
+  if (!body) return `Refined parts (${off ? "switched off" : `these render with the text; ${how}`}): ${said}`;
+  const source = String(refined.source ?? "").trim();
+  const old = source && source !== String(holder.prompt ?? "").trim() ? "; the text was changed after it was written" : "";
+  const state = off ? "switched off, so the text renders" : `this is what renders in place of the text, and a change to the text alone does not reach it; ${how}`;
+  return `Refined version (${state}${old}): "${cut(body)}"${said ? ` Its parts: ${said}` : ""}`;
+}
+
+/** Longest refined text taken: a rewrite runs longer than what it is made from. */
+const MOST_REFINED = 12000;
+
+/** Change what the refiner wrote for a shot or the film, as a hand does in its
+ *  panel: the body, and any of the parts it has. A rewrite is never started
+ *  here, since one that no refiner wrote would hide the text for good. */
+function rewrite(holder, args, where) {
+  const given = (key) => args[key] !== undefined && args[key] !== null;
+  const refined = holder.refined;
+  if (given("refined")) {
+    if (!refined?.body) throw new Error(`${where} has no refined version: change its text`);
+    const words = text(args, "refined", undefined, MOST_REFINED).trim();
+    if (!words) throw new Error("refined cannot be empty: the person takes a refined version away with Revert");
+    refined.body = words;
+    // Both written at once say the same thing, so neither is the older one.
+    if (given("text")) refined.source = holder.prompt;
+  }
+  if (given("refined_parts")) {
+    const parts = args.refined_parts;
+    if (typeof parts !== "object" || Array.isArray(parts)) throw new Error("refined_parts has to be an object, each part's name with its words");
+    const names = Object.keys(refined?.sections ?? {});
+    if (!names.length) throw new Error(`${where} has no refined parts`);
+    for (const name of Object.keys(parts)) refined.sections[oneOf(name, names, "refined part")] = text(parts, name, undefined, MOST_REFINED).trim();
+  }
 }
 
 /** The words a shot, the film or the pre-stage renders from: its rewrite where
@@ -181,7 +214,7 @@ export function sceneText(timeline, setId = null, staged = true) {
     // Refining the whole film writes over its text and keeps what was there.
     typeof timeline.refined?.replaced?.prompt === "string" && timeline.refined.replaced.prompt.trim() !== String(timeline.prompt ?? "").trim()
       && `The film's text before it was refined: "${timeline.refined.replaced.prompt.trim()}"`,
-    refinedWords(timeline),
+    refinedWords(timeline, true, "write_film_text's refined_parts changes them"),
     timeline.soundscape && `Sound: ${timeline.soundscape}`,
     timeline.music && `Music: ${timeline.music}`,
     timeline.subjects?.length && `Cast: ${timeline.subjects.map((member) => castWords(member, timeline)).join("; ")}`,
@@ -243,7 +276,7 @@ export function preStageScreen(painter) {
       painter.magic === true ? "Its magic prompt is on: the render writes the JSON caption itself, so the text has to be prose."
         : painter.magic === false ? "Its magic prompt is off." : "",
       prompt ? `Its prompt reads: "${quoted(prompt)}".` : "Its prompt is empty.",
-      refinedWords(painter),
+      refinedWords(painter, true, "the person changes it on the pre-stage"),
       refs.length ? `Loaded into it: ${refs.map((ref) => `prestage/@${ref.handle}`).join(", ")}.` : "",
       cast.length ? `Cast in it: ${cast.join("; ")}.` : "",
       painter.loras?.length ? `On it: ${loraList(painter.loras)}.` : "",
@@ -755,7 +788,8 @@ function picture(timeline, objects, cam) {
 
 // ---- the tools -------------------------------------------------------------------------
 
-const num = { type: "number" }, str = { type: "string" }, whole = { type: "integer" }, flag = { type: "boolean" };
+const num = { type: "number" }, str = { type: "string" }, whole = { type: "integer" }, flag = { type: "boolean" },
+  named = { type: "object", additionalProperties: str };
 const items = (properties, required) => ({ type: "array", items: { type: "object", properties, required } });
 const modelSizes = MODEL_GROUPS.map((group) =>
   group.models.map((model) => `${model.id} ${model.w} x ${model.h} x ${model.d}`).join(", ")).join(", ");
@@ -1247,14 +1281,16 @@ Args:
     look (str, optional): The look and setting of the film.
     sound (str, optional): What is heard.
     music (str, optional): The music.
+    refined_parts (dict, optional): New words for the named parts of the refined version, where reading it shows parts. Parts left out stay.
 
 Returns:
     str: "Done."`,
-    properties: { look: str, sound: str, music: str },
+    properties: { look: str, sound: str, music: str, refined_parts: named },
     run: (hand, draft, args) => {
       draft.prompt = text(args, "look", draft.prompt);
       draft.soundscape = text(args, "sound", draft.soundscape);
       draft.music = text(args, "music", draft.music);
+      rewrite(draft, args, "the film");
       return "Done.";
     },
   },
@@ -1295,23 +1331,26 @@ Returns:
   },
 
   change_shot: {
-    doc: `Change the text or the length of a shot. What is left out stays as it is.
+    doc: `Change the text, the refined version or the length of a shot. What is left out stays as it is. Where a shot has a refined version that is on, that is what renders: make the change there, and in the text too so the two agree. Read all of it with see_shot first, and keep its form and everything the change does not touch.
 
 Args:
     shot (int): Number of the shot, from 1.
     text (str, optional): What happens in the shot.
+    refined (str, optional): The whole refined version as it should read now, only for a shot that has one.
+    refined_parts (dict, optional): New words for the named parts of the refined version, where reading it shows parts. Parts left out stay.
     seconds (float, optional): How long it lasts, from 1 to the longest shot the film's model renders.
 
 Returns:
     str: The shot as it is now.`,
-    properties: { shot: whole, text: str, seconds: num },
+    properties: { shot: whole, text: str, refined: str, refined_parts: named, seconds: num },
     required: ["shot"],
     run: (hand, draft, args) => {
       const { segment, index } = shotIn(draft, args);
       segment.prompt = text(args, "text", segment.prompt);
+      rewrite(segment, args, `shot ${index + 1}`);
       if (args.seconds !== undefined && args.seconds !== null) segment.duration_s = number(args, "seconds", 1, longestShot(draft));
       S.syncTimeline(draft);
-      return shotLines(draft, segment, index).join("\n");
+      return shotLines(draft, segment, index, true).join("\n");
     },
   },
 
@@ -2927,7 +2966,7 @@ const INDEX = [
     change_cast: "change a cast member's description, looks or pictures",
     keep_cast: "keep a cast member in the person's cast library for other films",
     add_shot: "add a shot with its text, length and join",
-    change_shot: "change a shot's text or length",
+    change_shot: "change a shot's text, refined version or length",
     move_shot: "move a shot to another place",
     remove_shot: "take a shot out",
     set_join: "change how a shot joins the one before: picture and sound",

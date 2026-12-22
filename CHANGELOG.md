@@ -13,7 +13,8 @@ pre-stage's turbo switch holds stays while turbo is on.
 
 **Stagehand reads refined prompts.** It saw only the text you typed, though the refined version is what renders. It now
 reads both, on a shot, the film and the pre-stage, and is told which one renders and whether the text was changed since.
-Checking a render holds it to the refined version too.
+Checking a render holds it to the refined version too. Asked to change a refined shot, it edits the refined version
+itself, so the change shows in the next render without refining again.
 
 **Shift-click picks a run of files in the picker.** It worked only in Organize; now it also works when attaching, up to
 the slots there are. Splats › Scene has **Select all** as well, for a folder of photographs.

@@ -932,7 +932,7 @@ async function stopped(count) {
       segments: [shot(on), shot({ ...on, body: 'A slow walk.', enabled: false }), shot({ ...on, body: 'A quick walk.' }, 'Somebody runs.'), shot(null)] });
     const film = (await one('see_film')).text;
     assert.ok(film.includes('Text: Somebody walks. Cast in it: @anna.'), film);
-    assert.ok(film.includes('Refined version (this is what renders in place of the text;') && !film.includes('END'), film);
+    assert.ok(film.includes('Refined version (this is what renders in place of the text,') && !film.includes('END'), film);
     assert.equal(film.match(/Refined version/g).length, 3);
     const whole = (await one('see_shot', { shot: 1 })).text;
     assert.ok(whole.includes('Text: Somebody walks.') && whole.includes(`"${long}"`) && !whole.includes('changed after'), whole);
@@ -940,6 +940,29 @@ async function stopped(count) {
     assert.match((await one('see_shot', { shot: 3 })).text, /Text: Somebody runs\.[^]*the text was changed after it was written\): "A quick walk\."/);
     assert.doesNotMatch((await one('see_shot', { shot: 4 })).text, /Refined/);
     assert.match((await one('change_shot', { shot: 1, text: 'Somebody sits.' })).text, /Text: Somebody sits\.[^]*does not reach it[^]*changed after it was written/);
+    // Changed itself: alone, with the text so that the two agree, and refused where there is none.
+    assert.match((await one('change_shot', { shot: 1, refined: 'She sits on the pier.' })).text, /Text: Somebody sits\.[^]*changed after it was written\): "She sits on the pier\."/);
+    const both = (await one('change_shot', { shot: 1, text: 'Somebody naps.', refined: long })).text;
+    assert.ok(both.includes('Text: Somebody naps.') && both.includes(`"${long}"`) && !both.includes('changed after'), both);
+    const [one_, two] = (await piece()).segments;
+    assert.deepEqual([one_.refined.body, one_.refined.scope, one_.refined.source], [long, 'shot', 'Somebody naps.']);
+    await one('change_shot', { shot: 2, refined: 'A slower walk.' });
+    assert.deepEqual((await piece()).segments[1].refined, { ...two.refined, body: 'A slower walk.' }, 'one that is off stays off');
+    const held = await piece();
+    refusedWith(await one('change_shot', { shot: 4, refined: 'New.' }), 'shot 4 has no refined version');
+    refusedWith(await one('change_shot', { shot: 1, text: 'Lost.', refined: ' ' }), 'refined cannot be empty');
+    refusedWith(await one('change_shot', { shot: 1, refined_parts: { any: 'x' } }), 'shot 1 has no refined parts');
+    assert.deepEqual(await piece(), held);
+    // The parts of a reference rewrite, on a shot and on the film.
+    const sections = { subject_index: 'Anna, grey coat.', other: 'Kept.' };
+    await open({ version: 2, prompt: 'Grey.', models: {}, refined: { sections }, segments: [shot({ ...on, body: 'A walk.', sections }), shot(null)] });
+    assert.match((await one('see_film')).text, /Refined parts \(these render with the text; write_film_text's refined_parts changes them\): subject_index: "Anna, grey coat\."; other: "Kept\."/);
+    assert.match((await one('change_shot', { shot: 1, refined_parts: { subject_index: 'Anna, red coat.' } })).text, /"A walk\." Its parts: subject_index: "Anna, red coat\."; other: "Kept\."/);
+    await one('write_film_text', { refined_parts: { subject_index: 'Anna, blue coat.' } });
+    refusedWith(await one('write_film_text', { refined_parts: { nope: 'x' } }), 'there is no refined part "nope"');
+    const parts = await piece();
+    assert.deepEqual([parts.segments[0].refined.sections, parts.refined.sections, parts.prompt],
+      [{ subject_index: 'Anna, red coat.', other: 'Kept.' }, { subject_index: 'Anna, blue coat.', other: 'Kept.' }, 'Grey.']);
     // A film of one shot is read whole on its screen, and so is the pre-stage.
     const screens = await page.evaluate(async (body) => {
       const P = await import('/ext/web/creator/painter.js');
