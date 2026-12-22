@@ -36,15 +36,12 @@ VAE_KIND = "flux2"
 CLIP_TYPE = "flux3"
 
 # References are native: the weights read pictures chained into the
-# conditioning as reference latents, with no adapter to add first.
-TAKES_REFS = True
+# conditioning as reference latents, with no adapter to add first. BFL's card
+# speaks of combining up to 10; the chain has no such end, so past ten is there
+# to be tried.
 
 # An edit family's noun — see Flux 2 Klein's.
 REFS_NOUN = ("picture", "pictures")
-
-# BFL's own limit: "combine up to 10 references".
-REFS_LIMIT = 10
-REFS_LIMIT_REASON = "ten is as many references as FLUX 3 Image Klein was built to combine"
 
 # References reach the model as VAE latents, not through the vision tower:
 # core's `flux3` type reads Qwen3-VL as text only, so a text-only cut of the
@@ -69,11 +66,6 @@ def plan(data):
     Nothing to decide: one checkpoint, and the schedule is core's detection.
     """
     return "model", {}
-
-
-def max_refs(data):
-    """`(references this render may carry, why)` — see `REFS_LIMIT`."""
-    return REFS_LIMIT, REFS_LIMIT_REASON
 
 
 def require_support():

@@ -83,13 +83,17 @@ class Grammar:
     routes = {}
     default_route = ""
 
-    def refuse(self, error, images, videos, audios):
+    def refuse(self, error, images, videos, audios, any_pictures=False):
         """Raise `error` if what is attached is more than this family takes.
+
+        `any_pictures` lifts the count off the pictures alone: a still drawn on
+        a video family's weights (MiniMax H3 Still) has no cap on them.
 
         `audios` is the count including video soundtracks — the compiler works
         that out, because which list a clip's sound lands in is its bookkeeping.
         """
-        if len(images) > self.max_images:
+        images_counted = 0 if any_pictures else len(images)
+        if images_counted > self.max_images:
             raise error(f"at most {self.max_images} reference images "
                         f"({len(images)} given)")
         if len(videos) > self.max_videos:
@@ -98,7 +102,7 @@ class Grammar:
         if audios > self.max_audios:
             raise error(f"at most {self.max_audios} reference audio clips, "
                         f"counting video soundtracks ({audios} given)")
-        total = len(images) + len(videos) + audios
+        total = images_counted + len(videos) + audios
         if total > self.max_files:
             raise error(f"at most {self.max_files} reference files total "
                         f"({total} given)")

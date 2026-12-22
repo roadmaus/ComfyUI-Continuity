@@ -5077,11 +5077,6 @@ export const PRESTAGE_MAGIC = Object.fromEntries(
     return [arch, magic?.in_graph ? magic : null];
   }));
 
-/** What an arch that declares no reference cap of its own falls back to: the
- *  Qwen-edit encoder's three image slots, `compile_image.MAX_STYLE_REFS`. Not
- *  Krea 2's any more — its edit LoRAs read a scene and a subject. */
-export const PRESTAGE_MAX_REFS = 3;
-
 /** The sampler row each image arch runs with nothing distilled on it — the
  *  family's own widget defaults, which is what the arch pill writes into the
  *  widgets on arrival and what the turbo switch returns to on release.
@@ -5118,27 +5113,26 @@ export const turboOfArch = (arch) => PRESTAGE_TURBO[arch] ?? null;
  *  Mirrors `families/krea2/still.EDIT_DEFAULTS`. */
 export const PRESTAGE_REF_EDIT = KREA.capabilities.refs.edit;
 
-/** What an attached picture *means* on each image arch. Four different answers
- *  across three families, none of them guessable from the file: Ideogram reads
- *  none at all, Krea 2 reads them only through an adapter and wants to be told
- *  which layout that adapter learned, and Qwen Image Edit reads them on the base
- *  weights — where the first one is not a reference at all but the picture being
- *  changed, which is why it also decides the canvas. A family that declares no
- *  `refs` capability reads none. */
+/** What an attached picture *means* on each image arch. Every one takes them, as
+ *  many as are attached, cited beside the sentence or with the first one changed
+ *  in place. What differs is what reads them: the weights themselves, or an edit
+ *  LoRA on the stack (`needsLora`, a hint for routing and never a refusal). */
 export const PRESTAGE_REFS = Object.fromEntries(
   PRESTAGE_IMAGE_ARCHES.map((arch) => {
     const refs = IMAGE_FAMILY[arch].capabilities.refs;
     return [arch, {
-      reads: Boolean(refs),
+      // The layouts this family's edit LoRAs were trained in, where there is
+      // more than one, the blob field that picks it and the filename needles
+      // that say it — MOSS-Image's.
       methods: refs?.methods ?? [],
+      defaultMethod: refs?.default_method ?? null,
+      methodField: refs?.method_field ?? null,
+      methodHints: refs?.method_hints ?? [],
       needsLora: refs?.needs_lora === true,
+      // The published weights are known to drop pictures (Ideogram 4.0). They
+      // are attached all the same; this is what lets the node say so.
+      ignored: refs?.ignored === true,
       editsFirst: refs?.edits_first === true,
-      // What this family calls an attached picture, [singular, plural]. Not one
-      // word for every family: Krea 2 carries a look across and "style
-      // reference" is what those images contribute, while on an edit family the
-      // same slot holds the subject and calling it a style reference names the
-      // one thing the model is not reading it for.
-      noun: refs?.noun ?? ["style reference", "style references"],
       // The blob field that makes the first picture the one edited in place,
       // on the family that can.
       editFirst: refs?.edit_first ?? null,
@@ -5155,15 +5149,11 @@ export const PRESTAGE_REFS = Object.fromEntries(
       // Krea 2's: which edit LoRA the adapter is and the dials that follow
       // from it — see `PRESTAGE_REF_EDIT`.
       edit: refs?.edit ?? null,
-      // How many pictures each release of these weights was post-trained on,
-      // where that is not one number for every file the family loads.
+      // The releases these weights came in, where a guide reads differently on
+      // them (`controlEditions`) and nothing in the file says which it is.
       editions: refs?.editions ?? null,
       defaultEdition: refs?.default_edition ?? null,
       editionHints: refs?.edition_hints ?? [],
-      // How many the family reads where that is one number for every file it
-      // loads — the served cap, which is the compile's. Qwen Image 2.1 reads
-      // ten where the Qwen-edit encoder has three slots.
-      max: IMAGE_FAMILY[arch].prompt.max_refs ?? PRESTAGE_MAX_REFS,
       // The ControlNet branch a guide loads, where the family has one and this
       // core can load it — `capabilities.control`, absent otherwise.
       control: IMAGE_FAMILY[arch].capabilities.control ?? null,
@@ -5179,9 +5169,9 @@ export const PRESTAGE_GUIDE_STRENGTH = Object.values(PRESTAGE_REFS)
 export const preStageGuideStops = (state) =>
   Object.entries(PRESTAGE_REFS[state?.arch]?.control?.stops ?? {});
 
-/** Qwen Image Edit's releases and the reference count each reads. */
+/** Qwen Image Edit's releases, newest first. */
 const QWEN_REFS = PRESTAGE_REFS.qwenedit ?? {};
-export const PRESTAGE_EDITIONS = QWEN_REFS.editions ?? {};
+export const PRESTAGE_EDITIONS = QWEN_REFS.editions ?? [];
 export const PRESTAGE_DEFAULT_EDITION = QWEN_REFS.defaultEdition ?? null;
 
 /** Which edition a checkpoint filename looks like, or null when it says
@@ -5196,9 +5186,10 @@ export function preStageEditionGuess(filename) {
   return null;
 }
 
-/** Which Krea 2 edit LoRA reads this node's references — the named adapter,
- *  else the first stack entry that names itself one — as `"identity"`,
- *  `"general"` or null. Mirrors `families/krea2/still.adapter_of` / `kind_of`. */
+/** Which Krea 2 edit LoRA reads this node's references — the named adapter
+ *  while it is on the stack, else the first entry that names itself one — as
+ *  `"identity"`, `"general"`, or null for any other, which reads them in
+ *  ai-toolkit's layout. Mirrors `families/krea2/still.adapter_of` / `kind_of`. */
 export function preStageRefKind(state) {
   const edit = PRESTAGE_REFS[state?.arch]?.edit;
   if (!edit) return null;
@@ -5206,9 +5197,26 @@ export function preStageRefKind(state) {
     const lowered = (name ?? "").toLowerCase();
     return edit.kinds.find(([needle]) => lowered.includes(needle))?.[1] ?? null;
   };
-  if (state.ref_lora) return kindOf(state.ref_lora);
-  const stack = (state.loras ?? []).filter((entry) => entry?.name && entry.enabled !== false);
+  const stack = (state.loras ?? []).filter((entry) => entry?.name
+    && entry.enabled !== false && Number(entry.strength ?? 1) !== 0);
+  if (stack.some((entry) => entry.name === state.ref_lora)) return kindOf(state.ref_lora);
   return stack.map((entry) => kindOf(entry.name)).find(Boolean) ?? null;
+}
+
+/** The layout this render's pictures are encoded in, or null on a family with
+ *  one: the blob's, else what a LoRA on the stack is named after, else the
+ *  family's default. Mirrors `families/moss/still.edit_format`. */
+export function preStageRefFormat(state) {
+  const refs = PRESTAGE_REFS[state?.arch];
+  if (!refs?.methodField) return null;
+  if (refs.methods.includes(state.ref_format)) return state.ref_format;
+  for (const entry of state.loras ?? []) {
+    if (!entry?.name || entry.enabled === false || Number(entry.strength ?? 1) === 0) continue;
+    const name = entry.name.toLowerCase().replace(/[\s_.-]+/g, "-");
+    const hinted = refs.methodHints.find(([needle]) => name.includes(needle));
+    if (hinted) return hinted[1];
+  }
+  return refs.defaultMethod;
 }
 
 /** The last picture's dials as this render will use them: what the blob set,
@@ -5226,15 +5234,16 @@ export function preStageRefDials(state) {
   };
 }
 
-/** Does this arch change its first picture in place, when asked? An edit
- *  family always can; Krea 2 can while General Edit is what reads its pictures
- *  — Identity Edit restages a person rather than editing a picture, and with no
- *  edit LoRA a picture sent back in would be one nothing reads. */
+/** Does this arch change its first picture in place, when asked? */
 export function preStageEditable(state) {
-  const refs = PRESTAGE_REFS[state?.arch];
-  if (!refs) return false;
-  if (refs.editsFirst) return true;
-  return Boolean(refs.edit?.edits_first_kinds?.includes(preStageRefKind(state)));
+  return PRESTAGE_REFS[state?.arch]?.editsFirst === true;
+}
+
+/** Whether a finished still goes back in as the picture to edit. Everywhere but
+ *  on weights known to drop pictures, where the init image is the way a render
+ *  can be carried on from. */
+export function preStageEditsAgain(state) {
+  return preStageEditable(state) && !PRESTAGE_REFS[state.arch].ignored;
 }
 
 /** Fill in the reference adapter and the Qwen edition where the blob can say
@@ -5266,17 +5275,6 @@ export function syncPreStageGuesses(state) {
     }
   }
   return changed;
-}
-
-/** How many references this render may carry, and why that is the number.
- *
- *  Not a constant: the encoder's three slots are one cap and what a checkpoint
- *  was post-trained to read is another, and on Qwen Image Edit the second
- *  changed between releases. Mirrors `compile_image.ref_limit`. */
-export function preStageMaxRefs(state) {
-  const refs = PRESTAGE_REFS[state?.arch];
-  if (!refs?.editions) return refs?.max ?? PRESTAGE_MAX_REFS;
-  return refs.editions[state.edition] ?? refs.editions[refs.defaultEdition] ?? refs.max;
 }
 
 /** Ideogram's official preset table. The presets own steps *and* the schedule
@@ -5361,11 +5359,13 @@ export function emptyPreStage() {
     // `PRESTAGE_REF_EDIT`.
     ref_place: null,
     ref_boost: null,
-    // Which entry in the stack is that adapter. Named rather than counted: the
-    // compile checks this field, because "the stack is not empty" would pass a
-    // render whose only LoRA is a style and whose pictures go nowhere. Krea 2's
-    // field; null until a reference is attached and one is picked.
+    // Which entry in the stack reads the references: it decides the layout they
+    // are sent in. Krea 2's field; null until a reference is attached and one is
+    // picked or recognised.
     ref_lora: null,
+    // The layout MOSS-Image's edit LoRA was trained in, null for the one its
+    // filename or the family says. See `preStageRefFormat`.
+    ref_format: null,
     // Edit the first attached picture in place — the canvas follows it — rather
     // than draw a new picture beside the attached ones on the aspect pill's
     // canvas. Only an edit family reads it; see `preStageEditsFirst`. Off by
@@ -5610,6 +5610,9 @@ export function parsePreStage(raw) {
         ? state.ref_place : null;
       state.ref_lora = typeof state.ref_lora === "string" && state.ref_lora.trim()
         ? state.ref_lora.trim() : null;
+      state.ref_format = Object.values(PRESTAGE_REFS)
+        .some((refs) => refs.methodField && refs.methods.includes(state.ref_format))
+        ? state.ref_format : null;
       // The old `start_blank` field, the same switch upside down, is not read:
       // a blob that carried it wanted the default this now is.
       state.edit_first = state.edit_first === true;
@@ -5617,7 +5620,7 @@ export function parsePreStage(raw) {
       state.magic = state.magic === true;
       state.magic_seed = Number.isInteger(state.magic_seed) && state.magic_seed >= 0
         ? state.magic_seed : null;
-      if (!Object.keys(PRESTAGE_EDITIONS).includes(state.edition)) {
+      if (!PRESTAGE_EDITIONS.includes(state.edition)) {
         state.edition = PRESTAGE_DEFAULT_EDITION;
       }
       state.turbo = parsePreStageTurbo(state.turbo);
@@ -5707,6 +5710,7 @@ export function serializePreStage(state) {
     // Store the selection explicitly so a changed default cannot change it.
     quality: state.quality,
     ...(state.ref_lora ? { ref_lora: state.ref_lora } : {}),
+    ...(state.ref_format ? { ref_format: state.ref_format } : {}),
     ...(state.ref_place ? { ref_place: state.ref_place } : {}),
     ...(state.ref_boost != null ? { ref_boost: state.ref_boost } : {}),
     // Only where the arch can do it now: Krea 2's switch stays set across an

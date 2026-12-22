@@ -9,7 +9,7 @@ Ideogram 4.0 is Ideogram's open-weights 9.3B text-to-image model, read through a
   - The trigger words of any active LoRA are put at the front of `high_level_description`, or at the front of prose.
   - `{a|b}` groups are resolved by the seed, inside a caption's strings too. The same group written twice gets the same choice.
   - Text that is one valid JSON object is used as the caption, with its keys put in the trained order. Any other text is prose, and is copied whole into the summary, the background and a single element.
-- It reads no pictures. A render with `from` is refused.
+- Pictures given with `from` are sent, any number of them, but the published weights ignore them. Only an edit version of the weights follows them.
 - There is no negative prompt and no weighting syntax.
 - make_picture takes at most 4,000 characters of text, JSON included.
 
@@ -91,7 +91,7 @@ It holds exactly one of `photo` (lens and camera look) and `art_style`. All keys
 
 - One person is one element: skin tone, hair, each visible garment with its colour, expression and gaze, pose, and one distinguishing feature.
 - **The cast.** Write @handle once, as the opening of that person's `desc`, and add only what this picture needs: pose, action, expression, place and what differs from their description. In `high_level_description` call them by their role ("a woman", "two riders"), because each further @handle writes the whole description in again. The node escapes the description, so the JSON stays valid.
-- A member with no description stops the render. Give them one first (change_cast).
+- A member with no description goes as their picture, which the published weights ignore, and with neither the render stops. Give them a description first (change_cast).
 - **Poses.** Name the pose as a whole in one phrase ("mid-stride", "sitting cross-legged"), and how the camera sees it. Do not describe limbs, joints or fingers one by one. Mention a hand only when what it holds matters.
 - **Expressions.** One clear expression, as what the mouth or the eyes do, and where the person looks.
 - **Several people.** One element each, each with its own place and action, so features and clothes do not swap.
@@ -110,7 +110,7 @@ It holds exactly one of `photo` (lens and camera look) and `art_style`. All keys
 
 - **Transparent background.** `background` is exactly `transparent background` and nothing else, and `high_level_description` contains the words `on a transparent background`.
 - **Blocked by safety filter.** A grey picture with that message is often a false alarm, mostly on prose. Write the caption in full and try again. If a full caption is blocked too, tell the person rather than rewording it to get past the filter.
-- **Changing a picture.** Not possible on 4.0. Make the picture again with the caption changed, or tell the person that Ideogram 4.6 edits pictures.
+- **Changing a picture.** change_picture runs, but the published 4.0 weights ignore the picture. Without an edit version of them, make the picture again with the caption changed, or tell the person that Ideogram 4.6 edits pictures.
 - **Shape.** Up to 6:1. Tall for a poster, cover or phone screen; wide for a banner or landscape; "film" for a still meant as a shot's frame.
 
 ## 9. Before you call make_picture

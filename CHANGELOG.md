@@ -6,6 +6,15 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Every image model takes references and edits a picture in place, with no limit on how many.** Krea 2 refused pictures
+without one of two named LoRAs, MOSS-Image and Ideogram 4.0 refused them outright, and the others stopped at three,
+nine or ten. All of that is gone, on the pre-stage, in the chat and for Stagehand. Any Krea 2 edit LoRA or checkpoint
+now works through ComfyUI's own reference input, and MOSS-Image has an **Edit LoRA layout** pill. Whether the pictures
+are followed is up to the weights: Krea 2 and MOSS-Image need an edit LoRA or checkpoint, and ComfyUI drops pictures on
+the published Ideogram 4.0 weights, so a cast member goes as their description there. Ideogram 4.6 shrinks pictures to
+fit its budget instead of refusing them. Sending a render **back** now attaches it as the picture to edit on every model
+but Ideogram 4.0. MiniMax H3 and LTX 2.5 video keep their limits.
+
 **Stagehand puts LoRAs on the pre-stage.** It could attach them only to the film, a shot or a cast member. Ask for one
 on the pre-stage and it goes on the stack there, where it can also be changed or taken off; **Undo what it did** covers
 it. Searching the LoRAs now names the pre-stage's image model too, so it can pick one that fits. The LoRA the

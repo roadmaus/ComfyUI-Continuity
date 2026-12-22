@@ -104,6 +104,5 @@ def manifest():
         "prompt": {
             "pipeline": "plain",
             "ordinal": "<Picture N>",
-            "max_refs": still.REFS_LIMIT,
         },
     }

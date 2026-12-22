@@ -424,8 +424,12 @@ check("krea2 reads references through an edit LoRA, with no layout to pick",
 check("...and names the two V2 LoRAs it reads them through",
       [kind for _, kind in krea["capabilities"]["refs"]["edit"]["kinds"]],
       ["identity", "general"])
-check("krea2 reference cap is the scene and subject slots",
-      krea["prompt"]["max_refs"], k2.REFS_LIMIT)
+for _name in sorted(set(registry.STILL_ARCHES.values())):
+    _still = manifest.describe(_name)
+    check(f"{_name} takes pictures, edits the first in place, and serves no cap",
+          ((_still["capabilities"].get("refs") or {}).get("edits_first"),
+           (_still["capabilities"].get("refs") or {}).get("edit_first"),
+           "max_refs" in _still["prompt"]), (True, ci.EDIT_FIRST_FIELD, False))
 check("krea2 canvas is the shared /16 grid",
       (krea["canvas"]["multiple"], krea["canvas"]["max_pixels"]),
       (ci.CANVAS_MULTIPLE, ci.MAX_PIXELS))
@@ -438,8 +442,8 @@ check("ideogram quality options are the preset table's",
       iwidgets["quality"]["options"], list(i4.IDEOGRAM_QUALITIES))
 check("ideogram cfg default is the template's",
       iwidgets["cfg"]["default"], i4.IDEOGRAM_CFG)
-check("ideogram reads no references",
-      (ideo["prompt"]["max_refs"], ideo["prompt"]["ordinal"]), (0, None))
+check("ideogram is wired for pictures its published weights drop, and says so",
+      (ideo["capabilities"]["refs"]["ignored"], ideo["prompt"]["ordinal"]), (True, "Picture N"))
 check("only the unconditional checkpoint is optional",
       [w["id"] for w in ideo["weights"] if not w.get("required", True)],
       ["uncond_model"])
@@ -475,8 +479,6 @@ check("flux2klein references are native and the first can be the one edited",
        klein["capabilities"]["refs"]["edits_first"],
        klein["capabilities"]["refs"]["edit_first"]),
       ([], False, True, ci.EDIT_FIRST_FIELD))
-check("flux2klein reference cap is the pack's own, not an encoder slot count",
-      klein["prompt"]["max_refs"], kl.REFS_LIMIT)
 check("flux2klein's matched encoder is the text-only cut, and that is declared",
       kl.REFS_NEED_VISION, False)
 check("flux2klein canvas is the shared /16 grid",
@@ -510,8 +512,6 @@ check("qwen21 references are native and the first can be the one edited",
 check("qwen21 has no editions and no native-control table — one release",
       ("editions" in qwen21["capabilities"]["refs"],
        "native_control" in qwen21["capabilities"]["refs"]), (False, False))
-check("qwen21 reference cap is the official workflow's ten, served to the UI",
-      (qwen21["prompt"]["max_refs"], q21.REFS_LIMIT), (10, 10))
 check("qwen21 cites pictures the way its tokenizer spells them",
       (q21.REFS_CITATION, qwen21["prompt"]["ordinal"]), ("<image{n}>", "<image N>"))
 check("qwen21 canvas is the shared /16 grid",
@@ -611,9 +611,10 @@ check("moss weight slots are the family's fields — one DiT, no turbo file",
       [w["id"] for w in moss["weights"]], ["model", "clip", "vae"])
 check("moss decodes with the Flux 2 VAE and loads its encoder as moss_image",
       (ms.VAE_KIND, ms.CLIP_TYPE), ("flux2", "moss_image"))
-check("moss offers no turbo pill and reads no pictures",
-      ("turbo" in moss["capabilities"], "refs" in moss["capabilities"],
-       ms.TAKES_REFS, moss["prompt"]["max_refs"]), (False, False, False, 0))
+check("moss offers no turbo pill, and the layouts its edit LoRAs come in",
+      ("turbo" in moss["capabilities"], moss["capabilities"]["refs"]["methods"],
+       moss["capabilities"]["refs"]["default_method"]),
+      (False, list(ms.EDIT_FORMATS), ms.DEFAULT_EDIT_FORMAT))
 check("moss is a still family on the pill",
       (registry.STILL_ARCHES.get("moss"), "moss" in ci.ARCHES), ("moss", True))
 
@@ -663,9 +664,7 @@ check("h3still is its own arch beside the pill's frozen \"minimax\"",
 check("h3still loads one H3 checkpoint, H3's encoder and the *video* VAE",
       ([w["id"] for w in h3st["weights"]], h3s.VAE_KIND, h3s.CLIP_TYPE),
       (["model", "clip", "vae"], "h3_video", h3slots.CLIP_TYPE))
-check("h3still reads as many pictures as H3 does, cited H3's way",
-      (h3s.REFS_LIMIT, h3s.REFS_CITATION, h3st["prompt"]["max_refs"]),
-      (grammar.of("h3").max_images, "<Picture {n}>", grammar.of("h3").max_images))
+check("h3still cites pictures H3's way", h3s.REFS_CITATION, "<Picture {n}>")
 check("h3still keeps saved references in H3's space, with no ledger row of its own",
       (registry.REFMOD["h3still"]["space"], registry.REFMOD["h3"]["space"],
        "refmod" in h3st["capabilities"]), ("h3_video", "h3_video", False))
@@ -765,9 +764,13 @@ check("...engages on a merged checkpoint with no LoRA",
 check("...and engages with one", _h3s_refusal(
     {"turbo": {"h3still": {"on": True, "lora": "minimax_h3_turbo_v4_step600_ema.safetensors"}}}),
     None)
-check("a tenth picture is refused in the family's words",
-      h3s.REFS_LIMIT_REASON in (_h3s_refusal(
-          {"refs": [{"filename": f"{n}.png"} for n in range(10)]}) or ""), True)
+_crowd = h3s.compile_still({"arch": "h3still", "prompt": "all of them",
+                            "refs": [{"filename": f"{n}.png", "handle": f"img-{n}"}
+                                     for n in range(30)]}, _size)
+_shot = _pkg.compile.compile_segment(h3s.segment_payload(_crowd), image_size_lookup=_size)
+check("thirty pictures go through H3's own request, past a shot's nine",
+      (len(_crowd.refs), len(_shot.payload.ref_images if hasattr(_shot, "payload") else _shot.ref_images)),
+      (30, 30))
 
 # ---- Flux 3 Klein -------------------------------------------------------------
 
@@ -780,10 +783,10 @@ check("flux3klein weight slots are the family's fields — one DiT, no turbo fil
       [w["id"] for w in klein3["weights"]], ["model", "clip", "vae"])
 check("flux3klein decodes with the Flux 2 VAE and loads its encoder as flux3",
       (f3.VAE_KIND, f3.CLIP_TYPE), ("flux2", "flux3"))
-check("flux3klein has no turbo pill and reads up to ten pictures natively",
+check("flux3klein has no turbo pill and reads pictures natively",
       ("turbo" in klein3["capabilities"], klein3["capabilities"]["refs"]["needs_lora"],
-       klein3["capabilities"]["refs"]["edits_first"], klein3["prompt"]["max_refs"],
-       f3.REFS_NEED_VISION), (False, False, True, 10, False))
+       klein3["capabilities"]["refs"]["edits_first"],
+       f3.REFS_NEED_VISION), (False, False, True, False))
 check("flux3klein is a still family on the pill, beside Flux 2 Klein",
       (registry.STILL_ARCHES.get("flux3klein"), "flux3klein" in ci.ARCHES,
        registry.FAMILIES.index("flux3klein") - registry.FAMILIES.index("flux2klein")),

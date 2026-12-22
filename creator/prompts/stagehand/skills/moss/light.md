@@ -1,6 +1,6 @@
 # MOSS-Image (light)
 ## Form
-make_picture's text is the whole prompt. Write it in English prose, as one long caption of the finished picture: the medium or style first, then the composition and framing, the subject and what it is doing, the setting, the light, the materials and the palette. MOSS was trained on long, detailed captions and runs at a guidance that suits long prompts, so a full paragraph renders better than a short line. Spend that length on the setting, light, materials, palette and any text, not on the subject's body. MOSS reads no pictures: `from` gives it nothing, so everything it should draw is said in words.
+make_picture's text is the whole prompt. Write it in English prose, as one long caption of the finished picture: the medium or style first, then the composition and framing, the subject and what it is doing, the setting, the light, the materials and the palette. MOSS was trained on long, detailed captions and runs at a guidance that suits long prompts, so a full paragraph renders better than a short line. Spend that length on the setting, light, materials, palette and any text, not on the subject's body. The published checkpoints draw from words alone. Pictures given with `from` are sent, but only an edit LoRA or edit checkpoint follows them.
 
 ## Required
 - Every word that should appear in the picture is written in quotation marks, exactly as it should read: same language, spelling, capitals and punctuation. Say what it is written on, where it sits, and how it is lettered.

@@ -2579,14 +2579,16 @@ class Room {
         }),
       }, [icon("image", 14), el("span", { text: t(S.PRESTAGE_ARCH_LABEL[arch]) }),
           pinCount(STILL_ARCHES[arch])].filter(Boolean)),
-      // Only where the image model cannot read a cited picture: a model that
-      // edits its own pictures has nothing to hand off, and the pill would be
-      // a choice about nothing. "" is the pack's default edit family where
-      // the disk is complete for it, else whichever is — decided on the
-      // server per turn (`chat.pick_edit_family`), and said here by name.
-      !EDIT_ARCHES.includes(arch) && EDIT_ARCHES.length > 0 && el("button", {
+      // Only where the image model reads a cited picture through an edit LoRA
+      // or an edit checkpoint: one whose own weights edit has nothing to hand
+      // off, and the pill would be a choice about nothing. Picking the image
+      // model itself keeps its pictures on it. "" is the pack's default edit
+      // family where the disk is complete for it, else whichever is, else the
+      // image model — decided on the server per turn (`chat.pick_edit_family`),
+      // and said here by name.
+      S.PRESTAGE_REFS[arch]?.needsLora && el("button", {
         class: "mmc-ch-pill",
-        title: t("Which model changes a picture you cite, since the image model cannot read one."),
+        title: t("Which model changes a picture you cite. The image model does it with an edit LoRA or an edit checkpoint; pick it here to keep the picture on it."),
         onclick: (event) => openChoicePopover(event.currentTarget, {
           title: t("Edits with"),
           options: ["", ...EDIT_ARCHES], value: edit,

@@ -67,7 +67,9 @@ CLIP_TYPE = "qwen_image"
 # to the encoder as vision tokens *and* VAE-encodes it into the conditioning's
 # reference latents, and the DiT splices each latent into the sequence where
 # its `<imageN>` stood. No adapter to add first — the base weights read them.
-TAKES_REFS = True
+# The official template stops at ten pictures and core's node at sixteen
+# sockets; neither is the model's, so past the sockets `manypictures` hands the
+# same encoder the rest.
 
 # What to call them — an edit family's noun. `Picture 1` is the thing the
 # instruction is about, read for what is in it, and "style reference" would
@@ -80,14 +82,6 @@ REFS_NOUN = ("picture", "pictures")
 # encoder writes and means nothing to this one. `compile_image._cite_refs`
 # reads this where a family declares it.
 REFS_CITATION = "<image{n}>"
-
-# How many. The encoder node grows to sixteen slots; the official template says
-# ten and stops there, and so does this pack: every picture is another latent
-# the DiT attends over at every step, and ten is already a contact sheet.
-REFS_LIMIT = 10
-REFS_LIMIT_REASON = ("ten is where the official Qwen Image 2.1 workflow stops — "
-                     "every picture is another latent the model attends over "
-                     "at every step")
 
 # An edit in place is a picture being changed, so `Picture 1` decides the
 # canvas when the blob asks (`edit_first`) — the shared compile promotes it to
@@ -158,11 +152,6 @@ def plan(data):
     if turbo.get("on") and not turbo.get("lora"):
         raise CompileError(TURBO_NEEDS_LORA)
     return "model", {}
-
-
-def max_refs(data):
-    """`(references this render may carry, why)` — see `REFS_LIMIT`."""
-    return REFS_LIMIT, REFS_LIMIT_REASON
 
 
 def _encoder_size(resolution, ratio):
@@ -266,18 +255,18 @@ def emit_control(graph, payload, weights, model, vae):
 def emit_graph(graph, payload, sampling, weights, clip, vae, model, unique_id,
                filename_prefix):
     """The sampler branch over the shared prologue's loaders."""
-    from ... import render_image
+    from ... import manypictures, render_image
 
     # One encoder node for both kinds of render. With no pictures the `vae`
     # goes unread and the node encodes the sentence on the text-to-image
     # template; with pictures it resizes each to the canvas's budget, reads
     # it through the vision tower and VAE-encodes it into the reference
     # latents — the pair the weights were trained on.
-    images = {f"images.image_{i + 1}": render_image.load_picture(graph, payload, f"ref:{i}", name)
-              for i, name in enumerate(payload.refs)}
-    encoded = graph.node("TextEncodeQwenImage21", clip=clip, prompt=payload.prompt,
-                         negative_prompt="", vae=vae,
-                         resolution=payload.ref_resolution, **images)
+    pictures = [render_image.load_picture(graph, payload, f"ref:{i}", name)
+                for i, name in enumerate(payload.refs)]
+    encoded = manypictures.emit(graph, "TextEncodeQwenImage21", pictures, clip=clip,
+                                prompt=payload.prompt, negative_prompt="", vae=vae,
+                                resolution=payload.ref_resolution)
     # The node encodes the negative whether or not the row will read it —
     # the official graph's own cost, and at cfg 1 the sampler never evaluates
     # it. Wired rather than zeroed so that at a real CFG the unconditional is

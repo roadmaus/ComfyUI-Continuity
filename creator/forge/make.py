@@ -23,10 +23,9 @@ made on 2.1 needs no matting (§6.1). A family without alpha draws an opaque
 picture, which the build refuses as it refuses an opaque import
 (`matte.opaque`); the take says so the moment it lands rather than at export.
 
-**A family that cannot read the style's pictures** refuses the render in its
-own words (Krea 2 reads references only through a reference LoRA). The forge
-does not drop them quietly — that would be an asset made without the look the
-project says it has — so the recipe says `style_references: false` instead.
+**The style's pictures go to whatever family makes the asset.** Each takes
+them; how well it follows them is its weights' business (Krea 2 wants an edit
+LoRA). An asset better made without them says `style_references: false`.
 
 **A set is one render per name**, every one on the asset's seed and its style,
 so the set shares a look without needing a grid the model has to lay out
@@ -244,7 +243,7 @@ def start(host, base, project_name, names=None, missing=False, stale=False, dry_
     one asset that cannot be made queues nothing. Assets picked by `missing`
     or `stale` that cannot be made are skipped and said, so one sound in a
     plan does not stop the pictures. A render the render route refuses (a
-    family that cannot read the style's pictures, a missing weight) fails its
+    missing weight, a picture that is gone) fails its
     take with that sentence and the rest go on: the refusal is about that
     asset, not the batch.
 

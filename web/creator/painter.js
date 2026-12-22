@@ -50,9 +50,7 @@ const outputName = (saved) => `${saved.subfolder ? `${saved.subfolder}/` : ""}${
  * What a pre-stage node can be asked for. -> null where there is no node or it
  * has no body yet.
  *
- * `label` is its model's name and `family` its family id; `maxPictures` how many pictures it reads beside
- * the words, 0 on one that reads none; `edits` whether it can change a picture
- * in place; `magic` whether its render rewrites the prompt itself (Ideogram
+ * `label` is its model's name and `family` its family id; `magic` whether its render rewrites the prompt itself (Ideogram
  * 4.6's magic prompt), null on a model without that switch; `prompt` what its
  * prompt reads now and `refined` the refiner's rewrite of it, or null; `refs` the pictures loaded into
  * it and `subjects` its cast; `loras` the LoRAs on it and `turboLora` the one
@@ -70,12 +68,9 @@ export function painterOf(node) {
   if (!body?.state) return null;
   const id = String(node.id);
   const own = () => body.state;
-  const reads = () => (S.PRESTAGE_REFS[own().arch]?.reads ? S.preStageMaxRefs(own()) : 0);
   return {
     get label() { return labelOf(own().arch); },
     get family() { return familyIdOf(own().arch); },
-    get maxPictures() { return reads(); },
-    get edits() { return Boolean(S.PRESTAGE_REFS[own().arch]?.editFirst) && reads() > 0; },
     get magic() { return S.PRESTAGE_MAGIC[own().arch] ? own().magic === true : null; },
     get aspect() { return own().aspect; },
     get prompt() { return own().prompt ?? ""; },

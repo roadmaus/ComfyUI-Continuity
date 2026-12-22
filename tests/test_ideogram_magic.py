@@ -184,8 +184,7 @@ check("and across seeds both alternatives come up", seen, {"A fox at dawn.", "A 
 
 LEDGER = [{"handle": "img-1", "kind": "still", "filename": "a.png", "text": "x"}]
 ANNA = [{"name": "anna", "takes": "person", "from": ["img-1"], "description": "red coat"}]
-RAIL = {"still_arch": "ideogram4", "still_family": "ideogram4", "aspect": "",
-        "still_pictures": {"takes": False, "refusal": "no pictures"}}
+RAIL = {"still_arch": "ideogram4", "still_family": "ideogram4", "aspect": ""}
 action = chat.validate({"act": "render", "kind": "still", "prompt": "@anna at dusk"},
                        LEDGER, cast=["anna"])
 check("the magic prompt is given the member as words, never a name",

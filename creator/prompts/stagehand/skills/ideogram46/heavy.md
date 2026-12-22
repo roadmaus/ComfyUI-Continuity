@@ -19,7 +19,7 @@ Ideogram 4.6 Dev is Ideogram 4.0's 9.3B model retrained to read pictures, to cha
 - Cite them as "image 1", "image 2", in lowercase. That is how Ideogram's own captions do it.
 - **Numbering.** change_picture's picture is image 1. make_picture's `from` pictures are numbered in their order. Cast pictures come after them; write those as @handle and let the node number them.
 - **change_picture** renders at image 1's own size and shape, so no change of shape is possible there. **make_picture with `from`** draws a new picture in the shape of `aspect`, using the pictures as references. Use it to combine pictures or to reframe one.
-- **Sizes.** Each picture must be 256 to 8192 px a side and no longer than 6:1. All of them together can be about 21 megapixels: five at 2048×2048. A render past that is refused, and the message says how many fit.
+- **Sizes.** Each picture must be 256 to 8192 px a side and no longer than 6:1. There is no limit on how many. All of them together share about 21 megapixels (five at 2048×2048); past that the node makes them smaller to fit, so many pictures each keep less detail.
 
 ## 3. The image caption (no pictures)
 

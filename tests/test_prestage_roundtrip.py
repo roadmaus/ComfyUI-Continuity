@@ -67,8 +67,8 @@ for (const [name, refs] of Object.entries({
   out[name].after = payload(state);
   out[name].source = S.preStageSource(state);
 }
-// A full pool made only of protected pictures cannot take a new plain one.
-// Refuse without changing claims, files, or reference count.
+// A pool made only of protected pictures takes a new plain one in front, with
+// every claim and file as it was.
 {
   const state = make({ arch: "qwenedit", edition: "2511",
     refs: [castRef, guide, { handle: "ref-3", filename: "ben.png" }],
@@ -78,7 +78,6 @@ for (const [name, refs] of Object.entries({
   out.fullProtected = { before: payload(state) };
   host.takeBack("new.png [output]");
   out.fullProtected.after = payload(state);
-  out.fullProtected.notice = host.editor.notice ?? null;
 }
 // An explicit init still owns partial denoise; reuse replaces that init,
 // rather than leaving an old image in charge of the new result's canvas.
@@ -114,13 +113,11 @@ for (const quality of S.PRESTAGE_IDEOGRAM_QUALITIES) {
     payload: payload(state), restored: S.parsePreStage(S.serializePreStage(state)).quality };
 }
 out.legacyQuality = S.parsePreStage(JSON.stringify({ arch: "ideogram4" })).quality;
-// Reaching the ordinary cap shows the refusal rather than throwing.
+// No count is dropped on the way through a commit.
 {
-  const host = editor(make({ arch: "qwenedit", edition: "2511",
-    refs: [1, 2, 3].map(n => ({ handle: `ref-${n}`, filename: `p${n}.png` })) }));
-  try { await host.addRefs(); }
-  catch (error) { out.capError = `${error.name}: ${error.message}`; }
-  out.capNotice = host.notice ?? null;
+  const state = make({ arch: "moss", ref_format: "Moss-Image-Edit",
+    refs: Array.from({ length: 40 }, (_, n) => ({ handle: `ref-${n + 1}`, filename: `p${n}.png` })) });
+  out.many = payload(S.parsePreStage(S.serializePreStage(state)));
 }
 console.log(JSON.stringify(out));
 '''
@@ -174,10 +171,10 @@ check("explicit init keeps partial denoise but uses the new output",
       compile_image(got["explicitInit"]).init, {"filename": "new.png [output]", "denoise": 0.35})
 check("explicit init preserves the reference pool", got["explicitInit"]["refs"][0]["filename"],
       "portrait.png")
-check("a full protected pool is not overwritten or overfilled", got["fullProtected"]["after"],
-      got["fullProtected"]["before"])
-check("a full protected pool explains the refusal",
-      "At most 3" in (got["fullProtected"]["notice"] or ""), True)
+check("a pool of protected pictures takes the new one in front, the rest untouched",
+      ([r["filename"] for r in got["fullProtected"]["after"]["refs"]][0],
+       got["fullProtected"]["after"]["refs"][1:]),
+      ("new.png [output]", got["fullProtected"]["before"]["refs"]))
 
 live = compile_image(got["framing"]["live"])
 for path in ("saved", "reopened"):
@@ -196,6 +193,6 @@ for quality, row in got["qualities"].items():
           compile_image(row["payload"], pkg.ideogram4_still).schedule["steps"], row["expectedSteps"])
 check("old blobs still receive the family's current quality default", got["legacyQuality"],
       pkg.ideogram4_still.DEFAULT_IDEOGRAM_QUALITY)
-check("reference cap does not throw", got.get("capError"), None)
-check("reference cap explains the refusal", "At most 3" in (got["capNotice"] or ""), True)
+check("forty references and a layout pick survive a commit",
+      (len(got["many"]["refs"]), got["many"]["ref_format"]), (40, "Moss-Image-Edit"))
 passed("all PreStage picture-action and serialization regressions passed")

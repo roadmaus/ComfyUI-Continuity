@@ -4,7 +4,8 @@ branch.
 The shared flow — prompt, triggers, the init image, the /16 canvas — is
 `compile_image.compile_prestage` and `render_image.emit`, which take this
 module as the `family` and read the declarations below. What stays here is
-what only MOSS-Image knows: it reads no pictures; its unconditional pass runs
+what only MOSS-Image knows: it reads pictures through an edit LoRA, in the
+layout that LoRA was trained with (`EDIT_FORMATS`); its unconditional pass runs
 with one layer skipped, which is the model card's guidance rather than a
 tuning of ours; and its text encoder has to be a file core can recognise,
 which not every published cut is (`check_clip`).
@@ -18,6 +19,7 @@ reads and not what core's does, so copied onto core's model it would hand
 every block a timestep a thousand times too large.
 """
 
+import re
 import sys
 
 ARCH = "moss"
@@ -40,14 +42,34 @@ VAE_KIND = "flux2"
 # type — the chat template with an open think block, last hidden state.
 CLIP_TYPE = "moss_image"
 
-# Text-to-image only — the card's pipeline has no image input, and core's
-# model reads no reference conditioning. Refused rather than dropped, as on
-# Ideogram.
-TAKES_REFS = False
-REFS_REFUSAL = (
-    "MOSS-Image draws from the prompt alone and reads no pictures — switch "
-    "the model pill to an edit family, or clear the references"
-)
+# What an attached picture is called. The card's weights are text to image;
+# what reads a picture is an edit LoRA on the stack, or a checkpoint with one
+# merged in, and neither is something this pack can tell from a filename — so
+# the pictures are wired whatever is loaded.
+REFS_NOUN = ("picture", "pictures")
+
+# `Picture 1` can be the picture changed: it sets the canvas, and the latent
+# starts empty because the picture arrives as a reference (`emit_graph`).
+EDITS_FIRST_REF = True
+
+# The node the pictures go through, and how an edit LoRA was trained to see
+# them — core's own three names. ai-toolkit's layout shows each picture to the
+# text encoder and to the DiT; its `kv_cache` option decides whether the
+# pictures also attend to the image being made. Moss-Image-Edit's shows them to
+# the DiT alone. Nothing in a LoRA file says which, so the blob may
+# (`EDIT_FORMAT_FIELD`), and a filename that names the second is taken at its
+# word where the blob does not.
+EDIT_NODE = "TextEncodeMOSSImageEdit"
+EDIT_FORMATS = ("ai-toolkit", "ai-toolkit (kv_cache off)", "Moss-Image-Edit")
+DEFAULT_EDIT_FORMAT = EDIT_FORMATS[0]
+EDIT_FORMAT_FIELD = "ref_format"
+EDIT_FORMAT_HINTS = (("moss-image-edit", "Moss-Image-Edit"),)
+# Which of them put the pictures in front of the text encoder.
+VISION_FORMATS = EDIT_FORMATS[:2]
+
+# Each picture's working size before it is encoded: the edit node reads what it
+# is given ("scale them first"), and the weights were trained around 1 MP.
+REFS_MEGAPIXELS = 1.0
 
 # The tell core's Qwen3.5 detection reads (`sd.detect_te_model`), with and
 # without the `model.` in front of it. Some community repacks of the MOSS
@@ -75,9 +97,50 @@ MOSS_BASE = {"steps": 50, "cfg": 3.0, "sampler_name": "euler", "scheduler": "sim
 def plan(data):
     """The blob's arch-specific decisions -> (checkpoint field, schedule).
 
-    Nothing to decide: one checkpoint, and the schedule is core's detection.
+    One checkpoint, and the schedule is core's detection. What rides along is
+    the edit LoRA's picture layout where the blob names one.
     """
-    return "model", {}
+    from ...compile import CompileError
+
+    chosen = data.get(EDIT_FORMAT_FIELD)
+    if chosen is None:
+        return "model", {}
+    if chosen not in EDIT_FORMATS:
+        raise CompileError(f"unknown MOSS-Image edit format {chosen!r} — "
+                           f"{', '.join(EDIT_FORMATS)}")
+    return "model", {EDIT_FORMAT_FIELD: chosen}
+
+
+def edit_format(payload):
+    """The layout this render's pictures are encoded in: the blob's, else the
+    one a LoRA on the stack is named after, else ai-toolkit's."""
+    chosen = payload.schedule.get(EDIT_FORMAT_FIELD)
+    if chosen:
+        return chosen
+    for entry in payload.loras:
+        name = re.sub(r"[\s_.-]+", "-", entry["name"].lower())
+        for needle, layout in EDIT_FORMAT_HINTS:
+            if needle in name:
+                return layout
+    return DEFAULT_EDIT_FORMAT
+
+
+def refs_need_vision(payload):
+    """Whether this render shows its pictures to the text encoder at all — see
+    `render_image.check_vision`."""
+    return edit_format(payload) in VISION_FORMATS
+
+
+def require_edit():
+    """Refuse pictures on a core without the node that encodes them."""
+    import nodes
+
+    if EDIT_NODE not in nodes.NODE_CLASS_MAPPINGS:
+        raise ValueError(
+            "This ComfyUI cannot show MOSS-Image a picture yet (no "
+            f"{EDIT_NODE} node). Update ComfyUI and restart, or take the "
+            "pictures off."
+        )
 
 
 def require_support():
@@ -125,22 +188,42 @@ def check_clip(path, filename):
 def emit_graph(graph, payload, sampling, weights, clip, vae, model, unique_id,
                filename_prefix):
     """The sampler branch over the shared prologue's loaders."""
-    from ... import render_image
+    from ... import manypictures, render_image
 
-    positive = graph.node("CLIPTextEncode", clip=clip, text=payload.prompt).out(0)
+    if payload.refs:
+        require_edit()
+        # resolution_steps is always sent: it is required on current cores and
+        # a prompt that omits it gets no default. 16 is the canvas's own snap.
+        pictures = [graph.node("ImageScaleToTotalPixels",
+                               image=render_image.load_picture(graph, payload, f"ref:{i}", name),
+                               upscale_method="lanczos", megapixels=REFS_MEGAPIXELS,
+                               resolution_steps=16).out(0)
+                    for i, name in enumerate(payload.refs)]
+
+        def encode(text):
+            return manypictures.emit(graph, EDIT_NODE, pictures, clip=clip, vae=vae,
+                                     prompt=text, edit_format=edit_format(payload),
+                                     image_strength=1.0).out(0)
+    else:
+        def encode(text):
+            return graph.node("CLIPTextEncode", clip=clip, text=text).out(0)
+
+    positive = encode(payload.prompt)
     if sampling.cfg == 1.0:
         # The sampler never evaluates the unconditional at cfg 1, so neither
         # the empty-prompt encode nor the layer skip below would be read.
         negative = graph.node("ConditioningZeroOut", conditioning=positive).out(0)
     else:
-        # The card's negative is the empty prompt, encoded — not a zeroed copy.
-        negative = graph.node("CLIPTextEncode", clip=clip, text="").out(0)
+        # The card's negative is the empty prompt, encoded — not a zeroed copy —
+        # and on an edit it is shown the same pictures.
+        negative = encode("")
         model = graph.node("SkipLayerGuidanceDiTSimple", model=model,
                            double_layers="", single_layers=UNCOND_SKIP_LAYERS,
                            start_percent=0.0, end_percent=1.0).out(0)
 
     latent, denoise = render_image.emit_latent(graph, payload, vae,
-                                               "EmptyFlux2LatentImage")
+                                               "EmptyFlux2LatentImage",
+                                               promoted_empty=True)
     sampled = graph.node(
         "KSampler", model=model, positive=positive, negative=negative,
         latent_image=latent, seed=sampling.seed, steps=sampling.steps,

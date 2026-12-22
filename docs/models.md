@@ -127,9 +127,12 @@ From [Comfy-Org/Krea-2](https://huggingface.co/Comfy-Org/Krea-2):
 
 ### References: Krea 2 Edit V2
 
-Krea 2 reads an attached picture only through one of the two
+Krea 2 follows an attached picture through an edit LoRA or an edit checkpoint.
+The pack knows the two
 [Krea 2 Edit V2](https://huggingface.co/conradlocke/krea2-identity-edit)
-LoRAs, in `loras`:
+LoRAs by name and wires them as they were trained. Any other edit LoRA goes
+through ComfyUI's own reference input, in the layout ai-toolkit trains; one
+trained there with `kv_cache` on may follow the pictures less well. In `loras`:
 
 | LoRA | File | What it does |
 |---|---|---|
@@ -139,25 +142,25 @@ LoRAs, in `loras`:
 The `_r128` and `_r64` low-VRAM cuts work the same. Use one per task: the two
 together at full strength render noise, so the pre-stage refuses that and
 suggests about 0.6 each. The v1 and v1.1 files were trained on an older
-reference geometry and are refused; v1.2 still reads.
+reference geometry and are read on that one.
 
 Nothing else to install: the nodes the LoRAs were trained with
 ([ComfyUI-Krea2Edit](https://github.com/lbouaraba/comfyui-krea2edit), 2.0.0)
 are built into the pack.
 
-- **Two pictures at most.** With two, the first is the scene and the second
-  the person. The prompt cites them as `image 1` and `image 2`, the way the
+- **Trained on one or two pictures.** You can attach more, with less certain
+  results. The first is the scene and the last the person. The prompt cites them as `image 1` and `image 2`, the way the
   model card writes them.
 - **Placement and likeness** sit beside the adapter pill. *Beside* keeps who
   the person is and lets the photo's framing go; *pinned* keeps the layout, for
   edits and face-locked portraits. Likeness is how hard the render holds to the
   picture. Both start at the card's numbers for the LoRA: Identity Edit beside
   at 2 (2.5 with a scene, the scene pinned), General Edit pinned at 4.
-- **Edit in place** is offered while General Edit reads the pictures: click
+- **Edit in place** works with any of them, best with General Edit: click
   the first picture's label and the canvas becomes that picture.
-- **Turbo at 8 steps** is the card's fast path for both. Removals need RAW, and
-  a removal asked of Turbo is refused (the card's row is 20 steps at cfg 3).
-- **2 MP at most** while references are attached; the LoRAs were not trained
+- **Turbo at 8 steps** is the card's fast path for both. Removals need RAW;
+  Turbo tends to redraw what it was asked to remove (the card's row is 20 steps at cfg 3).
+- **Stay at 2 MP or under** with references attached; the LoRAs were not trained
   past it.
 
 The weights are free for personal and non-commercial use; commercial use

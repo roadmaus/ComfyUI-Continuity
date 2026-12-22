@@ -125,6 +125,5 @@ def manifest():
             # labels, which the model reads as ordinary language.
             "pipeline": "plain",
             "ordinal": "Picture N",
-            "max_refs": still.REFS_LIMIT,
         },
     }

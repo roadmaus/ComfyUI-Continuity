@@ -154,6 +154,5 @@ def manifest():
             # tokenizer itself writes in front of each picture.
             "pipeline": "plain",
             "ordinal": "<image N>",
-            "max_refs": still.REFS_LIMIT,
         },
     }

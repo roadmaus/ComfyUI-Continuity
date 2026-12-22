@@ -111,13 +111,19 @@ def manifest():
                       "checkpoint": False,
                       # The LoRA names a headless render takes for it (`creator/headless.py`).
                       "hints": {"family": r"ideogram|turbotime"}},
+            # Wired like Ideogram 4.6's. The published 4.0 weights ignore them
+            # (`declare.REFS_IGNORED`), which `ignored` tells the frontend to say.
+            "refs": {"methods": [], "default_method": None,
+                     "needs_lora": True, "edits_first": True,
+                     "noun": list(still.REFS_NOUN),
+                     "edit_first": compile_image.EDIT_FIRST_FIELD,
+                     "ignored": declare.REFS_IGNORED},
         },
         "prompt": {
-            # Written as prose, no reference conditioning of any kind; the
-            # compile wraps it into the model's JSON caption (`still.format_prompt`).
+            # Written as prose; the compile wraps it into the model's JSON
+            # caption (`still.format_prompt`).
             "pipeline": "plain",
-            "ordinal": None,
-            "max_refs": 0,
+            "ordinal": "Picture N",
             # The chat can have Ideogram's own magic prompt write the caption
             # instead (`magic.py`); the switch is the room's, this says the
             # family is one it applies to.

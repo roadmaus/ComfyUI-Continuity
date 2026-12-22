@@ -58,11 +58,17 @@ with `--disable-dynamic-vram`
 fp8 only speeds up sampling on cards with hardware fp8 matmul (RTX 40-series
 and later). On older cards it still halves the checkpoint's memory.
 
-### References refused on Ideogram 4.0
+### References do nothing on Ideogram 4.0
 
-Ideogram reads no reference conditioning, and a render that silently ignored
-your images would be worse than one that says so. Switch the model pill to
-another stills family, or clear the references.
+The published weights have no input for pictures, so ComfyUI drops them; the
+log says so when it happens. They work with an edit version of the weights.
+Otherwise switch the model pill to Ideogram 4.6 or another stills family.
+
+### References do little on Krea 2 or MOSS-Image
+
+Both follow pictures through an edit LoRA or an edit checkpoint. Without one
+the pictures are sent and the model may ignore them. On MOSS-Image, check the
+**Edit LoRA layout** pill too: it has to match how the LoRA was trained.
 
 ### References do nothing on LTX 2.5
 

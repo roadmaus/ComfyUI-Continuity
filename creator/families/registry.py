@@ -135,6 +135,10 @@ REFMOD = {module.ID: getattr(module, "REFMOD", None) for module in DECLARED}
 # two. MiniMax H3 Still is the one that does, and reads H3's.
 CAST_AS = {module.ID: getattr(module, "CAST_AS", module.ID) for module in DECLARED}
 
+# The families whose published weights drop an attached picture.
+REFS_IGNORED = frozenset(module.ID for module in DECLARED
+                         if getattr(module, "REFS_IGNORED", False))
+
 # What each family's files are called. The folder they land in is the family id
 # and the tree is `outputs.py`'s; this is the stem every file in it is numbered
 # off. See `h3/declare.py` for why it is declared rather than lowercased off ID.
@@ -172,8 +176,8 @@ DEFAULT_STILL_ARCH = "krea2"
 # permanent: it is what "the video node" meant when there was only one answer.
 DEFAULT_VIDEO = "h3"
 
-# The family a cited picture is changed on when the still family cannot read
-# one and more than one family could: the chat's *Edits* choice before anybody
+# The family a cited picture is changed on when the still family has nothing on
+# disk that edits and more than one family could: the chat's *Edits* choice before anybody
 # has made it. A product choice, like the two above — Flux 2 Klein because it
 # is the smaller of the two edit families and edits from pictures natively —
 # and only a preference: `chat.pick_edit_family` takes the rail's own choice
@@ -185,6 +189,12 @@ def cast_family(family):
     """The family whose cast rows `family` reads — see `CAST_AS`. An id this
     install does not know is its own, as `subjects._parse_wears` keeps it."""
     return CAST_AS.get(family, family)
+
+
+def refs_ignored(family):
+    """Whether `family`'s published weights are known to drop an attached
+    picture — `declare.REFS_IGNORED`, Ideogram 4.0's."""
+    return family in REFS_IGNORED
 
 
 def rules(family):

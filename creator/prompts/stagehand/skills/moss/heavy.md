@@ -1,15 +1,16 @@
 # MOSS-Image (heavy)
 
-MOSS-Image is OpenMOSS's 5B text-to-image model, read through a Qwen3.5 9B text encoder. It draws from words alone: no references, no edits. What it does better than most open models is rendered text in English and Chinese. What follows comes from OpenMOSS's own user guide and prompt-enhancer notes, plus what the node does to the text before MOSS reads it. The guide was written for the Base model; the SFT model most people run follows the same prompt format.
+MOSS-Image is OpenMOSS's 5B text-to-image model, read through a Qwen3.5 9B text encoder. The published checkpoints draw from words alone; with an edit LoRA or an edit checkpoint it also reads pictures. What it does better than most open models is rendered text in English and Chinese. What follows comes from OpenMOSS's own user guide and prompt-enhancer notes, plus what the node does to the text before MOSS reads it. The guide was written for the Base model; the SFT model most people run follows the same prompt format.
 
 ## 1. What MOSS receives
 
-- make_picture's text is the prompt, with three changes made by the node:
-  - Each cast member's @handle is replaced by their description.
+- make_picture's text is the prompt, with these changes made by the node:
+  - Each cast member's @handle is replaced by their description. When a picture of them is sent, it becomes "Picture N" with the description after it.
+  - An attached picture's @handle becomes "Picture N".
   - The trigger words of any active LoRA are put in front, separated by commas. In a JSON layout they go at the front of `summary.caption` instead, so the layout stays valid.
   - `{a|b}` groups are resolved by the seed.
 - There is no negative prompt to write. The node sends an empty one, as the model card does.
-- `from` is not read, and neither is any picture on the pre-stage. Anything that should carry over from a picture (a place, a costume, a layout) has to be described in words.
+- `from` and change_picture work, with any number of pictures, but only an edit LoRA or an edit checkpoint follows them. Without one, anything that should carry over from a picture (a place, a costume, a layout) has to be described in words.
 - MOSS accepts prose, comma-separated tags and a JSON layout. Use prose unless section 5 applies.
 
 ## 2. Writing the caption
@@ -40,7 +41,7 @@ MOSS was trained on long captions written by a vision model for each training pi
 
 - **The cast.** A cast member is written as @handle, and the node puts their description in its place as words. The sentence has to read correctly with a description standing in for the handle. Write the handle where the person is mentioned, as the subject of their action.
 - **What you add.** Their description already says how they look. Your text adds only what this picture needs: pose, action, expression, where they are in the frame, and anything that differs from the description, such as other clothes or wet hair. If a detail conflicts with the description, MOSS gets two answers and picks one.
-- **No description.** A member with no description stops the render, because MOSS reads no pictures and has nothing else to draw them from. Give the member a description first (change_cast), or describe the person in the text instead of casting them.
+- **No description.** A member with neither a picture nor a description stops the render, because there is nothing to draw them from. Without an edit LoRA a picture alone is not enough. Give the member a description first (change_cast), or describe the person in the text instead of casting them.
 - **Poses.** Name the pose as a whole, the way a caption would: "mid-stride", "sitting cross-legged", "leaning on a railing", "crouched over a map", "arms crossed". Then say how the camera sees it: side view, three-quarter, from behind, low or high angle, close-up, waist up, full figure. Do not describe limbs, joints, hands or fingers one by one. MOSS learned poses from captions that name them, and a limb-by-limb description gives extra, merged or twisted limbs. Mention a hand only when what it holds or does matters to the picture ("holding a lantern").
 - **Expressions.** Write an expression as what the face does, in one or two features: the mouth and the eyes are usually enough. A feeling word alone gives a neutral face. Give each person one clear expression. Say where people look: at the viewer, at each other, at an object.
 - **Several people.** Several people in one picture each need a place ("on the left", "in the foreground", "behind her") and their own action, so features and clothes do not swap between them.
@@ -90,5 +91,5 @@ The prompt is then a JSON object instead of prose:
 - Cast as @handle, their looks left to their description.
 - Poses named as a whole with the camera's angle, no limb-by-limb description.
 - Expressions as one or two things the face does.
-- Nothing left to `from`; no quality tags.
+- Nothing left to `from` unless an edit LoRA is on; no quality tags.
 - A layout only when exact placement was asked for and the size is known; cast still as @handle.

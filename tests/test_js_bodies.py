@@ -2260,11 +2260,10 @@ try {
     handle: body.state.refs[0].handle,
     filename: body.state.refs[0].filename,
   };
-  // ...and on a family that draws rather than edits, the same chip is the init
-  // image instead, because that is what "the picture this render is about"
-  // means there.
+  // ...and on weights known to drop an attached picture, the same chip is the
+  // init image instead: the one way to carry on from the render there.
   const drawn = fakeNode("MiniMaxH3PreStage", "prestage_data",
-                         JSON.stringify({ arch: "krea2", prompt: "p" }));
+                         JSON.stringify({ arch: "ideogram4", prompt: "p" }));
   await ext.nodeCreated(drawn);
   press(drawn.mmcBody.renderResultChips(saved)[0]);
   out.takeBack.drawn = {
@@ -3388,10 +3387,10 @@ check("...and General Edit's at its own",
 check("...and neither draws with no edit LoRA to default from",
       "likeness" in rows.get("kreaRefsNoAdapter", ""), False)
 pill = report.get("refPill", {})
-check("...and flags itself when nothing in the stack can read one",
+check("...and is no warning when nothing in the stack is named",
       ("missing" in (pill.get("kreaRefsNoAdapter") or ""),
        "missing" in (pill.get("kreaRefs") or "")),
-      (True, False))
+      (False, False))
 check("...and does not draw at all where there is no reference",
       pill.get("kreaTurboLora"), None)
 
@@ -3409,14 +3408,11 @@ check("...and none where the stack is empty",
       "no adapter" in rows.get("kreaRefsNoAdapter", ""), True)
 
 # The edition pill, which is only a pill because nothing in the checkpoint says
-# which release it is — and the release is what decides how many pictures the
-# weights read.
-check("the edition pill draws the release and the cap that follows from it",
-      ("2511" in rows.get("qwenEdit", ""), "3 refs" in rows.get("qwenEdit", "")),
-      (True, True))
-check("...and the base weights' own number, singular",
-      ("base" in rows.get("qwenEditBase", ""), "1 ref" in rows.get("qwenEditBase", "")),
-      (True, True))
+# which release it is — and the release is what decides whether they follow a
+# guide.
+check("the edition pill draws the release, and no count",
+      ("2511" in rows.get("qwenEdit", ""), "base" in rows.get("qwenEditBase", ""),
+       " ref" in rows.get("qwenEdit", "")), (True, True, False))
 check("...and does not draw on a family with one answer for every file",
       "2511" in rows.get("kreaRefs", ""), False)
 
@@ -3447,10 +3443,8 @@ check("a tracing these weights never learned is flagged, not refused",
       ("mmc-asset-offshape" in classes.get("qwenEditOddGuide", ""),
        "mmc-asset-offshape" in classes.get("qwenEditGuide", "")),
       (True, False))
-check("the picture past the cap is drawn struck rather than dropped",
-      ("mmc-asset-refused" in classes.get("qwenEditBase", ""),
-       "mmc-asset-refused" in classes.get("qwenEdit", "")),
-      (True, False))
+check("no picture is drawn as one too many",
+      "mmc-asset-refused" in classes.get("qwenEditBase", ""), False)
 # Qwen Image Edit reads references on the base weights, so there is no layout to
 # pick and no adapter that could be missing — the pill core's detection already
 # answers is a pill nobody should be shown.
@@ -3476,7 +3470,7 @@ check("the finished still can go back in, and the bench's door is on the body",
 check("...replacing the picture being edited, handle and all",
       (back.get("slots"), back.get("handle"), back.get("filename")),
       (1, "ref-1", "continuity/stills/qwenedit/QwenEdit_00001_.png [output]"))
-check("...and landing in the init slot on a family that draws rather than edits",
+check("...and landing in the init slot on weights that drop pictures",
       back.get("drawn"),
       {"label": "\u21bb again", "refs": 0,
        "init": "continuity/stills/qwenedit/QwenEdit_00001_.png [output]"})

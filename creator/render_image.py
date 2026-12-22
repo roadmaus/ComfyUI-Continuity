@@ -230,6 +230,10 @@ def check_vision(weights, payload, family):
     """
     if not payload.refs or not getattr(family, "REFS_NEED_VISION", True):
         return
+    # A family whose edit LoRAs differ on it answers per render — MOSS-Image.
+    per_render = getattr(family, "refs_need_vision", None)
+    if per_render is not None and not per_render(payload):
+        return
     import folder_paths
 
     from . import visionweights
@@ -415,14 +419,20 @@ def load_picture(graph, payload, slot, filename):
     return framing.nodes(graph, image, framing.parse(entry["crop"], slot), entry["size"])
 
 
-def emit_latent(graph, payload, vae, empty_node):
+def emit_latent(graph, payload, vae, empty_node, promoted_empty=False):
     """The starting latent: empty for t2i, the encoded init image for img2img.
 
     The init is scaled to the resolved canvas rather than the canvas following
     the init exactly — `compile_image` already derived the aspect from the
     image, so this only absorbs the /16 snap. Returns (latent, denoise).
+
+    `promoted_empty` starts an edit in place empty as well: the picture being
+    changed is already in the conditioning as a reference, and at full denoise
+    an encode of it is noise with an encoder pass behind it.
     """
-    if payload.init is None:
+    init = payload.init
+    if init is None or (promoted_empty and payload.refs and init["denoise"] >= 1.0
+                        and init["filename"] == payload.refs[0]):
         empty = graph.node(empty_node, width=payload.width, height=payload.height,
                            batch_size=1)
         return empty.out(0), 1.0

@@ -1,11 +1,11 @@
 # Krea 2 (heavy)
 
-Krea 2 is Krea's open-weights text-to-image model, read through a Qwen3-VL text encoder. It comes as two checkpoints: RAW (the base, about 52 steps at cfg 3.5) and Turbo (an 8-step distillation at cfg 1, which the turbo switch loads). The base model draws from words alone. It reads pictures only through one of two community LoRAs, Krea 2 Identity Edit V2 and Krea 2 General Edit V2, which this node supports. What follows comes from Krea's own prompting notes and model card, the Edit LoRAs' model card, and what the node does to the text before Krea 2 reads it. Krea's official guidance is short; where a point comes from testing rather than from Krea, it says so.
+Krea 2 is Krea's open-weights text-to-image model, read through a Qwen3-VL text encoder. It comes as two checkpoints: RAW (the base, about 52 steps at cfg 3.5) and Turbo (an 8-step distillation at cfg 1, which the turbo switch loads). The base model draws from words alone. It follows pictures through an edit LoRA or an edit checkpoint. The two best known are the community LoRAs Krea 2 Identity Edit V2 and Krea 2 General Edit V2, which this node wires the way they were trained; any other goes through ComfyUI's own reference input. What follows comes from Krea's own prompting notes and model card, the Edit LoRAs' model card, and what the node does to the text before Krea 2 reads it. Krea's official guidance is short; where a point comes from testing rather than from Krea, it says so.
 
 ## 1. What Krea 2 receives
 
 - make_picture's text is the prompt, with these changes made by the node:
-  - An attached picture's @handle becomes "image 1" or "image 2", in slot order.
+  - An attached picture's @handle becomes "image 1", "image 2" and so on, in slot order. With an edit LoRA other than the two in section 5, or none, it is "Picture 1", "Picture 2".
   - A cast member's @handle becomes their picture's "image N" with their description after it in brackets. If no picture of them is sent, it becomes their description alone.
   - The trigger words of any active LoRA are put in front, separated by commas.
   - `{a|b}` groups are resolved by the seed.
@@ -43,13 +43,13 @@ Krea 2 is Krea's open-weights text-to-image model, read through a Qwen3-VL text 
 
 ## 5. Pictures: the Edit LoRAs
 
-Krea 2 reads a picture only through a Krea 2 Edit LoRA on the stack, named as the reference adapter. Without one, a render with pictures is refused. There are two, and they do different jobs; use one per render.
+Krea 2 follows a picture through an edit LoRA on the stack, named as the reference adapter, or an edit checkpoint. Without either the pictures are sent all the same and may be ignored. The two Krea 2 Edit LoRAs do different jobs; use one per render.
 
 - **Identity Edit V2** puts a person from a picture somewhere new: a new scene, pose, outfit or light. It is not a general editor and tends to ignore removals, recolours and camera changes.
 - **General Edit V2** changes a picture: remove or add objects, recolour, relight, change the season, swap the background, rewrite sign text, change an outfit, restyle.
 
 **Which picture is which.**
-- At most two pictures. With two, the scene is image 1 and the person is image 2. Swapping them gives clearly worse results.
+- Any number can be sent, but these LoRAs were trained on one or two, so more is less reliable. With two, the scene is image 1 and the person is image 2. Swapping them gives clearly worse results.
 - With one, it is the person (Identity Edit) or the picture being changed (General Edit).
 - A cast member's picture is always placed after plain pictures, so a cast member cited next to a scene picture comes out as image 2.
 
@@ -60,14 +60,14 @@ Krea 2 reads a picture only through a Krea 2 Edit LoRA on the stack, named as th
 - Expect the reference's clothing to carry over unless you describe the new clothes.
 
 **Limits and routing.**
-- A removal ("remove", "erase", "take out") needs RAW. Turbo at cfg 1 redraws what it was asked to delete, and the node refuses that combination: tell the person to turn the turbo switch off for a removal.
-- With pictures the canvas is capped at 2 MP; past that, the picture bleeds into the render and people duplicate. Upscale afterwards.
-- A group is built one person at a time, since only one person picture is read per render.
+- A removal ("remove", "erase", "take out") needs RAW. Turbo at cfg 1 tends to redraw what it was asked to delete: tell the person to turn the turbo switch off for a removal.
+- With pictures, stay at 2 MP or under; past that, the picture bleeds into the render and people duplicate. Upscale afterwards.
+- A group comes out best built one person at a time: the LoRAs were trained on one person picture per render.
 - Low-resolution face restoration and outpainting are not reliable.
 
 ## 6. Shape
 
-- RAW renders up to about 1 megapixel; Turbo from 1 to about 4 megapixels (2048×2048). With pictures, 2 MP at most.
+- RAW renders up to about 1 megapixel; Turbo from 1 to about 4 megapixels (2048×2048). With pictures, keep to 2 MP.
 - Choose make_picture's aspect for what the picture is:
   - tall for a poster, a cover or a phone screen;
   - wide for a banner or a landscape;

@@ -206,7 +206,11 @@ try:
                             "from": ["pic-2"]}, KREA_LEDGER, cast=["anna"])
     built = route._build(action, KREA_LEDGER, rail, KREA_STORED, (PRE, {"seed": 3}), cast=KREA_CAST)
     route._loras = lambda: []
+    # With no edit LoRA to say otherwise the scene is the picture changed, so
+    # its size is read.
+    _real_size, route.media.image_size = route.media.image_size, lambda name: (1024, 1024)
     without = route._build(action, KREA_LEDGER, rail, KREA_STORED, (PRE, {"seed": 3}), cast=KREA_CAST)
+    route.media.image_size = _real_size
 finally:
     core_models.available = _real_available
     route._loras = _real_loras
@@ -219,8 +223,8 @@ else:
           (["krea2_identity_edit_v2.safetensors"], "krea2_identity_edit_v2.safetensors"))
     check("...the scene first and the person last",
           [r["filename"] for r in blob["refs"]], ["cafe.png", "anna.png"])
-check("with no edit LoRA on disk the same turn is refused in the compile's words",
-      "Krea 2 Edit LoRA" in (without.get("problem") or ""), True)
+check("with no edit LoRA on disk the same turn is built all the same, with both pictures",
+      [r["filename"] for r in (without.get("piece") or {}).get("refs") or []], ["cafe.png", "anna.png"])
 
 # ---- the magic prompt ---------------------------------------------------------
 #
@@ -244,7 +248,6 @@ def stand_in(*replies):
 
 
 IDEO_RAIL = route._rail({"still_family": "ideogram4", "aspect": "1:1"})
-IDEO_RAIL = {**IDEO_RAIL, "still_pictures": {"takes": False, "refusal": "no"}}
 MEMBER = [{"name": "anna", "takes": "person", "from": [], "description": "a red coat"}]
 still_action = {**chat.validate({"act": "render", "kind": "still", "prompt": "@anna in snow"},
                                 [], cast=["anna"]), "arch": "ideogram4"}

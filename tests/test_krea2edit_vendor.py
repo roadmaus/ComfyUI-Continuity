@@ -185,7 +185,11 @@ def sample(patched):
 
 
 plain = sample(model)
-for label, extra in (("one picture", {}), ("a scene and a person", {"image_b": person})):
+third, fourth = torch.rand(1, 64, 64, 3), torch.rand(1, 40, 120, 3)
+for label, extra in (("one picture", {}), ("a scene and a person", {"image_b": person}),
+                     ("four pictures", {"image_b": third, "more": [fourth, person]}),
+                     ("four on the v1 geometry", {"image_b": third, "more": [fourth, person],
+                                                  "fit": "crop"})):
     out = edit.ContinuityKrea2EditPatch.execute(model, FakeVAE(), target, scene, 2.5, 1.0,
                                                 "beside", "aligned", **extra)
     patched = out.args[0] if hasattr(out, "args") else out[0]
@@ -194,6 +198,57 @@ for label, extra in (("one picture", {}), ("a scene and a person", {"image_b": p
     check(f"{label}: the render is finite", bool(torch.isfinite(got).all()), True)
     check(f"{label}: the pictures change it", bool((got - plain).abs().max() > 1e-4), True)
     check(f"{label}: nothing is encoded while the sampler runs", FakeVAE.calls - before, 0)
+# The list road is upstream's own patch written out for any number, so with two
+# pictures the two have to agree to the bit — on both geometries.
+for fit in edit.FITS:
+    ours = sample(edit._patch_all(model, FakeVAE(), target, [scene, person], edit.FITS[fit],
+                                  2.5, 1.0, k2.PLACEMENTS["beside"], k2.PLACEMENTS["aligned"]))
+    out = edit.ContinuityKrea2EditPatch.execute(model, FakeVAE(), target, scene, 2.5, 1.0,
+                                                "beside", "aligned", image_b=person, fit=fit)
+    theirs = sample(out.args[0] if hasattr(out, "args") else out[0])
+    check(f"the list road is upstream's patch for two pictures ({fit})",
+          bool((ours - theirs).abs().max() == 0), True)
+
+
+class FakeClip:
+    """Keeps what it was asked to read."""
+
+    def tokenize(self, text, images=(), llama_template=None, **_):
+        self.text, self.images, self.template = text, list(images), llama_template
+        return self
+
+    def encode_from_tokens_scheduled(self, tokens):
+        return [[context, {}]]
+
+
+# The other layout: core's own reference latents, through the real model.
+clip = FakeClip()
+encoded = edit.ContinuityKrea2ReferenceEncode.execute(
+    clip, FakeVAE(), "make it night", [scene, torch.rand(2, 1500, 1500, 3), person]).args[0]
+check("each picture is labelled in front of the instruction",
+      clip.text, "".join(f"Picture {n}: <|vision_start|><|image_pad|><|vision_end|>"
+                         for n in (1, 2, 3)) + "make it night")
+check("...shown no larger than 384 square, and never enlarged",
+      [tuple(i.shape) for i in clip.images], [(1, 80, 120, 3), (1, 384, 384, 3), (1, 96, 64, 3)])
+meta = encoded[0][1]
+check("...and attached at up to 1 MP on the /16 grid, one latent each",
+      [tuple(l.shape[-2:]) for l in meta["reference_latents"]], [(10, 16), (128, 128), (12, 8)])
+check("...at timestep zero", meta["reference_latents_method"], "index_timestep_zero")
+
+
+def sample_refs(refs):
+    noise = torch.randn(1, 16, 8, 12, generator=torch.Generator().manual_seed(1))
+    extra = {"reference_latents": refs, "reference_latents_method": meta["reference_latents_method"]}
+    return comfy.sample.sample(model, noise, 2, 1.0, "euler", "simple",
+                               [[context, extra]], [[torch.zeros_like(context), {}]],
+                               target["samples"], denoise=1.0, seed=1)
+
+
+small = [meta["reference_latents"][0], meta["reference_latents"][2]]
+natively = sample_refs(small)
+check("core's Krea 2 reads them", bool(torch.isfinite(natively).all()
+                                       and (natively - plain).abs().max() > 1e-4), True)
+check("...every one of them", bool((sample_refs(small + small) - natively).abs().max() > 1e-5), True)
 check("the unpatched model is left alone",
       bool((sample(model) - plain).abs().max() < 1e-6), True)
 

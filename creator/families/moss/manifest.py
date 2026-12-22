@@ -74,9 +74,9 @@ def manifest():
     return {
         "id": declare.ID,
         "label": declare.LABEL,
-        "description": "MOSS-Image — OpenMOSS's open-weights 5B DiT (Apache 2.0). Text to image "
-                       "only, strong on rendered text in English and Chinese; a JSON layout "
-                       "pasted as the prompt places text and objects by box.",
+        "description": "MOSS-Image — OpenMOSS's open-weights 5B DiT (Apache 2.0). Strong on "
+                       "rendered text in English and Chinese; a JSON layout pasted as the "
+                       "prompt places text and objects by box. Edits pictures with an edit LoRA.",
         "produces": sorted(declare.PRODUCES),
         "widgets": _widgets(),
         "weights": _weights(),
@@ -85,12 +85,20 @@ def manifest():
             "refine": False, "face": False, "audio": False, "seams": False,
             "init_image": {"default_denoise": compile_image.DEFAULT_DENOISE,
                            "min_denoise": compile_image.MIN_DENOISE},
-            # No `turbo` and no `refs`: nothing distilled core can sample
-            # (`still.FIELDS`), and no picture input at all.
+            # No `turbo`: nothing distilled core can sample (`still.FIELDS`).
+            # Pictures are read by an edit LoRA, in the layout it was trained
+            # with: `methods` are core's names for those, and the blob's
+            # `method_field` picks one where the filename does not say.
+            "refs": {"methods": list(still.EDIT_FORMATS),
+                     "default_method": still.DEFAULT_EDIT_FORMAT,
+                     "method_field": still.EDIT_FORMAT_FIELD,
+                     "method_hints": [list(pair) for pair in still.EDIT_FORMAT_HINTS],
+                     "needs_lora": True, "edits_first": True,
+                     "noun": list(still.REFS_NOUN),
+                     "edit_first": compile_image.EDIT_FIRST_FIELD},
         },
         "prompt": {
             "pipeline": "plain",
-            "ordinal": None,
-            "max_refs": 0,
+            "ordinal": "Picture N",
         },
     }

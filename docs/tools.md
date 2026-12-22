@@ -850,8 +850,9 @@ What is the room's own is in the composer's foot and behind the gear:
 - **Which model.** *Pictures* is the image model a picture is drawn with,
   *Clips* the family a clip is made on — the room's two choices, remembered
   per machine and never the node's. A third pill, *Edits*, appears when the
-  image model cannot read a picture you cite (Krea 2 without Krea 2 General
-  Edit in `models/loras`, Ideogram): a message that changes a picture —
+  image model needs an edit LoRA to follow a picture (Krea 2, MOSS-Image,
+  Ideogram 4.0), and lists every image model, that one included. Left on
+  auto, with no edit LoRA of its own to use, a message that changes a picture —
   *bluer*, *make her coat white*, *@pic-2 in the look of @pic-1* — is drawn
   on that model
   instead: Flux 2 Klein when your models folder is complete for it, else
@@ -860,9 +861,9 @@ What is the room's own is in the composer's foot and behind the gear:
   picture can be changed, not which model does it; a picture being changed
   keeps its own shape, and a picture cited for its look, its person, its
   scene or a thing in it is drawn from rather than changed. Where neither
-  edit model has its files, the assistant says which are missing.
-- **Krea 2's pictures.** Krea 2 reads a picture only through a
-  [Krea 2 Edit V2](models.md#references-krea-2-edit-v2) LoRA, and the room
+  has its files, the image model itself is used.
+- **Krea 2's pictures.** Krea 2 follows a picture through an edit LoRA,
+  best a [Krea 2 Edit V2](models.md#references-krea-2-edit-v2) one, and the room
   puts the right one on by itself when it is in `models/loras`: General Edit
   for a picture you ask to change, Identity Edit for a person (a cast
   member, or a picture cited `:person`) put somewhere new, into the other

@@ -240,7 +240,7 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     await page.evaluate(() => {
       const pre = { text: 'the person\'s still', locks: [], lit: 0 };
       window.pre = pre;
-      one.preStage = { painter: () => ({ label: 'Krea 2', maxPictures: 2, edits: false, aspect: '16:9', get prompt() { return pre.text; },
+      one.preStage = { painter: () => ({ label: 'Krea 2', aspect: '16:9', get prompt() { return pre.text; },
         snapshot: () => pre.text, restore: (text) => { pre.text = text; }, lock: (on) => pre.locks.push(on), lit: () => { pre.lit += 1; },
         make: async ({ text }) => { pre.text = text; pre.locksDuring = pre.locks.slice(); return 'gull.png [output]'; } }) };
     });

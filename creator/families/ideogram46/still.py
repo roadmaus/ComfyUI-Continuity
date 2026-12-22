@@ -9,11 +9,11 @@ module as the `family`. What stays here is what only 4.6 knows:
   up) to at most 4096×4096 pixels and floored to the 32 px grid its tokens
   are cut on, and every 32×32 tile is one reference token, 20,480 of them per
   render (~21 MP in all). Upstream's numbers (`docs/inference.md`); worked
-  out here at compile time from the pictures' sizes (`fit_reference`,
-  `budget`) so a picture the model would refuse mid-render is refused before
-  queueing, by name. The resize itself is in the graph — `ImageScale` to the
-  computed size — so the payload carries the sizes, the way Qwen 2.1 carries
-  its `ref_resolution`.
+  out here at compile time from the pictures' sizes (`fit_reference`). A set
+  past the budget is not refused: every picture gives up size until they all
+  fit (`fit_budget`), so any number can be attached. The resize itself is in
+  the graph — `ImageScale` to the computed size — so the payload carries the
+  sizes, the way Qwen 2.1 carries its `ref_resolution`.
 - **Edit in place.** With the first picture promoted (`edit_first`), the
   canvas is that picture's own size floored to /32 — upstream's rule — not
   the aspect pill's arithmetic. After the decode, core's `Ideogram46Snapback`
@@ -36,10 +36,13 @@ definitions and upstream's inference doc.
 """
 
 import hashlib
+import logging
 import math
 import sys
 
 from ..ideogram4 import schedule as _schedule
+
+log = logging.getLogger(__name__)
 
 ARCH = "ideogram46"
 
@@ -60,7 +63,6 @@ CLIP_TYPE = "ideogram4"
 # of Qwen3-VL would do for the render. The magic prompt does look at the
 # pictures through the vision tower; `emit_graph` refuses a text-only file
 # there rather than here.
-TAKES_REFS = True
 REFS_NOUN = ("picture", "pictures")
 REFS_NEED_VISION = False
 
@@ -78,13 +80,6 @@ REF_TOKEN_BUDGET = 20480
 REF_MIN_SIDE = 256
 REF_MAX_SIDE = 8192
 REF_MAX_RATIO = 6.0
-
-# A count cap the compile can check before it knows any sizes. Not the model's
-# — the budget is — but core's magic-prompt node takes fifty pictures and a
-# chain past that is a render the budget refuses anyway.
-REFS_LIMIT = 50
-REFS_LIMIT_REASON = ("the real cap is the token budget — pictures fit by size, "
-                     "about 21 MP in all — and core's Ideogram 4.6 nodes take fifty")
 
 # The preset (`V4_6_TURBO_12`, the only official one). Steps ride the sampler
 # row and stay editable; the schedule's shape is the family's.
@@ -138,11 +133,6 @@ def plan(data):
     return "model", {"mu": MU, "std": STD, "alpha": ALPHA}
 
 
-def max_refs(data):
-    """`(references this render may carry, why)` — see `REFS_LIMIT`."""
-    return REFS_LIMIT, REFS_LIMIT_REASON
-
-
 def fit_reference(width, height):
     """A picture's size -> the size the model reads it at, upstream's way:
     downscaled (never up) to `REF_MAX_PIXELS` with the aspect kept, then both
@@ -179,24 +169,41 @@ def check_reference(n, source, fitted):
             f"4.6 reads — crop it")
 
 
-def budget(sizes):
-    """Refuse a set of fitted pictures past the token budget, saying how many
-    of them fit at their current size."""
-    from ...compile import CompileError
+def fit_budget(sizes, hold_first=False):
+    """The fitted sizes, scaled down together until they are inside the token
+    budget. Unchanged where they already are.
 
-    total, fit = 0, 0
-    for width, height in sizes:
-        total += tokens(width, height)
-        if total <= REF_TOKEN_BUDGET:
-            fit += 1
-    if total <= REF_TOKEN_BUDGET:
-        return total
-    raise CompileError(
-        f"{len(sizes)} pictures at their current size come to {total:,} reference "
-        f"tokens, and Ideogram 4.6 reads at most {REF_TOKEN_BUDGET:,} (one per "
-        f"32×32 tile, about 21 MP in all — one 4096² picture is 16,384, five "
-        f"2048² pictures are exactly the budget). The first {fit} fit; take some "
-        f"off or attach smaller ones")
+    Evenly, by one factor, so no picture is singled out — except that an edit in
+    place holds its first picture (`hold_first`) at full size while the others
+    can make the room, because the render is drawn at that size and compared
+    with it afterwards. No side goes under `REF_MIN_SIDE`, the smallest the
+    model reads; a set so large that all of them stand there and still pass the
+    budget is sent as it is, past what upstream says the model was fitted to.
+    """
+    def total(chosen):
+        return sum(tokens(*size) for size in chosen)
+
+    def shrunk(size, factor):
+        # Both sides by one factor, stopped where the short one is at the
+        # model's smallest, so a wide picture keeps its shape.
+        factor = min(1.0, max(factor, REF_MIN_SIDE / min(size)))
+        return tuple(int(side * factor + 1e-6) // REF_GRID * REF_GRID for side in size)
+
+    def scaled(factor, held):
+        return [size if slot < held else shrunk(size, factor)
+                for slot, size in enumerate(sizes)]
+
+    if total(sizes) <= REF_TOKEN_BUDGET:
+        return list(sizes)
+    held = 1 if hold_first and total(scaled(0.0, 1)) <= REF_TOKEN_BUDGET else 0
+    low, high = 0.0, 1.0
+    for _ in range(24):
+        middle = (low + high) / 2
+        if total(scaled(middle, held)) <= REF_TOKEN_BUDGET:
+            low = middle
+        else:
+            high = middle
+    return scaled(low, held)
 
 
 def magic_seed(prompt, refs):
@@ -245,9 +252,12 @@ def check_model(path, filename):
 def emit_graph(graph, payload, sampling, weights, clip, vae, model, unique_id,
                filename_prefix):
     """The sampler branch over the shared prologue's loaders."""
-    from ... import render_image
+    from ... import manypictures, render_image
 
     sched = payload.schedule
+    if sched.get("shrunk"):
+        log.info("Continuity: %d reference pictures are past Ideogram 4.6's %d-token budget at "
+                 "their own size, so they are read smaller", len(payload.refs), REF_TOKEN_BUDGET)
     pictures = [render_image.load_picture(graph, payload, f"ref:{i}", name)
                 for i, name in enumerate(payload.refs)]
 
@@ -267,13 +277,12 @@ def emit_graph(graph, payload, sampling, weights, clip, vae, model, unique_id,
                                strength_model=0.0, strength_clip=1.0).out(1)
         inputs = {"clip": lora_clip, "prompt": payload.prompt, "seed": magic["seed"],
                   **MAGIC_ROW}
-        if pictures:
-            inputs.update({f"images.image{i + 1}": image for i, image in enumerate(pictures)})
-        else:
+        if not pictures:
             # Framed for the canvas: only the aspect is read, and only without
             # pictures.
             inputs.update({"width": payload.width, "height": payload.height})
-        text = caption = graph.node("Ideogram46MagicPrompt", **inputs).out(0)
+        text = caption = manypictures.emit(graph, "Ideogram46MagicPrompt", pictures,
+                                           **inputs).out(0)
 
     positive = graph.node("CLIPTextEncode", clip=clip, text=text).out(0)
     for (width, height), image in zip(sched.get("refs") or [], pictures):
@@ -351,7 +360,7 @@ def compile_still(data, image_size_lookup=None):
     """The uniform still surface — see `families/registry.py`.
 
     The shared `compile_prestage`, then what only this family adds: each
-    picture's fitted size and the budget, the edit canvas, the switches, and
+    picture's size inside the budget, the edit canvas, the switches, and
     the caption the prompt becomes.
     """
     import dataclasses
@@ -361,13 +370,12 @@ def compile_still(data, image_size_lookup=None):
 
     payload = compile_image.compile_prestage(data, sys.modules[__name__],
                                              image_size_lookup)
-    sizes = []
+    fitted_sizes = []
     for slot, filename in enumerate(payload.refs):
         source = _picture_size(payload, slot, filename, image_size_lookup)
         fitted = fit_reference(*source)
         check_reference(slot + 1, source, fitted)
-        sizes.append(fitted)
-    budget(sizes)
+        fitted_sizes.append(fitted)
 
     width, height = payload.width, payload.height
     edit = bool(payload.refs and payload.init is not None
@@ -376,9 +384,12 @@ def compile_still(data, image_size_lookup=None):
     if edit:
         # Upstream's rule: the output is the first picture's size, generated at
         # the /32 floor of it and resized back by the snapback node.
-        width, height = sizes[0]
+        width, height = fitted_sizes[0]
+    sizes = fit_budget(fitted_sizes, hold_first=edit)
 
     schedule = {**payload.schedule, "refs": [list(s) for s in sizes]}
+    if sizes != fitted_sizes:
+        schedule["shrunk"] = True
     if edit:
         schedule["edit"] = True
         schedule["snapback"] = data.get(SNAPBACK_FIELD) is not False

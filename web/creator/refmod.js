@@ -55,9 +55,10 @@ export const refmodOf = (id) => familyManifest(id)?.capabilities?.refmod ?? null
  *   here          this is the piece's family
  *   reads         `{pictures, clips, voice}` — which of a member's files the
  *                 family reads at all: a video family's reference caps, a
- *                 still family's `max_refs`. Mirrors `chat.ref_limit`.
- *   adapter       reads pictures only through a LoRA in its stack (Krea 2 —
- *                 `capabilities.refs.needs_lora`). Mirrors `chat.needs_adapter`.
+ *                 still family's `capabilities.refs`. Mirrors `chat.reads_refs`.
+ *   ignored       its published weights drop pictures (Ideogram 4.0), so a
+ *                 member goes as their description unless somebody says
+ *                 otherwise. Mirrors `compile_image.cast_into_still`.
  *   refmod        keeps saved references; then `space`, `vae`, `clips`, `grid`
  *                 as the family's mod table says — `vae` the file that
  *                 family's encoder would use here, by the piece's own weights
@@ -75,17 +76,15 @@ export function castFamilies(pieceId, pieceVae, remembered = {}) {
     const own = manifest.id === pieceId;
     const video = VIDEO_FAMILIES.includes(manifest.id);
     const max = manifest.reference?.max ?? {};
-    const stills = Number(manifest.prompt?.max_refs ?? 0);
     const table = manifest.capabilities?.refmod ?? null;
     out.push({
       id: manifest.id, label: manifest.label, video, here: own,
       reads: {
-        pictures: video ? (max.image ?? 0) > 0 : stills > 0,
+        pictures: video ? (max.image ?? 0) > 0 : Boolean(manifest.capabilities?.refs),
         clips: video && (max.video ?? 0) > 0,
         voice: video && (max.audio ?? 0) > 0,
       },
-      adapter: Boolean(manifest.capabilities?.refs?.needs_lora),
-      adapterHints: [...(manifest.capabilities?.refs?.adapter_hints ?? [])],
+      ignored: manifest.capabilities?.refs?.ignored === true,
       refmod: Boolean(table),
       ...(table ? {
         space: table.space, clips: Boolean(table.clips), grid: table.grid,

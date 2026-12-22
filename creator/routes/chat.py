@@ -86,7 +86,7 @@ def machine(still_family, video_family, weights, turbo=False, edit=None):
     turn needs beside it -> `{card, edit_family, still_pictures}`.
 
     `card` is `chat.machine_card`. `edit_family` is the family a cited picture
-    is changed on when the still family cannot read one — `edit` is the rail's
+    is changed on when the still family does not itself — `edit` is the rail's
     own choice, or None for whichever is ready (`chat.pick_edit_family`) — and
     `still_pictures` is `chat.still_pictures` of the still family, the two
     things `chat.still_arch_for` reads. All three are one join of the catalog,
@@ -110,7 +110,7 @@ def machine(still_family, video_family, weights, turbo=False, edit=None):
         catalog = manifest.catalog()
         available = core_models.available()
         loras = _loras()
-        picked = chat.pick_edit_family(catalog, available, weights, edit)
+        picked = chat.pick_edit_family(catalog, available, weights, edit, still=still_family)
         held = {
             "card": chat.machine_card(still_family, video_family, catalog, available,
                                       weights, turbo=bool(turbo),
@@ -118,7 +118,7 @@ def machine(still_family, video_family, weights, turbo=False, edit=None):
                                       loras=loras),
             "edit_family": picked["id"] if picked else None,
             "still_pictures": chat.still_pictures(
-                manifest.describe(still_family), catalog, loras),
+                manifest.describe(still_family), loras, picked["id"] if picked else None),
         }
         while len(_CARDS) >= _CARDS_KEEP:
             _CARDS.pop(next(iter(_CARDS)))
@@ -165,7 +165,7 @@ def _rail(raw):
     stills off a video render again stays out of a room that cannot patch it.
 
     `edit_family` is the room's *Edits* choice: the image family a cited
-    picture is changed on when the still family cannot read one, or nothing
+    picture is changed on when the still family does not itself, or nothing
     for whichever is ready. Read as a preference here and resolved by
     `machine`, which has the disk; `edit_arch` is stamped there.
     """
@@ -381,8 +381,7 @@ def _build(action, ledger, rail, stored, base, strip=None, cast=None, more=(), f
     # clip every handle is a reference or the first frame, and the video
     # families read both.
     if still:
-        rail = {**rail, "still_pictures": chat.still_pictures(family, manifest.catalog(),
-                                                              _loras())}
+        rail = {**rail, "still_pictures": chat.still_pictures(family, _loras())}
     node_id, field, piece = chat.piece_of(action, ledger, rail, piece_in, strip, cast,
                                           more, first)
 
@@ -856,7 +855,7 @@ def _stamp_rail(block):
     blob by the room and sent as one flag, since the card only needs to know
     which files a still would load. The rail comes back carrying what
     `still_arch_for` reads: the still family's answer about pictures, and the
-    arch a picture it cannot read goes to.
+    arch a picture it does not change itself goes to.
     """
     rail = _rail(block)
     known = machine(rail["still_family"], rail["video_family"],
@@ -887,7 +886,7 @@ def _stamp(block, action, ledger, rail, cast, held=None):
     """The harness's half of a render action, over the model's.
 
     Which image arch draws a still — the rail's, or its edit arch for a
-    picture the rail's family cannot read — and the caption the family's magic
+    picture the rail's family does not change — and the caption the family's magic
     prompt writes for it. Decided here and not in the room: the room builds
     the base for this arch (`chat.js renderBase`) and `chat/render` reads the
     family off that base, so the decision is carried to the queue, not

@@ -103,19 +103,16 @@ def manifest():
                       "checkpoint": True,
                       # The LoRA names a headless render takes for it (`creator/headless.py`).
                       "hints": {"family": r"krea"}},
-            # References, the adapter that reads them, and its dials. Krea 2
-            # reads a picture only through one of the two Krea 2 Edit V2 LoRAs,
-            # so `adapter` is the blob field the compile checks by name — the
-            # stack merely holding a LoRA is not the same question — and
-            # `adapter_hints` / `edit.kinds` are the filename needles the picker
-            # pre-selects from and that say which of the pair a file is. No
-            # layout to pick any more: both were trained on the one the
-            # vendored nodes lay out. Not an edit family outright: only General
-            # Edit changes a picture in place, so `edit.edits_first_kinds` says
-            # when the frontend offers it (`preStageEditable`), and the compile
-            # honours `edit_first` whenever the blob asks.
+            # References, and the dials of the LoRAs that have some. Krea 2 reads
+            # a picture through an edit LoRA or an edit checkpoint. `adapter` is
+            # the blob field naming which LoRA on the stack that is, and
+            # `adapter_hints` / `edit.kinds` are the filename needles that say a
+            # file is one of the Krea 2 Edit pair, which have a layout and dials
+            # of their own; anything else is read in ai-toolkit's layout.
+            # `needs_lora` is a fact for routing, never a refusal: it is what
+            # the chat's automatic choice of an edit model reads.
             "refs": {"methods": [], "default_method": None,
-                     "needs_lora": True, "edits_first": False,
+                     "needs_lora": True, "edits_first": True,
                      "edit_first": compile_image.EDIT_FIRST_FIELD,
                      "noun": list(still.REFS_NOUN),
                      "adapter": still.REF_LORA_FIELD,
@@ -131,17 +128,14 @@ def manifest():
                                    "step": still.BOOST_STEP},
                          "fields": {"boost": still.REF_BOOST_FIELD,
                                     "place": still.REF_PLACE_FIELD},
-                         "max_pixels": still.REFS_MAX_PIXELS,
-                         "edits_first_kinds": list(still.EDITS_IN_PLACE),
-                         # The older weights' filenames, which no render reads.
+                         # The older weights' filenames, which the chat picks last.
                          "legacy": still.LEGACY_EDIT_LORA.pattern,
                      }},
         },
         "prompt": {
-            # Plain prose; references are cited as the card writes them —
-            # the grounded encode puts no label in front of an image.
+            # Plain prose; references are cited as the edit pair's card writes
+            # them. ai-toolkit's layout says "Picture N" (`still.refs_citation`).
             "pipeline": "plain",
             "ordinal": "image N",
-            "max_refs": still.REFS_LIMIT,
         },
     }

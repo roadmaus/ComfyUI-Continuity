@@ -5,8 +5,8 @@ words people type are a line: "a 60 year old bearded lighthouse keeper". Every
 render then decides the beard's colour, the coat and the build for itself, and
 decides them differently on every seed and in every shot. Refine decides them
 once, on the card, where the person can read and change each one, and the
-decision is stored with the member — so a still on a model with no reference
-input and the tenth shot of a film are given the same words.
+decision is stored with the member — so a still on a model that ignores
+pictures and the tenth shot of a film are given the same words.
 
 **Rows, not a paragraph.** The answer lands in the card's feature rows
 (`state.landLooks`), the shape the member was already being written in: the

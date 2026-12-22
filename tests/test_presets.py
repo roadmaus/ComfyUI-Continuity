@@ -409,8 +409,7 @@ try {
 // References crossing *into* a pre-stage have to be re-handled. A ref with no
 // handle draws as "@undefined" — and worse, the chip's remove button filters on
 // `r.handle !== ref.handle`, so one undefined handle deletes every ref sharing
-// it, which is all of them. The three-slot cap is the editor's, and a preset
-// must not be able to exceed it.
+// it, which is all of them.
 try {
   const wide = S.parseTimeline(JSON.stringify({
     version: 2, prompt: "", models: {},
@@ -429,7 +428,7 @@ try {
   P.applyToPreStage(shotBody, ["refs"], pre, fakeIO({}), { from: "shot" });
   out.refsIntoPreStage = {
     init: pre.init?.filename === "open.png",
-    capped: pre.refs.length === S.preStageMaxRefs(pre),
+    all: pre.refs.length === 4,
     everyHandled: pre.refs.every((r) => typeof r.handle === "string" && r.handle.length > 0),
     handlesUnique: new Set(pre.refs.map((r) => r.handle)).size === pre.refs.length,
     // A video reference has nowhere to go on an image model.
@@ -1020,8 +1019,8 @@ check("...and with the canvas kept, 1024 being inside MiniMax H3 Image's range",
 
 into = report.get("refsIntoPreStage", {})
 check("a card's start frame becomes the pre-stage's init", into.get("init"), True)
-check("references crossing in are capped at what the pre-stage's model reads",
-      into.get("capped"), True)
+check("every reference picture crosses in",
+      into.get("all"), True)
 check("...and every one of them is handled", into.get("everyHandled"), True)
 check("...uniquely, so removing one chip removes one", into.get("handlesUnique"), True)
 check("a video reference has nowhere to go on an image model", into.get("noVideo"), True)
