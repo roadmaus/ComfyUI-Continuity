@@ -342,15 +342,26 @@ export function floatAbove(node) {
  * enough not to overflow at all, the wheel is the canvas's again and zoom keeps
  * working exactly where nothing would have scrolled anyway.
  *
+ * Only on the graph. In the fullscreen editor and in a window there is no zoom
+ * to take the wheel back from, and doing the browser's scrolling for it there
+ * lost what it does well: the wheel passing from a box that has run out to the
+ * one around it, and Firefox's smooth steps.
+ *
  * Not passive — the whole point is `preventDefault`.
  */
 export function keepScroll(element) {
   element.addEventListener("wheel", (event) => {
+    if (element.closest(".mmc-fs, .mmc-overlay")) return;
     const room = element.scrollHeight - element.clientHeight;
     if (room <= 0) return;
     const next = Math.max(0, Math.min(room, element.scrollTop + event.deltaY));
-    if (next === element.scrollTop) return;
+    const was = element.scrollTop;
+    if (next === was) return;
     element.scrollTop = next;
+    // Content past the edge is not the same as a box that scrolls: one whose
+    // overflow is visible has room by the numbers and stays where it is, and
+    // the wheel is not its to swallow.
+    if (element.scrollTop === was) return;
     event.preventDefault();
     event.stopPropagation();
   }, { passive: false });
