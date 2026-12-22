@@ -10,7 +10,7 @@ make_picture's text is the prompt. Ideogram 4.0 was trained on structured JSON c
 - A pose named as a whole ("mid-stride", "leaning on a railing") and how the camera sees it.
 
 ## Pitfalls
-- Ideogram 4.0 reads no pictures: `from` is refused, and change_picture does not work. Everything has to be said in words.
+- The published Ideogram 4.0 weights ignore pictures. `from` and change_picture are accepted, but only an edit version of the weights follows them. Without one, say everything in words.
 - A grey picture reading "Image blocked by safety filter" is often a false alarm about an unstructured prompt. Load the heavy version and write the same picture as a caption.
 - Praise words ("stunning", "vibrant", "masterpiece") and hedges ("or", "various", "some kind of") give the model nothing to draw.
 - "Warm" as a word for the light of a photograph gives an artificial amber cast. Name the light source and its colour instead.

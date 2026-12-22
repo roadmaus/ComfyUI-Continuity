@@ -97,6 +97,5 @@ def manifest():
             # switch is on (`magic.py`), as the refine button does here.
             "magic": True,
             "ordinal": "Picture N",
-            "max_refs": still.REFS_LIMIT,
         },
     }

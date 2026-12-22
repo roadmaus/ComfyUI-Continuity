@@ -415,36 +415,36 @@ check("a blob saved with the retired layout field still compiles",
       ci.compile_prestage(refs_blob(ref_method="index_timestep_zero"), k2).refs,
       ["a.png", "b.png"])
 
-# Every way of reading a reference on this model is a LoRA, so an empty stack
-# is not a weaker render, it is the images going nowhere.
-expect_error("references with no adapter in the stack are refused",
-             lambda: ci.compile_prestage(refs_blob(loras=[], ref_lora=None), k2),
-             "only through a Krea 2 Edit LoRA")
-expect_error("...and a muted adapter counts as no adapter",
-             lambda: ci.compile_prestage(refs_blob(
-                 loras=[{**IDENTITY, "enabled": False}]), k2),
-             "not in this render's LoRA stack")
-# And the adapter is named rather than counted: a stack holding a style LoRA and
-# nothing that reads references is the same silent failure as an empty one.
-expect_error("a stack with no *reference* adapter in it is refused",
-             lambda: ci.compile_prestage(refs_blob(
-                 loras=[{"name": "some_painting_style.safetensors", "strength": 1.0}],
-                 ref_lora=None), k2),
-             "only through a Krea 2 Edit LoRA")
-expect_error("...and an adapter named but never added is refused by name",
-             lambda: ci.compile_prestage(refs_blob(
-                 loras=[{"name": "some_painting_style.safetensors", "strength": 1.0}]), k2),
-             IDENTITY["name"])
-expect_error("a LoRA named as the adapter that is not one of the pair is refused",
-             lambda: ci.compile_prestage(refs_blob(
-                 loras=[{"name": "krea2_style_reference.safetensors", "strength": 1.0}],
-                 ref_lora="krea2_style_reference.safetensors"), k2),
-             "not a Krea 2 Edit LoRA")
-expect_error("v1 weights, trained on the older geometry, are refused",
-             lambda: ci.compile_prestage(refs_blob(
-                 loras=[{"name": "krea2_identity_edit_v1_1.safetensors", "strength": 1.0}],
-                 ref_lora="krea2_identity_edit_v1_1.safetensors"), k2),
-             "older reference geometry")
+# Any other stack — an edit LoRA that is not one of the pair, or none over an
+# edit checkpoint — reads them in core's own layout.
+OTHER = {"name": "my_krea_edit.safetensors", "strength": 1.0}
+for _what, _stack, _named in (("no LoRA at all", [], None),
+                              ("a muted one of the pair", [{**IDENTITY, "enabled": False}], IDENTITY["name"]),
+                              ("an edit LoRA of somebody else's", [OTHER], OTHER["name"]),
+                              ("a name that is no longer on the stack", [OTHER], IDENTITY["name"])):
+    _native = refs_graph(refs_blob(loras=_stack, ref_lora=_named, prompt="like @img-1", refs=[
+        {"filename": f"{letter}.png", "handle": f"img-{n}"} for n, letter in enumerate("abcd", 1)]))
+    _encode = _native["ContinuityKrea2ReferenceEncode"][0][1]
+    check(f"{_what}: the pictures go through core's reference latents, all four",
+          ("ContinuityKrea2EditPatch" in _native, len(_native["ContinuityPictureList"]),
+           _encode["prompt"]), (False, 4, "like Picture 1"))
+    check(f"{_what}: ...in order", [
+        {n: i["image"] for n, i in _native["LoadImage"]}[i["image"][0]]
+        for _, i in _native["ContinuityPictureList"]], ["a.png", "b.png", "c.png", "d.png"])
+    check(f"{_what}: ...on the sampler's own positive, the negative zeroed at cfg 1",
+          (_native["KSampler"][0][1]["positive"][0] == _native["ContinuityKrea2ReferenceEncode"][0][0],
+           "ConditioningZeroOut" in _native), (True, True))
+_guided = refs_graph(refs_blob(loras=[OTHER], ref_lora=OTHER["name"]), cfg=3.5)
+check("at real CFG the native negative is the same pictures with nothing asked",
+      sorted(i["prompt"] for _, i in _guided["ContinuityKrea2ReferenceEncode"]), ["", "p"])
+_started = refs_graph(refs_blob(loras=[OTHER], ref_lora=OTHER["name"], edit_first=True))
+check("an edit in place on that road draws from noise, the picture being a reference",
+      "VAEEncode" in _started, False)
+_v1 = refs_graph(refs_blob(loras=[{"name": "krea2_identity_edit_v1_1.safetensors", "strength": 1.0}],
+                           ref_lora="krea2_identity_edit_v1_1.safetensors"))
+check("v1 weights are read on the geometry they were trained on",
+      _v1["ContinuityKrea2EditPatch"][0][1].get("fit"), "crop")
+check("...which nothing newer is", "fit" in refs["ContinuityKrea2EditPatch"][0][1], False)
 check("...while v1.2 and the rank-reduced V2 cuts read",
       [ci.compile_prestage(refs_blob(loras=[{"name": name, "strength": 1.0}], ref_lora=name),
                            k2).arch
@@ -462,13 +462,18 @@ check("...while about 0.6 each is the card's way to have both",
       ci.compile_prestage(refs_blob(loras=[{**IDENTITY, "strength": 0.6},
                                            {**GENERAL, "strength": 0.6}]), k2).arch, "krea2")
 
-expect_error("a third picture is refused",
-             lambda: ci.compile_prestage(
-                 refs_blob(refs=["a.png", "b.png", "c.png"]), k2),
-             "a scene and a subject")
-expect_error("a canvas past the 2 MP the LoRAs were trained to is refused",
-             lambda: ci.compile_prestage(refs_blob(short_edge=1536), k2), "2 MP")
-check("...while the same canvas without references is not",
+five = refs_graph(refs_blob(refs=[{"filename": f"{n}.png"} for n in range(5)]), cfg=3.0)
+check("past two, the rest of the pictures ride on a list into both halves",
+      ([len(five["ContinuityPictureList"]), "more" in five["ContinuityKrea2EditPatch"][0][1]],
+       ["more" in i for _, i in five["ContinuityKrea2EditEncode"]]), ([3, True], [True, True]))
+check("...on the composite dials, the last one being the subject",
+      {k: five["ContinuityKrea2EditPatch"][0][1][k] for k in ("boost", "boost_a", "place", "place_a")},
+      {"boost": 2.5, "boost_a": 1.0, "place": "beside", "place_a": "aligned"})
+check("...and two pictures are the graph they always were",
+      ("ContinuityPictureList" in refs, "more" in patch[1]), (False, False))
+check("a canvas past 2 MP renders",
+      ci.compile_prestage(refs_blob(short_edge=1536), k2).width, 1536)
+check("...as the same canvas without references does",
       ci.compile_prestage(refs_blob(short_edge=1536, refs=[]), k2).width, 1536)
 
 check("a cited picture is written the way the card writes it",
@@ -500,16 +505,16 @@ check("edit in place starts from the picture, at full denoise",
 check("...on a canvas the picture's shape",
       inplace.width > inplace.height, True)
 
-# Removal is the one edit the distilled checkpoint cannot do: at cfg 1 there is
-# no guidance to push against the reference, so Turbo re-draws what it was asked
-# to delete. A routing rule, not a tuning preference.
+# Removal is the one edit the distilled checkpoint does badly. Said in the log,
+# not refused.
 TURBO_ON = {"krea2": {"on": True}}
-expect_error("a removal asked of the distilled row is refused",
-             lambda: ci.compile_prestage(
-                 refs_blob(prompt="remove the car from the driveway",
-                           turbo=TURBO_ON), k2),
-             "re-renders the subject instead of deleting it")
-check("...while every other edit the distillation covers goes through",
+check("a removal asked of the distilled row renders on it",
+      ci.compile_prestage(refs_blob(prompt="remove the car from the driveway",
+                                    turbo=TURBO_ON), k2).checkpoint_field, "turbo_model")
+check("...and is known for one",
+      (k2.asks_for_removal("remove the car from the driveway"),
+       k2.asks_for_removal("a removable panel on a remote cabin")), (True, False))
+check("...as every other edit does",
       ci.compile_prestage(refs_blob(prompt="recolour the car red",
                                     turbo=TURBO_ON), k2).checkpoint_field,
       "turbo_model")
@@ -867,25 +872,24 @@ expect_error("turbo with no Lightning LoRA picked is refused",
              lambda: ci.compile_prestage(
                  edit_blob(turbo={"qwenedit": {"on": True}}), qe),
              "Lightning LoRA")
-expect_error("a fourth picture is refused here too",
-             lambda: ci.compile_prestage(edit_blob(
-                 refs=["a.png", "b.png", "c.png", "d.png"]), qe),
-             "three image slots")
+# Core's node has three sockets. Up to there the graph is the published one; past
+# them the same encoder takes a list.
+for _edition in ("2511", "2509", "base"):
+    _, many = edit_graph(edit_blob(refs=[f"{n}.png" for n in range(8)], edition=_edition))
+    check(f"eight pictures on {_edition} go through the encoder as a list, both passes",
+          ("TextEncodeQwenImageEditPlus" in many, len(many["ContinuityPictureList"]) // 2,
+           [i["node"] for _, i in many["ContinuityManyPictures"]]),
+          (False, 8, ["TextEncodeQwenImageEditPlus"] * 2))
+    check(f"...the prompts beside them, on {_edition}",
+          sorted(json.loads(i["values"])["prompt"] for _, i in many["ContinuityManyPictures"]),
+          ["", "put her in the red coat"])
+_, three = edit_graph(edit_blob(refs=["a.png", "b.png", "c.png"]))
+check("three pictures fill core's three sockets",
+      ("ContinuityManyPictures" in three, "image3" in three["TextEncodeQwenImageEditPlus"][0][1]),
+      (False, True))
 
-# ...but three is the 2509/2511 number, not the encoder's last word. The first
-# Qwen-Image-Edit weights were post-trained on one picture, and nothing in the
-# file says which release it is — so the edition is declared and the cap follows
-# it rather than the three slots the node happens to have.
 check("the edition defaults to the one most people are running",
       qe.edition(edit_blob()), "2511")
-check("...and 2509 reads three pictures just as 2511 does",
-      ci.compile_prestage(edit_blob(edition="2509"), qe).refs, ["her.png", "coat.png"])
-expect_error("a second picture on the base weights is refused",
-             lambda: ci.compile_prestage(edit_blob(edition="base"), qe),
-             "post-trained on a single picture")
-check("...while one picture on them is the render they can do",
-      ci.compile_prestage(edit_blob(edition="base", refs=["her.png"]), qe).refs,
-      ["her.png"])
 # The built-in ControlNet, which is the one part of these weights with no node
 # behind it: 2509 and 2511 follow a depth, edge or pose map arriving in an
 # ordinary image slot, so the guide is Picture N and the graph is the graph a
@@ -1078,10 +1082,12 @@ check("...and the sampler reads the split's low half",
 check("...over the init image encoded, not an empty canvas",
       ("VAEEncode" in klinit, "EmptyFlux2LatentImage" in klinit), (True, False))
 
-expect_error("a fourth picture is refused with the pack's own reason",
-             lambda: ci.compile_prestage(
-                 klein_blob(refs=["a.png", "b.png", "c.png", "d.png"]), kl),
-             "where this pack caps the reference chain")
+check("twelve pictures are twelve links of the chain",
+      len(by_class(ri.emit(
+          ci.compile_prestage(klein_blob(refs=[f"{n}.png" for n in range(12)]), kl),
+          ri.ImageWeights(arch="flux2klein", files=MODELS["flux2klein"]),
+          sampling_mod.Sampling(seed=1, steps=20, cfg=1.0, sampler_name="euler", scheduler="simple"),
+          NODE_ID, kl).finalize())["VAEEncode"]), 12)
 expect_error("a missing distilled file is refused when the pill asks for it",
              lambda: ri.emit(
                  ci.compile_prestage(
@@ -1207,15 +1213,19 @@ check("a partial denoise encodes the init and keeps the row's denoise",
       ("VAEEncode" in q21init, "EmptyLatentImage" in q21init,
        q21init["KSampler"][0][1]["denoise"]), (True, False, 0.6))
 
-# Ten pictures fill ten slots; an eleventh is refused with the pack's reason.
-ten = [f"p{n}.png" for n in range(1, 11)]
-_, q21ten = qwen21_graph(qwen21_blob(refs=ten))
-check("ten pictures fill ten numbered slots",
-      sorted(int(k.rsplit("_", 1)[1]) for k in q21ten["TextEncodeQwenImage21"][0][1]
-             if k.startswith("images.")), list(range(1, 11)))
-expect_error("an eleventh picture is refused with the pack's own reason",
-             lambda: ci.compile_prestage(qwen21_blob(refs=ten + ["p11.png"]), q21),
-             "official Qwen Image 2.1 workflow stops")
+# Core's node grows to sixteen sockets; past them the encoder takes a list.
+some = [f"p{n}.png" for n in range(1, 25)]
+_, q21full = qwen21_graph(qwen21_blob(refs=some[:16]))
+check("sixteen pictures fill sixteen numbered slots",
+      sorted(int(k.rsplit("_", 1)[1]) for k in q21full["TextEncodeQwenImage21"][0][1]
+             if k.startswith("images.")), list(range(1, 17)))
+_, q21many = qwen21_graph(qwen21_blob(refs=some))
+check("twenty-four go as a list, positive and negative both off the one encode",
+      (len(q21many["ContinuityPictureList"]), len(q21many["ContinuityManyPictures"]),
+       "TextEncodeQwenImage21" in q21many,
+       q21many["KSampler"][0][1]["positive"], q21many["KSampler"][0][1]["negative"]),
+      (24, 1, False, [q21many["ContinuityManyPictures"][0][0], 0],
+       [q21many["ContinuityManyPictures"][0][0], 1]))
 expect_error("the turbo pill refuses to engage without a Lightning LoRA",
              lambda: ci.compile_prestage(qwen21_blob(turbo={"qwen21": {"on": True}}), q21),
              "Lightning LoRA")
@@ -1269,8 +1279,8 @@ check("full strength over the whole schedule by default",
 check("...and the blob's guide block where it says otherwise, clamped",
       guided_graph(qwen21_blob(refs=[GUIDE], guide={"strength": 3, "start": 0.2}))[0].control,
       {"filename": "edges.png", "strength": 1.0, "start": 0.2, "end": 1.0})
-check("a guide takes no reference slot — ten pictures and a guide still render",
-      len(guided_graph(qwen21_blob(refs=ten + [GUIDE]))[0].refs), 10)
+check("a guide takes no reference slot — sixteen pictures and a guide still fit core's sockets",
+      len(guided_graph(qwen21_blob(refs=some[:16] + [GUIDE]))[0].refs), 16)
 check("an edit in place never edits the guide",
       guided_graph(qwen21_blob(refs=[GUIDE, "room.png"], edit_first=True))[0].init["filename"],
       "room.png")
@@ -1369,9 +1379,6 @@ else:
     check("at cfg 1 neither the uncond encode nor the layer skip is emitted",
           (len(mcfg1["CLIPTextEncode"]), "SkipLayerGuidanceDiTSimple" in mcfg1,
            "ConditioningZeroOut" in mcfg1), (1, False, True))
-    expect_error("moss with references is refused with directions",
-                 lambda: build(blob(arch="moss", refs=["a.png"])),
-                 "MOSS-Image draws from the prompt alone")
 
 # ---- MOSS-Image --------------------------------------------------------------
 #
@@ -1425,15 +1432,38 @@ else:
     check("at cfg 1 neither the uncond encode nor the layer skip is emitted",
           (len(mcfg1["CLIPTextEncode"]), "SkipLayerGuidanceDiTSimple" in mcfg1,
            "ConditioningZeroOut" in mcfg1), (1, False, True))
-    expect_error("moss with references is refused with directions",
-                 lambda: build(blob(arch="moss", refs=["a.png"])),
-                 "MOSS-Image draws from the prompt alone")
+    if ms.EDIT_NODE in __import__("nodes").NODE_CLASS_MAPPINGS:
+        def moss_edit(**data):
+            row = {key: data.pop(key) for key in ("cfg",) if key in data}
+            return by_class(ri.emit(
+                ci.compile_prestage(json.loads(blob(arch="moss", **data)), ms),
+                ri.ImageWeights(arch="moss", files=MODELS["moss"]),
+                sampling_mod.Sampling(**{**dict(seed=1, steps=50, cfg=3.0, sampler_name="euler",
+                                                scheduler="simple"), **row}),
+                NODE_ID, ms).finalize())
+
+        medit = moss_edit(refs=["a.png", "b.png"], prompt="x")
+        check("moss shows its pictures to the edit encoder, both passes, scaled first",
+              ([sorted(k for k in i if k.startswith("images.")) for _, i in medit[ms.EDIT_NODE]],
+               len(medit["ImageScaleToTotalPixels"]), "CLIPTextEncode" in medit),
+              ([["images.image_0", "images.image_1"]] * 2, 2, False))
+        check("...in ai-toolkit's layout until something says otherwise",
+              {i["edit_format"] for _, i in medit[ms.EDIT_NODE]}, {"ai-toolkit"})
+        check("...or the blob's",
+              moss_edit(refs=["a.png"], ref_format="Moss-Image-Edit")[ms.EDIT_NODE][0][1]["edit_format"],
+              "Moss-Image-Edit")
+        check("fifteen pictures go as a list",
+              len(moss_edit(refs=[f"{n}.png" for n in range(15)], cfg=1.0)["ContinuityPictureList"]), 15)
+        check("an edit in place starts from noise, the picture being a reference",
+              "VAEEncode" in moss_edit(refs=["a.png"], edit_first=True), False)
+        check("at cfg 1 the one encode is all there is",
+              len(moss_edit(refs=["a.png"], cfg=1.0)[ms.EDIT_NODE]), 1)
 
 # ---- refusals ----------------------------------------------------------------
 
-expect_error("Ideogram with references is refused with directions",
-             lambda: build(blob(arch="ideogram4", refs=["a.png"])),
-             "switch the model pill to Ideogram 4.6")
+ideo_refs = by_class(build(blob(arch="ideogram4", refs=[f"{n}.png" for n in range(11)])).expand)
+check("Ideogram's pictures are chained on as reference latents, eleven of eleven",
+      (len(ideo_refs["ReferenceLatent"]), len(ideo_refs["VAEEncode"])), (11, 11))
 expect_error("an empty prompt is refused",
              lambda: build(blob(prompt="  ")),
              "prompt is empty")
@@ -1999,13 +2029,9 @@ else:
     _, f3i2i = klein3_graph({"init": {"filename": "a.png", "denoise": 0.6}})
     check("an init below full denoise is encoded and sampled at its denoise",
           (f3i2i["KSampler"][0][1]["denoise"], "EmptyFlux2LatentImage" in f3i2i), (0.6, False))
-    ten = [{"filename": f"{n}.png", "handle": f"img-{n + 1}"} for n in range(10)]
-    _, f3ten = klein3_graph({"refs": ten})
-    check("ten pictures — BFL's own limit — all reach the model",
-          len(f3ten["VAEEncode"]), 10)
-    expect_error("an eleventh is refused in the family's words",
-                 lambda: klein3_graph({"refs": ten + [{"filename": "x.png", "handle": "img-11"}]}),
-                 f3.REFS_LIMIT_REASON)
+    _, f3many = klein3_graph({"refs": [{"filename": f"{n}.png", "handle": f"img-{n + 1}"}
+                                       for n in range(14)]})
+    check("fourteen pictures all reach the model", len(f3many["VAEEncode"]), 14)
     _, f3seeded = klein3_graph({"refs": ["room.png"]}, seed=11)
     check("flux3klein samples an edit on the derived seed",
           f3seeded["KSampler"][0][1]["seed"], derived(11, ["room.png"]))

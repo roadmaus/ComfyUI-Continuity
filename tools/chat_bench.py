@@ -99,7 +99,7 @@ def _machine(pkg, still_family, video_family, edit_family=None):
     the model is told about are this install's — and off an invented weights
     block, because which files are on the disk of whoever runs this bench says
     nothing about whether the prompting works. `edit_family` is the one a cited
-    picture is changed on when the still family cannot read one, as the room's
+    picture is changed on when the still family does not itself, as the room's
     rail would carry it; complete here like the other two.
     """
     families = [pkg.manifest.describe(name)
@@ -188,13 +188,14 @@ def main():
     if args.still not in pkg.registry.IMAGE_FAMILIES:
         print(f"--still must be one of: {', '.join(pkg.registry.IMAGE_FAMILIES)}")
         return 1
-    # The family a cited picture goes to when the still family cannot read one
+    # The family a cited picture goes to when the still family does not change one
     # — `routes/chat.machine` resolves it the same way, off the same function,
     # with this machine's disk standing in for the bench's invented one.
     edit = None
     if args.edit != "none":
         wanted = chat.pick_edit_family(_catalog(pkg), {"by_folder": {}}, {},
-                                       None if args.edit == "auto" else args.edit)
+                                       None if args.edit == "auto" else args.edit,
+                                       still=args.still)
         if wanted is None or (args.edit != "auto" and wanted["id"] != args.edit):
             print("--edit must be one of: " + ", ".join(
                 f["id"] for f in chat.edit_families(_catalog(pkg))) + ", auto or none")
@@ -205,11 +206,9 @@ def main():
     card = _machine(pkg, args.still, args.video, edit)
     rail = {"still_family": args.still, "still_arch": arch_of(args.still),
             # What the room's own rail carries about this family's pictures, so
-            # a citation the family cannot be given is refused here in the same
-            # words the room would use — or, with an edit family on the rail,
-            # goes where the room would send it (`still_arch_for`).
+            # a citation goes where the room would send it (`still_arch_for`).
             "still_pictures": chat.still_pictures(
-                pkg.manifest.describe(args.still), _catalog(pkg)),
+                pkg.manifest.describe(args.still), edit=edit),
             "edit_family": edit, "edit_arch": arch_of(edit) if edit else None,
             "video_family": args.video, "aspect": "16:9", "short_edge": 768}
     edits = chat.changes_pictures(rail)
@@ -274,7 +273,7 @@ def main():
                 family = pkg.registry.STILL_ARCHES[arch]
                 drawn = {**rail, "still_family": family, "still_arch": arch,
                          "still_pictures": chat.still_pictures(
-                             pkg.manifest.describe(family), _catalog(pkg))}
+                             pkg.manifest.describe(family))}
                 print(f"DRAWN:  on {family}, since a picture is cited")
         try:
             compiled, blob = _dry_run(pkg, action, told, drawn, strip, cast)

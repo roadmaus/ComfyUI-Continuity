@@ -3,9 +3,8 @@
 // A member is universal — a name, a description, the files they are made of
 // — and everything derived from those is one family's: a saved reference is a
 // latent in one VAE's space, a LoRA is weights for one architecture, and
-// whether a family should be handed their pictures at all is a question with
-// a different answer on Ideogram (which reads none) and on Krea 2 (which reads
-// them through an adapter). The first version of this card had a ledger that
+// whether a family should be handed their pictures or their words is a choice
+// made per family. The first version of this card had a ledger that
 // counted for the piece's family, a submenu that offered the others, and a
 // "wears" line that named no family at all — so a member on an H3 piece could
 // not say what a Klein still should get, and could not be saved for Klein at
@@ -16,7 +15,7 @@
 // "When Flux 2 Klein renders @anna it gets their 2 pictures wearing
 // anna_klein" — where every noun in the sentence is the control. The status
 // line under it is the one fact about that family that changes what to do:
-// save once for the token win, hang the adapter, or nothing to set up.
+// save once for the token win, or nothing to set up.
 //
 // One panel, two hosts. The shelf (a card on a node, or in the Timeline
 // window) and the library sheet draw the same tabs; what differs is where a
@@ -59,6 +58,9 @@ import { openMenu } from "./cast.js";
  *   touch(), commit()         what changed without / with a save
  *   redraw()                  draw the host again (the panel is part of its card)
  */
+const described = (subject) => Boolean((subject.description ?? "").trim())
+  || S.subjectFeatures(subject).some((feature) => feature.is);
+
 export class WearsPanel {
   constructor(host) {
     this.host = host;
@@ -77,8 +79,7 @@ export class WearsPanel {
   effective(subject, family, entries) {
     const chosen = S.sendFor(subject, family.id);
     if (!family.reads.pictures) return "words";
-    if (family.adapter && !this.adapterOn(subject, family)) return "needs-adapter";
-    if (chosen === "words") return "words";
+    if (chosen === "words" || (!chosen && family.ignored && described(subject))) return "words";
     const space = family.refmod ? family.space : null;
     const saved = space ? entries.filter((entry) => modIn(entry, space)).length : 0;
     if (chosen === "pictures") return "pictures";
@@ -89,14 +90,6 @@ export class WearsPanel {
     // whose stills were saved as saved, and the clip beside them, encoded
     // every render, lost the line that offers to save it.
     return saved && saved === entries.length ? "saved" : "pictures";
-  }
-
-  /** Whether the adapter a family needs to read a picture is among what they
-   *  wear on it. By the family's own hints, which name the adapter files. */
-  adapterOn(subject, family) {
-    const hints = (family.adapterHints ?? []).map((hint) => String(hint).toLowerCase());
-    return S.subjectLoras(subject, family.id).some((entry) =>
-      entry.enabled !== false && hints.some((hint) => entry.name.toLowerCase().includes(hint)));
   }
 
   render(subject) {
@@ -159,7 +152,7 @@ export class WearsPanel {
     const entries = this.host.looks(subject);
     const mode = this.effective(subject, family, entries);
     const worn = S.subjectLoras(subject, family.id).length;
-    const dot = { pictures: "pic", saved: "mod", words: "words", "needs-adapter": "off" }[mode];
+    const dot = { pictures: "pic", saved: "mod", words: "words" }[mode];
     return el("button", {
       class: "mmc-wears-tab", role: "tab", "aria-selected": String(selected),
       title: t("What {family} is handed for @{handle}.", { family: t(family.label), handle: subject.handle }),
@@ -237,7 +230,6 @@ export class WearsPanel {
         : t(stills === 1 ? "their picture" : "their {stills} pictures", { stills }),
       saved: t("their saved reference"),
       words: t("their description only"),
-      "needs-adapter": t("their description only"),
     }[mode];
     const text = stills || clips ? what : t("their description only");
     const fixed = !family.reads.pictures || !(stills || clips);
@@ -322,17 +314,19 @@ export class WearsPanel {
             : busy.count === 1 ? "Encoding {count} picture…" : "Encoding {count} pictures…", { count: busy.count }), "amber");
       line.appendChild(el("span", { class: "mmc-wears-bar" },
                           [el("i", { style: { width: `${Math.round((busy.progress ?? 0) * 100)}%` } })]));
-    } else if (mode === "needs-adapter") {
-      say("⚠", "warn");
-      say(t("{family} only reads pictures through its reference adapter. Hang it on them and their pictures go through.",
-            { family: t(family.label) }));
-      act(t("Hang the adapter"), () => this.host.hangLora(subject, family, null));
     } else if (!family.reads.pictures) {
       say(t("{family} takes no reference pictures. Their description is all it can be told.", { family: t(family.label) }));
     } else if (!stills.length && !entries.length) {
       say(t("No pictures behind them — their description is what {family} gets.", { family: t(family.label) }));
+    } else if (mode === "words" && !S.sendFor(subject, family.id)) {
+      say(t("{family}'s published weights ignore pictures, so their description is sent. Pick their pictures above for an edit version.",
+            { family: t(family.label) }));
     } else if (mode === "words") {
       say(t("Their description alone is sent. Their pictures stay for the other families.", { family: t(family.label) }));
+    } else if (family.ignored) {
+      say("⚠", "warn");
+      say(t("The published {arch} weights ignore attached pictures, so only an edit version of them will follow these.",
+            { arch: t(family.label) }));
     } else if (!family.refmod) {
       say("✓", "ok");
       say(t("{family} reads their pictures directly. Nothing to save; nothing to set up.", { family: t(family.label) }));

@@ -112,7 +112,7 @@ class LTX25Grammar(grammar.Grammar):
         """
         return FRAME_CITATION.get(role, "the attached frame")
 
-    def refuse(self, error, images, videos, audios):
+    def refuse(self, error, images, videos, audios, any_pictures=False):
         """Refuse anything that is not a picture, saying what to do instead.
 
         Overridden rather than left to the base class's counting for the videos

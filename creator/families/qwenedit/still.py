@@ -31,11 +31,11 @@ VAE_KIND = "qwen_image"
 CLIP_TYPE = "qwen_image"
 
 # References are the whole point of this family: `TextEncodeQwenImageEditPlus`
-# feeds up to three images to the encoder as vision tokens *and* VAE-encodes
-# them into the conditioning's reference latents, which is the pair the edit
-# post-training was fitted to. Unlike Krea 2 there is no adapter to add first —
-# the base weights read them, which is what "edit" means here.
-TAKES_REFS = True
+# feeds the images to the encoder as vision tokens *and* VAE-encodes them into
+# the conditioning's reference latents, which is the pair the edit
+# post-training was fitted to. There is no adapter to add first — the base
+# weights read them, which is what "edit" means here. Core's node has three
+# image inputs; past those `manypictures` runs the same encode over the list.
 
 # What to call them, which is not what Krea 2 calls its own — see that family's
 # `REFS_NOUN`. Nothing attached here is a style input: `Picture 1` is the thing
@@ -73,31 +73,23 @@ CONTROL_NEEDS_EDITION = (
     "it — move the edition pill, or attach the guide as an ordinary picture"
 )
 
-# ...but not the same number of them on every file that loads here. The encoder
-# has three slots on all of them; what changed between editions is what the DiT
-# was post-trained to *read*, and the first Qwen-Image-Edit weights were fitted
-# on a single picture. Three references on those is not a worse render, it is
-# two pictures the model has no idea what to do with.
-#
-# Nothing in the checkpoint says which edition it is — 2509 and base are the
-# same architecture and differ only in post-training, and core's own detection
-# tells 2511 apart by a marker buffer the other two share nothing like. So the
+# Which release of the weights is loaded, which is what the guide rule above
+# reads. Nothing in the checkpoint says — 2509 and base are the same
+# architecture and differ only in post-training, and core's own detection tells
+# 2511 apart by a marker buffer the other two share nothing like. So the
 # edition is a declared field with a filename guess behind it in the UI, and the
-# compile reads what the field says. Wrong-by-default in one direction only:
-# an unrecognised filename is read as the edition most people are running.
-EDITIONS = {"2511": 3, "2509": 3, "base": 1}
+# compile reads what the field says. An unrecognised filename is read as the
+# edition most people are running.
+#
+# It does not decide how many pictures a render carries. The first release was
+# post-trained on one picture and the later ones on up to three, but an edit
+# LoRA or a merge moves that, and no filename says where to.
+EDITIONS = ("2511", "2509", "base")
 DEFAULT_EDITION = "2511"
 # Which needle in a filename means which edition, checked in this order. The
 # frontend fills the field from these; a name that says nothing leaves the
 # default standing.
 EDITION_HINTS = (("2511", "2511"), ("2509", "2509"))
-EDITION_REASON = {
-    3: "the Qwen edit encoder the model reads them through has exactly three "
-       "image slots",
-    1: "the first Qwen-Image-Edit weights were post-trained on a single "
-       "picture — switch the edition to 2509 or 2511 for three",
-}
-
 # ...and the first of them can be more than a reference. An edit in place is a
 # picture being changed, so when the blob asks (`edit_first`) `Picture 1` is
 # also what the render starts from: the shared compile promotes it to the init
@@ -176,12 +168,6 @@ def edition(data):
     return name
 
 
-def max_refs(data):
-    """`(references this edition reads, why)` — see `EDITIONS`."""
-    limit = EDITIONS[edition(data)]
-    return limit, EDITION_REASON[limit]
-
-
 def reads_guides(data):
     """Does the edition this blob names read a control map as a picture?"""
     return edition(data) in CONTROL_EDITIONS
@@ -228,18 +214,18 @@ def require_support():
 def emit_graph(graph, payload, sampling, weights, clip, vae, model, unique_id,
                filename_prefix):
     """The sampler branch over the shared prologue's loaders."""
-    from ... import render_image
+    from ... import manypictures, render_image
 
     model = graph.node("ModelSamplingAuraFlow", model=model,
                        shift=payload.schedule["shift"]).out(0)
     model = graph.node("CFGNorm", model=model, strength=CFGNORM_STRENGTH).out(0)
 
     if payload.refs:
-        images = {f"image{i + 1}": render_image.load_picture(graph, payload, f"ref:{i}", name)
-                  for i, name in enumerate(payload.refs)}
-        positive = graph.node("TextEncodeQwenImageEditPlus", clip=clip,
-                              prompt=payload.prompt, vae=vae, **images).out(0)
-        negative = _negative(graph, sampling, positive, clip, vae, images)
+        pictures = [render_image.load_picture(graph, payload, f"ref:{i}", name)
+                    for i, name in enumerate(payload.refs)]
+        positive = manypictures.emit(graph, "TextEncodeQwenImageEditPlus", pictures,
+                                     clip=clip, prompt=payload.prompt, vae=vae).out(0)
+        negative = _negative(graph, sampling, positive, clip, vae, pictures)
     else:
         # An edit model asked to draw from nothing, which is a legitimate thing
         # to ask it: these weights are Qwen-Image post-trained, not replaced.
@@ -261,7 +247,7 @@ def emit_graph(graph, payload, sampling, weights, clip, vae, model, unique_id,
                            request=payload.neural, screens=payload.screens)
 
 
-def _negative(graph, sampling, positive, clip, vae, images):
+def _negative(graph, sampling, positive, clip, vae, pictures):
     """The unconditional branch, in the shape the row it is sampled against
     can use.
 
@@ -280,10 +266,12 @@ def _negative(graph, sampling, positive, clip, vae, images):
     four steps. So the distilled path gets the zeroed copy instead — the same
     trade Krea 2's branch makes, said here for the one row that needs it.
     """
+    from ... import manypictures
+
     if sampling.cfg == 1.0:
         return graph.node("ConditioningZeroOut", conditioning=positive).out(0)
-    return graph.node("TextEncodeQwenImageEditPlus", clip=clip, prompt="",
-                      vae=vae, **images).out(0)
+    return manypictures.emit(graph, "TextEncodeQwenImageEditPlus", pictures,
+                             clip=clip, prompt="", vae=vae).out(0)
 
 
 def compile_still(data, image_size_lookup=None):

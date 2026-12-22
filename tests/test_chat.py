@@ -283,9 +283,12 @@ CATALOG = {"families": [
           "loads": True, "routed": False},
      ],
      "canvas": {"aspects": {"16:9": 1.77, "1:1": 1.0, "9:16": 0.56}},
-     # Krea 2 as it really is: it reads references, but only through an adapter
-     # in the pre-stage's LoRA stack, which this room has no way to fill.
-     "capabilities": {"refs": {"needs_lora": True}}, "prompt": {"max_refs": 3}},
+     # Krea 2 as it really is: its own weights read no picture, an edit LoRA or
+     # an edit checkpoint does.
+     "capabilities": {"refs": {"needs_lora": True, "edits_first": True,
+                               "edit": {"kinds": [["identity_edit", "identity"],
+                                                  ["general_edit", "general"]]}}},
+     "prompt": {}},
     {"id": "qwenedit", "label": "Qwen Image Edit", "produces": ["still"],
      "weights": [
          {"id": "model", "folder": "diffusion_models", "title": "the checkpoint",
@@ -297,7 +300,7 @@ CATALOG = {"families": [
      ],
      "canvas": {"aspects": {"16:9": 1.77, "1:1": 1.0, "9:16": 0.56}},
      "capabilities": {"refs": {"needs_lora": False, "edits_first": True}},
-     "prompt": {"max_refs": 3}},
+     "prompt": {}},
     {"id": "h3", "label": "MiniMax H3", "produces": ["still", "video"],
      "weights": [
          {"id": "fl2va", "folder": "diffusion_models", "title": "the FL2VA checkpoint",
@@ -319,8 +322,7 @@ CATALOG = {"families": [
                 "fps": {"value": 24, "fixed": True},
                 "frames": {"step": 17, "offset": 5, "trained_min": 124,
                            "trained_max": 362, "min_seconds": 1, "max_seconds": 60}},
-     # A video family declares its caps in a reference block of its own rather
-     # than beside the prompt, which is the other spelling `ref_limit` reads.
+     # A video family declares its caps in a reference block; a still has none.
      "reference": {"max": {"image": 9, "video": 3, "audio": 3, "files": 12}},
      "capabilities": {"audio": {"supplied": True}}, "prompt": {}},
 ]}
@@ -364,18 +366,15 @@ check("one aspect table serves both where they agree",
 # The point of the card being short: it rides in front of every turn.
 check("the card stays inside its budget", len(card.split()) < 140, True)
 
-# What a still family does with a cited picture, and why the card has to say it
-# before the model cites one. Krea 2 is the default and reads references only
-# through an adapter in the pre-stage's LoRA stack, which this room cannot
-# reach — so "make it bluer" on a still would otherwise end, every time, in the
-# compiler's refusal about a control the person cannot see.
-check("a family whose references need an adapter says it takes none",
-      'It cannot be given the pictures in "from"' in card, True)
-check("and tells the model what to do instead",
-      "say so if you are asked to change a picture" in card, True)
+# What a still family does with a cited picture, which the card has to say
+# before the model cites one. Any number, on every still family — including one
+# whose own weights read none, because an edit LoRA or an edit checkpoint does
+# and no filename says whether that is what is loaded.
+check("a family whose references need an adapter takes them all the same",
+      "Any number of pictures may be cited" in card and "cannot" not in card, True)
 edits = chat.machine_card("qwenedit", "h3", CATALOG, ON_DISK, READY)
-check("while one that reads pictures outright says how many",
-      "Up to 3 pictures may be cited" in edits, True)
+check("and so does one that reads pictures outright",
+      "Any number of pictures may be cited" in edits, True)
 # On an edit family the compile starts the render from the first reference, so
 # which one is cited first is the difference between changing a picture and
 # drawing a new one beside it.
@@ -386,17 +385,16 @@ check("and an edit family says which one is being changed",
 # rather than left to wonder why the shape never moved.
 check("and that it keeps its shape, so the model leaves the aspect out",
       'keeps its own shape, so leave "aspect" out' in edits, True)
-check("which a family that only cites them does not",
-      "being changed" in card, False)
+check("which holds for the family that needs an adapter too",
+      "being changed" in card, True)
 
-# The still family cannot read a picture, but an edit family on the rail can:
-# the card says a still *can* be given one, and by the edit family's count and
-# rule — and never by its name. The model wrote "still" and cited a picture;
+# An edit family stands behind the still one: the card says the same — and never
+# its name. The model wrote "still" and cited a picture;
 # which weights change it is the rail's business, the way a clip's checkpoint
 # is, and `still_arch_for` below is what carries the picture there.
 routed = chat.machine_card("krea2", "h3", CATALOG, ON_DISK, READY, edit_family="qwenedit")
-check("with an edit family behind it, a still that reads no picture may be given one",
-      "Up to 3 pictures may be cited" in routed and "cannot be given" not in routed, True)
+check("with an edit family behind it, a still may be given pictures",
+      "Any number of pictures may be cited" in routed and "cannot be given" not in routed, True)
 check("with the edit family's own rule", "The first is the picture being changed" in routed, True)
 check("and the still family still named as what draws a picture",
       '"still" is Krea 2' in routed, True)
@@ -409,7 +407,7 @@ bare_edit = chat.machine_card("krea2", "h3", CATALOG, ON_DISK,
                               {**READY, "qwenedit": {}}, edit_family="qwenedit")
 check("an edit family with a file missing is named with what it is missing",
       "Changing a picture is not ready: Qwen Image Edit has no file picked for" in bare_edit, True)
-check("and the still family goes back to refusing pictures",
+check("and a picture then has nowhere to go",
       "cannot be given" in bare_edit, True)
 check("an edit family that is the still family is nothing extra to say",
       chat.machine_card("qwenedit", "h3", CATALOG, ON_DISK, READY, edit_family="qwenedit"),
@@ -430,7 +428,7 @@ BOTH_READY = {**READY, "flux2klein": KLEIN_FILES}
 # Qwen first in the catalog, so the default is a choice and not the order.
 TWO_EDITS = {"families": [KREA2, QWENEDIT, KLEIN, H3]}
 check("the edit families are the still-only ones whose first picture is the one changed",
-      [f["id"] for f in chat.edit_families(TWO_EDITS)], ["qwenedit", "flux2klein"])
+      [f["id"] for f in chat.edit_families(TWO_EDITS)], ["krea2", "qwenedit", "flux2klein"])
 check("the pack's default is Flux 2 Klein", chat.pick_edit_family.__defaults__[1], "flux2klein")
 check("the rail's own choice wins, ready or not",
       chat.pick_edit_family(TWO_EDITS, ON_DISK, {}, "qwenedit")["id"], "qwenedit")
@@ -440,14 +438,23 @@ check("with only the other ready, the one that is ready",
       chat.pick_edit_family(TWO_EDITS, ON_DISK, READY)["id"], "qwenedit")
 check("with neither ready, the default, so the card says what it would take",
       chat.pick_edit_family(TWO_EDITS, {"by_folder": {}}, {})["id"], "flux2klein")
-check("and none where no family edits", chat.pick_edit_family(CATALOG_NO_EDIT, ON_DISK, READY), None)
+check("...unless the still family is there to do it itself",
+      chat.pick_edit_family(TWO_EDITS, {"by_folder": {}}, {}, still="krea2")["id"], "krea2")
+check("an automatic pick never lands on a family that needs an adapter while one that does not is ready",
+      chat.pick_edit_family(TWO_EDITS, ON_DISK, READY, still="krea2")["id"], "qwenedit")
+check("a family that needs an adapter can be chosen",
+      chat.pick_edit_family(TWO_EDITS, KLEIN_ON_DISK, BOTH_READY, "krea2")["id"], "krea2")
+check("and is the pick where nothing else edits",
+      chat.pick_edit_family(CATALOG_NO_EDIT, ON_DISK, READY)["id"], "krea2")
+check("none where no still family is listed",
+      chat.pick_edit_family({"families": [H3]}, ON_DISK, READY), None)
 check("a choice the catalog does not list is no choice",
-      chat.pick_edit_family(TWO_EDITS, KLEIN_ON_DISK, BOTH_READY, "krea2")["id"], "flux2klein")
+      chat.pick_edit_family(TWO_EDITS, KLEIN_ON_DISK, BOTH_READY, "nope")["id"], "flux2klein")
 check("read off the manifest, never off a family id",
       (chat.takes_refs(KREA2), chat.takes_refs(QWENEDIT), chat.takes_refs(H3)),
       (False, True, True))
-check("a family that declares no limit at all has nothing said about it",
-      chat.ref_limit({"prompt": {}}), None)
+check("a still family has no cap, a video family its grammar's",
+      (chat.ref_limit(KREA2), chat.ref_limit(H3)), (None, 9))
 
 # The turbo checkpoint is required exactly when the pill is thrown. Left out
 # either way, the dry run passes and `render_image.check` refuses on the queue —
@@ -806,34 +813,37 @@ plain = chat.video_piece(
 check("a bare clip has an empty stack and the switch off",
       (plain["loras"], plain["turbo"]), ([], {"on": False, "lora": None}))
 
-# A family whose references arrive through an adapter is given the picture:
-# the adapter is a LoRA, a cast member can wear one for the family, and
-# whether it is on the stack is the compiler's question (`check_refs`),
-# refused there in the family's own words where it is not. The room used to
-# refuse here, which made the adapter a thing nobody could ever hang.
-ADAPTED = {**RAIL, "still_pictures": chat.still_pictures(KREA2, CATALOG)}
-check("a family that reads pictures through an adapter takes one, though not as its own",
-      {k: ADAPTED["still_pictures"][k] for k in ("takes", "native", "refusal")},
-      {"takes": True, "native": False, "refusal": ""})
+# A family whose references arrive through an adapter is given the picture. An
+# edit family that is another takes the ones cited plain; a member's picture is
+# who they are and stays, because a member can wear the adapter.
+ADAPTED = {**RAIL, "still_pictures": chat.still_pictures(KREA2, edit="qwenedit")}
+check("a family that reads pictures through an adapter keeps a member's, and hands a plain one over",
+      ADAPTED["still_pictures"], {"takes": True, "native": False, "edits": False})
 check("...and a picture cited to it rides in as a reference",
       chat.still_piece(chat.validate({"act": "render", "kind": "still", "prompt": "bluer",
                                       "from": ["img-1"]}, LEDGER), LEDGER, ADAPTED)["refs"],
       [{"handle": "img-1", "filename": "continuity/chat/fox.png"}])
-check("a family that reads none at all still refuses, naming the ones that do",
-      "do read pictures" in chat.still_pictures(
-          {"id": "ideogram4", "label": "Ideogram 4", "produces": ["still"], "prompt": {"max_refs": 0}},
-          CATALOG)["refusal"], True)
+check("picked as the edit family, or with none, it changes the picture itself",
+      [chat.still_pictures(KREA2, edit=edit) for edit in ("krea2", None)],
+      [{"takes": True, "native": True, "edits": True}] * 2)
+UNNAMED = {"id": "moss", "label": "MOSS-Image", "produces": ["still"],
+           "capabilities": {"refs": {"needs_lora": True, "edits_first": True}}}
+check("a family with no edit LoRA of its own to name hands a member over as well",
+      chat.still_pictures(UNNAMED, edit="qwenedit"), {"takes": False, "native": False, "edits": False})
+check("...and takes both once it is the edit family",
+      chat.still_pictures(UNNAMED, edit="moss"), {"takes": True, "native": True, "edits": True})
 check("a still with nothing cited is made on that family all the same",
       chat.still_piece(chat.validate(
           {"act": "render", "kind": "still", "prompt": "a fox"}, LEDGER),
           LEDGER, ADAPTED)["refs"], [])
-# The other way of reading no pictures: weights that take none at all.
-check("a family whose weights read no picture says so differently",
-      chat.refs_refusal({"label": "Ideogram 4", "prompt": {"max_refs": 0}}),
-      "Ideogram 4 draws from words alone: it reads no attached picture at all.")
-check("the rail's block says whether the first picture is the one being changed",
-      (chat.still_pictures(KREA2, CATALOG)["edits"], chat.still_pictures(QWENEDIT, CATALOG)["edits"]),
-      (False, True))
+check("one whose own weights edit never hands over",
+      chat.still_pictures(QWENEDIT, edit="flux2klein"), {"takes": True, "native": True, "edits": True})
+MANY = LEDGER + [{"handle": f"pic-{n}", "kind": "still", "filename": f"many/{n}.png", "text": "x"}
+                 for n in range(40)]
+check("forty pictures cited are forty references",
+      len(chat.still_piece(chat.validate(
+          {"act": "render", "kind": "still", "prompt": "all of them",
+           "from": [f"pic-{n}" for n in range(40)]}, MANY), MANY, ADAPTED)["refs"]), 40)
 
 # ---- where a still goes ------------------------------------------------------
 #
@@ -844,7 +854,7 @@ check("the rail's block says whether the first picture is the one being changed"
 # person would have said.
 
 EDIT_RAIL = {**RAIL, "edit_family": "qwenedit", "edit_arch": "qwenedit",
-             "still_pictures": chat.still_pictures(KREA2, CATALOG)}
+             "still_pictures": chat.still_pictures(KREA2, edit="qwenedit")}
 CAST = [{"name": "anna", "takes": "person", "from": ["img-1"], "description": "red coat"}]
 
 
@@ -867,8 +877,8 @@ check("a cast member's picture stays on a family that reads it through its adapt
       where({"act": "render", "kind": "still", "prompt": "@anna at dusk"}, cast=CAST), "krea2")
 check("a family that reads pictures itself keeps them",
       where({"act": "render", "kind": "still", "prompt": "bluer", "from": ["img-1"]},
-            {**EDIT_RAIL, "still_pictures": chat.still_pictures(QWENEDIT, CATALOG)}), "krea2")
-check("and a rail with no edit arch leaves the still where it is, to be refused in words",
+            {**EDIT_RAIL, "still_pictures": chat.still_pictures(QWENEDIT)}), "krea2")
+check("and a rail with no edit arch leaves the still where it is",
       where({"act": "render", "kind": "still", "prompt": "bluer", "from": ["img-1"]},
             {**EDIT_RAIL, "edit_arch": None}), "krea2")
 check("a rail that says nothing about pictures is one whose family takes them",
@@ -881,7 +891,7 @@ check("a rail that says nothing about pictures is one whose family takes them",
 # and with none cited plain the render starts from an empty canvas. A picture
 # being changed keeps its own shape, so the action's aspect is not written.
 ON_EDIT = {"still_family": "qwenedit", "still_arch": "qwenedit", "aspect": "16:9",
-           "still_edge": 1024, "still_pictures": chat.still_pictures(QWENEDIT, CATALOG)}
+           "still_edge": 1024, "still_pictures": chat.still_pictures(QWENEDIT)}
 EDIT_LEDGER = LEDGER + [{"handle": "img-2", "kind": "still", "aspect": "1:1", "turn": 3,
                          "filename": "continuity/chat/street.png", "text": "a street"}]
 
@@ -1221,7 +1231,7 @@ refuses("a kept shot with no take is refused by name",
         "@vid-1", "no finished take")
 
 # A still has no cast: a member cited in one is their picture where the name
-# stood, or their description where the family reads no picture.
+# stood, or their description where that is what the family is sent.
 ANNA = [{"name": "anna", "takes": "person", "from": ["img-1"], "description": "red coat"}]
 STILL_RAIL = {"still_arch": "krea2", "aspect": "16:9", "still_pictures": {"takes": True}}
 portrait = chat.still_piece(chat.validate({"act": "render", "kind": "still", "prompt": "@anna at dusk"},
@@ -1231,8 +1241,8 @@ check("in a still a member is their first picture, described",
       ("@img-1 (red coat) at dusk", [{"handle": "img-1", "filename": "a.png"}]))
 words = chat.still_piece(chat.validate({"act": "render", "kind": "still", "prompt": "@anna at dusk"},
                                        ROOM, cast=["anna"]), ROOM,
-                         {**STILL_RAIL, "still_pictures": {"takes": False, "refusal": "no"}}, cast=ANNA)
-check("and their description alone where the family takes no picture",
+                         {**STILL_RAIL, "still_arch": "ideogram4", "still_family": "ideogram4"}, cast=ANNA)
+check("and their description alone where the family's weights drop pictures",
       (words["prompt"], words["refs"]), ("red coat at dusk", []))
 
 # The member the room casts — from the library, or a Director sheet approved —

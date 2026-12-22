@@ -20,9 +20,12 @@ at its own weight (`emit_graph`).
 """
 
 import json
+import logging
 import sys
 
 from . import magic
+
+log = logging.getLogger(__name__)
 
 ARCH = "ideogram4"
 
@@ -37,15 +40,17 @@ VAE_KIND = "flux2"
 # What CLIPLoader calls the Qwen3-VL-8B encoder.
 CLIP_TYPE = "ideogram4"
 
-# The model reads no reference conditioning at all; a render that silently
-# ignored attached images is the failure this package exists to avoid, so the
-# shared compile refuses them with this.
-TAKES_REFS = False
-REFS_REFUSAL = (
-    "Ideogram 4.0 has no local reference conditioning — switch the "
-    "model pill to Ideogram 4.6, Krea 2 or Qwen Image Edit, or clear the "
-    "style references"
-)
+# Pictures are chained onto the conditioning as reference latents, the road
+# Ideogram 4.6 was trained on and the one an edit checkpoint of this
+# architecture would read. The published 4.0 weights have no projection for
+# them, and core drops the latents where the weights have none — so on those
+# files the pictures change nothing, which `emit_graph` says in the log.
+REFS_NOUN = ("picture", "pictures")
+REFS_NEED_VISION = False
+EDITS_FIRST_REF = True
+
+# Each picture's working size before it is encoded.
+REFS_MEGAPIXELS = 1.0
 
 # Ideogram's official preset table (V4_QUALITY_48 / V4_DEFAULT_20 /
 # V4_TURBO_12): mu and std shape the resolution-shifted schedule, so they
@@ -213,6 +218,18 @@ def emit_graph(graph, payload, sampling, weights, clip, vae, model, unique_id,
             "the turbo pill.")
 
     positive = graph.node("CLIPTextEncode", clip=clip, text=payload.prompt).out(0)
+    if payload.refs:
+        log.warning("Continuity: %d picture(s) are wired to Ideogram 4.0, but its published "
+                    "weights cannot read one and ComfyUI drops them. Ideogram 4.6 reads pictures.",
+                    len(payload.refs))
+    for slot, name in enumerate(payload.refs):
+        image = render_image.load_picture(graph, payload, f"ref:{slot}", name)
+        scaled = graph.node("ImageScaleToTotalPixels", image=image, upscale_method="lanczos",
+                            megapixels=REFS_MEGAPIXELS, resolution_steps=32).out(0)
+        encoded = graph.node("VAEEncode", pixels=scaled, vae=vae).out(0)
+        positive = graph.node("ReferenceLatent", conditioning=positive,
+                              latent=encoded).out(0)
+    # The zeroed copy keeps the reference latents: both branches see them.
     negative = graph.node("ConditioningZeroOut", conditioning=positive).out(0)
 
     # The shift and the polish tail both wrap the conditional model, after the
@@ -252,7 +269,8 @@ def emit_graph(graph, payload, sampling, weights, clip, vae, model, unique_id,
                           mu=payload.schedule["mu"],
                           std=payload.schedule["std"]).out(0)
     latent, denoise = render_image.emit_latent(graph, payload, vae,
-                                               "EmptyFlux2LatentImage")
+                                               "EmptyFlux2LatentImage",
+                                               promoted_empty=True)
     if denoise < 1.0:
         # img2img on a custom schedule: keep the tail of the sigmas and let the
         # noise node start the latent at the truncated schedule's first sigma —

@@ -6,14 +6,17 @@ module as the `family` and read the declarations below. What stays here is
 what only Krea 2 knows: RAW is the base checkpoint and samples with real CFG;
 Turbo is an 8-step distillation at cfg 1; the two want different timestep shifts
 and this is where that is put right (`KREA_RAW_SHIFT`); and references are read
-through the Krea 2 Edit V2 LoRAs and the conditioning they were trained on —
-the vendored Krea2Edit nodes (`edit.py`, `creator/krea2edit/`) — with the LoRA
-named rather than counted (`check_refs`), because a stack that merely holds a
-LoRA is not the same question as a stack that holds the one that reads pictures.
+in one of two layouts, by which edit LoRA is on the stack: the Krea 2 Edit pair
+through the vendored Krea2Edit nodes it was trained with (`edit.py`,
+`creator/krea2edit/`), anything else through core's own reference latents in
+ai-toolkit's layout (`reads_as_pair`).
 """
 
+import logging
 import re
 import sys
+
+log = logging.getLogger(__name__)
 
 ARCH = "krea2"
 
@@ -28,29 +31,25 @@ VAE_KIND = "qwen_image"
 # What CLIPLoader calls the Qwen3-VL-4B encoder.
 CLIP_TYPE = "krea2"
 
-# References are read — through an edit LoRA and nothing else; see below.
-TAKES_REFS = True
-
 # What they are called. Not *style* references any more: what the Identity Edit
 # LoRA reads off a picture is the person in it, and what the General Edit one
 # reads is the picture being changed. "Reference" is true of both.
 REFS_NOUN = ("reference", "references")
 
-# How a cited picture is spelled in the prompt. The grounded encode writes no
-# label in front of an image — the training's template has none — so the words
-# are the model card's own: the scene is image 1, the person image 2.
+# How a cited picture is spelled in the prompt, which the layout decides
+# (`refs_citation`). The pair's grounded encode writes no label in front of an
+# image — the training's template has none — so the words are the model card's
+# own: the scene is image 1, the person image 2. ai-toolkit's layout writes
+# `Picture N:` in front of each, so the prompt says that.
 REFS_CITATION = "image {n}"
+REFS_CITATION_NATIVE = "Picture {n}"
 
-# The first reference can be the picture changed: General Edit V2 is an editor,
-# and an edit in place wants the canvas to be that picture's. Asked for with the
-# blob's `edit_first`, read by the shared compile — see
-# `compile_image.EDIT_FIRST_FIELD`. Off, the pictures are references and the
-# aspect pill is the canvas, which is what restaging a person wants. Only
-# General Edit is offered it in the UI (`EDITS_IN_PLACE`): Identity Edit puts a
-# person somewhere new, and a Krea 2 node with no edit LoRA keeps "again" as
-# the img2img init it has always been.
+# The first reference can be the picture changed: an edit in place wants the
+# canvas to be that picture's. Asked for with the blob's `edit_first`, read by
+# the shared compile — see `compile_image.EDIT_FIRST_FIELD`. Off, the pictures
+# are references and the aspect pill is the canvas, which is what restaging a
+# person wants.
 EDITS_FIRST_REF = True
-EDITS_IN_PLACE = ("general",)
 
 # What each checkpoint wants from the sampler row. RAW is undistilled and runs
 # real CFG; Turbo is distilled and runs at 1. These are what the turbo pill
@@ -80,49 +79,34 @@ DEFAULT_TURBO_QUALITY = "good"
 KREA_RAW_SHIFT = {"max_shift": 0.90625, "base_shift": 0.5}
 KREA_TURBO_SHIFT = 1.15
 
-# How references reach the model, which is one way now.
+# How references reach the model. Krea 2's base weights never learned to read a
+# picture, so what reads one is a LoRA or a checkpoint trained to, and there are
+# two lineages of those with two layouts.
 #
-# Krea 2's base weights never learned to read a picture, so every way of doing
-# it is a LoRA, and the ones that matter are Lars Bouaraba's Krea 2 Edit V2
-# pair: Identity Edit (one photo of a person in, that person anywhere out) and
-# General Edit (an instruction applied to a picture). Both were trained on two
-# conditionings core does not build — the picture as clean tokens fitted to the
-# output's grid, and the instruction encoded with the picture in view — which is
-# what the vendored Krea2Edit nodes are. This family used to hand references to
-# core's Qwen-edit encoder with a layout pill beside it; that got the layout
-# roughly right and the rest of the recipe wrong, and is gone.
+# Lars Bouaraba's Krea 2 Edit pair — Identity Edit (one photo of a person in,
+# that person anywhere out) and General Edit (an instruction applied to a
+# picture) — were trained on two conditionings core does not build: the picture
+# as clean tokens fitted to the output's grid, and the instruction encoded with
+# the picture in view. That is what the vendored Krea2Edit nodes are.
 #
-# Two pictures at most: the nodes have a scene slot and a subject slot.
-REFS_LIMIT = 2
-REFS_LIMIT_REASON = ("the Krea 2 edit LoRAs read a scene and a subject — put a "
-                     "group together one person at a time")
+# Everything trained with ai-toolkit reads core's own reference latents,
+# appended to the sequence at timestep zero, with each picture shown to the
+# encoder behind a `Picture N:` label. That is the layout any LoRA that is not
+# one of the pair gets, and an edit checkpoint with no LoRA at all.
+#
+# Which of the two is decided by the filename, because the file does not say
+# either (`reads_as_pair`). Neither is refused for being unfamiliar, and neither
+# counts the pictures: the pair were trained on a scene and a subject, so past
+# two the last is still the subject and everything before it is scene.
 
-# ...and at most 2 MP of canvas while they do. The card's own limit: above the
-# trained range the reference bleeds into the output and subjects duplicate.
+# ...past 2 MP of canvas the pair's reference bleeds into the output and
+# subjects duplicate, by the card. Said in the log; the render goes ahead.
 REFS_MAX_PIXELS = 2 * 1024 * 1024
-REFS_TOO_BIG = (
-    "A {width}x{height} canvas is {mp:.1f} MP, and the Krea 2 edit LoRAs were "
-    "trained up to 2 MP — past it the reference bleeds into the picture and "
-    "people duplicate. Lower the resolution pill, and upscale after"
-)
 
-# The adapter that reads them is *named*, not merely present: "the stack is not
-# empty" would pass a render whose only LoRA is a style or a character and whose
-# pictures go nowhere. So the blob says which entry it is, and a stack entry
-# whose filename names itself one of the pair stands in where the blob does not.
+# The LoRA that reads them can be named, which is how a renamed file or a stack
+# holding several says which layout to use. Where nothing on the stack is named,
+# an entry whose filename says it is one of the pair is taken as the one.
 REF_LORA_FIELD = "ref_lora"
-REFS_NEED_ADAPTER = (
-    "Krea 2 reads references only through a Krea 2 Edit LoRA — the base weights "
-    "were never trained to, so an unread picture is the only other outcome. Add "
-    "krea2_identity_edit_v2 (to put a person somewhere new) or "
-    "krea2_general_edit_v2 (to change a picture) to the stack and name it as the "
-    "reference adapter, or clear the references"
-)
-REFS_ADAPTER_GONE = (
-    "{name} is named as the reference adapter but is not in this render's LoRA "
-    "stack — it was removed, disabled or turned down to zero strength. Pick the "
-    "adapter again, or clear the references"
-)
 
 # Which of the pair a file is, off its name — the filename needles the frontend
 # also fills an empty adapter field from. The published files are
@@ -133,22 +117,11 @@ REFS_ADAPTER_GONE = (
 EDIT_KINDS = (("identity_edit", "identity"), ("general_edit", "general"))
 REF_LORA_HINTS = tuple(needle for needle, _ in EDIT_KINDS)
 KIND_LABEL = {"identity": "Identity Edit", "general": "General Edit"}
-REFS_NOT_AN_EDIT_LORA = (
-    "{name} is named as the reference adapter, but it is not a Krea 2 Edit LoRA "
-    "by its name — and those are the only ones this pack reads references "
-    "through. Use krea2_identity_edit_v2 or krea2_general_edit_v2; a renamed copy "
-    "has to keep 'identity_edit' or 'general_edit' in its name, which is how the "
-    "render knows which of the two it is"
-)
 
-# v1 and v1.1 were trained on an older reference geometry (a centre-crop to the
-# canvas) that this pack does not wire. v1.2 and V2 share the current one.
+# v1 and v1.1 were trained on an older reference geometry: a centre-crop to the
+# canvas, which the vendored nodes still lay out under `fit="crop"`. v1.2 and V2
+# share the current one.
 LEGACY_EDIT_LORA = re.compile(r"_v1(?:_1)?(?![\d_])")
-REFS_LEGACY_ADAPTER = (
-    "{name} is a v1 / v1.1 Krea 2 edit LoRA, trained on an older reference "
-    "geometry than this pack lays out. Use the V2 file — krea2_identity_edit_v2 "
-    "or krea2_general_edit_v2"
-)
 
 # The pair share a lineage, and at full strength together they make noise. The
 # card's way to have both is about 0.6 each; past this the refusal says so.
@@ -195,28 +168,17 @@ EDIT_DEFAULTS = {
 REF_BOOST_FIELD = "ref_boost"
 REF_PLACE_FIELD = "ref_place"
 
-# Removal is the one edit the distilled checkpoint cannot do. At cfg 1 there is
-# no guidance to push the render away from what the reference latents are
-# showing it, so Turbo re-draws the subject it was asked to delete — the doc's
-# own words, and a routing rule rather than a tuning preference. RAW at its own
-# row is what the task needs.
-#
-# The instruction is the only place that says a removal is being asked for, so
-# it is read for the verbs a removal is written with. English-shaped and so
-# necessarily partial: it catches the way these prompts are actually written
-# without claiming to be a parser, and it only ever refuses the one combination
-# the doc says produces a wrong picture.
+# Removal is the one edit the distilled checkpoint does badly under the pair. At
+# cfg 1 there is no guidance to push the render away from what the reference
+# latents are showing it, so Turbo tends to re-draw the subject it was asked to
+# delete — the card's own words. RAW at its own row is what the task wants, and
+# the log says so where the instruction reads like a removal; English-shaped and
+# so necessarily partial, which is one more reason it is a note.
 REMOVAL_WORDS = (
     "remove", "removes", "removed", "removing", "removal",
     "delete", "deletes", "deleted", "deleting",
     "erase", "erases", "erased", "erasing",
     "take out", "takes out", "taking out", "get rid of", "rid of",
-)
-REMOVAL_NEEDS_RAW = (
-    "Krea 2 Turbo cannot take something out of a picture: distilled at cfg 1 it "
-    "has no guidance to push against the reference, so it re-renders the "
-    "subject instead of deleting it. Throw the turbo switch back and let RAW "
-    "do the removal — the General Edit card's row for it is 20 steps at cfg 3"
 )
 
 
@@ -280,46 +242,42 @@ def kind_of(name):
 
 
 def adapter_of(named, loras):
-    """The reference adapter's filename: the one the blob names, else the first
-    entry on the stack that names itself an edit LoRA. None where neither is.
+    """The reference LoRA's filename: the one the blob names, where it is on
+    this render's stack, else the first entry that names itself one of the
+    pair. None where neither is.
 
-    `loras` is the reduced stack — only entries that will be patched on.
+    `loras` is the reduced stack — only entries that will be patched on, so a
+    name that was removed, unticked or turned down to zero is not on it and
+    reads as not named.
     """
-    if named:
+    if named and any(entry["name"] == named for entry in loras):
         return named
     return next((entry["name"] for entry in loras if kind_of(entry["name"])), None)
 
 
-def check_refs(data, refs, loras):
-    """What has to be true before Krea 2's references are worth sampling.
+def reads_as_pair(named, loras):
+    """Whether this render's pictures go through the Krea 2 Edit pair's layout
+    rather than core's reference latents."""
+    return kind_of(adapter_of(named, loras)) is not None
 
-    Each a refusal rather than a worse picture, and none of them visible in the
-    graph afterwards: the adapter that reads them is on this render's stack and
-    is one of the V2 pair; the pair are not both on at a strength that makes
-    noise; and the row this render will sample can do what the instruction
-    asks. See the messages above for why each.
-    """
-    from ...compile import CompileError
-    from ...compile_image import turbo_block
 
+def refs_citation(data, loras):
+    """The spelling a cited picture takes — see `REFS_CITATION`."""
+    return REFS_CITATION if reads_as_pair(_named(data), loras) else REFS_CITATION_NATIVE
+
+
+def _named(data):
     named = data.get(REF_LORA_FIELD)
-    named = named.strip() if isinstance(named, str) else ""
-    # `loras` has already been reduced to the entries that will be patched on,
-    # so "not in it" covers removed, unticked and turned down to zero alike.
-    names = {entry["name"] for entry in loras}
-    if named and named not in names:
-        raise CompileError(REFS_ADAPTER_GONE.format(name=named))
-    # Nothing named, and nothing on the stack that is one by its filename: a
-    # cast member who wears the adapter puts it on the stack without a field to
-    # name it in, and that is a reference read, not a picture going nowhere.
-    adapter = adapter_of(named, loras)
-    if adapter is None:
-        raise CompileError(REFS_NEED_ADAPTER)
-    if kind_of(adapter) is None:
-        raise CompileError(REFS_NOT_AN_EDIT_LORA.format(name=adapter))
-    if LEGACY_EDIT_LORA.search(adapter.lower()):
-        raise CompileError(REFS_LEGACY_ADAPTER.format(name=adapter))
+    return named.strip() if isinstance(named, str) else ""
 
+
+def check_refs(data, refs, loras):
+    """Refuse the one combination known to render noise: both of the pair on
+    the stack at a strength that adds up."""
+    from ...compile import CompileError
+
+    if not reads_as_pair(_named(data), loras):
+        return
     by_kind = {}
     for entry in loras:
         kind = kind_of(entry["name"])
@@ -331,38 +289,24 @@ def check_refs(data, refs, loras):
             first, second = (entries[0]["name"] for entries in by_kind.values())
             raise CompileError(REFS_BOTH_KINDS.format(a=first, b=second))
 
-    if turbo_block(data, ARCH).get("on") and asks_for_removal(data.get("prompt")):
-        raise CompileError(REMOVAL_NEEDS_RAW)
-
-
-def max_refs(data):
-    """`(cap, why)` — the scene and subject slots, whatever is loaded."""
-    return REFS_LIMIT, REFS_LIMIT_REASON
-
-
-def check_canvas(width, height, refs):
-    """Refuse a reference render past the 2 MP the LoRAs were trained up to."""
-    from ...compile import CompileError
-
-    if refs and width * height > REFS_MAX_PIXELS:
-        raise CompileError(REFS_TOO_BIG.format(width=width, height=height,
-                                               mp=width * height / 1e6))
-
 
 def edit_dials(schedule, loras, count):
-    """What the two internal nodes are handed: the LoRA's defaults for this many
-    pictures under whatever the blob set. -> `{"kind", "boost", "place",
-    "boost_a", "place_a"}`; the `_a` pair is the neutral one for a single
-    picture, where the node never reads it."""
+    """What the pair's two internal nodes are handed: the LoRA's defaults for
+    this many pictures under whatever the blob set. -> `{"kind", "boost",
+    "place", "boost_a", "place_a"}`; the `_a` pair is the neutral one for a
+    single picture, where the node never reads it, and is every picture's but
+    the last where there are more than two. `fit` is there on the v1 weights
+    alone — see `LEGACY_EDIT_LORA`."""
     adapter = adapter_of(schedule.get(REF_LORA_FIELD), loras)
     kind = kind_of(adapter) or "general"
     dials = {"boost_a": 1.0, "place_a": "aligned",
-             **EDIT_DEFAULTS[kind][min(max(count, 1), REFS_LIMIT)]}
+             **EDIT_DEFAULTS[kind][min(max(count, 1), max(EDIT_DEFAULTS[kind]))]}
     if REF_BOOST_FIELD in schedule:
         dials["boost"] = schedule[REF_BOOST_FIELD]
     if REF_PLACE_FIELD in schedule:
         dials["place"] = schedule[REF_PLACE_FIELD]
-    return {"kind": kind, **dials}
+    legacy = bool(adapter and LEGACY_EDIT_LORA.search(adapter.lower()))
+    return {"kind": kind, **dials, **({"fit": "crop"} if legacy else {})}
 
 
 def asks_for_removal(prompt):
@@ -409,23 +353,21 @@ def emit_graph(graph, payload, sampling, weights, clip, vae, model, unique_id,
                            max_shift=ramp["max_shift"],
                            base_shift=ramp["base_shift"]).out(0)
 
+    pair = bool(payload.refs) and reads_as_pair(payload.schedule.get(REF_LORA_FIELD),
+                                                payload.loras)
     latent, denoise = render_image.emit_latent(graph, payload, vae,
-                                               "EmptySD3LatentImage")
+                                               "EmptySD3LatentImage",
+                                               promoted_empty=not pair)
 
     if payload.refs:
-        # The two halves of what the edit LoRAs were trained on, both from the
-        # vendored nodes: the pictures as clean tokens fitted to the latent the
-        # sampler starts from, and the instruction read with them in view. The
-        # first picture is the scene and the last the subject — see `edit.py`.
         images = [render_image.load_picture(graph, payload, f"ref:{i}", name)
                   for i, name in enumerate(payload.refs)]
-        pair = {"image": images[0], **({"image_b": images[1]} if len(images) > 1 else {})}
-        dials = edit_dials(payload.schedule, payload.loras, len(images))
-        model = graph.node("ContinuityKrea2EditPatch", model=model, vae=vae, target=latent,
-                           boost=dials["boost"], boost_a=dials["boost_a"],
-                           place=dials["place"], place_a=dials["place_a"], **pair).out(0)
-        positive = _refs_encode(graph, clip, payload.prompt, pair)
-        negative = _refs_negative(graph, sampling, positive, clip, pair)
+        if pair:
+            model, encode = _pair_refs(graph, payload, sampling, clip, vae, model, latent, images)
+        else:
+            encode = _native_refs(graph, clip, vae, images)
+        positive = encode(payload.prompt)
+        negative = _refs_negative(graph, sampling, positive, encode)
     else:
         positive = graph.node("CLIPTextEncode", clip=clip, text=payload.prompt).out(0)
         # At Turbo's cfg 1 the unconditional is never evaluated, so a zeroed
@@ -446,19 +388,60 @@ def emit_graph(graph, payload, sampling, weights, clip, vae, model, unique_id,
                            request=payload.neural, screens=payload.screens)
 
 
-def _refs_encode(graph, clip, prompt, pair):
-    """One grounded encode: the instruction, read by Qwen3-VL with the pictures
-    in view under the training's own template."""
-    return graph.node("ContinuityKrea2EditEncode", clip=clip, prompt=prompt,
-                      grounding_px=GROUNDING_PX, **pair).out(0)
+def _pair_refs(graph, payload, sampling, clip, vae, model, latent, images):
+    """The Krea 2 Edit pair's two halves, both from the vendored nodes: the
+    pictures as clean tokens fitted to the latent the sampler starts from, and
+    the instruction read by Qwen3-VL with them in view under the training's own
+    template. The last picture is the subject and those before it the scene —
+    see `edit.py`. -> `(model, encode)`.
+    """
+    from ... import manypictures
+
+    if payload.width * payload.height > REFS_MAX_PIXELS:
+        log.warning("Continuity: a %dx%d canvas is past the 2 MP the Krea 2 Edit LoRAs were "
+                    "trained to — people may duplicate", payload.width, payload.height)
+    if sampling.cfg == 1.0 and asks_for_removal(payload.prompt):
+        log.warning("Continuity: Krea 2 Turbo tends to redraw what it is asked to remove; RAW "
+                    "(20 steps, cfg 3) is the General Edit card's row for a removal")
+    wired = {"image": images[0]}
+    if len(images) > 1:
+        wired["image_b"] = images[1]
+    if len(images) > 2:
+        wired["more"] = manypictures.emit_list(graph, images[2:])
+    dials = edit_dials(payload.schedule, payload.loras, len(images))
+    model = graph.node("ContinuityKrea2EditPatch", model=model, vae=vae, target=latent,
+                       boost=dials["boost"], boost_a=dials["boost_a"],
+                       place=dials["place"], place_a=dials["place_a"],
+                       **({"fit": dials["fit"]} if "fit" in dials else {}), **wired).out(0)
+
+    def encode(prompt):
+        return graph.node("ContinuityKrea2EditEncode", clip=clip, prompt=prompt,
+                          grounding_px=GROUNDING_PX, **wired).out(0)
+
+    return model, encode
 
 
-def _refs_negative(graph, sampling, positive, clip, pair):
+def _native_refs(graph, clip, vae, images):
+    """Core's reference latents in ai-toolkit's layout — see `edit.py`'s
+    `ContinuityKrea2ReferenceEncode`. The model needs no patch: core's Krea 2
+    reads them off the conditioning. -> `encode`."""
+    from ... import manypictures
+
+    pictures = manypictures.emit_list(graph, images)
+
+    def encode(prompt):
+        return graph.node("ContinuityKrea2ReferenceEncode", clip=clip, vae=vae,
+                          prompt=prompt, pictures=pictures).out(0)
+
+    return encode
+
+
+def _refs_negative(graph, sampling, positive, encode):
     """The unconditional branch of a reference render, in the shape the row it
     is sampled against can use.
 
-    At real CFG that is a second grounded encode — the same pictures, nothing
-    asked of them — because that is the unconditional these LoRAs were trained
+    At real CFG that is a second encode — the same pictures, nothing asked of
+    them — because that is the unconditional the edit LoRAs were trained
     against (the card: "ground the negative too"). A zeroed copy is not the
     same thing: the text stream it hands the DiT is a block of zeros rather than
     the encoder's reading of the pictures, and the guidance is then a difference
@@ -470,7 +453,7 @@ def _refs_negative(graph, sampling, positive, clip, pair):
     """
     if sampling.cfg == 1.0:
         return graph.node("ConditioningZeroOut", conditioning=positive).out(0)
-    return _refs_encode(graph, clip, "", pair)
+    return encode("")
 
 
 def compile_still(data, image_size_lookup=None):

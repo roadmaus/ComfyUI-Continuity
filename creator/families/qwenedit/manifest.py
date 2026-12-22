@@ -74,7 +74,7 @@ def manifest():
         "id": declare.ID,
         "label": declare.LABEL,
         "description": "Qwen Image Edit — 20B open-weights DiT that edits pictures rather than drawing from "
-                       "nothing. Up to three images in, one instruction, the subject held across them.",
+                       "nothing. Pictures in, one instruction, the subject held across them.",
         "produces": sorted(declare.PRODUCES),
         "widgets": _widgets(),
         "weights": _weights(),
@@ -104,10 +104,9 @@ def manifest():
             # `Picture 1` is the picture being changed, so it is also the canvas
             # and the latent the render starts from.
             #
-            # How *many* of them is the edition's answer rather than the
-            # encoder's: the first Qwen-Image-Edit weights read one picture, and
-            # nothing in the file says which release it is, so the edition is a
-            # declared field with a filename guess behind it.
+            # Which release a file is decides one thing, whether it follows a
+            # guide (`control_editions`), and nothing in the file says, so the
+            # edition is a declared field with a filename guess behind it.
             "refs": {"methods": [], "default_method": None,
                      "needs_lora": False, "edits_first": True,
                      "noun": list(still.REFS_NOUN),
@@ -123,7 +122,7 @@ def manifest():
                      # it is send the bench's file to the right slot.
                      "native_control": list(still.NATIVE_CONTROL),
                      "control_editions": list(still.CONTROL_EDITIONS),
-                     "editions": dict(still.EDITIONS),
+                     "editions": list(still.EDITIONS),
                      "default_edition": still.DEFAULT_EDITION,
                      "edition_hints": [list(pair) for pair in still.EDITION_HINTS]},
         },
@@ -132,6 +131,5 @@ def manifest():
             # encoder itself writes in front of each image slot.
             "pipeline": "plain",
             "ordinal": "Picture N",
-            "max_refs": compile_image.MAX_STYLE_REFS,
         },
     }

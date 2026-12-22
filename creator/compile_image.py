@@ -83,11 +83,6 @@ ASPECT_PRESETS = {
 }
 DEFAULT_ASPECT = "16:9"
 
-# Core's TextEncodeQwenImageEditPlus has three image inputs. The cap is that
-# node's shape, mirrored here so the UI refuses a fourth instead of the graph.
-MAX_STYLE_REFS = 3
-REFS_LIMIT_REASON = ("the Qwen edit encoder the model reads them through has "
-                     "exactly three image slots")
 # What an attached picture is called, where a family does not say. Style is what
 # a reference contributes on the families that carry a look across; a family
 # whose references are the subject rather than the look declares its own — see
@@ -362,32 +357,30 @@ def _framed(what, filename, raw, image_size_lookup):
     return {"crop": framing.to_dict(crop), "size": list(image_size_lookup(filename))}
 
 
-def ref_limit(family, data):
-    """`(how many references this render may carry, why that is the number)`.
-
-    Not a constant, because the encoder's three slots are not the only cap in
-    play: what a checkpoint was *post-trained* to read is its own number, and on
-    Qwen Image Edit it changed between editions — the base weights take one
-    picture and the 2509/2511 weights three. A family with one answer for every
-    file it loads declares no hook and gets the encoder's shape.
-    """
-    hook = getattr(family, "max_refs", None)
-    return hook(data) if hook else (MAX_STYLE_REFS, REFS_LIMIT_REASON)
-
-
 def refs_noun(family):
     """`(singular, plural)` for what this family's attached pictures are."""
     return getattr(family, "REFS_NOUN", REFS_NOUN)
 
 
-def refs_citation(family):
-    """The spelling a cited picture takes in this family's prompt."""
+def refs_citation(family, data=None, loras=()):
+    """The spelling a cited picture takes in this family's prompt.
+
+    One word per family, except where the LoRA on the stack decides how the
+    pictures are labelled — Krea 2, whose edit LoRAs come in two kinds trained
+    on two spellings. Such a family declares `refs_citation(data, loras)`.
+    """
+    hook = getattr(family, "refs_citation", None)
+    if hook is not None:
+        return hook(data or {}, loras)
     return getattr(family, "REFS_CITATION", REFS_CITATION)
 
 
-def _parse_refs(raw, limit=MAX_STYLE_REFS, reason=REFS_LIMIT_REASON,
-                noun=REFS_NOUN, space=None):
+def _parse_refs(raw, noun=REFS_NOUN, space=None):
     """The attached pictures, as `[(handle, filename)]` in slot order.
+
+    As many as there are: how many references a render carries is the user's
+    call, on every family. Where core's encoder has fewer sockets than that,
+    `manypictures` hands it the rest.
 
     The handle is what the prompt cites and the position is what the encoder
     labels, so both have to come out of here together — a bare filename list
@@ -431,9 +424,6 @@ def _parse_refs(raw, limit=MAX_STYLE_REFS, reason=REFS_LIMIT_REASON,
             raise CompileError(str(exc)) from exc
         refs.append((handle if isinstance(handle, str) else None, filename,
                      item.get("crop") if isinstance(item, dict) else None, mods))
-    if len(refs) > limit:
-        raise CompileError(f"at most {limit} {noun[0] if limit == 1 else noun[1]} "
-                           f"— {reason}")
     return refs
 
 
@@ -512,13 +502,13 @@ def _with_triggers(prompt, triggers):
     return f"{', '.join(triggers)}, {prompt}"
 
 
-def cast_into_still(data, family_id, space=None, takes_pictures=True):
+def cast_into_still(data, family_id, space=None):
     """Expand the cast members the prompt names into the still's own terms.
 
     The image compilers know pictures and a prompt, so a member is written in
     those: `@anna` becomes her first picture cited where her name stood, with
-    her description after it — or her description alone where the family is
-    sent no picture — and what she wears on this family goes onto the stack
+    her description after it — or her description alone where that is what the
+    family is sent — and what she wears on this family goes onto the stack
     after the piece's own. One expansion for the two surfaces that draw a
     still with a cast, the PreStage node and the chat's room, so the two
     cannot read a member differently.
@@ -535,14 +525,14 @@ def cast_into_still(data, family_id, space=None, takes_pictures=True):
     space (`ref["space"]`, which the route stamps off the file's header),
     because a still family loads pictures by name and a latent is not one.
     Sent as pictures, the picture's rendition for this family is passed
-    over; sent as words, no picture at all. A member's pictures that nobody
+    over; sent as words, no picture at all — which is also what a member with
+    a description gets where nobody chose and the family's weights are known
+    to drop pictures (`registry.refs_ignored`). A member's pictures that nobody
     cites come off the list, the way the video compile cuts them: a picture
     of somebody the prompt never names conditions the render exactly as hard
     as one it does. And on a family that changes the first picture cited,
     a member's picture is never the one changed — it is put after the ones
     cited plain, and where nothing was cited plain the render starts blank.
-    `takes_pictures` off is a family that reads none at all: every member is
-    their words, and the refusal for the pictures is the family's to give.
     """
     raw = [s for s in data.get("subjects") or [] if isinstance(s, dict) and s.get("handle")]
     if not raw:
@@ -568,7 +558,12 @@ def cast_into_still(data, family_id, space=None, takes_pictures=True):
     picked = []
     for subject in cited:
         picture = None
-        if subject.send != "words" and takes_pictures:
+        # Their rows with their description: a still with no picture of them
+        # has nothing else to draw them from (`subjects.appearance`).
+        text = subject.appearance
+        words = subject.send == "words" or (
+            subject.send is None and text and registry.refs_ignored(family_id))
+        if not words:
             for handle in subject.sources:
                 ref = by_handle.get(handle)
                 if ref is None:
@@ -580,9 +575,6 @@ def cast_into_still(data, family_id, space=None, takes_pictures=True):
                     continue
                 picture = ref
                 break
-        # Their rows with their description: a still with no picture of them
-        # has nothing else to draw them from (`subjects.appearance`).
-        text = subject.appearance
         if picture is not None:
             # Sent as pictures: the picture, and no rendition of it — a still
             # reads only its own space, so none of them is this render's.
@@ -666,6 +658,37 @@ def _take_guide(data, family):
     return guides[0], {**data, "refs": [r for r in raw if r is not guides[0]]}
 
 
+# Which picture the canvas takes its shape from: absent for the rule that always
+# held (the init, or the picture edited in place, else the preset), "pill" for
+# the preset over either, or the handle of any attached picture. The shot's
+# `aspect_source`, under the same name.
+ASPECT_SOURCE_FIELD = "aspect_source"
+
+
+def aspect_source(data):
+    """The blob's aspect source -> None (the rule), "pill", or the attached
+    entry it names, as `{handle, filename, crop}`.
+
+    Read off the blob as it was written, before the cast is laid out and a
+    guide lifted off: a member's picture or a tracing can set the shape whether
+    or not this render ends up reading it.
+    """
+    named = data.get(ASPECT_SOURCE_FIELD) if isinstance(data, dict) else None
+    if not named or named == "auto":
+        return None
+    if named == "pill":
+        return "pill"
+    entry = next((r for r in data.get("refs") or []
+                  if isinstance(r, dict) and r.get("handle") == named), None)
+    if entry is None or not entry.get("filename"):
+        raise CompileError(f"the aspect ratio is set to come from @{named}, which is "
+                           f"not attached — pick another picture or a preset")
+    if refmod.is_mod(entry["filename"]):
+        raise CompileError(f"@{named} is a saved reference and has no picture to take "
+                           f"an aspect ratio from")
+    return {"handle": named, "filename": entry["filename"], "crop": entry.get("crop")}
+
+
 def _parse_control(guide, data, prompt):
     """The guide picture and the blob's `guide` block -> `payload.control`.
 
@@ -697,8 +720,8 @@ def compile_prestage(data, family, image_size_lookup=None):
 
     `family` is the architecture's own module — `families/krea2/still.py`,
     `families/ideogram4/still.py`, `families/qwenedit/still.py` — and supplies
-    everything the flow below does not decide: whether references are read and
-    what one means to the render, and which checkpoint field and schedule block
+    everything the flow below does not decide: what a reference means to the
+    render, and which checkpoint field and schedule block
     the blob's arch block resolves to. The caller picked it off the blob's
     `arch`, so an unknown arch is refused there, not here.
 
@@ -711,14 +734,13 @@ def compile_prestage(data, family, image_size_lookup=None):
         raise CompileError("prestage_data must be a JSON object")
 
     data = with_refined(data)
+    shape_of = aspect_source(data)
     space = (getattr(family, "REFMOD", None) or {}).get("space")
     # The cast, written into the still's own terms first: a member's picture
     # is a reference from here on, their name is its citation, and what they
     # wear on this family is on the stack before the words are collected.
-    # A words-only family still reads a Cast member's description. Do not
-    # promote their attached photo only to refuse it below as a plain ref.
     data = cast_into_still(data, registry.STILL_ARCHES.get(getattr(family, "ARCH", None)),
-                          space, takes_pictures=family.TAKES_REFS)
+                          space)
     guide, data = _take_guide(data, family)
 
     prompt = str(data.get("prompt") or "").strip()
@@ -743,7 +765,7 @@ def compile_prestage(data, family, image_size_lookup=None):
     # Before the citation below, so a sentence citing the guide is refused for
     # that rather than for a picture that is not attached.
     control = _parse_control(guide, data, prompt) if guide is not None else None
-    refs = _parse_refs(data.get("refs"), *ref_limit(family, data), refs_noun(family), space)
+    refs = _parse_refs(data.get("refs"), refs_noun(family), space)
     # The screens: one tracker per screen, after the user's own pictures so
     # theirs keep the numbers they were cited by, each cited where the prompt
     # writes its handle. Parsed here because the citation below has to know
@@ -761,22 +783,16 @@ def compile_prestage(data, family, image_size_lookup=None):
                 f"@{clash[0]} is the name of an attached picture and of a screen — "
                 f"rename the picture")
     written = set(HANDLE_RE.findall(prompt))
-    # Cited before the family check below, so a prompt citing a reference on a
-    # family that reads none is refused for the reference rather than for the
-    # citation — one mistake, and the one the user actually made.
-    prompt = _cite_refs(prompt, refs + trackers, refs_noun(family), refs_citation(family))
-    if refs and not family.TAKES_REFS:
-        # Refused rather than dropped, in the family's own words: a render that
-        # silently ignored the attached images is the failure this package
-        # exists to avoid.
-        raise CompileError(family.REFS_REFUSAL)
+    # Every still family is taken to read pictures: natively, or through an
+    # edit LoRA or an edit checkpoint somebody has put on it. Which files do is
+    # not something a filename settles, so nothing here refuses one for being
+    # unfamiliar.
+    prompt = _cite_refs(prompt, refs + trackers, refs_noun(family),
+                        refs_citation(family, data, loras))
     if refs and hasattr(family, "check_refs"):
-        # And everything past "does this family read pictures at all", which is
-        # the family's own business: whether the adapter that reads them is in
-        # the stack, and whether the row this render will sample can do what the
-        # instruction asks. Krea 2 is the family with both — see its
-        # `check_refs`. Handed the reduced LoRA list, which is already only the
-        # entries that will actually be patched on.
+        # What is left for a family to refuse is a combination known to come
+        # out wrong — see Krea 2's `check_refs`. Handed the reduced LoRA list,
+        # which is already only the entries that will actually be patched on.
         family.check_refs(data, refs, loras)
 
     init = _parse_init(data.get("init"))
@@ -829,12 +845,19 @@ def compile_prestage(data, family, image_size_lookup=None):
         if entry:
             framed["guide"] = entry
 
-    if init is not None and image_size_lookup is not None:
+    # The picture the canvas is shaped by, if any: the one named, else the one
+    # the render starts from. A preset chosen over that one crops it to the
+    # canvas, in `render_image.emit_latent`.
+    shape, owner = ((None, "") if shape_of == "pill"
+                    else (shape_of, f"@{shape_of['handle']}") if shape_of
+                    else (init, "the init image"))
+    from_picture = shape is not None and image_size_lookup is not None
+    if from_picture:
         from . import crop as framing
 
         source_w, source_h = framing.size(
-            image_size_lookup(init["filename"]),
-            framing.parse(init.get("crop"), "the init image"))
+            image_size_lookup(shape["filename"]),
+            framing.parse(shape.get("crop"), owner))
         ratio, ratio_clamped = clamp_ratio(source_w / source_h, limits)
     else:
         aspect = data.get("aspect", DEFAULT_ASPECT)
@@ -850,33 +873,16 @@ def compile_prestage(data, family, image_size_lookup=None):
         # canvas to that resize — see `qwen21.still.fit_canvas`. Handed the
         # picture's true ratio only when the canvas was taken off a picture:
         # a preset aspect has no picture the target has to line up with.
-        source = ratio if (init is not None and image_size_lookup is not None) else None
+        source = ratio if from_picture else None
         width, height, ref_resolution = fit(width, height, source)
 
     if screens:
-        if not family.TAKES_REFS:
-            raise CompileError(
-                "this model cannot be shown a screen tracker — screen replacement "
-                "needs one that takes reference pictures")
-        limit, reason = ref_limit(family, data)
-        if len(refs) + len(screens) > limit:
-            raise CompileError(
-                f"{len(refs)} pictures and {len(screens)} screen tracker"
-                f"{'s' if len(screens) > 1 else ''} is more than this model reads "
-                f"({limit}: {reason}) — take a picture off, or a screen")
         uncited = screen_spec.uncited(screens, written)
         if uncited:
             raise CompileError(uncited)
         if not refs and hasattr(family, "check_refs"):
             family.check_refs(data, trackers, loras)
         refs = refs + trackers
-
-    # A canvas the family's reference reading was not trained to fill — Krea
-    # 2's edit LoRAs stop at 2 MP. After the trackers, which are read the same
-    # way the pictures are.
-    check_canvas = getattr(family, "check_canvas", None)
-    if check_canvas is not None:
-        check_canvas(width, height, refs)
 
     checkpoint_field, schedule = family.plan(data)
 

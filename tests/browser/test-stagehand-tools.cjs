@@ -993,7 +993,7 @@ async function stopped(count) {
       segments: [{ prompt: '@count waits.', assets: [], loras: [], duration_s: 5 }, { prompt: '@cat sleeps.', assets: [], loras: [], duration_s: 5 }] });
     await page.evaluate(() => {
       window.painter = { label: 'Krea 2', aspect: '4:5', prompt: 'a gull over the pier', refs: [{ handle: 'img-1', filename: 'gull.png' }], subjects: [],
-        picture: 'pier.png [output]', maxPictures: 2, edits: true, asked: [],
+        picture: 'pier.png [output]', asked: [],
         async make(request) { this.asked.push({ ...request, signal: undefined }); return 'stagehand/pre-1.png [output]'; } };
       window.screenNow = () => window.H.preStageScreen(window.painter);
     });
@@ -1284,7 +1284,7 @@ async function stopped(count) {
       const painter = P.painterOf(node);
       return { blob, plain, cast: { refs: cast.refs.map((ref) => [ref.handle, ref.filename]), cast: cast.subjects.map((member) => [member.handle, member.from]) }, untouched: S.serializePreStage(own) === kept,
         nearest: [P.nearestAspect(1280, 720), P.nearestAspect(720, 1280), P.nearestAspect(1000, 1000), P.nearestAspect(2048, 858)],
-        painter: painter && { label: painter.label, reads: painter.maxPictures >= 0, none: P.painterOf(null), bodiless: P.painterOf({ id: 1 }) } };
+        painter: painter && { label: painter.label, none: P.painterOf(null), bodiless: P.painterOf({ id: 1 }) } };
     });
     assert.equal(out.untouched, true, "the person's own pre-stage is not changed");
     assert.deepEqual([out.blob.prompt, out.blob.init ?? null, out.blob.aspect, out.blob.refs.map((ref) => ref.filename)],
@@ -1293,7 +1293,7 @@ async function stopped(count) {
     assert.deepEqual(out.cast, { refs: [['img-2', 'b.png [output]'], ['img-1', 'mara.png']], cast: [['mara', ['img-1']]] },
       'the cast named goes as the node\'s own cast, with their pictures beside the others');
     assert.deepEqual(out.nearest, ['16:9', '9:16', '1:1', '21:9']);
-    assert.deepEqual(out.painter, { label: out.painter.label, reads: true, none: null, bodiless: null });
+    assert.deepEqual(out.painter, { label: out.painter.label, none: null, bodiless: null });
     assert.ok(out.painter.label);
   });
 
@@ -1332,7 +1332,7 @@ async function stopped(count) {
     await open();
     await page.evaluate(() => {
       window.checking = true;
-      window.painter = { label: 'Krea 2', maxPictures: 2, edits: true, async make() { return 'stagehand/check.png [output]'; } };
+      window.painter = { label: 'Krea 2', async make() { return 'stagehand/check.png [output]'; } };
       window.questions = [];
       window.hand.question = async (questions) => { window.questions.push(questions); return [{ chosen: [questions[0].options[0].label], typed: '' }]; };
     });
@@ -1371,7 +1371,7 @@ async function stopped(count) {
     // A pre-stage that is a script: each picture is a file of its own, and
     // what it was asked for is kept to be read back.
     await page.evaluate(() => {
-      window.painter = { label: 'Krea 2', maxPictures: 2, edits: true, asked: [], fail: 0,
+      window.painter = { label: 'Krea 2', asked: [], fail: 0,
         async make(request) {
           if (this.fail && this.asked.length + 1 >= this.fail) throw new Error('out of memory');
           this.asked.push({ ...request, signal: undefined });
@@ -1396,7 +1396,6 @@ async function stopped(count) {
     // From what it was made from, within what the model reads.
     assert.equal((await one('make_picture', { text: 'The same room by day', from: ['p1'] })).text, 'Made p3 with Krea 2. It is on the pre-stage, not on the film.');
     assert.deepEqual((await asked()).at(-1).pictures, ['stagehand/pic-1.png [output]']);
-    refusedWith(await one('make_picture', { text: 'x', from: ['p1', 'p2', 'p3'] }), 'reads at most 2 pictures beside the words');
     refusedWith(await one('make_picture', { text: 'x', from: ['p9'] }), 'there is no picture p9: the pictures made so far are p1, p2, p3');
     refusedWith(await one('make_picture', { text: 'x', from: ['@nobody'] }), 'there is no picture @nobody to make it from');
     refusedWith(await one('make_picture', { text: '  ' }), 'text is empty');
@@ -1434,8 +1433,6 @@ async function stopped(count) {
     assert.deepEqual([changed.answers[0].text, changed.applied], ['Made p7, a changed version of p1. Not on the film.', 0]);
     assert.deepEqual([(await asked()).at(-1).edit, (await asked()).at(-1).pictures], [true, ['stagehand/pic-1.png [output]']]);
     assert.equal((await one('change_picture', { picture: '1/@img-3', text: 'brighter' })).text, 'Made p8, a changed version of 1/@img-3. Not on the film.');
-    await page.evaluate(() => { window.painter.edits = false; });
-    refusedWith(await one('change_picture', { picture: 'p1', text: 'x' }), 'does not edit pictures');
 
     // A failure after the first keeps what was made; before it, says why.
     await page.evaluate(() => { window.painter.fail = window.painter.asked.length + 2; });
@@ -1459,7 +1456,8 @@ async function stopped(count) {
     assert.deepEqual((await asked()).at(-1).cast.map((member) => [member.subject.handle, member.pictures.map((asset) => asset.filename)]),
       [['keeper', ['stagehand/pic-1.png [output]', 'stagehand/pic-3.png [output]']]]);
     assert.deepEqual((await asked()).at(-1).pictures, []);
-    refusedWith(await one('make_picture', { text: '@keeper', from: ['p1', 'p2'] }), 'reads at most 2 pictures beside the words, and a cast member named with a picture is one');
+    await one('make_picture', { text: '@keeper', from: ['p1', 'p2', 'p3', 'p4', 'p5'] });
+    assert.equal((await asked()).at(-1).pictures.length, 5, 'as many pictures as were named, beside the cast');
     await page.evaluate(() => { window.painter = null; });
     assert.deepEqual(PICTURE_NAMES.filter((name) => !called.has(name)), [], 'every picture tool was called');
   });

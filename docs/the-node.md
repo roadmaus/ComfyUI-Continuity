@@ -366,10 +366,8 @@ two can be told apart. Anything that passes in front of a screen (a hand, a
 person walking by) stays in front of it. H3's own dynamic island stays on top
 of a phone screen; its home bar is covered.
 
-Screens work on MiniMax H3 and on every still model that takes reference
-pictures (Qwen Image Edit, Flux 2 Klein, Qwen Image 2.1, MiniMax H3 Image,
-MiniMax H3 Still,
-and Krea 2 with a Krea 2 Edit LoRA). Each screen takes one reference slot. They are not
+Screens work on MiniMax H3 and on every still model, as well as that model
+reads pictures ([families](families.md)). Each screen is one more reference. They are not
 available on LTX 2.5, whose references ride as one sheet, or on a pass that
 merges several cards.
 

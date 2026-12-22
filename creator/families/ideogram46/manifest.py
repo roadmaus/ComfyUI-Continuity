@@ -80,8 +80,8 @@ def manifest():
             # One model: the LoRA manager offers no unconditional slider.
             "lora": {},
             # References as on Flux 3 Klein: native, no adapter, and the first
-            # can be the one edited in place. The cap is a token budget the
-            # compile works out from the pictures' sizes.
+            # can be the one edited in place. The weights read a budget of
+            # tokens, and a set past it is read smaller (`still.fit_budget`).
             "refs": {"methods": [], "default_method": None,
                      "needs_lora": False, "edits_first": True,
                      "noun": list(still.REFS_NOUN),
@@ -98,8 +98,6 @@ def manifest():
         "prompt": {
             "pipeline": "plain",
             "ordinal": "image N",
-            "max_refs": still.REFS_LIMIT,
-            "max_refs_note": "pictures fit by size, ~21 MP in all",
             "magic": True,
         },
     }

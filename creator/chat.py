@@ -110,12 +110,9 @@ def verbosity_tier(value):
 def changes_pictures(rail):
     """Whether a picture cited plain on this rail is changed in place.
 
-    True where the still family is itself an edit family (`still_pictures.
-    edits`), and where it is not but the rail has an edit family standing
-    behind it, since `still_arch_for` sends a plain citation there. What is
-    left is a still family drawing from a picture it reads through an adapter
-    (Krea 2 with no edit family), where a change is a new picture beside the
-    old one. This is what `system_prompt` reads to pick which block on
+    True where the still family changes it (`still_pictures.edits`), and where
+    it does not but the rail has an edit family standing behind it, since
+    `still_arch_for` sends a plain citation there. This is what `system_prompt` reads to pick which block on
     changing a picture the model is shown.
     """
     rail = rail or {}
@@ -900,35 +897,32 @@ def setup_report(catalog, available, weights):
 
 
 def ref_limit(family):
-    """How many pictures may be cited for this family, or None where it is silent.
+    """How many pictures may be cited for a video family, or None where there is
+    no cap — which is every still family.
 
-    Two spellings, because a manifest answers this question in whichever half of
-    itself owns it. A video family declares a whole reference block — what each
-    kind of file may be taken for, and how many of each — and the picture cap is
-    `reference.max.image`, the grammar's own number and the one
-    `compile.plan_references` refuses against. A still family has no such block:
-    its pictures go into the encoder's slots, so the cap belongs beside the
-    prompt as `prompt.max_refs`. Read in one place rather than served twice,
-    which would put one number in two keys of one payload.
-
-    None and 0 are different answers: 0 is a family saying its weights read no
-    attached picture (Ideogram 4), and None is a family that says nothing.
+    The number is `reference.max.image`, the grammar's own and the one
+    `compile.plan_references` refuses against. 0 is a family whose weights read
+    no attached picture, which is not the same as having no cap.
     """
     limit = ((family.get("reference") or {}).get("max") or {}).get("image")
-    if limit is None:
-        limit = (family.get("prompt") or {}).get("max_refs")
     return limit if isinstance(limit, int) and not isinstance(limit, bool) else None
 
 
-def needs_adapter(family):
-    """Whether this family reads references only through a LoRA in its stack.
+def refs_of(family):
+    """A still family's `capabilities.refs`, or `{}`."""
+    return (family.get("capabilities") or {}).get("refs") or {}
 
-    `capabilities.refs.needs_lora` — Krea 2's arrangement. The room has no stack
-    of its own to put one on, so it puts on the one the turn needs itself, off
-    the disk (`edit_adapters`), and where none is there the picture goes to the
-    edit family or is refused.
+
+def needs_adapter(family):
+    """Whether this family's published weights read a picture only with an edit
+    LoRA (or an edit checkpoint) behind them.
+
+    `capabilities.refs.needs_lora` — Krea 2's arrangement, and MOSS-Image's. It
+    refuses nothing: no filename says whether a checkpoint was trained to edit.
+    It decides where a picture goes when nobody has chosen — to a family that
+    reads one outright, if there is one on this disk.
     """
-    return bool(((family.get("capabilities") or {}).get("refs") or {}).get("needs_lora"))
+    return bool(refs_of(family).get("needs_lora"))
 
 
 def edit_adapters(family, loras):
@@ -937,11 +931,11 @@ def edit_adapters(family, loras):
 
     `capabilities.refs.edit` is Krea 2's: the filename needles that say which
     of the Krea 2 Edit V2 pair a file is, and the pattern of the older weights
-    no render reads. `loras` is the `loras` folder's listing. Where a kind has
+    this does not pick by itself. `loras` is the `loras` folder's listing. Where a kind has
     several files the full-rank V2 file is preferred, then its rank-reduced
     cuts, then v1.2 — the same weights, smaller, then older.
     """
-    edit = ((family.get("capabilities") or {}).get("refs") or {}).get("edit") or {}
+    edit = refs_of(family).get("edit") or {}
     kinds = edit.get("kinds") or []
     legacy = re.compile(edit["legacy"]) if edit.get("legacy") else None
     found = {}
@@ -962,40 +956,27 @@ def edit_adapters(family, loras):
 
 
 def reads_refs(family):
-    """Whether this family can be handed a picture at all — outright, or
-    through an adapter on its stack. What decides whether a member's picture
-    may be cited to it: the adapter is a LoRA, a member can wear one for the
-    family, and whether it is on the stack is `compile_prestage`'s question
-    (`check_refs`), refused there in the family's own words where it is not.
-    The room used to answer no for such a family, which made the adapter a
-    thing nobody could ever hang."""
-    return bool(ref_limit(family))
+    """Whether this family can be handed a picture at all: every still family
+    that declares `capabilities.refs`, and a video family whose grammar takes
+    one."""
+    return "refs" in (family.get("capabilities") or {}) or bool(ref_limit(family))
 
 
 def takes_refs(family):
     """Whether a picture cited plain in `from` is read by this family's own
-    weights — where it is not, the picture goes to the edit family instead.
-
-    Two manifest keys, never a family id. A family that reads pictures only
-    through an adapter (Krea 2) does not *edit* a picture cited plain — that
-    is the edit family's job — but it does read a cast member's, as who they
-    are; see `reads_refs`.
-    """
-    return bool(ref_limit(family)) and not needs_adapter(family)
+    weights, with nothing to add. Manifest keys, never a family id."""
+    return reads_refs(family) and not needs_adapter(family)
 
 
 def edits_pictures(family):
-    """Whether a picture cited to this family is *changed* rather than drawn beside.
+    """Whether a picture cited to this family can be *changed* rather than drawn beside.
 
-    `capabilities.refs.edits_first` on a family that reads pictures outright —
-    Qwen Image Edit's and Flux 2 Klein's arrangement. `compile_prestage` starts
-    the render from the first reference on these families, at denoise 1, so
-    citing a picture first is what changes it; the room reads the same flag to
-    decide where a cited picture goes and what to say about it, and never a
-    family id.
+    `capabilities.refs.edits_first`: `compile_prestage` starts the render from
+    the first reference when the blob says so, at denoise 1, so citing a picture
+    first is what changes it; the room reads the same flag to decide where a
+    cited picture goes and what to say about it, and never a family id.
     """
-    refs = (family.get("capabilities") or {}).get("refs") or {}
-    return takes_refs(family) and bool(refs.get("edits_first"))
+    return reads_refs(family) and bool(refs_of(family).get("edits_first"))
 
 
 def edit_families(catalog):
@@ -1005,93 +986,69 @@ def edit_families(catalog):
 
 
 def pick_edit_family(catalog, available, weights, preferred=None,
-                     default=registry.DEFAULT_EDIT):
-    """The family a cited picture is changed on when the still family cannot.
+                     default=registry.DEFAULT_EDIT, still=None):
+    """The family a picture cited plain is changed on when the still family's own
+    weights do not read one.
 
     The one the rail asked for, ready or not — a choice somebody made is
-    theirs, and the card says what it is missing; else the pack's own default
+    theirs, and the card says what it is missing. Left on automatic, one whose
+    published weights edit, since that is known to work: the pack's own default
     (`registry.DEFAULT_EDIT`, Flux 2 Klein) where it is ready, so a disk that
-    is complete for both edit families edits on the same one every time; else
-    the first that is ready on this disk, by the same reading the card takes;
-    else the default, or the first there is, so the card can say what it would
-    take; None where no family edits at all.
+    is complete for several edits on the same one every time; else the first
+    that is ready on this disk, by the same reading the card takes. With none of
+    those ready, the still family itself (`still`, its id): it takes pictures
+    too, and whether its weights or its stack were trained to is not something
+    this pack can see. None where no family edits at all.
     """
     choices = edit_families(catalog)
     for family in choices:
         if family["id"] == preferred:
             return family
+    own = next((f for f in choices if f["id"] == still), None)
     # The default in front, then the registry's order — one list, walked twice.
-    choices = ([f for f in choices if f["id"] == default]
-               + [f for f in choices if f["id"] != default])
-    for family in choices:
+    outright = [f for f in choices if not needs_adapter(f)]
+    outright = ([f for f in outright if f["id"] == default]
+                + [f for f in outright if f["id"] != default])
+    for family in outright:
         picked = {**guess_weights(family, available),
                   **((weights or {}).get(family["id"]) or {})}
         if not missing_weights(family, picked, available):
             return family
-    return choices[0] if choices else None
+    return own or next(iter(outright or choices), None)
 
 
-def refs_refusal(family, instead=()):
-    """Why this family cannot be given a picture, and what to do instead.
+def still_pictures(family, loras=(), edit=None):
+    """What the rail tells the blob patch about this still family's pictures ->
+    `{native, takes, edits[, adapters, adapter_kinds]}`.
 
-    The room's own sentence rather than the compiler's. Krea 2's is true — "add
-    a reference LoRA to the stack" — and it is about a control that exists on
-    the node and not in this room, so relaying it would be telling somebody to
-    press something they cannot see. `instead` is the labels of the still
-    families that do read pictures, which is what they can actually change.
-    """
-    label = family.get("label") or "this family"
-    if needs_adapter(family):
-        why = ("reads an attached picture only through a Krea 2 Edit LoRA, and "
-               "there is none in models/loras — download krea2_identity_edit_v2 "
-               "or krea2_general_edit_v2 from conradlocke/krea2-identity-edit")
-    else:
-        why = "reads no attached picture at all"
-    where = (f" {listed(list(instead))} do read pictures — switch the still "
-             f"family to one of those." if instead else "")
-    return f"{label} draws from words alone: it {why}.{where}"
-
-
-def refs_families(catalog):
-    """The labels of the still families that read pictures outright, in order.
-
-    The families that make *nothing but* stills, which is the set the room's
-    still pill offers — a video family's still branch is a video generation
-    under a blob of its own and the room does not drive it, so naming one here
-    would be pointing at a setting that is not on offer.
-    """
-    return [family["label"] for family in (catalog or {}).get("families") or []
-            if list(family.get("produces") or ()) == ["still"] and takes_refs(family)]
-
-
-def still_pictures(family, catalog, loras=()):
-    """What the rail tells the blob patch about this still family's pictures.
-
-    The whole of the catalog's answer, reduced to the two things `still_piece`
-    needs: whether a citation may be honoured, and the sentence if it may not.
     Here rather than in the route so the bench reaches the same answer the room
-    does — a bench that refused on different words would be tuning the prompt
-    against a machine nobody has. See `DEFAULT_STILL_PICTURES`. `edits` is
-    `edits_pictures` of the family: whether the first picture cited plain is
-    the one being changed, which moves what `still_piece` writes.
+    does. `native` is whether a picture cited plain is changed on this family
+    rather than on the edit family standing behind it, and `takes` the same
+    question for a cast member's picture, which is who they are. `edits` is
+    whether the first picture cited plain is the one being changed, which moves
+    what `still_piece` writes.
 
-    `loras` is the disk's `loras` listing. On a family that reads pictures
-    through an edit LoRA (Krea 2) it decides the answer: with General Edit on
-    disk a picture cited plain is changed here, in place, and with Identity
-    Edit a person's picture is restaged here — `adapters` is which files, and
+    `loras` is the disk's `loras` listing. On a family that names the edit LoRAs
+    it knows (Krea 2) it decides the answer: with General Edit on disk a
+    picture cited plain is changed here, in place, and with Identity Edit a
+    person's picture is restaged here — `adapters` is which files, and
     `still_piece` puts the one the turn needs on the stack.
+
+    `edit` is the id of the edit family, where that is another: a family whose
+    weights are not known to read a picture hands it over. Where it is this
+    family, or there is none, the picture stays.
     """
     adapters = edit_adapters(family, loras)
-    if adapters and reads_refs(family):
-        general = "general" in adapters
-        kinds = (((family.get("capabilities") or {}).get("refs") or {}).get("edit") or {}).get("kinds")
-        return {"takes": True, "native": general, "refusal": "", "edits": general,
-                "adapters": adapters, "adapter_kinds": [list(pair) for pair in kinds or []]}
-    native = takes_refs(family)
-    if reads_refs(family):
-        return {"takes": True, "native": native, "refusal": "", "edits": edits_pictures(family)}
-    return {"takes": False, "native": False, "refusal": refs_refusal(family, refs_families(catalog)),
-            "edits": False}
+    here = edit is None or edit == family.get("id")
+    native = here or takes_refs(family) or GENERAL in adapters
+    # A family that names its edit LoRAs keeps a member's picture either way: a
+    # member can wear one for it (`subjects.Subject.wears`).
+    kinds = (refs_of(family).get("edit") or {}).get("kinds") or []
+    answer = {"native": native, "takes": native or bool(kinds),
+              "edits": native and edits_pictures(family)}
+    if adapters:
+        answer.update(adapters=adapters, adapter_kinds=[list(pair) for pair in kinds])
+    return answer
 
 
 def _find(catalog, family_id):
@@ -1150,7 +1107,7 @@ def machine_card(still_family, video_family, catalog, available, weights,
     card's whole budget spent saying the same thing.
 
     `edit_family` is the family a cited picture is changed on when the still
-    family cannot read one (`pick_edit_family`). The model is never told its
+    family does not itself (`pick_edit_family`). The model is never told its
     name: a still with a picture in "from" is a still that changes it, and
     which weights do the changing is the rail's business — the same way the
     model is not told which checkpoint a clip routes to. It is named only
@@ -1160,17 +1117,17 @@ def machine_card(still_family, video_family, catalog, available, weights,
     own check, in the same words, one turn later.
 
     `loras` is the disk's `loras` listing, which decides what a still family
-    reading pictures through an edit LoRA (Krea 2) can do with one: change it
-    with General Edit on disk, restage the person in it with Identity Edit.
+    that names its edit LoRAs (Krea 2) can do with one: change it with General
+    Edit on disk, restage the person in it with Identity Edit.
     """
     still = _find(catalog, still_family)
     video = _find(catalog, video_family)
     edit = _find(catalog, edit_family) if edit_family else None
     lines = ["WHAT THIS MACHINE MAKES"]
 
-    # Whether a picture can be changed here at all, and by what: the still
-    # family itself where it reads pictures, else the edit family, if it is
-    # ready. What it is missing is said below, with the other readiness lines.
+    # What changes a picture: the still family itself where its weights do, else
+    # the edit family. The one way it cannot be done is an edit family with
+    # files missing, said below with the other readiness lines.
     edit_gone = []
     adapters = edit_adapters(still, loras) if still else {}
     native = bool(still) and (takes_refs(still) or GENERAL in adapters)
@@ -1178,12 +1135,10 @@ def machine_card(still_family, video_family, catalog, available, weights,
         picked = {**guess_weights(edit, available),
                   **((weights or {}).get(edit["id"]) or {})}
         edit_gone = missing_weights(edit, picked, available)
-    else:
-        edit = None
 
     if still:
         lines.append(_sentences(f'"still" is {still["label"]}: one picture.',
-                                _attaches(still, None if edit_gone else edit, adapters)))
+                                _attaches(still, adapters, gone=bool(edit_gone))))
     if video:
         sound = " with its own sound" if (video.get("capabilities") or {}).get("audio") else ""
         lines.append(_sentences(
@@ -1231,43 +1186,38 @@ def _sentences(*parts):
     return " ".join(part for part in parts if part)
 
 
-def _attaches(family, edit=None, adapters=None):
+def _attaches(family, adapters=None, gone=False):
     """What this family does with the handles cited in `from`, in one sentence.
 
-    A count where it reads pictures, a plain refusal where it cannot be given
-    one at all, and nothing where the family has not declared a limit. The model
-    has to know this before it cites something: afterwards the only thing left
-    is a refusal in the bubble where a picture should be, and on the default
-    still family that would be every "make it bluer" in the room.
+    How many it reads, and which of them is the one changed. The model has to
+    know this before it cites something: afterwards the only thing left is a
+    refusal in the bubble where a picture should be.
 
-    `edit` is the ready edit family standing behind a still family that reads
-    no picture: a picture cited then is changed on it, so the count and the
-    rule are its — said as what a still *does*, never as a family's name.
+    `gone` is an edit family that stands behind this one and is not ready: a
+    picture cited then has nowhere to go. Which family does the changing is
+    never said — a still with a picture in "from" is a still that changes it.
 
-    `adapters` is the edit LoRAs on disk for a family that reads pictures
-    through one (`edit_adapters`): General Edit makes it change a picture in
-    place like an edit family, and Identity Edit restages a person — which
-    gets a sentence of its own, since the citation is what picks it.
+    `adapters` is the edit LoRAs on disk for a family that names them
+    (`edit_adapters`): Identity Edit restages a person, which gets a sentence of
+    its own, since the citation is what picks it.
     """
+    if not reads_refs(family):
+        return ('It cannot be given the pictures in "from" — cite nothing '
+                "there, and say so if you are asked to change a picture."
+                if ref_limit(family) == 0 else "")
     limit = ref_limit(family)
-    if limit is None:
-        return ""
-    adapters = adapters or {}
+    said = ('Any number of pictures may be cited in "from".' if limit is None else
+            f'Up to {limit} picture{"s" if limit != 1 else ""} may be cited in "from".')
     person = (' A person\'s picture cited :person, or a cast member named, is put '
               'somewhere new — into the other picture cited, if there is one.'
-              if IDENTITY in adapters else "")
-    changes = edits_pictures(family) or GENERAL in adapters
-    if not takes_refs(family) and GENERAL not in adapters:
-        if edit is None or not ref_limit(edit):
-            if person:
-                return (f'Up to {limit} pictures may be cited in "from", but it '
-                        "cannot change a picture — say so if you are asked to." + person)
-            return ('It cannot be given the pictures in "from" — cite nothing '
-                    "there, and say so if you are asked to change a picture.")
-        family, limit = edit, ref_limit(edit)
-        changes = edits_pictures(family)
-    said = f'Up to {limit} picture{"s" if limit != 1 else ""} may be cited in "from".'
-    if changes:
+              if IDENTITY in (adapters or {}) else "")
+    if gone:
+        if person:
+            return (said[:-1] + ", but it cannot change a picture — say so if you are "
+                    "asked to." + person)
+        return ('It cannot be given the pictures in "from" — cite nothing '
+                "there, and say so if you are asked to change a picture.")
+    if edits_pictures(family):
         # `compile_prestage` starts the render from the first reference on these
         # families, so citing the thing being changed first is the difference
         # between changing a picture and drawing a new one beside it — and
@@ -1536,12 +1486,9 @@ def reask(message, reply, sentence):
 # never touched the duration pill would have rendered on.
 DEFAULT_SECONDS = 6
 
-# What the route stamps onto the rail about the still family's references, and
-# what a rail that says nothing means. `takes` is `takes_refs` of that family and
-# `refusal` is `refs_refusal` of it with the alternatives already named — both
-# are the catalog's answers, and the catalog is the route's.
-DEFAULT_STILL_PICTURES = {"takes": True, "native": True, "refusal": "", "edits": False,
-                          "adapters": {}}
+# What the route stamps onto the rail about the still family's references
+# (`still_pictures`), and what a rail that says nothing means.
+DEFAULT_STILL_PICTURES = {"native": True, "takes": True, "edits": False, "adapters": {}}
 
 # Which Krea 2 Edit LoRA a turn's pictures want: the person in one restaged,
 # or a picture changed. `still_piece` picks between the files `adapters` names.
@@ -1654,14 +1601,13 @@ def still_arch_for(action, ledger, rail, cast=()):
     """The arch a still is drawn on: the rail's, or its edit arch for a picture.
 
     The one decision this surface makes about families, and the harness makes
-    it rather than the model: a still that cites a picture the still family
-    cannot read goes to the family that can, when the rail has one. The model
+    it rather than the model: a still that cites a picture the still family's
+    own weights do not read goes to the rail's edit family. The model
     wrote "still" and cited a picture, which is all a person would have said;
     which weights change it is the rail's (`routes/chat._rail` stamps
     `edit_arch` from `pick_edit_family`). A still family that reads pictures
-    itself, a still with none cited, or a rail with no edit family all stay
-    where the rail's *Pictures* pill points — the last so the refusal the still
-    family gives is the one the person reads, naming what would work.
+    itself, one that was picked as the edit family, a still with none cited, or
+    a rail with no edit family all stay where the rail's *Pictures* pill points.
     """
     rail = rail or {}
     own = rail.get("still_arch")
@@ -1669,8 +1615,8 @@ def still_arch_for(action, ledger, rail, cast=()):
     if not rail.get("edit_arch"):
         return own
     # A picture cited plain is one to change, which only the family's own
-    # weights can do (`native`); a member's picture is who they are, which a
-    # family reading through an adapter does as well (`takes`).
+    # weights are known to do (`native`); a member's picture is who they are,
+    # which a family with an edit LoRA for people does as well (`takes`).
     if not pictures.get("native") and cites_plain_picture(action, ledger):
         return rail["edit_arch"]
     if not pictures.get("takes") and cites_member_picture(action, ledger, cast):
@@ -1779,7 +1725,7 @@ def _cast_still(action, ledger, rail, base=None, cast=None):
         expanded = compile_image.cast_into_still(
             {"prompt": prompt, "refs": plain + member_refs, "subjects": subject_blobs,
              "loras": (base or {}).get("loras") or [] if isinstance(base, dict) else []},
-            rail.get("still_family"), space, takes_pictures=bool(pictures.get("takes")))
+            rail.get("still_family"), space)
     except CompileError as exc:
         raise ActionError(str(exc)) from exc
     prompt = expanded["prompt"]
@@ -1795,10 +1741,6 @@ def _cast_still(action, ledger, rail, base=None, cast=None):
         # the picture being changed.
         cited.append(by_plain.get(handle) or (handle, "image", ref["filename"], ROLE_REF))
 
-    if cited and not pictures.get("takes"):
-        raise ActionError(pictures.get("refusal") or
-                          "this still family cannot be given a picture.")
-
     return prompt, stack, cited, renditions, pictures
 
 
@@ -1806,8 +1748,7 @@ def still_prose(action, ledger, rail, cast=None):
     """The words a still is drawn from, as the render will read them.
 
     The model's prompt with every cast member written in the family's own
-    terms — on a family that is sent no picture, their description where
-    their name stood — which is the text a second pass over the prompt has
+    terms, which is the text a second pass over the prompt has
     to be given: `@anna` means nothing to anyone but this pack. Refuses as
     `still_piece` does, in the same words, for the same reasons.
     """
@@ -1824,11 +1765,10 @@ def still_piece(action, ledger, rail, base=None, cast=None):
     shape `compile_image.compile_prestage` reads, at its defaults.
 
     Every cited handle becomes a reference, in the order it was cited, which is
-    the order the encoder labels them in. On the edit families (Qwen Image
-    Edit, Flux 2 Klein, Qwen Image 2.1) `compile_image.compile_prestage` edits
+    the order the encoder labels them in. `compile_image.compile_prestage` edits
     the first reference in place when the blob says `edit_first`, which is
-    where that rule belongs; what this side does on those families — the rail
-    says which, `still_pictures` — is put the pictures cited *plain* in front
+    where that rule belongs; what this side does — where the rail says the
+    family edits, `still_pictures` — is put the pictures cited *plain* in front
     of the ones cited for something and set the flag when there was one, so
     the edit lands on the picture being changed and never on a look that
     happened to be cited first, and a citation with nothing plain is "draw a
@@ -1840,12 +1780,6 @@ def still_piece(action, ledger, rail, base=None, cast=None):
     A picture being changed keeps its own shape — the compiler follows the
     init's — so the action's "aspect" is not written onto an edit: a number
     the render would not read is a number the blob should not carry.
-
-    A family that cannot be handed a picture refuses one here, in the room's own
-    words, before the compiler refuses it in words about the node's LoRA stack.
-    The rail carries that as a flag and the labels to point at instead, because
-    it is the catalog's answer and the route is the half with the catalog — see
-    `takes_refs` and `refs_refusal`.
 
     `models` is left to the route: which files are on this disk is the
     machine's business and this module has no disk. The rail's arch is the
@@ -1877,7 +1811,8 @@ def still_piece(action, ledger, rail, base=None, cast=None):
     canvas = _canvas(action, rail, "still")
     edits = pictures.get("edits")
     adapter = {}
-    if entries and pictures.get("adapters"):
+    if entries and pictures.get("adapters") and not _named_reader(
+            stack, _ref_lora_of(base), pictures.get("adapter_kinds") or []):
         # The LoRA the turn's pictures want, put on the stack here because the
         # room has no stack of its own (`edit_adapters`). Its pictures decide:
         # a person in them — a cast member, or a picture cited :person — is
@@ -1887,11 +1822,13 @@ def still_piece(action, ledger, rail, base=None, cast=None):
         # somebody's choice and is the one read; two on at once render noise.
         worn = _worn_kind(stack, pictures.get("adapter_kinds") or [])
         kind = worn or _edit_kind(pictures["adapters"], entries, plain)
-        edits = kind == GENERAL
+        person = [e for e, scope in entries if _is_person(e, scope, plain)]
+        # Identity Edit put on for want of the other, with nobody to restage,
+        # is still being asked to change the picture.
+        edits = kind == GENERAL or (not worn and not person)
         if kind == IDENTITY:
             # The scene first and the person last: the order the LoRA was
             # trained to read a scene and a subject in.
-            person = [e for e, scope in entries if _is_person(e, scope, plain)]
             entries = ([(e, scope) for e, scope in entries if e not in person]
                        + [(e, scope) for e, scope in entries if e in person])
         if not worn:
@@ -1907,6 +1844,9 @@ def still_piece(action, ledger, rail, base=None, cast=None):
             canvas.pop("aspect", None)
 
     piece = json.loads(json.dumps(base)) if isinstance(base, dict) else {}
+    # The node's own choice of shape names a picture of the node's, or outranks
+    # the picture a turn changes. The room's shape is the room's.
+    piece.pop("aspect_source", None)
     # A guide already on the blob stays: it is not a picture the turn cites but
     # the drawing the node is aimed at (`compile_image._take_guide`), and the
     # turn's references replace only the pictures.
@@ -1935,6 +1875,21 @@ def still_piece(action, ledger, rail, base=None, cast=None):
         **canvas,
     })
     return piece
+
+
+def _ref_lora_of(base):
+    """The LoRA a pre-stage's blob says reads its pictures (`ref_lora`)."""
+    name = base.get("ref_lora") if isinstance(base, dict) else None
+    return name.strip() if isinstance(name, str) else ""
+
+
+def _named_reader(stack, name, kinds):
+    """Whether the blob names an edit LoRA of its own that is on this stack and
+    is not one of the pair: it reads the pictures, and nothing is added."""
+    return bool(name) and _worn_kind([{"name": name}], kinds) is None and any(
+        isinstance(entry, dict) and entry.get("name") == name
+        and entry.get("enabled", True) is not False and entry.get("strength", 1.0) != 0
+        for entry in stack or [])
 
 
 def _is_person(entry, scope, plain):

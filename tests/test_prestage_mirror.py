@@ -20,7 +20,7 @@ MIRROR = layout.js("state.js")
 _pkg = layout.load("canvas", "contextir", "compile", "compile_image", "h3image_still",
                    "h3still_still",
                    "krea2_still", "ideogram4_still", "ideogram46_still", "qwenedit_still",
-                   "flux2klein_still", "flux3klein_still", "qwen21_still", "registry")
+                   "flux2klein_still", "flux3klein_still", "qwen21_still", "moss_still", "registry")
 ci = _pkg.compile_image
 h3i = _pkg.h3image_still
 h3s = _pkg.h3still_still
@@ -33,25 +33,46 @@ kl = _pkg.flux2klein_still
 f3 = _pkg.flux3klein_still
 q21 = _pkg.qwen21_still
 cv = _pkg.canvas
+ms = _pkg.moss_still
 
+
+def _shaped(arch, *files, source=None, **extra):
+    return {"arch": arch, "prompt": "p", "aspect": "3:2", "short_edge": 1024,
+            "refs": [{"handle": f"img-{n}", **(f if isinstance(f, dict) else {"filename": f})}
+                     for n, f in enumerate(files, 1)],
+            **({"aspect_source": source} if source else {}), **extra}
+
+
+ASPECT_BLOBS = [
+    _shaped("flux2klein", "sq.png", "tall.png", source="img-2"),
+    _shaped("flux2klein", "sq.png", source="img-9"),
+    _shaped("flux2klein", "sq.png", "tall.png", source="img-2",
+            subjects=[{"handle": "anna", "from": ["img-2"], "takes": "person", "description": "a woman"}]),
+    _shaped("flux2klein", {"filename": "sq.png", "crop": {"x": 0, "y": 0, "w": 0.5, "h": 1}}, source="img-1"),
+    _shaped("flux2klein", "sq.png", source="pill", edit_first=True),
+    _shaped("flux2klein", "sq.png", source="pill"),
+    _shaped("minimax", "sq.png", {"filename": "wide.png", "role": "guide"}, source="img-2"),
+    _shaped("qwen21", "sq.png", "tall.png", source="img-2"),
+    _shaped("ideogram46", "sq.png", "tall.png", source="img-1", edit_first=True),
+    _shaped("ideogram46", "sq.png", "tall.png", source="pill", edit_first=True),
+    _shaped("ideogram46", "sq.png", "tall.png", source="img-2", edit_first=True),
+    _shaped("ideogram46", "sq.png", "tall.png", edit_first=True),
+    _shaped("flux2klein", "sq.png", source="pill", init={"filename": "tall.png", "denoise": 0.5}),
+]
 
 SCRIPT = """
 const s = await import(process.argv[1]);
 const out = { constants: {}, canvases: {}, ideogram: {}, turbo: s.PRESTAGE_TURBO_STEPS,
               base_rows: s.PRESTAGE_BASE_ROW, refs: s.PRESTAGE_REFS };
 for (const name of ["PRESTAGE_CANVAS_MULTIPLE", "PRESTAGE_MIN_EDGE", "PRESTAGE_MAX_EDGE",
-                    "PRESTAGE_DEFAULT_EDGE", "PRESTAGE_MAX_PIXELS", "PRESTAGE_MAX_REFS",
+                    "PRESTAGE_DEFAULT_EDGE", "PRESTAGE_MAX_PIXELS",
                     "PRESTAGE_DEFAULT_DENOISE", "PRESTAGE_MIN_DENOISE"]) {
   out.constants[name] = s[name];
 }
-out.max_refs = {
-  "krea2": s.preStageMaxRefs({ arch: "krea2" }),
-  "qwenedit-2511": s.preStageMaxRefs({ arch: "qwenedit", edition: "2511" }),
-  "qwenedit-2509": s.preStageMaxRefs({ arch: "qwenedit", edition: "2509" }),
-  "qwenedit-base": s.preStageMaxRefs({ arch: "qwenedit", edition: "base" }),
-  "flux2klein": s.preStageMaxRefs({ arch: "flux2klein" }),
-  "qwen21": s.preStageMaxRefs({ arch: "qwen21" }),
-};
+out.ref_formats = ["edits/my_edit.safetensors", "Moss_Image Edit v1.safetensors"].map((name) =>
+  s.preStageRefFormat({ arch: "moss", loras: [{ name, strength: 1 }] }));
+out.ref_format_picked = s.preStageRefFormat({ arch: "moss", ref_format: "ai-toolkit (kv_cache off)",
+  loras: [{ name: "moss-image-edit.safetensors", strength: 1 }] });
 out.edition_guess = ["Qwen-Image-Edit-2511-fp8.safetensors",
                      "qwen_image_edit_2509_Q4_K_M.gguf",
                      "qwen_image_edit_bf16.safetensors",
@@ -134,12 +155,13 @@ out.legacy_turbo = s.parsePreStageTurbo({ on: true, quality: "draft" });
 out.turbo_needs_lora = s.parsePreStageTurbo({ ideogram4: { on: true } }).ideogram4.on;
 // Which Krea 2 edit LoRA reads the pictures, the dials it defaults, and
 // whether the first picture can be the one changed — `still.kind_of`,
-// `still.edit_dials` and `still.EDITS_IN_PLACE`.
+// `still.edit_dials`.
 const krea = (extra) => ({ arch: "krea2", refs: [{ filename: "a.png" }], loras: [], ...extra });
 const identity = { name: "krea2_identity_edit_v2.safetensors", strength: 1 };
 const general = { name: "krea2_general_edit_v2_r64.safetensors", strength: 1 };
 out.ref_edit = {
-  kinds: [s.preStageRefKind(krea({ ref_lora: identity.name })),
+  kinds: [s.preStageRefKind(krea({ ref_lora: identity.name, loras: [general, identity] })),
+          s.preStageRefKind(krea({ ref_lora: identity.name })),
           s.preStageRefKind(krea({ loras: [general] })),
           s.preStageRefKind(krea({ loras: [{ name: "style.safetensors", strength: 1 }] })),
           s.preStageRefKind({ arch: "qwenedit", refs: [], loras: [general] })],
@@ -165,6 +187,18 @@ out.ref_edit = {
     return [blob.ref_boost, blob.ref_place];
   })(),
 };
+// Where the canvas takes its shape from, per blob: the resolved size, and what
+// a commit writes back.
+const SIZES = { "wide.png": [1920, 1080], "tall.png": [800, 1200], "sq.png": [1000, 1000] };
+out.aspect_from = __ASPECT_BLOBS__.map((raw) => {
+  const blob = s.parsePreStage(JSON.stringify(raw));
+  const chip = s.preStageSourceChip(blob);
+  const [width, height] = chip ? SIZES[chip.filename] : [];
+  const g = s.resolvedPreStage(blob, chip ? s.framedSize({ width, height }, chip.crop) : null);
+  const saved = s.serializePreStage(blob);
+  return { size: [g.width, g.height], saved: JSON.parse(saved).aspect_source ?? null,
+           inPlace: s.preStageDrawnInPlace(blob), blob: JSON.parse(saved) };
+});
 // Ideogram 4.6: the edit canvas is Picture 1's own size floored to /32, and
 // the switches round-trip written only off their defaults.
 const i46 = (extra) => ({ arch: "ideogram46", aspect: "16:9", short_edge: 1024, init: null,
@@ -194,7 +228,7 @@ out.i46 = {
 console.log(JSON.stringify(out));
 """
 
-reflected = layout.run(SCRIPT, MIRROR)
+reflected = layout.run(SCRIPT.replace("__ASPECT_BLOBS__", json.dumps(ASPECT_BLOBS)), MIRROR)
 
 from harness import FAILURES, passed
 
@@ -210,7 +244,6 @@ PY_CONSTANTS = {
     "PRESTAGE_MAX_EDGE": ci.MAX_SHORT_EDGE,
     "PRESTAGE_DEFAULT_EDGE": ci.DEFAULT_SHORT_EDGE,
     "PRESTAGE_MAX_PIXELS": ci.MAX_PIXELS,
-    "PRESTAGE_MAX_REFS": ci.MAX_STYLE_REFS,
     "PRESTAGE_DEFAULT_DENOISE": ci.DEFAULT_DENOISE,
     "PRESTAGE_MIN_DENOISE": ci.MIN_DENOISE,
 }
@@ -291,123 +324,53 @@ KREA_EDIT = {
     "placements": list(k2.PLACEMENTS),
     "boost": {"min": k2.BOOST_MIN, "max": k2.BOOST_MAX, "step": k2.BOOST_STEP},
     "fields": {"boost": k2.REF_BOOST_FIELD, "place": k2.REF_PLACE_FIELD},
-    "max_pixels": k2.REFS_MAX_PIXELS,
-    "edits_first_kinds": list(k2.EDITS_IN_PLACE),
     "legacy": k2.LEGACY_EDIT_LORA.pattern,
 }
 
-# What an attached picture means, per arch. Three families, three answers, and
-# the pill copy turns on all four of these fields.
-# `control` is None on every arch here: Qwen Image 2.1 declares its Fun
-# ControlNet branch only on a core that can load it, and this suite runs
+# What an attached picture means, per arch: taken everywhere, with the first one
+# editable in place. `control` is None on Qwen Image 2.1 here: it declares its
+# Fun ControlNet branch only on a core that can load it, and this suite runs
 # without one.
-check("what a reference is on each arch", reflected["refs"],
-      {"krea2": {"reads": True, "methods": [],
-                 "needsLora": True, "editsFirst": False,
-                 "noun": list(k2.REFS_NOUN), "editFirst": ci.EDIT_FIRST_FIELD,
-                 "nativeControl": [], "controlEditions": [],
-                 "adapter": k2.REF_LORA_FIELD,
-                 "adapterHints": list(k2.REF_LORA_HINTS),
-                 "edit": KREA_EDIT,
-                 "editions": None, "defaultEdition": None, "editionHints": [],
-                 "max": k2.REFS_LIMIT, "control": None},
-       "ideogram4": {"reads": False, "methods": [],
-                     "needsLora": False, "editsFirst": False,
-                     "noun": list(ci.REFS_NOUN), "editFirst": None,
-                     "nativeControl": [], "controlEditions": [],
-                     "adapter": None, "adapterHints": [], "edit": None,
-                     "editions": None, "defaultEdition": None, "editionHints": [],
-                     # Reads none, and says so as a cap too.
-                     "max": 0, "control": None},
-       # Ideogram 4.6 reads them natively and edits the first in place; the
-       # count is a ceiling, the token budget the real cap.
-       "ideogram46": {"reads": True, "methods": [],
-                      "needsLora": False, "editsFirst": True,
-                      "noun": list(i46.REFS_NOUN),
-                      "editFirst": ci.EDIT_FIRST_FIELD,
-                      "nativeControl": [], "controlEditions": [],
-                      "adapter": None, "adapterHints": [], "edit": None,
-                      "editions": None, "defaultEdition": None,
-                      "editionHints": [], "max": i46.REFS_LIMIT, "control": None},
-       "qwenedit": {"reads": True, "methods": [],
-                    "needsLora": False, "editsFirst": True,
-                    "noun": list(qe.REFS_NOUN),
-                    "editFirst": ci.EDIT_FIRST_FIELD,
-                    "nativeControl": list(qe.NATIVE_CONTROL),
-                    "controlEditions": list(qe.CONTROL_EDITIONS),
-                    "adapter": None, "adapterHints": [], "edit": None,
-                    "editions": dict(qe.EDITIONS),
-                    "defaultEdition": qe.DEFAULT_EDITION,
-                    "editionHints": [list(pair) for pair in qe.EDITION_HINTS],
-                    "max": ci.MAX_STYLE_REFS, "control": None},
-       "flux2klein": {"reads": True, "methods": [],
-                      "needsLora": False, "editsFirst": True,
-                      "noun": list(kl.REFS_NOUN),
-                      "editFirst": ci.EDIT_FIRST_FIELD,
-                      "nativeControl": [], "controlEditions": [],
-                      "adapter": None, "adapterHints": [], "edit": None,
-                      "editions": None, "defaultEdition": None,
-                      "editionHints": [], "max": kl.REFS_LIMIT, "control": None},
-       "flux3klein": {"reads": True, "methods": [],
-                      "needsLora": False, "editsFirst": True,
-                      "noun": list(f3.REFS_NOUN),
-                      "editFirst": ci.EDIT_FIRST_FIELD,
-                      "nativeControl": [], "controlEditions": [],
-                      "adapter": None, "adapterHints": [], "edit": None,
-                      "editions": None, "defaultEdition": None,
-                      "editionHints": [], "max": f3.REFS_LIMIT, "control": None},
-       "qwen21": {"reads": True, "methods": [],
-                  "needsLora": False, "editsFirst": True,
-                  "noun": list(q21.REFS_NOUN),
-                  "editFirst": ci.EDIT_FIRST_FIELD,
-                  "nativeControl": [], "controlEditions": [],
-                  "adapter": None, "adapterHints": [], "edit": None,
-                  "editions": None, "defaultEdition": None,
-                  "editionHints": [], "max": q21.REFS_LIMIT, "control": None},
-       # Reads none, like Ideogram: text to image only.
-       "moss": {"reads": False, "methods": [],
-                "needsLora": False, "editsFirst": False,
-                "noun": list(ci.REFS_NOUN), "editFirst": None,
-                "nativeControl": [], "controlEditions": [],
-                "adapter": None, "adapterHints": [], "edit": None,
-                "editions": None, "defaultEdition": None,
-                "editionHints": [], "max": 0, "control": None},
-       # MiniMax H3 Image, under the pill's frozen "minimax": an edit family
-       # whose guide is a mask, served whatever core is loaded.
-       "minimax": {"reads": True, "methods": [],
-                   "needsLora": False, "editsFirst": True,
-                   "noun": list(h3i.REFS_NOUN),
-                   "editFirst": ci.EDIT_FIRST_FIELD,
-                   "nativeControl": [], "controlEditions": [],
-                   "adapter": None, "adapterHints": [], "edit": None,
-                   "editions": None, "defaultEdition": None,
-                   "editionHints": [], "max": h3i.REFS_LIMIT,
-                   "control": {"method": "mask", "slot": None,
-                               "tracings": list(h3i.CONTROL_TRACINGS),
-                               "kind": "image", "stops": {}}},
-       # MiniMax H3 Still: the video model's references, Picture 1 the one an
-       # instruction changes, and no guide.
-       "h3still": {"reads": True, "methods": [],
-                   "needsLora": False, "editsFirst": True,
-                   "noun": list(h3s.REFS_NOUN),
-                   "editFirst": ci.EDIT_FIRST_FIELD,
-                   "nativeControl": [], "controlEditions": [],
-                   "adapter": None, "adapterHints": [], "edit": None,
-                   "editions": None, "defaultEdition": None,
-                   "editionHints": [], "max": h3s.REFS_LIMIT, "control": None}})
+def takes(**own):
+    return {"methods": [], "defaultMethod": None, "methodField": None, "methodHints": [],
+            "needsLora": False, "ignored": False, "editsFirst": True,
+            "editFirst": ci.EDIT_FIRST_FIELD, "nativeControl": [], "controlEditions": [],
+            "adapter": None, "adapterHints": [], "edit": None,
+            "editions": None, "defaultEdition": None, "editionHints": [], "control": None, **own}
 
-# The cap is the render's, not a constant: the encoder has three image slots on
-# every family, and what the checkpoint was post-trained to read is its own
-# number — one on the first Qwen-Image-Edit weights. Both halves have to agree,
-# or the UI offers a fourth slot the compile will refuse (or refuses a second
-# the weights would have read).
-check("how many references each render may carry", reflected["max_refs"],
-      {"krea2": k2.REFS_LIMIT,
-       "qwenedit-2511": qe.EDITIONS["2511"],
-       "qwenedit-2509": qe.EDITIONS["2509"],
-       "qwenedit-base": qe.EDITIONS["base"],
-       "flux2klein": kl.REFS_LIMIT,
-       "qwen21": q21.REFS_LIMIT})
+
+check("what a reference is on each arch", reflected["refs"],
+      {"krea2": takes(needsLora=True, adapter=k2.REF_LORA_FIELD,
+                      adapterHints=list(k2.REF_LORA_HINTS), edit=KREA_EDIT),
+       "ideogram4": takes(needsLora=True, ignored=True),
+       "ideogram46": takes(),
+       "qwenedit": takes(nativeControl=list(qe.NATIVE_CONTROL),
+                         controlEditions=list(qe.CONTROL_EDITIONS),
+                         editions=list(qe.EDITIONS), defaultEdition=qe.DEFAULT_EDITION,
+                         editionHints=[list(pair) for pair in qe.EDITION_HINTS]),
+       "flux2klein": takes(), "flux3klein": takes(), "qwen21": takes(), "h3still": takes(),
+       "moss": takes(needsLora=True, methods=list(ms.EDIT_FORMATS),
+                     defaultMethod=ms.DEFAULT_EDIT_FORMAT, methodField=ms.EDIT_FORMAT_FIELD,
+                     methodHints=[list(pair) for pair in ms.EDIT_FORMAT_HINTS]),
+       # MiniMax H3 Image, under the pill's frozen "minimax": its guide is a
+       # mask, served whatever core is loaded.
+       "minimax": takes(control={"method": "mask", "slot": None,
+                                 "tracings": list(h3i.CONTROL_TRACINGS),
+                                 "kind": "image", "stops": {}})})
+
+
+class _Payload:
+    def __init__(self, name, schedule=None):
+        self.schedule, self.loras = schedule or {}, [{"name": name}]
+
+
+check("the layout a MOSS edit LoRA is read in, off its name", reflected["ref_formats"],
+      [ms.edit_format(_Payload(name)) for name in
+       ("edits/my_edit.safetensors", "Moss_Image Edit v1.safetensors")])
+check("...which are the two that differ", reflected["ref_formats"], ["ai-toolkit", "Moss-Image-Edit"])
+check("...and the blob's pick beats the name", reflected["ref_format_picked"],
+      ms.edit_format(_Payload("moss-image-edit.safetensors",
+                              {ms.EDIT_FORMAT_FIELD: "ai-toolkit (kv_cache off)"})))
 check("...and which edition a filename looks like", reflected["edition_guess"],
       ["2511", "2509", None, None])
 
@@ -458,7 +421,7 @@ check("...and a LoRA-only arch cannot be on without one",
 
 edit = reflected["ref_edit"]
 check("which edit LoRA a stack holds, named or found",
-      edit["kinds"], ["identity", "general", None, None])
+      edit["kinds"], ["identity", None, "general", None, None])
 check("...and the same answer the compile gives",
       [k2.kind_of("krea2_identity_edit_v2.safetensors"),
        k2.kind_of("krea2_general_edit_v2_r64.safetensors"), k2.kind_of("style.safetensors")],
@@ -478,8 +441,8 @@ check("the dials the pill shows are the ones the render samples",
        "general1": dials({}, GENERAL, 1),
        "set": dials({"ref_boost": 1.5, "ref_place": "aligned"}, IDENTITY, 1)})
 check("...and none without an edit LoRA to default from", edit["dials"]["none"], None)
-check("only General Edit changes a picture in place",
-      edit["editable"], [True, False, False, True])
+check("a picture can be changed in place whatever is on the stack",
+      edit["editable"], [True, True, True, True])
 check("the retired layout field is dropped, and dials off the range are reset",
       edit["parsed"], [None, None, None])
 check("...while dials in range are kept", edit["kept"], [3, "beside"])
@@ -529,15 +492,32 @@ except ci.CompileError as exc:
 else:
     FAILURES.append("a dangling citation was not refused")
 
-# Ideogram reads no references at all, so it is refused for the reference rather
-# than for the citation — one mistake, and the one the user made.
-try:
-    ci.compile_prestage(still("@ref-1", REFS, arch="ideogram4"), i4)
-except ci.CompileError as exc:
-    if "Ideogram" not in str(exc):
-        FAILURES.append(f"a citation on Ideogram is refused for the wrong reason: {exc}")
-else:
-    FAILURES.append("references on Ideogram were not refused")
+# Ideogram's weights drop a picture; it is cited like anywhere else all the same.
+check("a citation on Ideogram is written as its slot",
+      "Picture 1" in ci.compile_prestage(still("lit like @ref-1", REFS, arch="ideogram4"), i4).prompt, True)
+
+# ---- where the canvas takes its shape from ------------------------------------
+
+_SIZES = {"wide.png": (1920, 1080), "tall.png": (800, 1200), "sq.png": (1000, 1000)}
+for _raw, _js in zip(ASPECT_BLOBS, reflected["aspect_from"]):
+    _what = f"{_raw['arch']} {_raw.get('aspect_source')}" + (" edit" if _raw.get("edit_first") else "")
+    _family = {"flux2klein": kl, "qwen21": q21, "ideogram46": i46, "minimax": h3i}[_raw["arch"]]
+    _still = _family.compile_still(_js["blob"], lambda name: _SIZES[name])
+    check(f"{_what}: the readout is the size rendered", _js["size"], [_still.width, _still.height])
+_from = reflected["aspect_from"]
+check("a named picture, a member's or a cropped one included, sets the shape",
+      [r["size"] for r in _from[:4]], [[1024, 1536], [1536, 1024], [1024, 1536], [1024, 2048]])
+check("a choice that means nothing any more is not written",
+      [r["saved"] for r in _from], ["img-2", None, "img-2", "img-1", "pill", None, None,
+                                    "img-2", "img-1", "pill", "img-2", None, "pill"])
+check("Ideogram 4.6 draws an edit in place only on its own picture's shape",
+      [r["inPlace"] for r in _from[8:12]], [True, False, False, True])
+for _raw, _named in (({"aspect_source": "img-9"}, "@img-9"),):
+    try:
+        ci.compile_prestage({"arch": "flux2klein", "prompt": "p", "refs": [], **_raw}, kl, lambda n: (8, 8))
+        check("a source that is not attached is refused", "compiled", _named)
+    except ci.CompileError as exc:
+        check("a source that is not attached is refused", _named in str(exc), True)
 
 passed(f"state.js mirrors compile_image.py across {len(reflected['canvases'])} canvases")
 

@@ -74,16 +74,9 @@ VAE_KIND = "h3_video"
 CLIP_TYPE = "minimax"
 
 # References are native: H3's reference conditioning, on the base weights.
-TAKES_REFS = True
 REFS_NOUN = ("picture", "pictures")
 REFS_CITATION = "<Picture {n}>"
 REFS_NEED_VISION = True
-
-# H3's own cap on reference pictures (`h3.grammar.H3Grammar.max_images`),
-# written out because this module is loaded by the pure suites without the
-# video compiler; `tests/test_families.py` holds the two together.
-REFS_LIMIT = 9
-REFS_LIMIT_REASON = "nine is as many reference pictures as MiniMax H3 reads"
 
 # `Picture 1` can be the picture an instruction changes, and with `edit_first`
 # it decides the canvas. The render still starts from noise: the picture
@@ -169,11 +162,6 @@ def plan(data):
     return "model", {}
 
 
-def max_refs(data):
-    """`(references this render may carry, why)` — see `REFS_LIMIT`."""
-    return REFS_LIMIT, REFS_LIMIT_REASON
-
-
 def request_of(payload):
     """An `ImagePayload` -> the request H3's compiler takes for one generation.
 
@@ -231,6 +219,10 @@ def segment_payload(payload):
     ratio = payload.width / payload.height
     return {
         "request": request_of(payload),
+        # A shot reads nine pictures; a still reads as many as are attached.
+        # The encoder loops over what it is given, and the cap is the video
+        # rules', which the request would otherwise be held to.
+        "any_pictures": True,
         "continue": False,
         "continue_audio": False,
         "canvas": {

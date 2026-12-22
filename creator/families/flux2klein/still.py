@@ -43,8 +43,9 @@ CLIP_TYPE = "flux2"
 
 # References are native: the base weights were trained to read pictures chained
 # into the conditioning as reference latents, single- or multi-reference, with
-# no adapter to add first.
-TAKES_REFS = True
+# no adapter to add first. `ReferenceLatent` chains, so there is no slot to run
+# out of; each picture past the first is another full-resolution latent the
+# model attends over, which is what more of them costs.
 
 # What to call them — an edit family's noun, not Krea 2's. `Picture 1` is the
 # thing the instruction is about, read for what is in it rather than for its
@@ -54,16 +55,6 @@ TAKES_REFS = True
 # same way — plain prose naming a slot — and which every chip in the UI
 # already says.)
 REFS_NOUN = ("picture", "pictures")
-
-# ...and unlike the encoder-slot families there is no node with three image
-# inputs behind this: `ReferenceLatent` chains, and the official template's own
-# note is "follow this pattern to add more". Three is where this pack caps it —
-# the UI's reference bar is built around three slots, and every picture past
-# the first is another full-resolution latent the model attends over.
-REFS_LIMIT = 3
-REFS_LIMIT_REASON = ("three is where this pack caps the reference chain — "
-                     "every picture is another full-resolution latent the "
-                     "model attends over")
 
 # References reach the model as VAE latents, not through a vision tower: the
 # matched encoders (qwen_3_4b, qwen_3_8b) are the text-only cut, and that is
@@ -106,11 +97,6 @@ def plan(data):
     if turbo_block(data, ARCH).get("on"):
         return "turbo_model", {}
     return "model", {}
-
-
-def max_refs(data):
-    """`(references this render may carry, why)` — see `REFS_LIMIT`."""
-    return REFS_LIMIT, REFS_LIMIT_REASON
 
 
 def require_support():

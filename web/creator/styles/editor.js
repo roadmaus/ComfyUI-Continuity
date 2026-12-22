@@ -147,17 +147,6 @@ export const css = `
 .mmc-asset-role-pick:hover, .mmc-asset-role-pick:focus-visible {
   background: var(--mmc-surface-3); color: var(--mmc-text); outline: none;
 }
-/* A reference the compile will refuse, drawn rather than dropped: the blob
-   keeps every picture it was given, so the chip is where the cap is said. Read
-   as struck out, because the file is still attached and still recoverable by
-   moving the cap rather than by finding the picture again. */
-.mmc-asset-refused {
-  border-color: color-mix(in srgb, var(--mmc-bad) 55%, transparent);
-  color: var(--mmc-off);
-}
-.mmc-asset-refused .mmc-asset-handle, .mmc-asset-refused .mmc-asset-role {
-  text-decoration: line-through;
-}
 /* ...and the softer one: attached, read, and a shape the adapter was not
    trained to hold against this canvas. A worse render, not a refused one, so it
    is the warning colour and nothing is struck. */

@@ -203,12 +203,10 @@ check("and the screen node is told what goes on it",
       [s["filename"] for s in payload.screens], ["guide.png"])
 check("a still without screens carries none",
       ci.compile_prestage(still(prompt="a phone"), klein).screens, ())
-refuses("a still on a family that reads no pictures",
-        lambda: ci.compile_prestage(still(arch="ideogram4", screens=[PHONE]), ideogram),
-        "cannot be shown a screen tracker")
-refuses("a still whose pictures and trackers outnumber its slots",
-        lambda: ci.compile_prestage(still(
-            prompt="@img-1 @img-2 @img-3 and @phone-1",
-            refs=[{"handle": f"img-{i}", "filename": f"{i}.png"} for i in (1, 2, 3)],
-            screens=[PHONE]), klein),
-        "is more than this model reads")
+check("every still family is shown one",
+      len(ci.compile_prestage(still(arch="ideogram4", screens=[PHONE]), ideogram).refs), 1)
+check("a tracker rides behind however many pictures there are",
+      len(ci.compile_prestage(still(
+          prompt="@img-1 and @phone-1",
+          refs=[{"handle": f"img-{i}", "filename": f"{i}.png"} for i in range(1, 13)],
+          screens=[PHONE]), klein).refs), 13)

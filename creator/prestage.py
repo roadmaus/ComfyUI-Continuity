@@ -79,7 +79,7 @@ def _cast_refmod_spaces(data, family):
     the node boundary, as the chat route does, and never load tensor payloads.
     """
     space = (getattr(family, "REFMOD", None) or {}).get("space")
-    if not space or not getattr(family, "TAKES_REFS", False):
+    if not space:
         return data
     raw = [s for s in data.get("subjects") or [] if isinstance(s, dict) and s.get("handle")]
     if not raw:

@@ -90,9 +90,15 @@ check("a saved reference in another family's space is her words",
 check("...and one in this family's space is her picture",
       ci.cast_into_still(blob("@anna", [anna()], refs=[{**mod_only[0], "space": "flux2"}]),
                          "flux2klein", "flux2")["prompt"], "@img-1 (a red coat)")
-check("a family that reads no pictures gets her words",
-      ci.cast_into_still(blob("@anna", [anna()]), "ideogram4", None, takes_pictures=False)["prompt"],
-      "a red coat")
+check("a family whose published weights drop pictures gets her words",
+      [ci.cast_into_still(blob("@anna", [anna()]), "ideogram4", None)[key] for key in ("prompt", "refs")],
+      ["a red coat", []])
+check("...her picture where somebody chose it",
+      ci.cast_into_still(blob("@anna", [anna(wears={"ideogram4": {"send": "pictures"}})]),
+                         "ideogram4", None)["prompt"], "@img-1 (a red coat)")
+check("...and her picture where there are no words to send",
+      ci.cast_into_still(blob("@anna", [{"handle": "anna", "from": ["img-1"]}]),
+                         "ideogram4", None)["prompt"], "@img-1")
 try:
     ci.cast_into_still(blob("@anna", [{"handle": "anna", "from": ["img-7"]}], refs=[]), "flux2klein", "flux2")
     FAILURES.append("a member with no picture here and no words is drawn")
@@ -116,11 +122,9 @@ adapted = ci.compile_prestage(krea_blob, krea)
 check("Krea 2 reads her picture through the adapter she wears, with no field naming it",
       (adapted.refs, [e["name"] for e in adapted.loras]),
       (["anna_front.png"], ["style.safetensors", "krea2_identity_edit_v2.safetensors"]))
-try:
-    ci.compile_prestage({**krea_blob, "subjects": [anna()]}, krea)
-    FAILURES.append("Krea 2 read a picture with no adapter on the stack")
-except compiler.CompileError as exc:
-    check("...and without one on the stack, refuses in its own words", "Krea 2 Edit LoRA" in str(exc), True)
+bare = ci.compile_prestage({**krea_blob, "subjects": [anna()]}, krea)
+check("...and without one she is still her picture, cited as core's layout labels it",
+      (bare.refs, bare.prompt), (["anna_front.png"], "Picture 1 (a red coat) at dusk"))
 
 # ---- a prompt that is a JSON layout ---------------------------------------------
 #
@@ -134,12 +138,12 @@ LAYOUT = json.dumps({"summary": {"caption": "@anna at a market stall", "canvas":
 moss_blob = {"version": 1, "arch": "moss", "prompt": LAYOUT, "aspect": "1:1", "short_edge": 1024,
              "refs": [], "subjects": [QUOTED],
              "loras": [{"name": "grain.safetensors", "strength": 0.6, "triggers": ["film grain"]}]}
-laid = ci.cast_into_still(moss_blob, "moss", None, takes_pictures=False)
+laid = ci.cast_into_still(moss_blob, "moss", None)
 check("in a layout her handle becomes her words, escaped, and the layout stays JSON",
       json.loads(laid["prompt"])["items"][0]["caption"],
       'a jacket with "STAFF" on the back, a \\ in her badge, waving')
 check("in prose a description's backslash is text, not a template escape",
-      ci.cast_into_still({**moss_blob, "prompt": "@anna waves"}, "moss", None, takes_pictures=False)["prompt"],
+      ci.cast_into_still({**moss_blob, "prompt": "@anna waves"}, "moss", None)["prompt"],
       'a jacket with "STAFF" on the back, a \\ in her badge waves')
 compiled = json.loads(ci.compile_prestage(moss_blob, moss).prompt)
 check("MOSS-Image: the trigger words go in front of the layout's caption, not in front of the layout",

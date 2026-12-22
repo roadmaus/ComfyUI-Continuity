@@ -2367,7 +2367,8 @@ export class Picker {
     if (this.options.single) {
       this.slots.textContent = this.selected.length ? t("1 selected") : t("Pick one");
       this.slots.classList.remove("full");
-    } else if (!this.options.capacity) {
+    } else if (!this.options.capacity
+        || this.options.capacity(this.options.rendersBucket ?? this.kind).max === Infinity) {
       // Nothing to fill, so nothing is reported as filling it: a caller with no
       // buckets gets a count. "0 / ∞ slots filled" would be a control pretending
       // to be a limit.

@@ -112,18 +112,17 @@ with tempfile.TemporaryDirectory(prefix="continuity-cast-inputs-") as root:
     Path(root, "broken.safetensors").write_bytes(b"not a safetensors file")
     mod = "refmod:cast/anna.flux2"
 
-    # Regression 1: the helper already knew 'words only'; the real compiler
-    # caller forgot to pass the family's capability and rejected this Cast.
+    # Ideogram 4.0's published weights drop pictures, so a member nobody chose
+    # for goes as their description; anything somebody attached is attached.
     result = succeeds("Ideogram uses the description of a photo Cast",
                       blob(arch="ideogram4"), [])
     if result:
         check("Ideogram keeps the description inside its caption",
               "a woman in a red coat at dusk" in result.prompt, True)
-    refuses("an explicitly cited photo is still refused on Ideogram",
-            blob(arch="ideogram4", prompt="@img-1 at dusk"), "no local reference conditioning")
-    refuses("a words-only Cast without a description is actionable",
-            blob(arch="ideogram4", subjects=[{"handle": "anna", "from": ["img-1"]}]),
-            "describe them")
+    succeeds("an explicitly cited photo is attached on Ideogram",
+             blob(arch="ideogram4", prompt="@img-1 at dusk"), ["anna.png"])
+    succeeds("a Cast without a description is their photo there",
+             blob(arch="ideogram4", subjects=[{"handle": "anna", "from": ["img-1"]}]), ["anna.png"])
     succeeds("ordinary Klein photo Cast is unchanged", blob(), ["anna.png"])
     succeeds("Qwen photo Cast is unchanged", blob(arch="qwenedit"), ["anna.png"])
     bound = {"handle": "img-1", "filename": "anna.png", "mods": {"flux2": mod}}

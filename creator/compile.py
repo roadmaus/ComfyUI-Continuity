@@ -948,7 +948,7 @@ def _parse_track(handle, kind, item):
 
 
 def _derive_mode(grammar, first_frame, last_frame, ref_images, ref_videos,
-                 ref_audios, continues=False, ends_on=False):
+                 ref_audios, continues=False, ends_on=False, any_pictures=False):
     """What this payload is, in the family's own name for it.
 
     The *shape* is read here — something opens, something closes, something is
@@ -989,7 +989,8 @@ def _derive_mode(grammar, first_frame, last_frame, ref_images, ref_videos,
         # it is too many.
         total_audio = len(ref_audios) + sum(1 for v in ref_videos
                                             if v.track == "picture+sound")
-        grammar.refuse(CompileError, ref_images, ref_videos, total_audio)
+        grammar.refuse(CompileError, ref_images, ref_videos, total_audio,
+                       any_pictures=any_pictures)
 
     # The inherited frame fills the first slot and the clip after this one
     # fills the last, so both roads land on the same shapes as a pair of
@@ -1523,7 +1524,7 @@ def compile_request(data, image_size_lookup=None, continues=False, canvas_spec=N
                     seam_restore=0.0, carries_sound=False,
                     ends_on=False, ends_on_audio=False, ends_feather=1,
                     ends_feather_pin=False, storyboard=False, motion_fix=False,
-                    family=registry.DEFAULT_VIDEO):
+                    any_pictures=False, family=registry.DEFAULT_VIDEO):
     """`creator_data` dict -> `Compiled`.
 
     `family` is which architecture this generation is for, and it decides two
@@ -1549,6 +1550,9 @@ def compile_request(data, image_size_lookup=None, continues=False, canvas_spec=N
     arrives as a tensor too. Only a timeline can say it, and only in front of a
     clip: a generated pass after this one has nothing to hand backwards, since
     it does not exist until this one has been sampled.
+
+    `any_pictures` takes the family's cap off the reference pictures: a still
+    sampled on a video family's weights says it (`h3still.segment_payload`).
 
     `storyboard` is the timeline's third addition: a contact sheet of earlier
     shots arrives as a tensor and is cited as the last picture reference. Like
@@ -1691,7 +1695,7 @@ def compile_request(data, image_size_lookup=None, continues=False, canvas_spec=N
             raise CompileError(
                 "this family cannot be shown a screen tracker — screen "
                 "replacement needs one that takes reference pictures one by one")
-        if len(ref_images) + len(screens) > family_grammar.max_images:
+        if not any_pictures and len(ref_images) + len(screens) > family_grammar.max_images:
             raise CompileError(
                 f"this shot already cites {len(ref_images)} pictures, and its "
                 f"{len(screens)} screen{'s' if len(screens) > 1 else ''} need"
@@ -1741,7 +1745,8 @@ def compile_request(data, image_size_lookup=None, continues=False, canvas_spec=N
                                          carries=spec.get("carries", ""))]
 
     mode = _derive_mode(family_grammar, first_frame, last_frame,
-                        ref_images, ref_videos, ref_audios, continues, ends_on)
+                        ref_images, ref_videos, ref_audios, continues, ends_on,
+                        any_pictures=any_pictures)
 
     feather = _check_feather(feather, continues, "continue from an earlier one", rules)
     ends_feather = _check_feather(ends_feather, ends_on, "run into a clip", rules)
@@ -4365,6 +4370,7 @@ def compile_segment(payload, image_size_lookup=None, family=registry.DEFAULT_VID
         ends_on_audio=bool(payload.get("ends_on_audio")),
         ends_feather=int(payload.get("ends_feather", 1)),
         ends_feather_pin=bool(payload.get("ends_feather_pin")),
+        any_pictures=bool(payload.get("any_pictures")),
         # Stamped on by `timeline_payloads` with the cells it is made of, and
         # with how firmly it holds where the piece said.
         storyboard=payload.get("storyboard") if (payload.get("storyboard") or {}).get("cells") else None,

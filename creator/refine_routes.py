@@ -225,10 +225,7 @@ def _plan_still(body):
     guide, rest = compile_image._take_guide(data, family)
     raw_refs = rest.get("refs") or []
     space = (getattr(family, "REFMOD", None) or {}).get("space")
-    # No cap: how many pictures this family reads is the compile's refusal to
-    # make, and a refine that refused for it would hide the sentence too.
-    refs = compile_image._parse_refs(raw_refs, limit=len(raw_refs),
-                                     noun=compile_image.refs_noun(family), space=space)
+    refs = compile_image._parse_refs(raw_refs, noun=compile_image.refs_noun(family), space=space)
     init = compile_image._parse_init(rest.get("init"))
     edits_first = bool(init is None and refs and getattr(family, "EDITS_FIRST_REF", False)
                        and rest.get(compile_image.EDIT_FIRST_FIELD))

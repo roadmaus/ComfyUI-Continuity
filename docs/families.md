@@ -9,16 +9,26 @@ same node on all of them; the model pill picks which one a render lands on.
 |---|---|---|
 | MiniMax H3 | video with sound | each encoded on its own, addressed in a structured prompt |
 | LTX 2.5 | video with sound | up to nine stills, composited into one reference sheet |
-| Krea 2 | stills | up to two, through a Krea 2 Edit LoRA; with General Edit, click the first to edit it in place |
-| Ideogram 4.0 | stills | none, prose only |
-| Ideogram 4.6 | stills | several, up to ~21 MP in all; click the first to edit it in place |
-| Qwen Image Edit | stills | up to three; click the first to edit it in place |
-| Flux 2 Klein | stills | up to three; click the first to edit it in place |
-| Flux 3 Klein | stills | up to ten; click the first to edit it in place |
-| Qwen Image 2.1 | stills | up to ten; click the first to edit it in place |
-| MOSS-Image | stills | none, prose only |
-| MiniMax H3 Image | stills | as many as you like (core's ceiling is 100); click the first to edit it in place, or mask it to inpaint |
-| MiniMax H3 Still | stills | up to nine; click the first to fit the canvas to it |
+| Krea 2 | stills | any number, through an edit LoRA or edit checkpoint; click the first to edit it in place |
+| Ideogram 4.0 | stills | any number, but the published weights ignore them; needs an edit version |
+| Ideogram 4.6 | stills | any number, scaled to share ~21 MP; click the first to edit it in place |
+| Qwen Image Edit | stills | any number; click the first to edit it in place |
+| Flux 2 Klein | stills | any number; click the first to edit it in place |
+| Flux 3 Klein | stills | any number; click the first to edit it in place |
+| Qwen Image 2.1 | stills | any number; click the first to edit it in place |
+| MOSS-Image | stills | any number, through an edit LoRA or edit checkpoint; click the first to edit it in place |
+| MiniMax H3 Image | stills | any number; click the first to edit it in place, or mask it to inpaint |
+| MiniMax H3 Still | stills | any number; click the first to fit the canvas to it |
+
+Every still family takes pictures, and nothing counts them. What stops more
+from helping is the model: each one costs memory and time, and most weights
+were trained on a handful. The numbers under each family below are what its
+weights were trained on or its publisher recommends.
+
+The aspect pill lists every attached picture beside the presets, so the canvas
+can take its shape from any of them, whether or not it is being edited. **Auto**
+follows the picture the render starts from, if there is one, and the preset
+otherwise. A preset picked over that picture crops it to the new shape.
 
 Every render files into a folder named after its family
 (`output/continuity/renders/ltx25/`, `output/continuity/stills/krea2/`) and
@@ -74,9 +84,10 @@ Video with synchronized sound.
 
 ## Krea 2
 
-Stills, up to two references, cited as `image 1` and `image 2` in the prompt.
-They are read only through a Krea 2 Edit LoRA; see
-[References: Krea 2 Edit V2](models.md#references-krea-2-edit-v2).
+Stills, from prose or from pictures. Pictures are followed through an edit
+LoRA or an edit checkpoint; see
+[References: Krea 2](models.md#references-krea-2-edit-v2). Without one they are
+sent and may be ignored.
 
 - Two checkpoints: RAW is the reference, Turbo is the distilled one the turbo
   pill swaps in. LoRAs train on RAW and apply on Turbo, so the turbo pill
@@ -84,11 +95,12 @@ They are read only through a Krea 2 Edit LoRA; see
 
 ## Ideogram 4.0
 
-Stills from prose alone.
+Stills from prose.
 
-- **No references.** The model reads none, and a render with references
-  attached is refused with a message rather than silently ignoring them.
-  Switch the model pill to Ideogram 4.6, or clear the references.
+- **References need an edit version.** Pictures are accepted and wired, but
+  ComfyUI drops them on the published weights, and the log says so. A cast
+  member goes as their description there unless you choose their pictures.
+  Ideogram 4.6 reads pictures as published.
 - Prompts are plain natural language, wrapped into the JSON caption the
   model was trained on; a caption you write or paste yourself is used as
   written. In the chat, the *Magic prompt* switch has Ideogram's own magic
@@ -110,12 +122,13 @@ read reference pictures.
   it reads "editing" to change it in place: the render is drawn at that
   picture's own size, rounded down to a multiple of 32, and saved at its
   exact size.
-- **The cap is a budget, not a count.** Each picture is scaled down (never
+- **There is a budget, not a count.** Each picture is scaled down (never
   up) to at most 4096×4096 pixels, and every 32×32 tile of it costs one
   token, 20,480 tokens per render, about 21 MP in all. One 4096² picture is
-  16,384 tokens; five 2048² pictures use the budget exactly. A render past it
-  is refused before it is queued, with how many of the pictures fit. Each
-  picture must be 256 to 8192 px a side and no wider than 6:1.
+  16,384 tokens; five 2048² pictures use the budget exactly. Past it
+  the pictures are made smaller until they fit; the one being edited keeps
+  its size as long as it can. Each picture must be 256 to 8192 px a side and
+  no wider than 6:1.
 - **Snapback** (the pill shown while editing in place, on by default) puts
   back the pixels the edit did not change, so they do not drift over a chain
   of edits. Turn it off for a restyle of the whole picture: snapback partly
@@ -154,7 +167,8 @@ Stills, edited from a picture you already have.
   picture then. Attach the last frame of shot 1, click it, write "the coat is
   red now", and what comes back is the same person in the same room: shot 9's
   start frame.
-- Up to three pictures total, on the base weights.
+- The weights were trained on one to three pictures. More are read the same
+  way, with less certain results.
 - **Turbo** is a Lightning LoRA (four or eight steps at cfg 1), matched to
   your checkpoint's edition. There is no distilled checkpoint.
 - Works on a whole strip too, via the contact sheet tool: see
@@ -167,8 +181,7 @@ Stills, drawn from prose or edited from a picture, natively.
 - Black Forest Labs' compact Flux 2, at 4B (Apache 2.0) or 9B
   (non-commercial). Pick the Qwen3 text encoder that matches the size.
 - Same arrangement as Qwen Image Edit: pictures are references, and the
-  first one's label switches it to being edited in place. Up to three
-  pictures.
+  first one's label switches it to being edited in place.
 - **Turbo** swaps in the 4-step distilled checkpoint. No turbo LoRA exists for
   this family.
 - The base checkpoint runs around 20 steps at cfg 5. There is no scheduler
@@ -182,7 +195,8 @@ Stills, drawn from prose or edited from pictures, natively.
   text encoder and the Flux 2 VAE, under the FLUX Kommunity License
   (non-commercial, with a commercial-output exception for small users; read it).
 - Same arrangement as Flux 2 Klein: pictures are references, and the first
-  one's label switches it to being edited in place. Up to ten pictures.
+  one's label switches it to being edited in place. BFL's own
+  limit is ten pictures; the pack does not hold you to it.
 - The checkpoint is the distilled one: 16 steps at cfg 1, euler/simple. There
   is no turbo pill, because it is already the fast model. Klein Base loads in
   the same slot if you raise the row to about 50 steps and cfg 3.5.
@@ -204,8 +218,8 @@ Stills, drawn from prose or edited from pictures, on one checkpoint.
   transparent background" and the PNG comes out with an alpha channel.
 - Same arrangement as Qwen Image Edit and Flux 2 Klein: pictures are
   references, and the first one's label switches it to being edited in place,
-  with the canvas following it. Up to ten pictures, the official workflow's
-  own cap. Cite them with
+  with the canvas following it. The official workflow
+  stops at ten pictures; the pack does not. Cite them with
   `@` handles as anywhere else; in the prompt the model reads them as
   `<image1>`, `<image2>`, which is how its own tokenizer names them.
 - Every reference is resized to about the canvas's area before the encoder
@@ -249,13 +263,16 @@ Stills, drawn from prose or edited from pictures, on one checkpoint.
 
 ## MOSS-Image
 
-Stills from prose, and only from prose.
+Stills from prose, or from pictures with an edit LoRA or edit checkpoint.
 
 - OpenMOSS's 5B DiT (Apache 2.0), behind a Qwen3.5 9B text encoder and the
   Flux 2 VAE. Its strength is rendered text — signs, notes, labels, in
   English and Chinese — so quote the words you want drawn.
-- No references: it has no picture input at all, and attaching one is
-  refused. An init image still works, the same as on Krea 2.
+- **Pictures** go through ComfyUI's MOSS-Image edit encoder. The published
+  checkpoints were trained on words alone, so it takes an edit LoRA or edit
+  checkpoint to follow them. The **Edit LoRA layout** pill says which trainer
+  the LoRA came from: ai-toolkit (its `kv_cache` option on or off) or
+  Moss-Image-Edit. It guesses from the file's name and starts at ai-toolkit.
 - The row is the model card's: 50 steps at cfg 3, euler/simple. The card
   calls 30 the bottom of the useful range. On the unconditional pass layer 22
   is skipped, which is the card's own guidance; the pack adds it for you and

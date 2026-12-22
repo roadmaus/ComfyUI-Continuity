@@ -1922,11 +1922,6 @@ async function paint(hand, args, { aspect = null, edit = false, sources = null }
   const named = S.citedSubjects([words], timeline.subjects ?? []);
   const cast = (timeline.subjects ?? []).filter((member) => named.has(member.handle))
     .map((member) => ({ subject: member, pictures: S.castAssets(timeline).filter((asset) => member.from?.includes(asset.handle)) }));
-  const shownCast = painter.maxPictures ? cast.filter((member) => castFile(timeline, member.subject)).length : 0;
-  if (from.length + shownCast > painter.maxPictures) {
-    throw new Error(painter.maxPictures ? `${painter.label}, the pre-stage's model, reads at most ${painter.maxPictures} picture${painter.maxPictures === 1 ? "" : "s"} beside the words, and a cast member named with a picture is one`
-      : `${painter.label}, the pre-stage's model, reads no pictures, only words: leave from out and say what is in it`);
-  }
   const made = [];
   const batch = (hand.batches = (hand.batches ?? 0) + 1);
   let note = "";
@@ -2058,7 +2053,7 @@ Returns:
   },
 
   change_picture: {
-    doc: `Make a changed picture from one there is, with the pre-stage's image model, when it is one that edits pictures: the same picture with what the words say changed. Only when the person asks for it. The new pictures are named like any other and are not on the film; put_picture puts one there.
+    doc: `Make a changed picture from one there is, with the pre-stage's image model: the same picture with what the words say changed. Only when the person asks for it. The new pictures are named like any other and are not on the film; put_picture puts one there.
 
 Args:
     picture (str): The picture to change: "prestage" for the one the pre-stage shows, a picture made before, as p2, or a file on the film by its @handle (as 3/@img-1 where two shots have one).
@@ -2071,8 +2066,7 @@ Returns:
     required: ["picture", "text"],
     check: madeThings,
     ready: async (hand, args) => {
-      const painter = painterIn(hand);
-      if (!painter.edits) throw new Error(`${painter.label}, the pre-stage's model, does not edit pictures. Make a new one with make_picture, from the old one`);
+      painterIn(hand);
       const source = sourceOf(hand, hand.timeline(), args.picture);
       return paint(hand, args, { edit: true, sources: [source] });
     },
@@ -2973,7 +2967,7 @@ const INDEX = [
   }],
   ["Pictures and clips", {
     make_picture: "make pictures on the pre-stage; they go nowhere else",
-    change_picture: "make an edited version of a picture, on a pre-stage model that edits",
+    change_picture: "make an edited version of a picture, on the pre-stage",
     put_picture: "put a picture on a shot (start frame, end frame, reference) or on the film",
     take_off: "take a picture or a clip off a shot or the film",
     look_at: "look at a picture or watch a clip",

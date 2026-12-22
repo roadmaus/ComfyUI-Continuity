@@ -143,7 +143,7 @@ everyFamilyRows([{ filename: "c.png", kind: "image", ref_size: "max" }],
                    S.wearOn(anna, "h3still") === anna.wears.h3, Object.keys(anna.wears)];
 }
 out.castFamilies = castFamilies("h3", "h3_vae.safetensors", {}).map((f) => [
-  f.id, f.here, f.video, f.reads.pictures, f.reads.clips, f.adapter, f.refmod]);
+  f.id, f.here, f.video, f.reads.pictures, f.reads.clips, f.ignored, f.refmod]);
 // A new frame forgets the renditions: they were latents of the old window.
 const framed = { handle: "img-5", kind: "image", role: "reference", filename: "d.png",
                  mods: { h3_video: "refmod:cast/d" } };
@@ -320,11 +320,19 @@ out.kleinTab = {
   status: text(found2("mmc-wears-status")[0]),
   acts: found2("mmc-wears-act").map(text),
 };
-// A family that reads no pictures says so, and the sentence's noun is fixed.
+// Ideogram's weights drop pictures: her description goes, and the sentence can still be changed.
 shelf.wears.open = "ideogram4";
-shelf.render();
-out.ideogramTab = { sentence: text(found2("mmc-wears-sentence")[0]), status: text(found2("mmc-wears-status")[0]),
-                    fixed: String(found2("mmc-wears-choice")[0]?.className).includes("fixed") };
+{
+  const read = () => {
+    shelf.render();
+    return { sentence: text(found2("mmc-wears-sentence")[0]), status: text(found2("mmc-wears-status")[0]),
+             fixed: String(found2("mmc-wears-choice")[0]?.className).includes("fixed") };
+  };
+  const bare = read();
+  shelfPiece.subjects[0].description = "a keeper";
+  out.ideogramTab = { bare, described: read() };
+  delete shelfPiece.subjects[0].description;
+}
 // Sent as words to H3: the status says so, and the blob carries the choice.
 shelf.wears.open = "h3";
 S.wearOn(shelfPiece.subjects[0], "h3").send = "words";
@@ -414,12 +422,12 @@ check("the rows are per family, and a family with no VAE picked is offered disab
 check("every family a member can be sent to is listed, the piece's first, with what each reads",
       got["castFamilies"],
       [["h3", True, True, True, True, False, True], ["ltx25", False, True, True, False, False, False],
-       ["krea2", False, False, True, False, True, False], ["ideogram4", False, False, False, False, False, False],
+       ["krea2", False, False, True, False, False, False], ["ideogram4", False, False, True, False, True, False],
        ["ideogram46", False, False, True, False, False, False],
        ["qwenedit", False, False, True, False, False, False], ["flux2klein", False, False, True, False, False, True],
        ["flux3klein", False, False, True, False, False, False],
        ["qwen21", False, False, True, False, False, False],
-       ["moss", False, False, False, False, False, False],
+       ["moss", False, False, True, False, False, False],
        # MiniMax H3 Image takes pictures and keeps saved references in its own space.
        # MiniMax H3 Still has no entry: it is MiniMax H3's weights and reads
        # H3's rows (`manifest.castFamily`).
@@ -510,10 +518,16 @@ check("...and the status says what it costs, and offers to save for that family"
       ("1 picture encoded every render — ≈4.1k tokens. Saving them once reads the file instead. Save for MiniMax H3 ▾",
        ["Save as RefMod ▾", "+ LoRA", "Save for MiniMax H3 ▾"]))
 check("the Klein tab offers the same picture for Klein", got["kleinTab"]["acts"][-1], "Save for Flux 2 Klein ▾")
-check("a family that reads no pictures gets the words, and says so",
-      got["ideogramTab"],
+check("on weights that drop pictures a member with words goes as those, and says why",
+      got["ideogramTab"]["described"],
       {"sentence": "When Ideogram 4.0 renders @anna it gets their description only.",
-       "status": "Ideogram 4.0 takes no reference pictures. Their description is all it can be told.", "fixed": True})
+       "status": "Ideogram 4.0's published weights ignore pictures, so their description is sent. "
+                 "Pick their pictures above for an edit version.", "fixed": False})
+check("...and one with none goes as their picture, for an edit version to read",
+      got["ideogramTab"]["bare"],
+      {"sentence": "When Ideogram 4.0 renders @anna it gets their picture.",
+       "status": "⚠ The published Ideogram 4.0 weights ignore attached pictures, so only an edit "
+                 "version of them will follow these.", "fixed": False})
 check("sent as words, the sentence says so and the blob carries the choice",
       got["wordsTab"],
       {"sentence": "When MiniMax H3 renders @anna it gets their description only.", "blob": {"h3": {"send": "words"}}})

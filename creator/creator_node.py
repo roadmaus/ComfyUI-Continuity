@@ -55,7 +55,7 @@ import json
 from comfy_api.latest import ComfyExtension, io
 
 from . import (accel, canvas, compile as compiler, guide as guides, job_node, liftnode,
-               livepreview, media, models, neural, neuralpass, outputs, prestage, redetail,
+               livepreview, manypicturesnode, media, models, neural, neuralpass, outputs, prestage, redetail,
                redetailpass, refmodnode, sampling, settings, timeline, vdn)
 from .core import emit as loop
 from .screens import node as screen_node, spec as screen_spec
@@ -437,7 +437,7 @@ class MiniMaxCreatorExtension(ComfyExtension):
                 *motionfix.NODES, *guidepass.NODES,
                 *redetailpass.NODES, *neuralpass.NODES, *screen_node.NODES, *vdn.NODES,
                 *refmodnode.NODES, *liftnode.NODES, *krea2edit.NODES,
-                *h3still_nodes.NODES,
+                *h3still_nodes.NODES, *manypicturesnode.NODES,
                 *livepreview.NODES]
 
 

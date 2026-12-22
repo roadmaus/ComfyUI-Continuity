@@ -73,7 +73,6 @@ VAE_KIND = "h3_image"
 CLIP_TYPE = "minimax"
 
 # References are native: the conditioning node reads them on the base weights.
-TAKES_REFS = True
 
 # Pictures, not style references: `Picture 1` is the thing an edit changes and
 # the rest are what the instruction names. See qwenedit's `REFS_NOUN`.
@@ -85,15 +84,10 @@ REFS_NOUN = ("picture", "pictures")
 # angle brackets and all, the same one H3 video was trained on.
 REFS_CITATION = "<Picture {n}>"
 
-# No cap of the pack's own: core's node grows to a hundred slots, and that is
-# the only number here. The pack used to stop at four, on the grounds that
-# every picture is a reference latent at a 1-2k short edge the DiT attends over
-# beside a 16 MP target — but how many the model can use, and how many a card
-# can hold, is something to find out by trying, not a rule to enforce. Past a
-# hundred the conditioning node has no socket to put the picture in.
-REFS_LIMIT = 100
-REFS_LIMIT_REASON = ("a hundred is as many image inputs as core's "
-                     "MiniMaxH3ImageConditioning node grows")
+# No cap: how many the model can use, and how many a card can hold, is something
+# to find out by trying, not a rule to enforce. Each is a reference latent at a
+# 1-2k short edge the DiT attends over beside a 16 MP target. Core's node grows
+# to a hundred sockets; past them `manypictures` hands it the rest.
 
 # What the pictures go through on their way in: the Qwen3-VL vision tower. The
 # H3 text-only cut would read the sentence and quietly drop every picture.
@@ -200,11 +194,6 @@ def plan(data):
     return "model", {}
 
 
-def max_refs(data):
-    """`(references this render may carry, why)` — see `REFS_LIMIT`."""
-    return REFS_LIMIT, REFS_LIMIT_REASON
-
-
 def require_support():
     """Refuse a core without the image model — keyed off the node it renders
     through, which arrived with it (ComfyUI 0.45)."""
@@ -226,7 +215,7 @@ def require_control():
 def emit_graph(graph, payload, sampling, weights, clip, vae, model, unique_id,
                filename_prefix):
     """The sampler branch over the shared prologue's loaders."""
-    from ... import refmod, render_image
+    from ... import manypictures, refmod, render_image
 
     # A saved reference stands in for the DiT's anchor only. The text encoder
     # is shown the picture the mod hangs on, exactly as it is without one: a
@@ -237,19 +226,17 @@ def emit_graph(graph, payload, sampling, weights, clip, vae, model, unique_id,
     # `ContinuityRefModH3ImageAnchor` puts the file's latent in that block's
     # place: one throwaway encode per mod, in exchange for core's node
     # reading the prompt and sizing the canvas exactly as the template's does.
-    images = {}
+    pictures = []
     for slot, name in enumerate(payload.refs):
         if not refmod.is_mod(name):
-            images[f"images.image_{slot + 1}"] = render_image.load_picture(
-                graph, payload, f"ref:{slot}", name)
+            pictures.append(render_image.load_picture(graph, payload, f"ref:{slot}", name))
             continue
         latent = graph.node("ContinuityRefModLatent", name=name,
                             space=declare.REFMOD["space"]).out(0)
-        images[f"images.image_{slot + 1}"] = graph.node(
-            "VAEDecode", samples=latent, vae=vae).out(0)
-    conditioning = graph.node(CONDITIONING_NODE, clip=clip, vae=vae,
-                              prompt=payload.prompt, width=payload.width,
-                              height=payload.height, **images)
+        pictures.append(graph.node("VAEDecode", samples=latent, vae=vae).out(0))
+    conditioning = manypictures.emit(graph, CONDITIONING_NODE, pictures, clip=clip, vae=vae,
+                                     prompt=payload.prompt, width=payload.width,
+                                     height=payload.height)
     positive = conditioning.out(0)
     for slot, mod in sorted(payload.mods.items()):
         positive = graph.node("ContinuityRefModH3ImageAnchor", conditioning=positive,
@@ -264,7 +251,7 @@ def emit_graph(graph, payload, sampling, weights, clip, vae, model, unique_id,
         # Inpainting: Picture 1 encoded as the latent the sampler keeps, the
         # matte as the region it may change. Full denoise inside the mask —
         # the stock sampler pins everything outside it at every step.
-        source = images["images.image_1"]
+        source = pictures[0]
         source = graph.node("ImageScale", image=source, upscale_method="lanczos",
                             width=payload.width, height=payload.height,
                             crop="center").out(0)
@@ -316,7 +303,8 @@ def compile_still(data, image_size_lookup=None):
         if not any(isinstance(r, dict) and r.get("role") != "guide"
                    for r in data.get("refs") or []):
             raise CompileError(INPAINT_NEEDS_PICTURE)
-        data = {**data, compile_image.EDIT_FIRST_FIELD: True}
+        data = {**data, compile_image.EDIT_FIRST_FIELD: True,
+                compile_image.ASPECT_SOURCE_FIELD: None}
     payload = compile_image.compile_prestage(data, sys.modules[__name__],
                                              image_size_lookup)
     if payload.control is not None and payload.refs and refmod.is_mod(payload.refs[0]):

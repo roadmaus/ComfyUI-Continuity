@@ -46,7 +46,7 @@ import { t } from "./i18n.js";
 export const PICTURE_ARCHES = S.PRESTAGE_IMAGE_ARCHES;
 
 /** The image arches a cited picture can be *changed* on: the families whose
- *  manifest says the first picture cited is the one being edited. Read off
+ *  manifest says the first picture cited can be the one edited. Read off
  *  the manifest, never off a family id — `chat.edits_pictures` reads the
  *  same flag. What the room's *Edits* pill offers. */
 export const EDIT_ARCHES = PICTURE_ARCHES.filter(

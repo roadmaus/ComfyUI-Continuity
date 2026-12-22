@@ -29,6 +29,7 @@
 
 import { el, icon, ICONS, svg, dismissable, keepScroll, placeNear, swappable, fileFace } from "./dom.js";
 import { DEFAULT_STILL_ARCH, stillFamily } from "./manifest.js";
+import { describeRatio } from "./canvas.js";
 import { openPicker } from "./picker.js";
 import { setupPills } from "./setuppill.js";
 import { applySetupToStill, setupOfStill } from "./setups.js";
@@ -37,7 +38,7 @@ import { claimPins, openLoras, loraBlock, loraBase, settlePins, watchPins } from
 import { openFrameGrab } from "./framegrab.js";
 import { openContactSheet } from "./contact.js";
 import { openWeightChoice } from "./weights.js";
-import { openChoicePopover, stepperPill, aspectGlyph, aspectGrid, edgeSlider, PILL_GLYPH,
+import { openChoicePopover, stepperPill, aspectGlyph, openAspectPopover, edgeSlider, PILL_GLYPH,
          neuralPill } from "./pills.js";
 import { revealPreStage } from "./fullscreen.js";
 import { CastShelf, castLook } from "./cast.js";
@@ -130,12 +131,8 @@ export class PreStageEditor {
         this.commit();
       },
       onAttach: (row) => this.attachFromMention(row),
-      attachBlocked: () => this.refBlocked(),
-      // Casting is not attaching a reference here. A model that reads no
-      // pictures still draws a member from their words
-      // (`compile_image.cast_into_still`), and a member with no pictures takes
-      // no slot, so neither condition `refBlocked` names keeps the roster out
-      // of the @ menu. Where their pictures do not fit, the shelf says so.
+      // Every image model takes pictures, as many as are attached.
+      attachBlocked: () => null,
       castBlocked: () => false,
       // The cast, exactly as a shot's box wires it: the names it declares
       // are chips, typing `@ann` offers the roster, and picking somebody
@@ -271,6 +268,7 @@ export class PreStageEditor {
     // and both have exactly one thing that can be guessed at. See
     // `S.syncPreStageGuesses` for what is and is not guessed.
     S.syncPreStageGuesses(this.state);
+    S.settlePreStageAspect(this.state);
     this.onCommit?.();
     this.render();
     // Cheap after the first time — `probeInit` returns at once for a picture
@@ -308,37 +306,12 @@ export class PreStageEditor {
     this.prompt.setSuperseded(!!refined?.body?.trim() && refined.enabled !== false);
   }
 
-  /** Why another style reference cannot be attached, or null. The menu asks
-   *  before it offers the input folder, and `attachFromMention` asks again
-   *  before it takes one. */
-  refBlocked() {
-    const refs = S.PRESTAGE_REFS[this.state.arch];
-    if (!refs?.reads) {
-      return t("{arch} has no local reference conditioning — switch the model pill to "
-             + "one that reads pictures.", { arch: S.PRESTAGE_ARCH_LABEL[this.state.arch] });
-    }
-    const max = S.preStageMaxRefs(this.state);
-    if (S.preStageCountedRefs(this.state).length >= max) {
-      // Two different caps wearing one number. The encoder has three image
-      // slots on every family; what a checkpoint was post-trained to *read* is
-      // its own answer, and the first Qwen-Image-Edit weights read one picture.
-      return max === 1
-        ? t("The {edition} weights were post-trained on a single picture. Move the "
-          + "edition pill to 2509 or 2511 for three.", { edition: this.state.edition })
-        : t("At most {max} {noun} — the Qwen edit encoder the model reads them "
-          + "through has exactly three image slots.",
-          { max, noun: t(refs.noun?.[1] ?? "style references") });
-    }
-    return null;
-  }
-
-  /** A file picked from the @ menu, attached as a style reference. Returns its
+  /** A file picked from the @ menu, attached as a reference. Returns its
    *  handle so the box can write the chip, or null when it was refused — the
    *  same contract the Creator's box has. */
   attachFromMention(row) {
-    if (this.refBlocked()) return null;
-    // Images only. The encoder's three slots are pictures, and a clip has to be
-    // grabbed to a frame first — which the rail's own tool does.
+    // Images only. A clip has to be grabbed to a frame first — which the rail's
+    // own tool does.
     if (row.kind && row.kind !== "image") return null;
     const handle = S.nextPreStageHandle(this.state);
     this.state.refs.push({ handle, filename: row.path, kind: "image", role: "reference" });
@@ -458,16 +431,12 @@ export class PreStageEditor {
   }
 
   /** One picture for the shelf's "+": attached as a reference, handed back
-   *  so the shelf can hang it on somebody — or null where refused. */
+   *  so the shelf can hang it on somebody — or null where none was picked. */
   async attachOneRef() {
-    const blocked = this.refBlocked();
-    if (blocked) { this.notice = blocked; this.render(); return null; }
-    const room = S.preStageMaxRefs(this.state) - S.preStageCountedRefs(this.state).length;
     const chosen = await openPicker({
-      kinds: ["image", "renders", "refmods"], kind: "image",
+      kinds: ["image", "renders", "refmods"], kind: "image", single: true,
       aspect: this.pickerAspect(),
       plate: this.plateSpec(),
-      capacity: () => ({ used: S.preStageCountedRefs(this.state).length, max: S.preStageMaxRefs(this.state), filesLeft: room }),
     });
     if (!chosen?.length) return null;
     const ref = applyPick({ handle: S.nextPreStageHandle(this.state), kind: "image", role: "reference" }, chosen[0]);
@@ -515,9 +484,8 @@ export class PreStageEditor {
    * Which half opens is decided by the file, not by a switch here — see
    * `contact.js`. What comes back is either one sheet or the frames cut out of
    * one, and only the first has anywhere to go: a sheet is the picture this
-   * render is about, so it takes the first reference slot on a family that
-   * reads references and the init slot on one that does not. Cut frames are
-   * left in the input folder, which is where a start frame is picked from.
+   * render is about, so it goes in as the first reference. Cut frames are left
+   * in the input folder, which is where a start frame is picked from.
    */
   async contactSheet() {
     const chosen = await openPicker({
@@ -538,11 +506,7 @@ export class PreStageEditor {
                         { count: result.paths.length }));
     }
     const [sheet] = result.paths;
-    if (!this.refBlocked()) {
-      this.state.refs.unshift({ handle: S.nextPreStageHandle(this.state), filename: sheet, kind: "image", role: "reference" });
-    } else {
-      this.state.init = { filename: sheet, denoise: this.state.init?.denoise ?? S.PRESTAGE_DEFAULT_DENOISE };
-    }
+    this.state.refs.unshift({ handle: S.nextPreStageHandle(this.state), filename: sheet, kind: "image", role: "reference" });
     this.commit();
   }
 
@@ -561,22 +525,16 @@ export class PreStageEditor {
   /**
    * The gallery: the picker on the renders tab, as on the shot's rail.
    *
-   * A pick is a picture attached, where this arch reads pictures and has room
-   * for one; where it does not, the gallery is for looking — and for turning
-   * a still over, which needs no slot at all.
+   * A pick is a picture attached, as many as are picked. Pictures only: a clip
+   * in the tab has no bucket here.
    */
   async openGallery() {
-    const blocked = this.refBlocked();
-    const room = () => S.preStageMaxRefs(this.state) - S.preStageCountedRefs(this.state).length;
     const chosen = await openPicker({
       kinds: ["renders", "image"], kind: "renders", rendersBucket: "image",
-      viewOnly: Boolean(blocked),
       aspect: this.pickerAspect(),
-      plate: blocked ? null : this.plateSpec(),
-      capacity: (kind) => (blocked || (kind && kind !== "image")
-        ? { used: 0, max: 0, filesLeft: 0 }
-        : { used: S.preStageCountedRefs(this.state).length,
-            max: S.preStageMaxRefs(this.state), filesLeft: Math.max(0, room()) }),
+      plate: this.plateSpec(),
+      capacity: (kind) => ({ used: 0, max: kind && kind !== "image" ? 0 : Infinity,
+                             filesLeft: Infinity }),
       home: settingsHome({
         kind: "still",
         nodeId: () => this.nodeId?.() ?? null,
@@ -584,8 +542,8 @@ export class PreStageEditor {
         io: () => this.widgetIO(),
       }),
     });
-    if (!chosen?.length || blocked) return;
-    for (const asset of chosen.filter((entry) => entry.kind === "image").slice(0, Math.max(0, room()))) {
+    if (!chosen?.length) return;
+    for (const asset of chosen.filter((entry) => entry.kind === "image")) {
       this.state.refs.push(applyPick(
         { handle: S.nextPreStageHandle(this.state), kind: "image", role: "reference" }, asset));
     }
@@ -593,11 +551,6 @@ export class PreStageEditor {
   }
 
   async addRefs(fromVideo = false) {
-    // The same two refusals the `@` menu asks for, said out loud here because
-    // this door was pressed rather than typed into.
-    const blocked = this.refBlocked();
-    if (blocked) return this.flash(blocked);
-    const room = S.preStageMaxRefs(this.state) - S.preStageCountedRefs(this.state).length;
     if (fromVideo) {
       const clip = await openPicker({
         kinds: ["video", "renders"], kind: "video", single: true,
@@ -615,10 +568,9 @@ export class PreStageEditor {
       kinds: ["image", "renders"], kind: "image",
       aspect: this.pickerAspect(),
       plate: this.plateSpec(),
-      capacity: () => ({ used: S.preStageCountedRefs(this.state).length, max: S.preStageMaxRefs(this.state), filesLeft: room }),
     });
     if (!chosen) return;
-    for (const asset of chosen.slice(0, room)) {
+    for (const asset of chosen) {
       this.state.refs.push(applyPick({ handle: S.nextPreStageHandle(this.state), kind: "image", role: "reference" }, asset));
     }
     this.commit();
@@ -670,8 +622,7 @@ export class PreStageEditor {
    *  It replaces a guide already in the pool rather than joining it: re-tracing
    *  a frame at a different threshold is the loop the bench exists for, and
    *  three presses of it would otherwise fill every slot with the same picture
-   *  at three settings. A guide the pool has no room for is refused out loud,
-   *  the way a fourth picture is. */
+   *  at three settings. */
   takeGuideAsPicture(path, opId = null) {
     const standing = this.state.refs.find((ref) => ref.role === "guide");
     if (standing) {
@@ -679,10 +630,6 @@ export class PreStageEditor {
       S.dropMods(standing);
       standing.guide = opId;
     } else {
-      // A branch's guide or a mask takes no picture slot, so no cap refuses it.
-      const lifted = S.preStageLoadsBranch(this.state) || S.preStageMasks(this.state);
-      const blocked = !lifted && this.refBlocked();
-      if (blocked) return this.flash(blocked);
       this.state.refs.push({
         handle: S.nextPreStageHandle(this.state), filename: path,
         role: "guide", guide: opId,
@@ -906,24 +853,25 @@ export class PreStageEditor {
   }
 
   /** Which pictures this editor needs the shape of: the one the canvas
-   *  follows. The references used to be measured too, to warn when one's shape
+   *  follows, and the ones the aspect list offers. The references used to be measured too, to warn when one's shape
    *  disagreed with the canvas — Krea 2's adapters were trained on pairs that
    *  agreed — but the Krea 2 Edit V2 path fits each picture to the output's grid
    *  the way its training did, so a mismatch is no longer worth a word. */
   measurable() {
-    return [S.preStageSource(this.state)];
+    return [...new Set([S.preStageSource(this.state), S.preStageAutoSource(this.state)?.filename,
+                        ...S.preStageAspectDonors(this.state).map((ref) => ref.filename)])];
   }
 
   /** The measured size of that picture, or null while it is still loading. */
   sourceSize() {
-    const source = S.preStageSource(this.state);
-    if (!source) return null;
     // The size the canvas follows is the framed one: a source cropped to
-    // portrait is a portrait render. `preStageSource` names the file; the
-    // framing is on whichever chip carries it.
-    const chip = this.state.init?.filename === source ? this.state.init
-      : (this.state.refs ?? []).find((ref) => ref.filename === source);
-    return S.framedSize(this.sizes.get(source), chip?.crop);
+    // portrait is a portrait render.
+    return this.framedSizeOf(S.preStageSourceChip(this.state));
+  }
+
+  /** One attached picture's framed size, or null while it is unmeasured. */
+  framedSizeOf(chip) {
+    return chip ? S.framedSize(this.sizes.get(chip.filename), chip.crop) : null;
   }
 
   flash(message) {
@@ -943,42 +891,19 @@ export class PreStageEditor {
     return { width, height };
   }
 
-  /** What the empty prompt box says, which is not one sentence for every
-   *  family: what `@` names is a reference on Krea 2 and the picture the
-   *  instruction is about on an edit family — Krea 2 too, while General Edit
-   *  reads its pictures. Re-read on every render, because the arch pill and the
-   *  adapter can move under it. */
+  /** What the empty prompt box says. */
   placeholder() {
-    const refs = S.PRESTAGE_REFS[this.state.arch] ?? {};
-    if (!refs.reads) {
-      return t("Describe the image. These models were trained on long, detailed "
-             + "natural-language prompts.");
-    }
-    return S.preStageEditable(this.state)
-      ? t("Describe the image, naming the attached pictures with @. Click a "
-        + "picture's label to edit that picture in place instead.")
-      : t("Describe the image. These models were trained on long, detailed "
-        + "natural-language prompts. Use @ to name a reference.");
+    return t("Describe the image, naming the attached pictures with @. Click a "
+           + "picture's label to edit that picture in place instead.");
   }
 
   /** The same placeholder in two halves for the simple view — the ask, then
-   *  what the box answers to, as a helper line under it. The Creator's box
-   *  carries its pair from birth (`PromptBox`); this one's changes with the
-   *  arch pill, so it is written on every render. */
+   *  what the box answers to, as a helper line under it. No cast and no atlas
+   *  from this box — see the hooks above — so it names only what `/` offers
+   *  here. */
   ghost() {
-    const refs = S.PRESTAGE_REFS[this.state.arch] ?? {};
-    // No cast and no atlas from this box — see the hooks above — so the
-    // helper names only what `/` offers here, and nothing where the arch reads
-    // no pictures at all.
-    if (!refs.reads) {
-      return { ask: t("Describe the image"),
-               openings: t("Long, detailed natural language — these models were trained on it") };
-    }
-    return S.preStageEditable(this.state)
-      ? { ask: t("Describe the image"),
-          openings: t("@ names an attached picture · click its label to edit it in place · / brings in files") }
-      : { ask: t("Describe the image"),
-          openings: t("@ names a reference · / brings in files") };
+    return { ask: t("Describe the image"),
+             openings: t("@ names an attached picture · click its label to edit it in place · / brings in files") };
   }
 
   render() {
@@ -1107,8 +1032,7 @@ export class PreStageEditor {
     this.sheetEditor = editor;
     this.sheet = openEditorSheet({
       title: t("Still"),
-      subtitle: t("Prompt, init image, {noun} and LoRAs. The sampler stays on the node.",
-                  { noun: t(S.PRESTAGE_REFS[this.state.arch]?.noun?.[1] ?? "style references") }),
+      subtitle: t("Prompt, init image, pictures and LoRAs. The sampler stays on the node."),
       content: [editor.root],
       onClose: () => {
         this.sheet = null;
@@ -1123,38 +1047,38 @@ export class PreStageEditor {
     else editor.prompt.root.focus();
   }
 
-  /** What the rail's picture tool says it will do, which is a different
-   *  sentence on each of the three architectures — see `S.PRESTAGE_REFS`. */
+  /** What the rail's picture tool says it will do, and what has to be loaded for
+   *  the pictures to be read — see `S.PRESTAGE_REFS`. */
   refsTitle(refs) {
-    if (!refs.reads) {
-      return t("{arch} has no local reference conditioning — switch the model pill to "
-             + "one that reads pictures.", { arch: S.PRESTAGE_ARCH_LABEL[this.state.arch] });
+    const says = [t("Pictures the model reads beside the sentence, cited by @ — as many "
+      + "as you like. The render is a new picture on the aspect pill's canvas; click "
+      + "the first picture's label to edit that picture in place instead.")];
+    if (refs.ignored) {
+      says.push(t("The published {arch} weights ignore attached pictures, so only an edit "
+        + "version of them will follow these.", { arch: S.PRESTAGE_ARCH_LABEL[this.state.arch] }));
+    } else if (refs.edit) {
+      says.push(t("Krea 2 reads them through an edit LoRA on the stack, or an edit "
+        + "checkpoint: Identity Edit puts the person in the last picture somewhere new, "
+        + "General Edit changes a picture by the instruction."));
+    } else if (refs.needsLora) {
+      says.push(t("{arch} reads them through an edit LoRA on the stack, or an edit checkpoint.",
+        { arch: S.PRESTAGE_ARCH_LABEL[this.state.arch] }));
     }
-    const max = S.preStageMaxRefs(this.state);
-    if (refs.edit) {
-      return t("Up to {max} pictures read by a Krea 2 Edit LoRA, which the adapter pill "
-             + "names: Identity Edit puts the person in the last one somewhere new, "
-             + "General Edit changes a picture by the instruction. With two, the first "
-             + "is the scene and the second the person.", { max });
-    }
-    if (refs.editsFirst) {
-      return max === 1
-        ? t("The picture the instruction is about, read by the model beside the "
-          + "sentence. Click its label to edit it in place — the canvas follows it "
-          + "then. These weights read one — the 2509 and 2511 editions are the ones "
-          + "post-trained on three.")
-        : t("Up to {max} pictures the model reads beside the sentence, cited by @. "
-          + "The render is a new picture on the aspect pill's canvas; click the "
-          + "first picture's label to edit that picture in place instead.", { max });
-    }
-    return t("Up to {max} images whose look this render should carry.", { max });
+    return says.join(" ");
+  }
+
+  /** How the prompt names the picture in `slot`: the Krea 2 Edit pair's own
+   *  words where one of them reads it, else the shared label. Mirrors
+   *  `still.refs_citation`. */
+  citedAs(slot) {
+    return t(S.preStageRefKind(this.state) ? "image {n}" : "Picture {n}", { n: slot + 1 });
   }
 
   renderRail() {
     const look = castLook(this.state.subjects ?? [],
                           new Set(S.citedCast(this.state).map((subject) => subject.handle)),
                           this.state.refs ?? []);
-    const refs = S.PRESTAGE_REFS[this.state.arch] ?? { reads: false };
+    const refs = S.PRESTAGE_REFS[this.state.arch] ?? {};
     const tool = (label, iconName, title, onclick) => el("button", {
       class: "mmc-tool", title, onclick,
     }, [el("span", { class: "mmc-tool-icon" }, [icon(iconName)]), el("span", { text: label })]);
@@ -1169,7 +1093,7 @@ export class PreStageEditor {
         tool(t("Init image"), "frameIn",
              t("Start from an image instead of noise — img2img. The strength pill says how much of it survives."),
              () => this.setInit(false)),
-        tool(t(refs.editsFirst || refs.edit ? "Pictures" : "Style refs"), "image",
+        tool(t("Pictures"), "image",
              this.refsTitle(refs),
              () => this.addRefs(false)),
         // The drawing this still is aimed at, where the weights load a branch
@@ -1189,12 +1113,11 @@ export class PreStageEditor {
              t("Pull a single frame off a video's playhead — as the init image, saved as a PNG in the input folder."),
              () => this.setInit(true)),
         // A screen in the picture that should show a file of yours: its
-        // tracker is one more reference picture, so only where the arch reads
-        // pictures at all (`compile_prestage` refuses the rest).
-        ...(refs.reads ? [screenTool({
+        // tracker is one more reference picture.
+        screenTool({
           state: this.state, commit: () => this.commit(),
           pick: (kind) => this.pickScreenContent(kind),
-        })] : []),
+        }),
         tool(t("Contact sheet"), "gallery",
              t("A strip of footage as one picture, so an edit model can be asked about a "
              + "whole shot at once — and the same tool cuts the edited sheet back into "
@@ -1311,30 +1234,15 @@ export class PreStageEditor {
       ? t("guide")
       : edits && editing
         ? t("editing")
-        // Cited the way the Krea 2 prompt writes it — see `still.REFS_CITATION`.
-        : refs.edit
-          ? t("image {n}", { n: slot + 1 })
-          : editable
-            ? t("Picture {n}", { n: slot + 1 })
-            : t(refs.noun?.[0] ?? "style reference");
-    // Past the cap, and drawn rather than dropped: the blob keeps every
-    // reference it was given so the compile is the one place that decides, and
-    // a chip that vanished when the edition pill moved would take two pictures
-    // with it and say nothing. See `parsePreStage`.
-    const refused = slot >= S.preStageMaxRefs(this.state);
+        : this.citedAs(slot);
     return el("div", {
       class: `mmc-asset mmc-tag-${S.tagIndex(ref.handle)}`
-             + (refused ? " mmc-asset-refused"
-                : untrained ? " mmc-asset-offshape" : ""),
-      title: refused
-        ? t("This render will be refused: {arch} reads {max} of these, and this is "
-          + "the one past it. Remove it, or move the edition pill.",
-          { arch: S.PRESTAGE_ARCH_LABEL[this.state.arch], max: S.preStageMaxRefs(this.state) })
-        : untrained
-          ? t("These weights follow a depth, edge or pose map — this tracing is none "
-            + "of the three, so it will be read as a picture of a drawing rather "
-            + "than as a guide to aim at.")
-          : ref.filename,
+             + (untrained ? " mmc-asset-offshape" : ""),
+      title: untrained
+        ? t("These weights follow a depth, edge or pose map — this tracing is none "
+          + "of the three, so it will be read as a picture of a drawing rather "
+          + "than as a guide to aim at.")
+        : ref.filename,
     }, [
       swappable(
         el("img", { class: "mmc-asset-thumb", alt: ref.filename,
@@ -1414,9 +1322,7 @@ export class PreStageEditor {
       const refs = S.PRESTAGE_REFS[state.arch] ?? {};
       const slot = S.preStageCountedRefs(state).indexOf(ref);
       const editable = S.preStageEditable(state);
-      const cited = refs.edit ? t("image {n}", { n: slot + 1 })
-        : editable ? t("Picture {n}", { n: slot + 1 })
-        : t(refs.noun?.[0] ?? "style reference");
+      const cited = this.citedAs(slot);
       const rows = [];
       // The one decision a still's picture carries: cited beside the sentence,
       // or the picture changed in place. Offered where the chip offers it —
@@ -1516,16 +1422,24 @@ export class PreStageEditor {
 
     const archPill = this.archPill?.() ?? el("span");
 
+    // Live even when a picture decides, as on the shot: the list is where the
+    // picture is chosen. Not under a mask, whose canvas has to be Picture 1's.
+    const masked = S.preStageMasks(state) && S.preStageLiftedGuide(state);
+    const chosen = S.preStageAspectSource(state);
     const aspectPill = el("button", {
       class: "mmc-pill",
-      disabled: geometry.fromImage || undefined,
-      title: geometry.fromImage
+      disabled: masked ? true : undefined,
+      title: masked
         ? t("The aspect follows the picture this render starts from — the resolution "
           + "pill still sets the scale.")
-        : t("Aspect Ratio"),
+        : geometry.fromImage
+          ? t("The aspect ratio comes from this picture — the resolution slider still sets the scale. Click to take it from another input, or force a preset.")
+          : t("Aspect Ratio"),
       onclick: (event) => this.openAspect(event.currentTarget),
     }, geometry.fromImage
-      ? [aspectGlyph(geometry.ratio, PILL_GLYPH), el("span", { class: "mmc-pill-sub", text: t("from image") })]
+      ? [aspectGlyph(geometry.ratio, PILL_GLYPH),
+         el("span", { text: describeRatio(geometry.ratio, { aspects: S.PRESTAGE_ASPECTS }) }),
+         el("span", { class: "mmc-pill-sub", text: chosen ? `@${chosen}` : t("from image") })]
       : [aspectGlyph(geometry.ratio, PILL_GLYPH), el("span", { text: state.aspect })]);
 
     const resPill = el("button", {
@@ -1558,41 +1472,29 @@ export class PreStageEditor {
       }, [icon("steps", 16), el("span", { text: `${state.quality} · ${S.PRESTAGE_IDEOGRAM_STEPS[state.quality]}` })]));
     }
 
-    // The reference layout, and only where there is a reference to lay out and
-    // a layout to pick. Krea 2's base weights read none: core hands the DiT no
-    // default method because it never learned one, and every way of reading a
-    // reference on this model is a LoRA. The published adapters disagree about
-    // the layout and neither disagreement is an error, so the pill is where
-    // that is said. Qwen Image Edit declares no methods and gets no pill — its
-    // base weights read references, so core's detection already gives them the
-    // layout they were trained with.
     // Which release of the Qwen edit weights is loaded, because nothing in the
-    // file says and the answer decides how many pictures they read. A pill
+    // file says and the answer decides whether they follow a guide. A pill
     // rather than a filename guess alone: the guess is right for a file that
     // kept its published name and has nothing to go on for one that did not.
     if (S.PRESTAGE_REFS[state.arch]?.editions) {
-      const max = S.preStageMaxRefs(state);
       pills.push(el("button", {
         class: "mmc-pill",
         title: t("Which Qwen-Image-Edit release this checkpoint is. It is not in the "
-               + "file — only the filename hints at it — and it decides how many "
-               + "pictures the weights were post-trained to read: one on the first "
-               + "edition, three on 2509 and 2511."),
+               + "file — only the filename hints at it — and it decides whether the "
+               + "weights follow a traced guide: 2509 and 2511 do, the first edition "
+               + "does not."),
         onclick: (event) => openChoicePopover(event.currentTarget, {
           title: t("Edition"),
-          options: Object.keys(S.PRESTAGE_EDITIONS),
+          options: [...S.PRESTAGE_EDITIONS],
           value: state.edition,
           onPick: (picked) => { state.edition = picked; this.commit(); },
         }),
-      }, [icon("weights", 16), el("span", { text: state.edition }),
-          el("span", { class: "mmc-pill-sub",
-                       text: t(max === 1 ? "{count} ref" : "{count} refs", { count: max }) })]));
+      }, [icon("weights", 16), el("span", { text: state.edition })]));
     }
 
-    // Which entry in the stack reads the references, on the family where one
-    // has to. Named and not counted: a stack holding a style LoRA and nothing
-    // that reads pictures is the same silent failure as an empty one, and this
-    // pill is where the difference is said out loud.
+    // Which entry in the stack reads the references, on the family where that
+    // decides how they are laid out: one of the Krea 2 Edit pair, or any other
+    // edit LoRA, or an edit checkpoint with none.
     const refsDecl = S.PRESTAGE_REFS[state.arch];
     if (refsDecl?.adapter && state.refs.length) {
       const stack = (state.loras ?? [])
@@ -1602,8 +1504,8 @@ export class PreStageEditor {
       const kind = S.preStageRefKind(state);
       const label = kind ? refsDecl.edit?.labels?.[kind] : null;
       pills.push(el("button", {
-        class: `mmc-pill${named && kind ? "" : " missing"}`,
-        title: named && kind
+        class: "mmc-pill",
+        title: kind
           ? (kind === "identity"
             ? t("Krea 2 Identity Edit reads these references: it puts the person in the "
               + "last picture somewhere new. It is not a general editor — removals and "
@@ -1611,15 +1513,11 @@ export class PreStageEditor {
             : t("Krea 2 General Edit reads these references: it changes a picture by the "
               + "instruction. Click the first picture's label to edit it in place."))
           : named
-            ? t("{name} is not a Krea 2 Edit LoRA by its name, and those are the only "
-              + "ones that read references here. The render is refused until one is "
-              + "picked.", { name: state.ref_lora })
-            : state.ref_lora
-              ? t("{name} is named as the reference adapter but is no longer in the "
-                + "stack. The render is refused until one is picked.", { name: state.ref_lora })
-              : t("These references will not render: Krea 2 reads them only through a "
-                + "Krea 2 Edit LoRA, and none is named. Add krea2_identity_edit_v2 or "
-                + "krea2_general_edit_v2 to the stack and pick it here."),
+            ? t("{name} reads these references, in the layout ai-toolkit trains edit "
+              + "LoRAs with.", { name: state.ref_lora })
+            : t("Krea 2 follows references through an edit LoRA or an edit checkpoint. "
+              + "If one is on the stack, pick it here; with none, the pictures are "
+              + "sent in the layout ai-toolkit trains with."),
         onclick: (event) => openChoicePopover(event.currentTarget, {
           title: t("Reference adapter"),
           options: stack,
@@ -1629,6 +1527,23 @@ export class PreStageEditor {
       }, [icon("model", 16), el("span", {
         text: named ? loraBase({ name: state.ref_lora }) : t("no adapter"),
       }), ...(named && label ? [el("span", { class: "mmc-pill-sub", text: t(label) })] : [])]));
+    }
+
+    // How the pictures are laid out for the edit LoRA, on the family whose LoRAs
+    // come in more than one (MOSS-Image). Shown as what the render will use:
+    // the pick, else what a LoRA's filename says, else the family's default.
+    if (refsDecl?.methodField && state.refs.length) {
+      pills.push(el("button", {
+        class: "mmc-pill",
+        title: t("How the edit LoRA was trained to see the pictures. The LoRA's page says "
+               + "which; the wrong one still renders, but follows the pictures poorly."),
+        onclick: (event) => openChoicePopover(event.currentTarget, {
+          title: t("Edit LoRA layout"),
+          options: [...refsDecl.methods],
+          value: S.preStageRefFormat(state),
+          onPick: (picked) => { state.ref_format = picked; this.commit(); },
+        }),
+      }, [icon("model", 16), el("span", { text: S.preStageRefFormat(state) })]));
     }
 
     // The last picture's two dials, once there is an edit LoRA to default
@@ -1699,7 +1614,7 @@ export class PreStageEditor {
     // `CreatorEditor.renderPills`.
     // Snapback, on the family with the pass, and only while the render edits
     // its first picture in place — it compares the render with that picture.
-    if (S.PRESTAGE_SNAPBACK[state.arch] && S.preStageEditsFirst(state)) {
+    if (S.PRESTAGE_SNAPBACK[state.arch] && S.preStageDrawnInPlace(state)) {
       const on = state.snapback !== false;
       pills.push(el("button", {
         class: `mmc-pill${on ? " mmc-guide-on" : ""}`,
@@ -1776,16 +1691,29 @@ export class PreStageEditor {
   }
 
   openAspect(anchor) {
-    const pop = el("div", { class: "mmc-pop" }, [el("div", { class: "mmc-pop-title", text: t("Aspect Ratio") })]);
-    pop.appendChild(aspectGrid(
-      S.PRESTAGE_ASPECTS, this.state.aspect, this.state.aspect, (label, shut) => {
-        this.state.aspect = label;
-        if (shut) close();
-        this.commit();
-      }));
-    document.body.appendChild(pop);
-    placeNear(pop, anchor);
-    const close = dismissable(pop);
+    const state = this.state;
+    const ratioOf = (chip) => {
+      const size = this.framedSizeOf(chip);
+      return size?.width ? size.width / size.height : null;
+    };
+    const donors = S.preStageAspectDonors(state).map((ref) => ({
+      value: ref.handle,
+      label: `@${ref.handle}`,
+      tag: S.tagIndex(ref.handle),
+      ratio: ratioOf(ref),
+      sub: ref.role === "guide" ? t("guide") : t("reference image"),
+    }));
+    const auto = S.preStageAutoSource(state);
+    openAspectPopover(anchor, state, () => this.commit(), {
+      presets: S.PRESTAGE_ASPECTS,
+      donors,
+      rule: t("The picture this render starts from decides, then the preset."),
+      ...(donors.length || auto ? {
+        auto: auto
+          ? { ratio: ratioOf(auto), sub: auto === state.init ? t("init") : `@${auto.handle}` }
+          : { ratio: S.resolvedPreStage({ ...state, aspect_source: undefined }).ratio, sub: state.aspect },
+      } : {}),
+    });
   }
 }
 
@@ -2474,14 +2402,14 @@ export class PreStageBody {
    * own output among everything else in the folder.
    *
    * Where it lands is the arch's own answer to "the picture this render is
-   * about": the init image on a family that draws. On an edit family, an explicit init is replaced in place and keeps
-   * its denoise setting. Otherwise the first editable plain reference is
-   * replaced (or created if capacity allows), keeps its handle, moves before
-   * guides, and enables `edit_first`. Cast and guide pictures are preserved;
-   * a full pool with no editable reference is left unchanged with a notice.
+   * about": the init image on weights known to drop pictures. Everywhere else
+   * an explicit init is replaced in place and keeps its denoise setting;
+   * without one the first editable plain reference is replaced (or created),
+   * keeps its handle, moves before guides, and enables `edit_first`. Cast and
+   * guide pictures are preserved.
    */
   takeBack(filename) {
-    if (!S.preStageEditable(this.state)) {
+    if (!S.preStageEditsAgain(this.state)) {
       this.editor?.takeGuide?.({ path: filename });
       return this.reveal();
     }
@@ -2492,13 +2420,6 @@ export class PreStageBody {
       S.dropMods(this.state.init);
     } else {
       const first = S.preStageEditableRef(this.state);
-      if (!first && S.preStageCountedRefs(this.state).length >= S.preStageMaxRefs(this.state)) {
-        // The pool may be entirely cast pictures or guides. Keep them intact
-        // and refuse explicitly instead of inserting an unrenderable slot.
-        this.reveal();
-        this.editor?.flash?.(this.editor.refBlocked());
-        return;
-      }
       const edited = first ?? { handle: S.nextPreStageHandle(this.state), kind: "image", role: "reference" };
       applyPick(edited, { path: filename });
       // A rendition encodes the old file/framing, not the newly shown output.
@@ -2576,7 +2497,7 @@ export class PreStageBody {
    *  your own still is a thing to want on a pre-stage nobody has attached to a
    *  shot yet, and it is the only chip here that does not need one. */
   renderAgainChip(filename) {
-    const edits = S.preStageEditable(this.state);
+    const edits = S.preStageEditsAgain(this.state);
     return el("button", {
       class: "mmc-stage-chip mmc-stage-send",
       text: t(edits ? "↻ edit" : "↻ again"),

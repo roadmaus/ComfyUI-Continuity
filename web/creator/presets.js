@@ -1751,7 +1751,10 @@ export function applyToPreStage(body, keys, state, io, { from = "prestage" } = {
   const chosen = new Set(keys);
 
   if (chosen.has("look")) {
-    if (body.look?.aspect) state.aspect = body.look.aspect;
+    if (body.look?.aspect) {
+      state.aspect = body.look.aspect;
+      delete state.aspect_source;
+    }
     if (body.look?.short_edge) state.short_edge = body.look.short_edge;
   }
   if (chosen.has("weights")) {
@@ -1804,7 +1807,7 @@ export function applyToPreStage(body, keys, state, io, { from = "prestage" } = {
     if (from === "prestage") {
       state.init = body.refs?.init ? { ...body.refs.init } : null;
       state.refs = [];
-      for (const ref of (body.refs?.refs ?? []).slice(0, S.preStageMaxRefs(state))) {
+      for (const ref of body.refs?.refs ?? []) {
         // Re-issued rather than trusted even here: a body written by an older
         // build may have none, and a handle-less chip cannot be removed alone.
         state.refs.push({ handle: ref.handle || S.nextPreStageHandle(state),
@@ -1823,14 +1826,9 @@ export function applyToPreStage(body, keys, state, io, { from = "prestage" } = {
       const assets = Array.isArray(body.refs) ? body.refs : [];
       const frame = assets.find((a) => a.role === "first_frame");
       state.init = frame ? { filename: frame.filename, denoise: state.init?.denoise ?? 0.6 } : null;
-      //
-      // Capped at the arch's own slots, because a preset must not be able to
-      // put a node into a state the editor could not have produced — a piece
-      // may hold nine reference images and Krea 2's edit path has room for three.
       state.refs = [];
       for (const asset of assets) {
         if (asset.role !== "reference" || asset.kind !== "image") continue;
-        if (state.refs.length >= S.preStageMaxRefs(state)) break;
         state.refs.push({ handle: S.nextPreStageHandle(state), filename: asset.filename });
       }
     }
