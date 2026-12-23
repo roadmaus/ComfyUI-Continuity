@@ -6,6 +6,11 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**The amber is amber again on dark themes.** Recent ComfyUI frontends stopped marking the page as dark, so Continuity
+took every dark theme for a light one and wore the paler accent meant for those. It now tells them apart by the theme's
+own text and background colours, so Render, the mode chip and everything else in the accent are back to full strength.
+Light themes look as they did.
+
 **The fullscreen editor opens in the simple view.** It used to open on the full desk until you switched. Now a first
 visit gets the one card, and Full is still one press away in the bar. If you have picked a view yourself, that choice
 is kept.

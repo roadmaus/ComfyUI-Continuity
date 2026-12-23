@@ -935,8 +935,7 @@ export const css = `
    the surface they are cut from. The term past .6 is what a pale palette needs
    and a dark one never reaches: there the ramp runs down from white, so the key
    has to climb to white to stand up and the edge has to go darker than its face
-   to show. Read off the colour and not off .dark-theme, which a palette may
-   be dark without setting. */
+   to show. Read off the colour, as the accent is in base.js. */
 .mmc-fs.simple {
   --mmc-fs-lit: oklab(from var(--mmc-surface) min(1, calc(l + .24)) a b);
   --mmc-fs-turned: oklab(from var(--mmc-surface) calc(l + .08 - max(0, l - .6) * .45) a b);

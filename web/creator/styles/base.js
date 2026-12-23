@@ -14,8 +14,7 @@ export const css = `
    palette there is -- Dark, Light, Github, Nord, Solarized, and any the user
    made -- so anything anchored to those follows all of them. The semantic
    layer (--warning-background, --primary-background, and the rest) is declared
-   in the frontend's stylesheet under :root and .dark-theme and only flips
-   between two states. Everything structural below reads the palette; only the
+   in the frontend's stylesheet and only flips between two states. Everything structural below reads the palette; only the
    two hues the palette has no word for read the semantic layer, and that is
    noted where it happens. */
 :root {
@@ -229,14 +228,22 @@ export const css = `
    the palette's ground. It is the same hue either way; what changes is how far
    down the ladder it sits, which is the only part of it the ground has a say in.
 
-   ComfyUI puts .dark-theme on the document element for every palette whose
-   light_theme flag is not set, which is all of them but Light, so the default
-   here is the light correction and the class turns it back off. Written that
-   way round because a palette someone builds themselves inherits the flag, and
-   an unreadable accent is a worse thing to default to than a slightly deep one. */
-:root:not(.dark-theme):not(.mmc-force-dark) {
-  --mmc-accent: color-mix(in oklab, #f0a63c 62%, var(--mmc-ink));
-  --mmc-on-accent: var(--mmc-ground);
+   Which kind of palette it is gets read off the palette's own two colours: dark
+   ink means a pale ground. It used to be read off .dark-theme, which ComfyUI
+   put on the document element until its frontend stopped doing so, and then
+   every dark palette there is got the light correction and a peach accent. The
+   clamp() is that question as a number, 0 on a dark palette and 1 on a light
+   one; 0.7794 0.0455 0.138 is #f0a63c in oklab, and 0.1913 is #141414. A browser
+   that cannot take a colour apart keeps the plain amber from above. */
+@supports (color: oklab(from white l a b)) {
+  :root {
+    --mmc-accent: oklab(from var(--mmc-ink)
+      calc(0.7794 + (l - 0.7794) * .38 * clamp(0, (.5 - l) * 1000, 1))
+      calc(0.0455 + (a - 0.0455) * .38 * clamp(0, (.5 - l) * 1000, 1))
+      calc(0.138 + (b - 0.138) * .38 * clamp(0, (.5 - l) * 1000, 1)));
+    --mmc-on-accent: oklab(from var(--mmc-ground)
+      calc(0.1913 + (l - 0.1913) * clamp(0, (l - .5) * 1000, 1)) calc(a * clamp(0, (l - .5) * 1000, 1)) calc(b * clamp(0, (l - .5) * 1000, 1)));
+  }
 }
 
 /* The pack pinned to a dark ground -- the Appearance tab's "Dark in fullscreen",
@@ -256,11 +263,8 @@ export const css = `
    the palette are listed -- everything else on the ramp is a mix of these two
    and follows on its own.
 
-   The accent pair is here as well, and has to be: the light correction below
-   keys off ComfyUI's .dark-theme, and a light desk with the shell pinned dark is
-   exactly the case where the host says light and this surface is not. The
-   correction's :not() keeps it off the shell; these two put the brand amber and
-   its dark text back. */
+   The accent pair is here as well, so the pinned ground gets the brand amber and
+   its dark text said outright rather than worked out from the ink above. */
 :root.mmc-force-dark {
   --mmc-ground: #171718;
   --mmc-ink: #fff;
