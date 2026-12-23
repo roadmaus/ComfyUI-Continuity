@@ -6,6 +6,29 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Render stays on screen however much is on the card.** In the fullscreen editor's simple view the whole card scrolls
+once the window is shorter than what is on it, and Render was its last row, so a long prompt with a rewrite scrolled
+it away. It showed mostly in a browser, where a tab has less height than the desktop app. The row now holds to the
+bottom of the window, in the full view's narrow layouts too. Those had two faults of their own: under 1160px the cards
+were squeezed to a strip instead of letting the page scroll, and under 1080px a tall simple card ran off the top, step
+switch included. On the pre-stage node a rewrite no longer pushes the pills off its foot; the writing scrolls instead,
+as it does on the shot.
+
+**In the fullscreen editor the text scrolls and the settings stay put.** The wheel only worked near the edge of the
+writing, because the box around it took the gesture and had nowhere to scroll. It works anywhere over the text now. A
+long prompt or rewrite scrolls in its own box, with aspect, length, seed and the rest still under it. In a window under
+980 pixels high the full view's tools drop their names, which stay in the tooltips, so the settings fit.
+
+**A finished render is only the picture until you point at it.** Clips and stills carried their buttons and two clocks as
+pills, up to nine of them on top of a still. Now nothing is drawn on a finished render at rest. Point at it and its
+tools come up along the top as icons, with a still's **Use as** start, end or reference along the bottom, clear of a
+clip's own player controls. How long it took is one number among them; press it for the total and the render on its own.
+Earlier takes in the fullscreen editor work the same way.
+
+**A long prompt opens in its window where you were writing.** The window that takes over when a prompt outgrows its box
+always put the caret at the end, so editing a word in the middle threw you to the last line. It now opens with the
+caret at the same place, scrolled into view, and the corner button does the same.
+
 **The pre-stage's aspect can come from any attached picture.** Its aspect pill now lists them as the shot's does:
 **Auto**, each picture by its handle, or a preset. A preset can also be put over the picture an edit starts from, which
 locked the pill until now. Ideogram 4.6 draws such an edit as a new picture, so snapback does not apply to it.

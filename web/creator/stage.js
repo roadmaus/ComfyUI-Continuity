@@ -13,8 +13,10 @@
 // floats at the node's right edge, so the picture arrives beside the controls
 // rather than displacing them.
 //
-// Running previews keep their light overlay. A finished video's actions and
-// clocks sit below the media, leaving the browser's native transport untouched.
+// Running previews keep their light overlay. A finished render, clip or still,
+// is only the picture: its tools and its time come up along the top edge while
+// the pointer is on it (`doneReadout`), which also leaves the bottom edge to the
+// browser's own transport.
 //
 // **Everything here keys off the node's own id**, because a render is a subgraph
 // and nothing in it is on the canvas:
@@ -36,7 +38,7 @@
 //   `render.emit_tail` has stamped on the save node besides.
 
 import { api } from "../../../scripts/api.js";
-import { el } from "./dom.js";
+import { el, icon } from "./dom.js";
 import { download, outputUrl, uiSetting } from "./api.js";
 import { openLoupe } from "./loupe.js";
 import { submission } from "./queue.js";
@@ -210,7 +212,8 @@ export class Stage {
     this.rule = el("div", { class: "mmc-stage-rule" });
     this.readout = el("div", { class: "mmc-stage-readout" });
     this.root = el("div", { class: "mmc-stage" }, [this.media, this.rule, this.readout]);
-    this.stopFooterSize = watchFooterSize(this.root, this.readout);
+    // Kept across redraws, so a breakdown somebody opened stays open.
+    this.times = timesDoor();
 
     this.onEvent = (event) => this.handle(event.type, event.detail);
     for (const name of EVENTS) api.addEventListener(name, this.onEvent);
@@ -222,7 +225,6 @@ export class Stage {
    *  otherwise, and a deleted node would go on decoding previews forever. */
   destroy() {
     this.destroyed = true;
-    this.stopFooterSize();
     for (const name of EVENTS) api.removeEventListener(name, this.onEvent);
     this.releaseFrame();
     clearInterval(this.ticker);
@@ -913,13 +915,12 @@ export class Stage {
    * The overlay. Its own method because the clock ticks it every second, and
    * rebuilding the picture for that would restart a playing video.
    *
-   * **Two sides, in every state, so that nothing in the row changes address
-   * when the render lands.** The left says what this is — which segment, which
-   * step, or the way back to the ones before it — and the right is the clock.
-   * It counts while the sampler runs and then holds the total, in the same
-   * place, in the same type: the whole reason you watch it tick is to learn
-   * what the next take will cost, and a number that vanished at the moment it
-   * became the answer was the one reading the row could not give you.
+   * While it runs there are two sides: the left says which segment and which
+   * step, the right is the clock. Once it is done the row goes, because by then
+   * the picture is what you are looking at, and a finished still carried up to
+   * nine pills on top of it. What replaces it is `doneReadout`, there while the
+   * pointer is. The total keeps its place in that: what the next take will cost
+   * is still worth knowing, only not worth covering the picture for.
    */
   renderReadout() {
     this.onChange?.();
@@ -969,44 +970,38 @@ export class Stage {
       }));
       right.push(...timingChips(this.clockTiming()));
     } else if (this.state === "done") {
-      // A finished render is the picture — plus the way to the ones before it,
-      // plus whatever hand-off chips the owner builds from the result (the
-      // PreStage's "start frame / end frame / reference" row).
-      if (this.onGallery) left.push(el("button", {
-        class: "mmc-stage-chip mmc-stage-gallery",
-        text: t("Gallery"),
-        title: t("Browse finished renders"),
-        onclick: () => this.onGallery(),
-        onpointerdown: (event) => event.stopPropagation(),
-      }));
       // The file itself, to the machine the browser is on — which, through a
       // tunnel to a GPU box, is the only way the render reaches it at all.
       // Here rather than in each owner, so the Creator and the PreStage get it
       // alike.
       const saved = this.result?.saved;
-      if (saved) left.push(el("button", {
-        class: "mmc-stage-chip mmc-stage-gallery",
-        text: t("Download"),
-        title: t("Save this render to this computer's Downloads folder."),
-        onclick: () => download(`${saved.subfolder ? `${saved.subfolder}/` : ""}${saved.filename} [${saved.type || "output"}]`),
-        onpointerdown: (event) => event.stopPropagation(),
+      this.times.paint(this.clockTiming());
+      this.readout.classList.add("mmc-stage-bare");
+      this.readout.replaceChildren(...doneReadout({
+        tools: [
+          this.onGallery && stageTool("gallery", t("Gallery"), t("Browse finished renders"),
+            () => this.onGallery()),
+          saved && stageTool("download", t("Download"),
+            t("Save this render to this computer's Downloads folder."),
+            () => download(`${saved.subfolder ? `${saved.subfolder}/` : ""}${saved.filename} [${saved.type || "output"}]`)),
+          // A look for this render: opens the library on the Style tab with this
+          // frame in the wipe. Only where the owner has the pass to run it.
+          this.onRestyle && stageTool("palette", t("Restyle"),
+            t("Pick a look from the style atlas and generate this render again in it."),
+            () => this.onRestyle()),
+        ],
+        // Whatever the owner builds from the result: the PreStage's way back in
+        // and its hand-offs to the shot.
+        chips: (saved && this.resultChips?.(saved)) || [],
+        times: this.times,
       }));
-      if (saved && this.resultChips) left.push(...this.resultChips(saved));
-      // A look for this render: opens the library on the Style tab with this
-      // frame in the wipe. Only where the owner has the pass to run it.
-      if (this.onRestyle) left.push(el("button", {
-        class: "mmc-stage-chip mmc-stage-gallery",
-        text: t("Restyle"),
-        title: t("Pick a look from the style atlas and generate this render again in it."),
-        onclick: () => this.onRestyle(),
-        onpointerdown: (event) => event.stopPropagation(),
-      }));
-      right.push(...timingChips(this.clockTiming()));
+      return;
     }
 
+    this.readout.classList.remove("mmc-stage-bare");
     this.readout.replaceChildren(
-      ...(left.length ? [el("div", { class: "mmc-stage-side mmc-stage-actions" }, left)] : []),
-      ...(right.length ? [el("div", { class: "mmc-stage-side end mmc-stage-times" }, right)] : []),
+      ...(left.length ? [el("div", { class: "mmc-stage-side" }, left)] : []),
+      ...(right.length ? [el("div", { class: "mmc-stage-side end" }, right)] : []),
     );
   }
 
@@ -1086,7 +1081,7 @@ export class Stage {
   }
 
   /** A finished still. An <img> and nothing else — no transport to draw, and
-   *  the hand-off chips live in the readout overlay with the gallery. */
+   *  the hand-offs live in the readout with the gallery. */
   still() {
     return el("img", {
       class: "mmc-stage-img",
@@ -1143,6 +1138,61 @@ export class Stage {
   }
 }
 
+/** One of a finished render's tools: a glyph, and its name on hover. The
+ *  pointerdown stays here, or the press would start a pan of the canvas. */
+export function stageTool(glyph, label, title, onclick) {
+  return el("button", {
+    class: "mmc-stage-tool", "aria-label": label, title,
+    onpointerdown: (event) => event.stopPropagation(), onclick,
+  }, [icon(glyph, 16)]);
+}
+
+/**
+ * How long it took: one number among the tools, and both clocks behind it.
+ *
+ * `door` is the number, `panel` what a press on it opens, and `paint` redraws
+ * the two in place, so a total that is still being counted can move without
+ * closing what somebody opened. A render nothing was measured for has no door:
+ * a dash is not worth a place on the picture.
+ */
+export function timesDoor() {
+  const door = el("button", {
+    class: "mmc-stage-time", "aria-expanded": "false",
+    onpointerdown: (event) => event.stopPropagation(),
+    onclick: () => {
+      panel.hidden = !panel.hidden;
+      door.setAttribute("aria-expanded", String(!panel.hidden));
+    },
+  });
+  const panel = el("div", { class: "mmc-stage-times" });
+  panel.hidden = true;
+  const paint = (timing) => {
+    const known = [timing?.totalMs, timing?.tookMs].find((ms) => Number.isFinite(ms) && ms >= 0);
+    door.hidden = known === undefined;
+    if (door.hidden) panel.hidden = true;
+    door.textContent = known === undefined ? "" : elapsed(known);
+    door.title = t("How long this took. Press for the breakdown.");
+    door.setAttribute("aria-expanded", String(!panel.hidden));
+    panel.replaceChildren(...timingChips(timing));
+  };
+  return { door, panel, paint };
+}
+
+/** What a finished render says about itself, for the live stage and for a take
+ *  under review: the tools and the time along the top, and the hand-offs along
+ *  the bottom of a still. `chips` are the owner's, and a `stageTool` among them
+ *  joins the tools. */
+export function doneReadout({ tools, chips = [], times }) {
+  const isTool = (chip) => chip.classList.contains("mmc-stage-tool");
+  const uses = chips.filter((chip) => !isTool(chip));
+  return [
+    el("div", { class: "mmc-stage-bar mmc-stage-actions" },
+       [...tools.filter(Boolean), ...chips.filter(isTool), times.door]),
+    times.panel,
+    ...(uses.length ? [el("div", { class: "mmc-stage-bar mmc-stage-uses" }, uses)] : []),
+  ];
+}
+
 /** A read-only pair, shared by the live stage and fullscreen take review.
  *  Labels matter: neither the difference nor the shorter number means model
  *  loading or sampler-only time. Unknown old/cached results are not zero. */
@@ -1150,8 +1200,8 @@ export function timingChips({ totalMs = null, tookMs = null, totalPending = fals
   const whole = t("From workflow execution start to completion, including loading and other nodes; queue waiting is excluded.");
   const window = t("From the first detected sampling progress or preview to the saved result, including decoding, post-processing and saving; not sampling alone.");
   return [
-    [t("Total execution"), totalMs, whole, totalPending],
-    [t("Render window"), tookMs, window, false],
+    [t("Total, with loading"), totalMs, whole, totalPending],
+    [t("This render"), tookMs, window, false],
   ].map(([label, ms, explanation, pending]) => {
     const known = Number.isFinite(ms) && ms >= 0;
     const note = pending ? t("The workflow is still running.")
@@ -1165,24 +1215,6 @@ export function timingChips({ totalMs = null, tookMs = null, totalPending = fals
       el("span", { class: "mmc-stage-clock-value", text: known ? elapsed(ms) : "—" }),
     ]);
   });
-}
-
-/** Measure the footer in layout pixels, not canvas-zoomed screen pixels.
- *  Text scale, translations and wrapping can all change its height. The dock
- *  subtracts this from its media budget so the video retains its own aspect.
- *  A no-op in non-browser harnesses; the observer is owned by the view. */
-export function watchFooterSize(root, readout) {
-  if (typeof ResizeObserver === "undefined") return () => {};
-  let previous = -1;
-  const observer = new ResizeObserver(() => {
-    const height = readout.offsetHeight;
-    if (Number.isFinite(height) && height !== previous) {
-      previous = height;
-      root.style.setProperty("--mmc-stage-footer-height", `${height}px`);
-    }
-  });
-  observer.observe(readout);
-  return () => observer.disconnect();
 }
 
 /** What a history entry's status says went wrong, if it says anything.

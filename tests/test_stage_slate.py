@@ -193,7 +193,7 @@ check("somebody else's failure is not ours", got["foreign"]["state"], "idle")
 check("a press refused mid-run rides the readout over the live picture",
       (got["midRun"]["state"], got["midRun"]["lead"], got["midRun"]["chips"]),
       ("sampling", None, ["3 / 20", "Next render not started: Prompt has no outputs",
-                          "Total execution0:00", "Render window0:00"]))
+                          "Total, with loading0:00", "This render0:00"]))
 check("the next run's first word clears the slate", got["cleared"], {"state": "sampling", "slate": False})
 
 passed("a render that never started, or failed upstream, says so on the stage")

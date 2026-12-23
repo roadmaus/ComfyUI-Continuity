@@ -45,14 +45,14 @@ import { CastShelf, castLook } from "./cast.js";
 import { castFamilies, keepAsMod } from "./refmod.js";
 import { openPresetLibrary } from "./presetlib.js";
 import * as P from "./presets.js";
-import { PromptBox, focusEnd, openEditorSheet } from "./prompt.js";
+import { PromptBox, openEditorSheet } from "./prompt.js";
 import { RefinePanel, refineButton, refine } from "./refine.js";
 import { blobIO, samplingBar, seedPill } from "./sampling.js";
 import { clearButton } from "./clear.js";
 import { loadLoraNames, loraNames, refreshLoraNames, NO_LORA } from "./turbo.js";
 import { STOP_TITLE } from "./guide.js";
 import { openControl } from "./control.js";
-import { Stage, stageSource } from "./stage.js";
+import { Stage, stageSource, stageTool } from "./stage.js";
 import { loadCatalog, refreshCatalog, catalogByFolder, rememberedWeights,
          rememberStillWeights, weightDevicePill, deviceSpread, catalogDevices } from "./models.js";
 import { viewUrl, primeSettings } from "./api.js";
@@ -207,7 +207,12 @@ export class PreStageEditor {
       this.loraHost,
       this.panel = el("div", { class: "mmc-panel" }, [
         ...(this.onFace ? [this.expandHost] : []),
-        this.prompt.frame, this.refinePanel.root, this.pillsHost,
+        // The writing scrolls and the pills under it do not, as on the shot's
+        // face: without the well a rewrite pushed them off the node.
+        this.well = keepScroll(el("div", { class: "mmc-well" }, [
+          this.prompt.frame, this.refinePanel.root,
+        ])),
+        this.pillsHost,
       ]),
       this.noticeHost,
       this.samplingHost,
@@ -992,7 +997,10 @@ export class PreStageEditor {
       title: this.overflowing
         ? t("This prompt is longer than the node can show. Open it in a window.")
         : t("Open this still in a window — the prompt, its init image, references and LoRAs."),
-      onclick: () => this.openEditor({ caret: "end" }),
+      // The press must not take the selection out of the box: where it is, is
+      // where the window opens.
+      onmousedown: (event) => event.preventDefault(),
+      onclick: () => this.openEditor(),
     }, [icon("expand", 14)]));
   }
 
@@ -1008,7 +1016,7 @@ export class PreStageEditor {
     }
     if (this.sheet || this.overflowWaived) return;
     if (document.activeElement !== this.promptBox) return;
-    this.openEditor({ caret: "end" });
+    this.openEditor();
   }
 
   /**
@@ -1018,8 +1026,10 @@ export class PreStageEditor {
    * overlay. The arch pill goes with it, so the architecture can be changed
    * from either place; the sampler row and the stage stay on the node.
    */
-  openEditor({ caret = null } = {}) {
+  openEditor() {
     if (this.sheet) return;
+    // Read before the window exists, while the caret is still in this box.
+    const at = this.prompt.writingAt();
     const editor = new PreStageEditor({
       state: this.state,
       onCommit: () => { this.onCommit?.(); this.render(); },
@@ -1041,10 +1051,7 @@ export class PreStageEditor {
         this.render();
       },
     });
-    // The box is a contenteditable now, so the caret is a range rather than an
-    // index — `focusEnd` is the same call the Creator's window makes.
-    if (caret === "end") focusEnd(editor.prompt.root);
-    else editor.prompt.root.focus();
+    editor.prompt.resumeAt(at);
   }
 
   /** What the rail's picture tool says it will do, and what has to be loaded for
@@ -2463,7 +2470,7 @@ export class PreStageBody {
     // on and a retake reads exactly it.
     if (saved.caption) {
       chips.push(el("button", {
-        class: "mmc-stage-chip",
+        class: "mmc-stage-use",
         text: t("caption → prompt"),
         title: t("The caption the magic prompt wrote for this picture. Put it in the "
                + "prompt box and turn the magic prompt off, to keep it."),
@@ -2479,16 +2486,17 @@ export class PreStageBody {
     const target = this.peer?.();
     if (!target) return chips;
     const chip = (role, label, title) => el("button", {
-      class: "mmc-stage-chip mmc-stage-send",
+      class: "mmc-stage-use",
       text: t(label),
       title: t("{action} on {target}.", { action: t(title), target: target.label }),
       onpointerdown: (event) => event.stopPropagation(),
       onclick: () => target.attach(role, filename),
     });
     chips.push(
-      chip("first_frame", "→ start", "Use this still as the start frame"),
-      chip("last_frame", "→ end", "Use this still as the end frame"),
-      chip("reference", "→ ref", "Attach this still as a reference"),
+      el("span", { class: "mmc-stage-lead", text: t("Use as") }),
+      chip("first_frame", "start", "Use this still as the start frame"),
+      chip("last_frame", "end", "Use this still as the end frame"),
+      chip("reference", "reference", "Attach this still as a reference"),
     );
     return chips;
   }
@@ -2498,16 +2506,12 @@ export class PreStageBody {
    *  shot yet, and it is the only chip here that does not need one. */
   renderAgainChip(filename) {
     const edits = S.preStageEditsAgain(this.state);
-    return el("button", {
-      class: "mmc-stage-chip mmc-stage-send",
-      text: t(edits ? "↻ edit" : "↻ again"),
-      title: edits
+    return stageTool(edits ? "edit" : "rewind", t(edits ? "Edit again" : "Start again from this"),
+      edits
           ? t("Edit this again. It replaces the picture in the first slot, so the next "
             + "instruction is about the render you are looking at.")
           : t("Start the next render from this one — it becomes the init image, at the "
             + "strength already dialled in."),
-      onpointerdown: (event) => event.stopPropagation(),
-      onclick: () => this.takeBack(filename),
-    });
+      () => this.takeBack(filename));
   }
 }

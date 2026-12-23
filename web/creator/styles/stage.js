@@ -115,8 +115,8 @@ export const css = `
  * the scrim go — the picture ends where the picture ends.
  *
  * Two sides, laid out by the row rather than by what happens to be in it: the
- * left says what this is, the right is the clock. See renderReadout — the point
- * is that the clock does not move when it stops.
+ * left says which step, the right is the clock. All of this is a render that is
+ * running or has failed; a finished one is further down.
  */
 .mmc-stage-readout {
   position: absolute; left: 0; right: 0; bottom: 0;
@@ -149,67 +149,56 @@ export const css = `
 /* Which segment the steps belong to — first in the row, before the count it is
    the context for. */
 .mmc-stage-segment { font-weight: 500; }
-/* The readout swallows the pointer so the finished video's controls stay
-   reachable under it; its real buttons (Gallery, Restyle) opt back in. */
-.mmc-stage-gallery {
-  pointer-events: auto; cursor: pointer; font: inherit;
+/* --- a finished render ----------------------------------------------------- */
+/* The picture and nothing on it. The tools come up along the top edge while the
+   pointer is on the card, or while one of them has the keyboard: the bottom edge
+   is the browser's transport on a clip, and the top right corner is the size
+   grip or the turner in the fullscreen editor, so the bar stops short of it.
+   focus-visible rather than focus-within, or a tool pressed with the mouse would
+   hold the bar up after the pointer had left. */
+.mmc-stage-bare {
+  top: 0; flex-direction: column; align-items: flex-start; justify-content: flex-start;
+  gap: 6px; opacity: 0; transition: opacity .15s ease;
 }
-.mmc-stage-gallery:hover { border-color: var(--mmc-edge-2); background: var(--mmc-scrim-3); }
-
-/* A finished clip owns a native transport along its lower edge. Its actions
-   and clocks therefore live below the media, never over that transport. Live
-   sampling, failed slates and finished stills retain their overlay readout. */
-.mmc-stage[data-state="done"][data-media="video"] {
-  height: auto; aspect-ratio: auto; box-sizing: border-box;
+:is(.mmc-stage, .mmc-fs-review-card):hover > .mmc-stage-bare,
+.mmc-stage-bare:has(:focus-visible) { opacity: 1; }
+.mmc-stage-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 1px;
+  box-sizing: border-box; max-width: 100%; padding: 3px; pointer-events: auto;
+  border-radius: calc(12px * var(--mmc-round));
+  background: var(--mmc-scrim-3); color: var(--mmc-text);
+  font-size: calc(12px * var(--mmc-type));
 }
-.mmc-stage[data-state="done"][data-media="video"] .mmc-stage-media {
-  flex: none; min-width: 0; width: 100%; height: auto;
-  aspect-ratio: var(--mmc-media-ar, auto);
+.mmc-stage-actions { max-width: calc(100% - 40px); }
+.mmc-stage-uses { margin-top: auto; }
+.mmc-stage-tool, .mmc-stage-time, .mmc-stage-use {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: calc(28px * var(--mmc-type)); padding: 0 calc(9px * var(--mmc-type));
+  background: none; border: 0; border-radius: calc(9px * var(--mmc-round));
+  color: inherit; font: inherit; font-variant-numeric: tabular-nums;
+  white-space: nowrap; cursor: pointer;
 }
-.mmc-stage[data-state="done"][data-media="video"] .mmc-stage-video {
-  width: 100%; height: 100%; min-width: 0; max-width: none;
+.mmc-stage-tool { width: calc(30px * var(--mmc-type)); padding: 0; }
+.mmc-stage-tool svg {
+  fill: none; stroke: currentColor; stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round;
 }
-/* The satellite keeps the picture at the node's height; the footer extends
-   below it. Do not spend part of the old picture height on the new readout.
-   Satellite.follow supplies this length in graph units, before its transform. */
-.mmc-satellite .mmc-stage[data-state="done"][data-media="video"] {
-  width: clamp(240px, calc(var(--mmc-stage-height, 360px) * var(--mmc-media-arn, 1)), 1200px);
+.mmc-stage-time[hidden], .mmc-stage-times[hidden] { display: none; }
+:is(.mmc-stage-tool, .mmc-stage-time, .mmc-stage-use):hover { background: var(--mmc-wash-2); }
+:is(.mmc-stage-tool, .mmc-stage-time, .mmc-stage-use):focus-visible {
+  outline: 2px solid var(--mmc-accent); outline-offset: -2px;
 }
-.mmc-satellite .mmc-stage[data-state="done"][data-media="video"] .mmc-stage-media {
-  height: var(--mmc-stage-height, 360px); aspect-ratio: auto;
+.mmc-stage-lead { padding: 0 3px 0 9px; color: var(--mmc-dim); }
+/* Both clocks, for whoever pressed the one on the bar. */
+.mmc-stage-times {
+  display: grid; gap: 5px; box-sizing: border-box; max-width: 100%;
+  padding: 9px 12px; pointer-events: auto;
+  border-radius: calc(12px * var(--mmc-round)); background: var(--mmc-scrim-3);
+  font-size: calc(12px * var(--mmc-type));
 }
-:is(.mmc-stage[data-state="done"][data-media="video"],
-    .mmc-fs-review-card[data-media="video"]) > .mmc-stage-readout {
-  position: static; flex: none; box-sizing: border-box; width: 100%; min-width: 0;
-  display: flex; flex-direction: column; align-items: stretch;
-  justify-content: flex-start; gap: 8px; padding: 10px;
-  background: var(--mmc-media-bg); border-top: 1px solid var(--mmc-line);
-  pointer-events: auto;
-}
-:is(.mmc-stage[data-state="done"][data-media="video"],
-    .mmc-fs-review-card[data-media="video"]) > .mmc-stage-readout:empty { display: none; }
-:is(.mmc-stage[data-state="done"][data-media="video"],
-    .mmc-fs-review-card[data-media="video"]) .mmc-stage-actions {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start;
-  min-width: 0; gap: 6px;
-}
-:is(.mmc-stage[data-state="done"][data-media="video"],
-    .mmc-fs-review-card[data-media="video"]) .mmc-stage-actions > .mmc-stage-chip {
-  max-width: 100%; box-sizing: border-box; white-space: normal; overflow-wrap: anywhere;
-}
-:is(.mmc-stage[data-state="done"][data-media="video"],
-    .mmc-fs-review-card[data-media="video"]) .mmc-stage-times {
-  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
-  min-width: 0; gap: 6px 12px;
-}
-:is(.mmc-stage[data-state="done"][data-media="video"],
-    .mmc-fs-review-card[data-media="video"]) .mmc-stage-times .mmc-stage-clock {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px;
-  min-width: 0; max-width: 100%; box-sizing: border-box;
-  white-space: normal; border-radius: calc(8px * var(--mmc-round));
-}
-/* Labelled clocks also appear on a live picture or a finished still. Give
-   those the same readable separator, without touching legacy text-only chips. */
+@media (prefers-reduced-motion: reduce) { .mmc-stage-bare { transition: none; } }
+/* The labelled clocks, on a live picture. The text-only one a failed render
+   keeps is left as it is. */
 .mmc-stage-clock:has(.mmc-stage-clock-value) {
   display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px;
   min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal;
@@ -218,6 +207,12 @@ export const css = `
 .mmc-stage-clock-value {
   flex: none; white-space: nowrap; font-variant-numeric: tabular-nums;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* In the breakdown they are lines of it and not pills. */
+.mmc-stage-times > .mmc-stage-clock {
+  display: flex; flex-wrap: nowrap; justify-content: space-between; gap: 20px;
+  padding: 0; border: 0; border-radius: 0; background: none;
 }
 
 /* --- the weights control -------------------------------------------------- */

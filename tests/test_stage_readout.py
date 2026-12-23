@@ -1,12 +1,12 @@
-"""The stage and retired-take review keep controls below the finished video.
+"""A finished render's tools and time, on the stage and on a take under review.
 
-    python3 tests/test_stage_footer.py
+    python3 tests/test_stage_readout.py
 
-Runs the real Stage, timing chips, footer observer, and Fullscreen review/end
-methods against the shared DOM shim. Only the private Fullscreen class is
-exported in memory; its full shell constructor is not mounted here. Layout,
-native video decoding, and browser zoom are not simulated: distinct layout and
-screen heights prove which measurement the observer uses, not CSS geometry.
+Runs the real Stage, timing chips, and Fullscreen review/end methods against
+the shared DOM shim. Only the private Fullscreen class is exported in memory;
+its full shell constructor is not mounted here. Layout and native video decoding
+are not simulated, and neither is the hover that brings the tools up: what is
+checked is that nothing but the marked readout is there to be hidden.
 """
 
 import json
@@ -47,7 +47,7 @@ const fire = (node, type, extra = {}) => {
 };
 const { el } = await import("./web/creator/dom.js");
 const { t } = await import("./web/creator/i18n.js");
-const { Stage, elapsed, timingChips, watchFooterSize } = await import("./web/creator/stage.js");
+const { Stage, elapsed, timingChips, timesDoor } = await import("./web/creator/stage.js");
 const labels = (root) => root.querySelectorAll(".mmc-stage-clock-label").map((n) => n.textContent);
 const values = (root) => root.querySelectorAll(".mmc-stage-clock-value").map((n) => n.textContent);
 const chipSnapshot = (chips) => chips.map((chip) => ({
@@ -65,7 +65,7 @@ for (const [ms, expected] of [
 ]) eq(elapsed(ms), expected, `elapsed ${ms}`);
 
 const languages = [
-  ["en", ["Total execution", "Render window"]],
+  ["en", ["Total, with loading", "This render"]],
   ["ko", ["전체 실행", "렌더 구간"]],
   ["ja", ["総実行時間", "レンダー区間"]],
   ["zh", ["总执行时间", "渲染区间"]],
@@ -98,40 +98,24 @@ eq(explanations[1].getAttribute("title"),
   "From the first detected sampling progress or preview to the saved result, including decoding, post-processing and saving; not sampling alone.",
   "render window is not described as sampling alone");
 
-// Layout pixels are deliberately unlike zoomed screen pixels. Repeated equal
-// measurements should not write another style or retrigger a layout cycle.
-const measuredRoot = el("div");
-const measuredReadout = el("div");
-let writes = 0;
-const setProperty = measuredRoot.style.setProperty.bind(measuredRoot.style);
-measuredRoot.style.setProperty = (...args) => { writes++; setProperty(...args); };
-measuredReadout.offsetHeight = 48;
-measuredReadout.getBoundingClientRect = () => { throw new Error("screen pixels are zoomed"); };
-const stopMeasuring = watchFooterSize(measuredRoot, measuredReadout);
-const measuredObserver = __observers.at(-1);
-eq(measuredObserver.target, measuredReadout, "observer watches the footer, not the media");
-measuredObserver.fire();
-eq(measuredRoot.style.getPropertyValue("--mmc-stage-footer-height"), "48px", "uses layout offsetHeight");
-measuredObserver.fire();
-eq(writes, 1, "an unchanged height is not written again");
-measuredReadout.offsetHeight = 92;
-measuredObserver.fire();
-eq(measuredRoot.style.getPropertyValue("--mmc-stage-footer-height"), "92px", "wrapping or text scale can grow the footer");
-measuredReadout.offsetHeight = NaN;
-measuredObserver.fire();
-eq(writes, 2, "invalid measurements do not overwrite the last height");
-measuredReadout.offsetHeight = 0;
-measuredObserver.fire();
-eq(measuredRoot.style.getPropertyValue("--mmc-stage-footer-height"), "0px", "a hidden footer can be zero height");
-stopMeasuring();
-truth(measuredObserver.dead, "observer disconnects");
-measuredReadout.offsetHeight = 123;
-measuredObserver.fire();
-eq(writes, 3, "disconnected observer no longer writes");
-const observerClass = globalThis.ResizeObserver;
-delete globalThis.ResizeObserver;
-watchFooterSize(measuredRoot, measuredReadout)();
-globalThis.ResizeObserver = observerClass;
+// One number on the bar, both clocks behind it, and the open one stays open
+// while the numbers under it move.
+{
+  const times = timesDoor();
+  times.paint({ totalMs: 134000, tookMs: 108000 });
+  eq([times.door.textContent, times.door.hidden, times.panel.hidden], ["2:14", false, true], "the total, closed");
+  fire(times.door, "click");
+  eq([times.panel.hidden, times.door.getAttribute("aria-expanded")], [false, "true"], "a press opens both");
+  times.paint({ totalMs: 135000, tookMs: 108000 });
+  eq([times.door.textContent, times.panel.hidden], ["2:15", false], "a repaint keeps it open");
+  fire(times.door, "click");
+  eq(times.panel.hidden, true, "and a second press closes it");
+  times.paint({ tookMs: 108000 });
+  eq(times.door.textContent, "1:48", "the render's own time stands in for an unknown total");
+  fire(times.door, "click");
+  times.paint({});
+  eq([times.door.hidden, times.panel.hidden], [true, true], "nothing measured, nothing drawn");
+}
 
 // Mount the real Stage and render a retained result. Its lifecycle/timestamp
 // derivation is covered separately; here it must display the result's clocks.
@@ -139,7 +123,6 @@ let gallery = 0, restyle = 0, handoffs = 0;
 const stage = new Stage({ nodeId: () => 7, onGallery: () => gallery++, onRestyle: () => restyle++,
   resultChips: () => [el("button", { text: "Use frame", onclick: () => handoffs++ })],
 });
-const stageObserver = __observers.at(-1);
 document.body.append(stage.root);
 const result = {
   url: "/view?filename=lighting.mp4", name: "lighting.mp4", isImage: false,
@@ -149,14 +132,19 @@ const result = {
 stage.state = "done";
 stage.result = { ...result };
 stage.render();
-eq(stage.root.dataset.media, "video", "finished stage identifies video for footer CSS");
-eq(stage.root.children, [stage.media, stage.rule, stage.readout], "footer is a sibling of media");
+eq(stage.root.dataset.media, "video", "finished stage says which media it holds");
+eq(stage.root.children, [stage.media, stage.rule, stage.readout], "the readout is a sibling of media");
 const video = stage.media.querySelector("video");
 truth(video, "finished stage has one video");
 eq(stage.media.querySelectorAll(".mmc-stage-chip").length, 0, "no actions or clocks are inside media");
-eq(stage.readout.children.length, 2, "actions and clocks have separate groups");
-truth(stage.readout.children[0].classList.contains("mmc-stage-actions"), "actions are first");
-truth(stage.readout.children[1].classList.contains("mmc-stage-times"), "clocks are separate");
+truth(stage.readout.classList.contains("mmc-stage-bare"), "a finished render's readout waits for the pointer");
+eq(stage.readout.querySelectorAll(".mmc-stage-chip").length, 2, "no pills but the two clocks in the closed breakdown");
+eq(stage.readout.children.map((n) => n.className),
+  ["mmc-stage-bar mmc-stage-actions", "mmc-stage-times", "mmc-stage-bar mmc-stage-uses"], "tools, breakdown, hand-offs");
+eq(stage.readout.children[1].hidden, true, "the breakdown starts closed");
+eq(stage.readout.querySelectorAll(".mmc-stage-tool").map((n) => n.getAttribute("aria-label")),
+  ["Gallery", "Download", "Restyle"], "every glyph is named");
+eq(stage.readout.querySelector(".mmc-stage-time").textContent, "12:03:04", "the total is on the bar");
 eq(clocks(stage.readout), chipSnapshot(timingChips(result)), "stage uses the shared timing rendering");
 for (const attr of ["controls", "loop", "playsinline"]) eq(video.getAttribute(attr), "", `stage native ${attr}`);
 eq(video.getAttribute("preload"), "metadata", "stage keeps native metadata preload");
@@ -176,22 +164,23 @@ stage.result.totalMs = null;
 stage.result.tookMs = null;
 stage.renderReadout();
 eq(values(stage.readout), ["—", "—"], "unknown saved result clocks are not reconstructed as zero");
-const actions = stage.readout.querySelector(".mmc-stage-actions").querySelectorAll("button");
-for (const action of actions) fire(action, "click");
+eq(stage.readout.querySelector(".mmc-stage-time").hidden, true, "and an unknown time takes no room on the bar");
+for (const button of stage.readout.querySelectorAll("button")) {
+  if (button.getAttribute("aria-label") !== "Download") fire(button, "click");
+}
 eq([gallery, restyle, handoffs], [1, 1, 1], "existing action callbacks remain available");
-eq(stageObserver.target, stage.readout, "real Stage registers its footer");
-stage.readout.offsetHeight = 64;
-stageObserver.fire();
-eq(stage.root.style.getPropertyValue("--mmc-stage-footer-height"), "64px", "stage footer reports height");
 stage.result = { ...result, isImage: true, url: "/view?filename=lighting.png", name: "lighting.png" };
 stage.render();
-eq(stage.root.dataset.media, "image", "still media is distinguished from the video footer");
+eq(stage.root.dataset.media, "image", "still media is distinguished from video");
 truth(stage.media.querySelector("img"), "still keeps its image element");
+truth(stage.readout.classList.contains("mmc-stage-bare"), "a still is as bare as a clip");
+stage.state = "sampling";
+stage.renderReadout();
+eq(stage.readout.classList.contains("mmc-stage-bare"), false, "a running render keeps its readout up");
 stage.state = "idle";
 stage.render();
 eq(stage.root.dataset.media, undefined, "idle state does not retain video styling");
 stage.destroy();
-truth(stageObserver.dead, "destroying the Stage disconnects its footer observer");
 
 // Exercise Fullscreen's actual private review methods without constructing the
 // unrelated editor shell. Imports and import.meta.url resolve to the packed
@@ -222,14 +211,13 @@ eq(reviewTimers.size, 0, "a finalized take needs no clock repaint timer");
 const reviewCard = shell.reviewCard;
 const reviewMedia = shell.reviewing.media;
 const reviewReadout = reviewCard.querySelector(".mmc-stage-readout");
-const reviewObserver = __observers.at(-1);
 eq(reviewCard.dataset.media, "video", "take review uses the same video marker");
 // The third child is the corner button that turns the take over to what made it.
-eq(reviewCard.children.slice(0, 2), [reviewMedia, reviewReadout], "take review footer is separate from media");
+eq(reviewCard.children.slice(0, 2), [reviewMedia, reviewReadout], "the review readout is separate from media");
 eq(reviewCard.children.slice(2).map((node) => node.className), ["mmc-fs-flip"], "and the turner is all there is beside them");
-eq(reviewReadout.children.length, 2, "take review separates action and clock groups");
-truth(reviewReadout.children[0].classList.contains("mmc-stage-actions"), "review action group");
-truth(reviewReadout.children[1].classList.contains("mmc-stage-times"), "review clock group");
+truth(reviewReadout.classList.contains("mmc-stage-bare"), "a reviewed take is bare until pointed at");
+truth(reviewReadout.children[0].children[0].classList.contains("mmc-fs-review-back"), "the way back leads its tools");
+eq(reviewReadout.querySelector(".mmc-stage-time").textContent, "12:03:04", "and its own total closes them");
 eq(clocks(reviewReadout), chipSnapshot(timingChips(result)), "review displays its result using shared timing chips");
 for (const attr of ["autoplay", "controls", "loop", "playsinline"]) {
   eq(reviewMedia.getAttribute(attr), "", `review native ${attr}`);
@@ -240,32 +228,21 @@ fire(reviewMedia, "mouseenter"); eq(reviewMedia.muted, false, "review hover enab
 fire(reviewMedia, "mouseleave"); eq(reviewMedia.muted, true, "review leaving mutes sound");
 fire(shell.reviewLayer, "click", { target: reviewMedia });
 eq(shell.reviewing.media, reviewMedia, "native media clicks do not close the review");
-eq(reviewObserver.target, reviewReadout, "take review observes its own footer");
-reviewReadout.offsetHeight = 76;
-reviewObserver.fire();
-eq(reviewCard.style.getPropertyValue("--mmc-stage-footer-height"), "76px", "review measures footer layout height");
 const reviewBack = reviewReadout.querySelector(".mmc-fs-review-back");
 fire(reviewBack, "click");
 await Promise.resolve();
-truth(reviewObserver.dead, "back action disconnects review footer observer");
 eq(reviewMedia.paused, true, "closing review stops its video");
 eq(shell.reviewing, null, "back action returns to the live stage");
-eq(shell.stopReviewFooterSize, null, "review releases the observer disposer");
 eq(shell.dock.children.length, 0, "closed review layer is removed");
 
-// Opening another take disposes the previous observer, and a historical take
-// without timing renders unknown even when the preceding one was measured.
+// A historical take without timing renders unknown even when the preceding one was measured.
 shell.review(result, tile);
-const previousObserver = __observers.at(-1);
 const nextTile = el("button");
 document.body.append(nextTile);
 shell.review({ url: "/view?filename=studio-lighting.mp4", name: "studio-lighting.mp4" }, nextTile);
-truth(previousObserver.dead, "switching reviewed takes cleans up the old observer");
 eq(values(shell.reviewCard), ["—", "—"], "historical review does not borrow another take's clocks");
-const currentObserver = __observers.at(-1);
 shell.review({ ...result }, nextTile);
 await Promise.resolve();
-truth(currentObserver.dead, "pressing the current take again disconnects its observer");
 eq(shell.reviewing, null, "pressing the current take toggles review off");
 
 for (const [language, expected] of languages) {
@@ -335,5 +312,5 @@ with layout.pack(skip=["atlas"]) as target:
         died(f"node failed:\n{proc.stderr}")
     got = json.loads(proc.stdout)
 
-check("the real Stage/review footer checks ran", got["checks"] >= 100, True)
-passed("stage and take-review footer structure, clocks, localization, playback preservation and observer cleanup passed")
+check("the real Stage/review readout checks ran", got["checks"] >= 100, True)
+passed("stage and take-review readout structure, clocks, localization and playback preservation passed")
