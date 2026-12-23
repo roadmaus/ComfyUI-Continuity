@@ -13,6 +13,7 @@ import { css as popovers } from "./styles/popovers.js";
 import { css as picker } from "./styles/picker.js";
 import { css as loras } from "./styles/loras.js";
 import { css as weights } from "./styles/weights.js";
+import { css as organize } from "./styles/organize.js";
 import { css as overlays } from "./styles/overlays.js";
 import { css as settings } from "./styles/settings.js";
 import { css as timeline } from "./styles/timeline.js";
@@ -48,6 +49,7 @@ const CSS = [
   picker,
   loras,
   weights,
+  organize,
   overlays,
   settings,
   timeline,

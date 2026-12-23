@@ -52,13 +52,20 @@ export const css = `
 /* The lazy-load sentinel takes a full grid row of its own: left in the normal
    flow it would sit beside the last cells and be "visible" from the start. */
 .mmc-grid-sentinel { grid-column: 1 / -1; height: 1px; }
-/* Page numbers for a folder too large to scroll end to end. Floats bottom-left,
-   mirroring the foot bottom-right; hidden while everything fits on one page. */
+/* Page numbers for a folder too large to scroll end to end, and the way back to
+   what has landed since. Bottom-left of the pictures, mirroring the foot
+   bottom-right. */
+.mmc-gal-float { position: absolute; bottom: 34px; left: 24px; display: flex; align-items: center; gap: 10px; }
+.mmc-gal-float:empty { display: none; }
 .mmc-pager {
-  position: absolute; bottom: 34px; left: 44px;
   display: flex; align-items: center; gap: 4px; padding: 8px 10px;
   background: var(--mmc-surface); border: 1px solid var(--mmc-line); border-radius: calc(14px * var(--mmc-round));
   box-shadow: 0 12px 32px var(--mmc-shadow-soft);
+}
+.mmc-gal-new {
+  height: calc(40px * var(--mmc-type)); padding: 0 16px; border: 0; border-radius: calc(20px * var(--mmc-round));
+  background: var(--mmc-accent); color: var(--mmc-on-accent); box-shadow: 0 12px 32px var(--mmc-shadow-soft);
+  font-size: calc(13px * var(--mmc-type)); font-weight: 600; font-family: inherit; white-space: nowrap; cursor: pointer;
 }
 .mmc-page {
   min-width: calc(28px * var(--mmc-type)); height: calc(28px * var(--mmc-type)); padding: 0 6px; border-radius: calc(8px * var(--mmc-round));
@@ -69,15 +76,18 @@ export const css = `
 .mmc-page[aria-current="true"] { background: var(--mmc-surface-3); color: var(--mmc-strong); }
 .mmc-page:disabled { opacity: .35; cursor: default; background: none; }
 .mmc-page-gap { color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); padding: 0 2px; }
-/* The square is height:0 + padding-bottom:100%, not aspect-ratio, and the media
-   is positioned out of flow.
-   With aspect-ratio and in-flow media, thumbnails rendered at their natural
-   height and spilled over the rows above and below. Whatever the host page does
-   to img/video sizing, an absolutely positioned child cannot push its
-   container taller, so the cell stays square and clips. */
+/* A cell is its file's own shape, so a frame is judged whole: --mmc-ar is set
+   per cell, the line fills out by those shares, and the last line of a day is
+   closed by a filler that takes what is left over.
+   The media stays out of flow. In flow, thumbnails rendered at their natural
+   height and spilled over the lines above and below; whatever the host page does
+   to img/video sizing, an absolutely positioned child cannot push its container
+   taller. */
 .mmc-cell {
+  --mmc-row: calc(180px * var(--mmc-type));
   position: relative; display: block; box-sizing: border-box;
-  height: 0; padding: 0 0 100%;
+  flex: var(--mmc-ar, 1) 1 calc(var(--mmc-ar, 1) * var(--mmc-row)); min-width: 0;
+  max-width: calc(var(--mmc-ar, 1) * var(--mmc-row) * 1.6); aspect-ratio: var(--mmc-ar, 1);
   border-radius: calc(12px * var(--mmc-round)); overflow: hidden;
   background: var(--mmc-surface); border: 2px solid transparent; cursor: pointer;
 }
@@ -88,7 +98,7 @@ export const css = `
 .mmc-cell img, .mmc-cell video, .mmc-cell-fallback {
   position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box;
 }
-.mmc-cell img, .mmc-cell video { object-fit: cover; display: block; }
+.mmc-cell img, .mmc-cell video { object-fit: contain; display: block; }
 .mmc-cell-fallback {
   display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 8px; color: var(--mmc-dim);
@@ -128,13 +138,130 @@ export const css = `
    and one row under it on a clip. The star has the other corner. */
 .mmc-cell-trim + .mmc-cell-crop { top: 36px; }
 
+/* --- the picker's own frame ----------------------------------------------- */
+/* Larger than the other modals: it is for looking at pictures. */
+.mmc-modal.mmc-gal { width: min(1560px, 100%); height: min(1040px, 100%); }
+.mmc-gal .mmc-modal-head { flex-wrap: wrap; gap: 10px 14px; padding: 14px 20px; }
+.mmc-gal .mmc-close { margin-left: 0; flex: none; }
+.mmc-gal [hidden] { display: none; }
+.mmc-gal-tabs { display: flex; gap: 18px; padding-right: 4px; }
+/* Which type of file: one of a set, so one control. */
+.mmc-gal-types {
+  display: flex; gap: 2px; padding: 3px; border-radius: calc(13px * var(--mmc-round)); background: var(--mmc-surface-2);
+}
+.mmc-gal-type {
+  height: calc(32px * var(--mmc-type)); padding: 0 14px; border: 0; border-radius: calc(10px * var(--mmc-round));
+  background: none; color: var(--mmc-dim); font-size: calc(13px * var(--mmc-type)); font-weight: 500;
+  font-family: inherit; white-space: nowrap; cursor: pointer;
+}
+.mmc-gal-type:hover { color: var(--mmc-text); }
+.mmc-gal-type[aria-pressed="true"] { background: var(--mmc-edge); color: var(--mmc-strong); }
+.mmc-gal .mmc-search { flex: 1 1 180px; min-width: 0; box-sizing: border-box; }
+.mmc-gal .mmc-upload { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mmc-gal-icon { justify-content: center; width: calc(40px * var(--mmc-type)); padding: 0; flex: none; }
+.mmc-gal-icon svg { width: 17px; height: 17px; }
+.mmc-gal-menu {
+  display: flex; align-items: center; gap: 8px; height: calc(40px * var(--mmc-type)); padding: 0 12px; max-width: 30ch;
+  border: 1px solid var(--mmc-line-2); border-radius: calc(12px * var(--mmc-round)); background: var(--mmc-surface-2);
+  color: var(--mmc-text); font-size: calc(13px * var(--mmc-type)); font-family: inherit; cursor: pointer;
+}
+.mmc-gal-menu span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mmc-gal-menu svg { flex: none; }
+.mmc-gal-menu svg:first-child { color: var(--mmc-accent); }
+.mmc-gal-tabs button:focus-visible, .mmc-gal-type:focus-visible, .mmc-gal-icon:focus-visible,
+.mmc-gal-menu:focus-visible, .mmc-gal-folder:focus-visible, .mmc-gal-twist:focus-visible,
+.mmc-gal-fold:focus-visible, .mmc-gal-new:focus-visible {
+  outline: 2px solid var(--mmc-accent); outline-offset: 1px;
+}
+
+.mmc-gal-body { position: relative; flex: 1; min-height: 0; display: flex; }
+.mmc-gal-main { position: relative; flex: 1; min-width: 0; display: flex; }
+
+/* The folders, beside the pictures or over them. */
+.mmc-gal-side {
+  flex: none; width: calc(236px * var(--mmc-type)); box-sizing: border-box; display: flex; flex-direction: column;
+  padding: 10px 10px 14px 8px; border-right: 1px solid var(--mmc-line); background: var(--mmc-bg);
+}
+.mmc-gal-side.over {
+  position: absolute; z-index: 4; top: 8px; left: 16px; width: calc(290px * var(--mmc-type)); max-height: calc(100% - 24px);
+  border: 1px solid var(--mmc-line-2); border-radius: calc(14px * var(--mmc-round)); background: var(--mmc-surface);
+  box-shadow: 0 20px 50px var(--mmc-shadow);
+}
+.mmc-gal-side-head {
+  display: flex; align-items: center; gap: 6px; padding: 0 0 8px 12px;
+  color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type));
+}
+.mmc-gal-side-head > span { margin-right: auto; }
+.mmc-gal-side-head .mmc-shelf-input { flex: 1; min-width: 0; width: 0; }
+.mmc-gal-fold {
+  display: grid; place-items: center; width: calc(30px * var(--mmc-type)); height: calc(30px * var(--mmc-type)); padding: 0;
+  border: 0; border-radius: calc(8px * var(--mmc-round)); background: none; color: var(--mmc-dim); cursor: pointer;
+}
+.mmc-gal-fold:hover { color: var(--mmc-text); background: var(--mmc-surface-3); }
+.mmc-gal-tree { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.mmc-gal-side .mmc-shelf-drop { align-self: flex-start; margin: 10px 0 0 12px; }
+.mmc-gal-row { display: flex; align-items: center; border-radius: calc(9px * var(--mmc-round)); }
+.mmc-gal-twist {
+  flex: none; display: grid; place-items: center; width: 18px; height: calc(32px * var(--mmc-type)); padding: 0;
+  border: 0; border-radius: calc(6px * var(--mmc-round)); background: none; color: var(--mmc-dim);
+}
+button.mmc-gal-twist { cursor: pointer; }
+button.mmc-gal-twist:hover { color: var(--mmc-strong); }
+.mmc-gal-twist svg { transform: rotate(-90deg); }
+.mmc-gal-twist[aria-expanded="true"] svg { transform: none; }
+.mmc-gal-folder {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: calc(32px * var(--mmc-type)); padding: 0 9px 0 6px;
+  border: 0; border-radius: calc(9px * var(--mmc-round)); background: none; color: var(--mmc-text);
+  font-size: calc(13px * var(--mmc-type)); font-family: inherit; text-align: left; cursor: pointer;
+}
+.mmc-gal-folder svg { flex: none; color: var(--mmc-dim); }
+.mmc-gal-folder:hover { background: var(--mmc-surface-2); }
+.mmc-gal-folder[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--mmc-accent) 18%, transparent); color: var(--mmc-strong);
+}
+.mmc-gal-folder[aria-pressed="true"] svg { color: var(--mmc-accent); }
+.mmc-gal-folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mmc-gal-folder-n { color: var(--mmc-dim); font-size: calc(11px * var(--mmc-type)); font-variant-numeric: tabular-nums; }
+/* A row with cargo over it, and every row while something is riding. */
+.mmc-gal.dragging .mmc-gal-folder { outline: 1px dashed var(--mmc-line-2); outline-offset: -1px; }
+.mmc-gal-row.drop .mmc-gal-folder { outline: 1px solid var(--mmc-accent); background: var(--mmc-surface-3); }
+
+/* The pictures: lines of whole frames, under the day they landed. */
+.mmc-grid.mmc-gal-grid {
+  position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start;
+  gap: 10px; padding: 4px 20px 96px;
+}
+.mmc-gal-grid > .mmc-empty, .mmc-gal-grid > .mmc-grid-note, .mmc-gal-grid > .mmc-grid-sentinel { flex: 1 0 100%; }
+.mmc-gal-day {
+  flex: 1 0 100%; margin: 0; padding: 14px 0 2px;
+  color: var(--mmc-strong); font-size: calc(13px * var(--mmc-type)); font-weight: 600;
+}
+.mmc-gal-fill { flex: 999 1 0; min-width: 0; height: 0; }
+.mmc-gal-play {
+  position: absolute; left: 8px; bottom: 8px; display: grid; place-items: center; width: 24px; height: 24px;
+  border-radius: 50%; background: var(--mmc-scrim-3); color: var(--mmc-text); pointer-events: none;
+}
+.mmc-gal-play svg { fill: currentColor; }
+.mmc-gal-dot {
+  position: absolute; left: 10px; top: 10px; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--mmc-accent); box-shadow: 0 0 0 3px var(--mmc-scrim-2);
+}
+.mmc-gal-wave { width: 100%; height: 46%; color: var(--mmc-accent); }
+/* At rest a cell is only the picture; pointed at, it says its name and where it
+   lives. A saved reference has no picture worth guessing by, so it always does. */
+.mmc-cell:not(.named) .mmc-cell-name, .mmc-cell:not(.named) .mmc-cell-home { opacity: 0; }
+.mmc-cell:hover .mmc-cell-name, .mmc-cell:focus-visible .mmc-cell-name, .mmc-cell:focus-within .mmc-cell-name,
+.mmc-cell:hover .mmc-cell-home, .mmc-cell:focus-visible .mmc-cell-home, .mmc-cell:focus-within .mmc-cell-home { opacity: 1; }
+.mmc-cell:hover .mmc-gal-play, .mmc-cell:focus-visible .mmc-gal-play, .mmc-cell:focus-within .mmc-gal-play,
+.mmc-cell:hover .mmc-gal-dot { display: none; }
+@media (max-width: 760px) {
+  .mmc-gal .mmc-modal-head { padding: 12px; }
+  .mmc-gal-grid .mmc-cell { --mmc-row: calc(130px * var(--mmc-type)); }
+}
+
 /* --- shelves -------------------------------------------------------------- */
-/* One row of places between the search bar and the grid, and one line of it
-   whatever the folder holds: a trail on the left saying where you are, then a
-   strip of the folders one step inside, scrolled sideways when there are more
-   than fit. A wrapping list of every leaf path used to push the gallery off
-   the bottom of a deeply filed output folder. The chips are the same family as
-   the refiner's language row, so the picker keeps the node's vocabulary. */
+/* A row of chips, one line whatever it holds, scrolled sideways past that. The
+   preset library's; the picker's own folders are the tree above. */
 .mmc-shelves { display: flex; gap: 10px; align-items: center; padding: 0 24px 12px; min-width: 0; }
 .mmc-shelf {
   display: flex; align-items: center; gap: 6px; height: calc(30px * var(--mmc-type)); padding: 0 12px; flex: none;
@@ -144,25 +271,6 @@ export const css = `
   transition: background .12s ease, color .12s ease, transform .12s ease;
 }
 .mmc-shelf-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Turned a quarter: a chip with folders of its own is a way in, not a filter. */
-.mmc-shelf-into { transform: rotate(-90deg); opacity: .5; margin-right: -3px; }
-
-/* The trail. It never scrolls away — leaving a folder is one click from any
-   depth — so it takes only the width it needs and truncates the long names. */
-.mmc-crumbs { display: flex; align-items: center; gap: 1px; flex: 0 1 auto; min-width: 0; max-width: 45%; }
-.mmc-crumb {
-  display: block; max-width: calc(130px * var(--mmc-type)); padding: 0 8px; height: calc(28px * var(--mmc-type)); flex: 0 1 auto;
-  border-radius: calc(8px * var(--mmc-round)); background: none; border: 0; color: var(--mmc-dim);
-  font-size: calc(12px * var(--mmc-type)); font-family: inherit; cursor: pointer;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.mmc-crumb:hover { color: var(--mmc-text); background: var(--mmc-surface-2); }
-/* Where you are keeps its full name; the steps above it give up the width. */
-.mmc-crumb[aria-selected="true"] { color: var(--mmc-text); font-weight: 600; flex: none; max-width: 220px; }
-.mmc-crumb.drop { color: var(--mmc-text); background: var(--mmc-surface-3); box-shadow: inset 0 0 0 1px var(--mmc-accent); }
-.mmc-crumb-sep { transform: rotate(-90deg); opacity: .35; flex: none; }
-.mmc-crumbs + .mmc-shelf-strip { border-left: 1px solid var(--mmc-line); padding-left: 10px; }
-
 /* The strip of what is inside. Fixed height, sideways scroll, and a fade on
    whichever end still has chips past it. */
 .mmc-shelf-strip {
@@ -180,14 +288,6 @@ export const css = `
 .mmc-shelf[aria-pressed="true"] { color: var(--mmc-bg); background: var(--mmc-accent); border-color: var(--mmc-accent); }
 .mmc-shelf svg { width: 13px; height: 13px; flex: none; }
 .mmc-shelf-n { font-size: calc(10px * var(--mmc-type)); opacity: .7; }
-/* A chip with cargo hovering over it: swell and light up. The one place the
-   picker spends motion. */
-.mmc-shelf.drop {
-  transform: scale(1.08); color: var(--mmc-text);
-  background: var(--mmc-surface-3); border-color: var(--mmc-accent);
-}
-/* While a cell is riding, the chips announce they are drop targets. */
-.mmc-modal.dragging .mmc-shelf { border-style: dashed; }
 .mmc-shelf-new { font-size: calc(15px * var(--mmc-type)); line-height: 1; }
 /* Throwing an empty shelf away. Quiet until it is armed — it sits at the end of
    a row you click along, and a red chip beside the "+" would read as the danger
@@ -297,8 +397,7 @@ export const css = `
 /* Over the setup's strip, which is drawn after it. */
 .mmc-cell.piece .mmc-cell-shots { z-index: 1; }
 .mmc-shots {
-  grid-column: 1 / -1; display: grid; gap: 14px; padding: 14px;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  flex: 1 0 100%; box-sizing: border-box; display: flex; flex-wrap: wrap; gap: 10px; padding: 14px;
   border: 1px solid var(--mmc-accent); border-radius: calc(14px * var(--mmc-round)); background: var(--mmc-surface);
 }
 

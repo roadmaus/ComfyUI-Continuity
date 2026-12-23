@@ -6,6 +6,23 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**The LoRA manager can show what you use and delete what you don't.** The new **Organize** button lists every file in a
+folder with how often it was rendered with, when last, and its size, least used first. Mark as many as you like and
+delete them together with their previews and metadata files; it says how many files and gigabytes go before anything
+does. It works for LoRAs, diffusion models, checkpoints, text encoders and VAEs. Uses are counted from now on in every
+workflow, and once from the renders still in your output folder, so a file can read *no use found* because its renders
+are gone. **Archive** moves files out of ComfyUI's model folders instead, and the **Archived** list restores them; that
+frees no disk space. **Mark all** passes over starred files and the ones this piece or your settings use. Deleting is permanent.
+
+**The LoRA manager and checkpoint browser have the gallery's folders.** The dropdown is now a folder list down the
+left that folds into a button, in a larger window. Both reopen on the folder and the card you left them on.
+
+**The gallery opens where you left it, and stills and videos no longer share a pile.** It used to open on every render at
+once and lose your folder each time. Now **Renders** and **Inputs** each have a row of types, every type keeps its own
+folder and place, and the gallery reopens on the last one from any node. Folders are a list down the left that folds into
+a button. Pictures show whole instead of cropped square, under the day they were made, and a button takes you to
+whatever landed since you last looked.
+
 **The amber is amber again on dark themes.** Recent ComfyUI frontends stopped marking the page as dark, so Continuity
 took every dark theme for a light one and wore the paler accent meant for those. It now tells them apart by the theme's
 own text and background colours, so Render, the mode chip and everything else in the accent are back to full strength.

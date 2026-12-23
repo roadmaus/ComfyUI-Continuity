@@ -1,15 +1,17 @@
-// The asset picker modal: tabs, search, upload, a grid of the input folder, and
-// a slot counter that stops you selecting more than the model accepts.
+// The asset picker modal: where to look, what kind, a folder tree beside a grid,
+// and a slot counter that stops you selecting more than the model accepts.
 
 import { el, ICONS, svg, icon, mountOverlay, dismissable } from "./dom.js";
 import { listAssets, listingTruncated, listedFolders, makeFolder, removeFolder,
          revealFolder, viewUrl, stillUrl, upload, moveAsset,
          deleteAsset, loadPickerPrefs, savePickerPrefs, buildPlate,
          cutPanel, uploadRefMod, download } from "./api.js";
+import { folderTree, NARROW } from "./foldertree.js";
 import { openTrim, trimLabel } from "./trim.js";
 import { openPicture, cropLabel } from "./picture.js";
 import { greyField } from "./subject.js";
-import { t } from "./i18n.js";
+import { t, locale } from "./i18n.js";
+import { peaks, draw } from "./waveform.js";
 import { takeSlate, turner } from "./slate.js";
 import { memberFromMod } from "./presets.js";
 import { filesLine, madeWith, numbersLine, readMade } from "./setups.js";
@@ -26,9 +28,24 @@ import { queueState, watch as watchQueue, dropQueued } from "./queue.js";
 // being rendered. `activeAssets` is what keeps that one implementation: it is
 // the list the current tab is looking at, and every organize path goes through
 // it rather than reaching for `this.assets`.
-const KIND_LABEL = { image: "Image", video: "Video", audio: "Audio",
+const KIND_LABEL = { image: "Image", video: "Video", audio: "Audio", inputs: "File",
                      renders: "Renders", guides: "Guide", refmods: "RefMod", meshes: "Meshes" };
-const ACCEPT = { image: "image/*", video: "video/*", audio: "audio/*",
+
+// The head asks two questions, in order: which *source*, then which *type* in
+// it. A flat row of tabs asked them as one, which left the renders with no way
+// to say "only the clips" and made every kind of input look like a place of its
+// own. `kind` still names the pair for everything below the head: an input type
+// is its own kind, "inputs" is all of them at once, and the renders carry their
+// type beside it in `renderType`.
+const SOURCE_LABEL = { renders: "Renders", inputs: "Inputs", refmods: "RefMod", meshes: "Meshes" };
+const TYPE_LABEL = {
+  renders: { video: "Videos", image: "Stills", audio: "Audio", all: "All" },
+  inputs: { image: "Images", video: "Videos", audio: "Audio", guides: "Guides", all: "All" },
+};
+const MEDIA = ["video", "image", "audio"];
+const sourceOf = (kind) => (kind === "renders" || kind === "refmods" || kind === "meshes" ? kind : "inputs");
+
+const ACCEPT = { image: "image/*", video: "video/*", audio: "audio/*", inputs: "image/*,video/*,audio/*",
                  guides: "image/*,video/*", refmods: ".safetensors" };
 
 // Where the ControlNet bench writes, and so the whole of what the guide tab
@@ -57,22 +74,43 @@ const MADE_BATCH = 40;
 // in PAGE_SIZE batches; past it a pager appears, because a ten-thousand-file
 // folder should be jumped through, not scrolled end to end.
 const PER_PAGE = 240;
+// How wide each file turned out to be for its height, by path and mtime. The
+// listing does not know — reading every header in a folder of thousands is what
+// makes a listing slow — so a cell guesses until its thumbnail lands, and the
+// second time that file is drawn there is nothing left to guess.
+const SHAPES = new Map();
+const GUESS = { image: 1.5, video: 16 / 9, audio: 16 / 9, mesh: 1 };
+const shapeKey = (asset) => `${asset.path}|${asset.mtime ?? ""}`;
+// Past these a cell is a sliver or a banner; the picture keeps its own shape
+// inside and the cell shows its ground either side.
+const shapeOf = (ratio) => Math.min(2.4, Math.max(0.66, ratio));
+// The preferences as the last picker had them, so the next one can open on the
+// right view at once rather than on a guess it corrects when the file is read.
+let known = null;
+
+/** The day a file landed, as the heading over it says it. */
+function dayLabel(mtime) {
+  const day = new Date(mtime * 1000);
+  const back = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return d.toDateString(); };
+  if (day.toDateString() === back(0)) return t("Today");
+  if (day.toDateString() === back(1)) return t("Yesterday");
+  const year = day.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" };
+  return day.toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long", ...year });
+}
 
 /** A face count the way the image-to-3D tool writes one: 200k, 1.2M. */
 const meshFaces = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}k`);
 
-/** The small chevron the shelf row points with: sideways between crumbs, and
- *  on a chip that has folders inside it. CSS turns it. */
-function chevron(cls) {
-  const mark = icon("chevron", 12);
-  mark.classList.add(cls);
-  return mark;
-}
-
 /**
  * @param {object} options
- * @param {string[]} options.kinds        tabs to show, in order
- * @param {string} options.kind           tab to open on
+ * @param {string[]} options.kinds        what the caller takes: input kinds, and
+ *   the other sources by name. The renders offer only the types among them, so a
+ *   slot that takes a picture is not shown clips
+ * @param {string} options.kind           what to open on where nothing is
+ *   remembered, or where what is remembered is not among `kinds`
+ * @param {boolean} options.asked         `kind` was named by the button pressed
+ *   (Add video), so it outranks the type last looked at. The source does not
+ *   change: Add video from somebody working in the renders opens on the clips
  * @param {(kind:string)=>{used:number,max:number,filesLeft:number}} options.capacity
  *   how many slots the caller's buckets have left. **Optional.** Omitted means
  *   the caller is not bounded by reference slots at all — the sound lane is
@@ -112,13 +150,29 @@ export class Picker {
     // picture it was lifted from. See `creator/lift.py`, `shelf`.
     this.meshes = [];
     this.loaded = false;
-    // Which shelf the grid shows: "all", "fav", or an input subfolder. Shelves
-    // are shared across tabs — a folder is a place, not a kind.
+    // Which shelf the grid shows: "all", "fav", or a folder. Every view keeps
+    // its own — see `placeKey`.
     this.shelf = "all";
-    // Set once the first listing has landed and the remembered folder has been
-    // opened; every later reload leaves the shelf alone.
+    // Set once the first listing has landed and the remembered place has been
+    // opened; every later reload leaves the view alone.
     this.restored = false;
-    this.prefs = { favorites: [], lastShelf: {} };
+    this.prefs = known ?? { favorites: [], places: {}, last: null, sidebar: true };
+    // Folders opened or shut by hand in the tree, over what it would do itself.
+    this.unfolded = new Map();
+    this.menuOpen = false;
+    this.narrow = false;
+    // The file the grid is being held at while thumbnails land and move it, and
+    // the newest file that had been seen when this view was last left.
+    this.pin = null;
+    this.newSince = 0;
+    // Whether the front of this view has been on screen, which is what makes the
+    // files at it seen.
+    this.sawTop = false;
+    this.renderType = null;
+    // Whether a view was chosen by hand in here. Only that, or the gallery, or a
+    // pick, says where "last" is — see `close`.
+    this.moved = false;
+    Object.assign(this, this.opening());
     // path -> {trim, track}. Set only for files the user opened the segment
     // editor on; everything else is attached whole and silent, as before.
     this.settings = new Map();
@@ -189,11 +243,19 @@ export class Picker {
   }
 
   mount() {
-    this.grid = el("div", { class: "mmc-grid" });
+    this.grid = el("div", { class: "mmc-grid mmc-gal-grid" });
     // The shots row sits under a line of cells, and a resize moves the lines.
     if (typeof ResizeObserver !== "undefined") {
-      this.resize = new ResizeObserver(() => { if (this.shotsRow) this.renderShots(); });
+      this.resize = new ResizeObserver(() => {
+        this.fit();
+        if (this.shotsRow) this.renderShots();
+      });
       this.resize.observe(this.grid);
+    }
+    // The first touch of the grid is somebody reading it: from there it is
+    // theirs and nothing moves it under them.
+    for (const type of ["wheel", "pointerdown", "touchstart", "keydown"]) {
+      this.grid.addEventListener(type, () => { this.pin = null; }, { passive: true });
     }
     this.search = el("input", {
       class: "mmc-search",
@@ -213,19 +275,10 @@ export class Picker {
       onclick: () => this.showOnly(null),
     });
 
-    // One kind is a title, not a choice: a lone tab-button (the timeline's
-    // view-only gallery is all renders) would be a control that does nothing.
-    // Same static head the timeline modal has. selectTab still walks this
-    // list, and setAttribute works the same on a span.
-    this.tabs = this.options.kinds.length === 1
-      ? [el("span", { class: "mmc-tab", "aria-selected": "true", text: t(KIND_LABEL[this.kind]) })]
-      : this.options.kinds.map((kind) =>
-          el("button", {
-            class: "mmc-tab",
-            "aria-selected": kind === this.kind,
-            onclick: () => this.selectTab(kind),
-            text: t(KIND_LABEL[kind]),
-          }));
+    // Which source, then which type in it. Drawn by `renderHead`, because the
+    // types are the source's. One source is a title, not a choice.
+    this.tabs = el("div", { class: "mmc-gal-tabs" });
+    this.typeRow = el("div", { class: "mmc-gal-types", role: "group" });
 
     this.slots = el("span", { class: "mmc-slots" });
     // Children come from renderFoot: picking and organizing want different rows.
@@ -233,22 +286,39 @@ export class Picker {
     // Floats bottom-left, mirroring the foot; renderPager fills it, and hides
     // it entirely while everything fits on one page.
     this.pager = el("div", { class: "mmc-pager" });
+    // Files that landed since this view was last left, when it opens below them.
+    this.newButton = el("button", { class: "mmc-gal-new", hidden: true, onclick: () => this.newest() });
 
-    this.shelfRow = el("div", { class: "mmc-shelves" });
-    this.modal = el("div", { class: "mmc-modal" }, [
+    // The folders: a tree beside the grid, or folded away behind `menuButton`,
+    // where the same tree opens over the grid. One node either way.
+    this.side = el("nav", { class: "mmc-gal-side", "aria-label": t("Folders") });
+    this.menuLabel = el("span", {});
+    this.menuButton = el("button", {
+      class: "mmc-gal-menu", hidden: true, "aria-expanded": false,
+      onclick: () => { this.menuOpen = !this.menuOpen; this.dressSide(); },
+    }, [icon("folder", 15), this.menuLabel, icon("chevron", 12)]);
+    this.modal = el("div", {
+      class: "mmc-modal mmc-gal",
+      onpointerdown: (event) => {
+        if (!this.menuOpen || this.side.contains(event.target)
+            || this.menuButton.contains(event.target)) return;
+        this.menuOpen = false;
+        this.dressSide();
+      },
+    }, [
       el("div", { class: "mmc-modal-head" }, [
-        ...this.tabs,
-        el("button", { class: "mmc-close", text: "✕", onclick: () => this.close(null) }),
-      ]),
-      el("div", { class: "mmc-modal-bar" }, [
+        this.tabs,
+        this.typeRow,
+        this.menuButton,
         this.search,
         this.onlyChip,
+        el("button", { class: "mmc-upload", text: this.uploadLabel(), onclick: () => this.pickFile() }),
         el("button", {
-          class: "mmc-organize",
-          "aria-pressed": false,
+          class: "mmc-organize mmc-gal-icon",
+          "aria-pressed": false, "aria-label": t("Organize"),
           title: t("Select files to move between folders or delete"),
           onclick: () => this.setOrganize(!this.organize),
-        }, [icon("folder", 14), el("span", { text: t("Organize") })]),
+        }, [icon("check", 17)]),
         // The folder being browsed, in the OS's own file manager — Finder,
         // Explorer, whatever xdg-open answers to. Beside Organize because it is
         // the other way of organizing: everything this window cannot do to a
@@ -256,24 +326,24 @@ export class Picker {
         // a thing to do there. It opens on the machine ComfyUI runs on, so on a
         // remote install the press reports the path instead (#23).
         el("button", {
-          class: "mmc-reveal",
+          class: "mmc-reveal mmc-gal-icon", "aria-label": t("Open folder"),
           title: t("Open this folder in the file manager of the machine ComfyUI runs on"),
           onclick: () => this.reveal(),
-        }, [icon("folderOpen", 14), el("span", { text: t("Open folder") })]),
-        el("button", { class: "mmc-upload", text: t("+  Upload {kind}", { kind: t(KIND_LABEL[this.kind].toLowerCase()) }), onclick: () => this.pickFile() }),
+        }, [icon("folderOpen", 17)]),
+        el("button", { class: "mmc-close", text: "✕", "aria-label": t("Close"), onclick: () => this.close(null) }),
       ]),
-      this.shelfRow,
-      this.grid,
-      this.pager,
+      el("div", { class: "mmc-gal-body" }, [
+        this.side,
+        el("div", { class: "mmc-gal-main" }, [
+          this.grid,
+          el("div", { class: "mmc-gal-float" }, [this.pager, this.newButton]),
+        ]),
+      ]),
       this.foot,
     ]);
     this.uploadButton = this.modal.querySelector(".mmc-upload");
     this.organizeButton = this.modal.querySelector(".mmc-organize");
     this.revealButton = this.modal.querySelector(".mmc-reveal");
-    if (this.kind === "renders") this.uploadButton.style.display = "none";
-    // RefMods are not a folder the picker browses, so there is none to open.
-    if (this.kind === "refmods") { this.organizeButton.style.display = "none"; this.revealButton.style.display = "none"; this.uploadButton.textContent = this.uploadLabel(); }
-    if (this.kind === "meshes") this.hideFolderTools();
     this.modal.style.position = "relative";
 
     this.overlay = el("div", {
@@ -289,6 +359,9 @@ export class Picker {
 
     this.unmount = mountOverlay(this.overlay, () => this.close(null));
 
+    this.renderHead();
+    this.dressTools();
+    this.dressSide();
     this.renderFoot();
     this.load();
     setTimeout(() => this.search.focus(), 30);
@@ -310,16 +383,19 @@ export class Picker {
       this.renders = renders;
       this.mods = mods;
       this.meshes = meshes;
-      this.prefs = prefs;
+      this.prefs = known = prefs;
       // A mark on a file the listing no longer has is a mark on nothing.
       this.marked = this.marked.filter((p) => this.activeAssets().some((a) => a.path === p));
       this.loaded = true;
-      // First listing: open where this root was last left. Only the first, and
-      // only if nothing has been clicked — a reload after a move must not drag
-      // the user back out of the folder they are working in.
+      // First listing: open where this was last left. Only the first, and only
+      // if nothing has been clicked — a reload after a move must not drag the
+      // user back out of the folder they are working in.
       if (!this.restored) {
         this.restored = true;
-        this.shelf = this.rememberedShelf();
+        if (!this.moved) Object.assign(this, this.opening());
+        this.openPlace();
+        this.renderHead();
+        this.dressTools();
         // Re-opened on a card that already carries a sheet: the pictures it
         // was made of come back selected and paired, in the order they are
         // laid out, so changing one panel is changing one panel rather than
@@ -342,6 +418,8 @@ export class Picker {
     }
     this.renderShelves();
     this.renderGrid();
+    this.holdPin();
+    this.drawNew();
     this.renderFoot();
     // Sent here to edit an attached sheet (the card's "Edit sheet…" and
     // "Combine…"):
@@ -352,42 +430,273 @@ export class Picker {
     }
   }
 
-  selectTab(kind) {
-    if (kind === this.kind) return;
-    const previous = this.kind;
-    this.kind = kind;
-    // Selections do not survive a tab change: they go into different slots.
-    // The sheet does not either — its panels were part of the selection.
-    this.selected = [];
-    this.sheet = [];
-    this.only = null;
-    this.drawOnly();
-    this.search.setAttribute("placeholder", this.searchHint());
-    for (const tab of this.tabs) tab.setAttribute("aria-selected", String(tab.textContent === t(KIND_LABEL[kind])));
-    // Nothing uploads into the output folder: renders arrive by being rendered.
-    // Organizing them is another matter — see the note at the top of the file.
-    // Nothing uploads into the mod folders either, and nothing is organized
-    // there: a mod is made by keeping a cast member, and the move and delete
-    // routes act on the two media roots alone.
-    this.uploadButton.style.display = kind === "renders" ? "none" : "";
-    this.organizeButton.style.display = kind === "refmods" ? "none" : "";
-    this.revealButton.style.display = kind === "refmods" ? "none" : "";
-    if (kind === "refmods" && this.organize) this.setOrganize(false);
-    if (kind !== "renders" && kind !== "meshes") this.uploadButton.textContent = this.uploadLabel();
-    if (kind === "meshes") this.hideFolderTools();
-    // Shelves are shared between the input tabs — a folder is a place, not a
-    // kind — but the output folder is a different place, so crossing that line
-    // opens where that root was last left rather than on a shelf that is not
-    // there.
-    if (this.rootKey() !== this.rootKeyOf(previous)) {
-      this.shelf = this.rememberedShelf();
-      this.marked = [];
+  // ---- which view ------------------------------------------------------------
+
+  /** The sources this caller takes, in the order the head shows them. */
+  sources() {
+    const offered = new Set(this.options.kinds.map(sourceOf));
+    return Object.keys(SOURCE_LABEL).filter((source) => offered.has(source));
+  }
+
+  /** The kinds a file may be to be worth showing under Renders: what the caller
+   *  takes, which is everything where it did not say. A caller after sound is
+   *  shown the clips as well, since a clip can be taken for its track alone. */
+  renderKinds() {
+    if (this.options.only) return [this.options.only];
+    const taken = MEDIA.filter((kind) => this.options.kinds.includes(kind));
+    if (taken.includes("audio") && !taken.includes("video")) return ["video", ...taken];
+    return taken.length ? taken : MEDIA;
+  }
+
+  /** The types a source is cut into for this caller, "all" last where there is
+   *  more than one to put together. A source with one type has no choice in it.
+   *  Sound on its own under Renders is rare enough to be left to "all". */
+  types(source) {
+    if (source === "renders") {
+      const kinds = this.renderKinds();
+      const cuts = kinds.length > 1 ? kinds.filter((kind) => kind !== "audio") : kinds;
+      return kinds.length > 1 ? [...cuts, "all"] : cuts;
     }
-    this.page = 0;
-    this.visibleCount = PAGE_SIZE;
+    if (source !== "inputs") return [];
+    const kinds = this.options.kinds.filter((kind) => sourceOf(kind) === "inputs");
+    return kinds.filter((kind) => kind !== "guides").length > 1 ? [...kinds, "all"] : kinds;
+  }
+
+  /** A source and a type -> the `kind` and `renderType` everything else reads. */
+  viewOf(source, type) {
+    const types = this.types(source);
+    const held = types.includes(type) ? type : types[0];
+    if (source === "renders") return { kind: "renders", renderType: held };
+    return { kind: source !== "inputs" ? source : held === "all" ? "inputs" : held, renderType: null };
+  }
+
+  source() {
+    return sourceOf(this.kind);
+  }
+
+  type() {
+    return this.kind === "renders" ? this.renderType : this.kind === "inputs" ? "all" : this.kind;
+  }
+
+  /** The view to open on: the last one, wherever in the pack it was, as long as
+   *  this caller takes it.
+   *
+   *  Three callers are not asking that. One with a sheet already laid out is
+   *  coming back to its pictures; one after a guide wants the bench's folder;
+   *  and one whose button named a kind gets that kind, in the source last
+   *  worked in. */
+  opening() {
+    const { options } = this;
+    const { last } = this.prefs;
+    const first = sourceOf(options.kind || options.kinds[0]);
+    const plain = this.viewOf(first, options.kind || options.kinds[0]);
+    if (!last || options.plate?.edit || options.plate?.panels?.length
+        || options.kinds.includes("guides")) return plain;
+    if (options.asked) {
+      const here = this.sources().includes(last.source) && this.types(last.source).includes(options.kind);
+      return here ? this.viewOf(last.source, options.kind) : plain;
+    }
+    if (!this.sources().includes(last.source)) return plain;
+    const type = last.types?.[last.source];
+    const fallback = first === last.source ? options.kind : undefined;
+    return this.viewOf(last.source, this.types(last.source).includes(type) ? type : fallback);
+  }
+
+  /** Is this file one the open view is about? The renders are a place and not a
+   *  kind, and so are the guides, the mods and the meshes. */
+  onView(asset) {
+    const { only } = this.options;
+    if (this.kind === "renders") {
+      return this.renderType === "all" ? this.renderKinds().includes(asset.kind)
+        : asset.kind === this.renderType;
+    }
+    if (only && asset.kind !== only) return false;
+    // The guide view is the bench's folder — everything it has traced, clips
+    // and stills, and nothing else in the input folder.
+    if (this.kind === "guides") return isGuide(asset);
+    if (this.kind === "inputs") return this.options.kinds.includes(asset.kind);
+    return this.kind === "refmods" || this.kind === "meshes" || asset.kind === this.kind;
+  }
+
+  renderHead() {
+    const sources = this.sources();
+    const here = this.source();
+    this.tabs.replaceChildren(...sources.map((source) => (sources.length === 1
+      ? el("span", { class: "mmc-tab", "aria-selected": "true", text: t(SOURCE_LABEL[source]) })
+      : el("button", {
+          class: "mmc-tab", "aria-selected": source === here, text: t(SOURCE_LABEL[source]),
+          onclick: () => { if (source !== this.source()) this.openView(source, this.prefs.last?.types?.[source]); },
+        }))));
+    const types = this.types(here);
+    this.typeRow.hidden = types.length < 2;
+    this.typeRow.replaceChildren(...types.map((type) => el("button", {
+      class: "mmc-gal-type", "aria-pressed": type === this.type(),
+      text: t(TYPE_LABEL[here][type]),
+      onclick: () => { if (type !== this.type()) this.openView(here, type); },
+    })));
+  }
+
+  /** What the toolbar offers over this view.
+   *
+   *  Nothing uploads into the output folder: renders arrive by being rendered.
+   *  A mesh arrives by being built, and the move and delete routes act on the
+   *  two media roots alone, so neither the meshes nor the mods are organized
+   *  here — a moved GLB would leave its papers behind. */
+  dressTools() {
+    const fixed = this.kind === "refmods" || this.kind === "meshes";
+    this.uploadButton.style.display = this.kind === "renders" || this.kind === "meshes" ? "none" : "";
+    this.organizeButton.style.display = fixed ? "none" : "";
+    this.revealButton.style.display = fixed ? "none" : "";
+    if (!this.uploadButton.disabled) this.uploadButton.textContent = this.uploadLabel();
+    if (fixed && this.organize) this.setOrganize(false);
+    this.search.setAttribute("placeholder", this.searchHint());
+  }
+
+  /** Go to a view because somebody pressed for it. */
+  openView(source, type) {
+    this.leavePlace();
+    const from = this.kind;
+    Object.assign(this, this.viewOf(source, type));
+    this.moved = true;
+    this.rememberView();
+    if (this.kind !== from) {
+      // Selections do not survive a change of kind: they go into different
+      // slots. The sheet does not either — its panels were part of them. The
+      // renders' own types are one list seen two ways, and keep them.
+      this.selected = [];
+      this.sheet = [];
+      this.only = null;
+      this.drawOnly();
+    }
+    if (source !== sourceOf(from)) this.marked = [];
+    this.openPiece = null;
+    this.openPlace();
+    this.renderHead();
+    this.dressTools();
     this.renderShelves();
     this.renderGrid();
+    if (!this.pin) this.grid.scrollTop = 0;
+    this.holdPin();
+    this.drawNew();
     this.renderFoot();
+  }
+
+  selectTab(kind) {
+    if (kind !== this.kind) this.openView(sourceOf(kind), kind);
+  }
+
+  /** Write down which view is the last one. */
+  rememberView() {
+    const source = this.source();
+    this.keep({ last: { source, types: { ...this.prefs.last?.types, ...(this.type() ? { [source]: this.type() } : {}) } } });
+  }
+
+  // ---- the place in it ---------------------------------------------------------
+
+  keep(patch) {
+    this.prefs = known = { ...this.prefs, ...patch };
+    savePickerPrefs(this.prefs);
+  }
+
+  /** Each view of each source keeps its own place: the clips and the stills are
+   *  filed in different folders, and going to the other and back has to land
+   *  where you were. */
+  placeKey() {
+    const type = this.type();
+    return this.source() === "inputs" || this.source() === "renders" ? `${this.source()}:${type}` : this.source();
+  }
+
+  /** Is the grid at its very start, with the newest file on screen? */
+  atTop() {
+    return this.page === 0 && (this.grid?.scrollTop ?? 0) < 8;
+  }
+
+  /** Open where this view was last left. A remembered folder that has since been
+   *  renamed, emptied or deleted is not a place any more, so the fallback is the
+   *  whole source rather than an empty grid nobody asked for. */
+  openPlace() {
+    const place = this.prefs.places?.[this.placeKey()];
+    this.shelf = "all";
+    this.page = 0;
+    this.visibleCount = PAGE_SIZE;
+    this.pin = null;
+    this.newSince = place?.seen || 0;
+    this.sawTop = true;
+    if (!place) return;
+    const folder = place.folder;
+    if (folder === "fav" || (folder !== "all" && this.activeAssets().some((asset) =>
+      this.under(asset.subfolder, folder) && this.onView(asset)))) this.shelf = folder;
+    if (this.shelf !== folder || !place.anchor) return;
+    const rows = this.visible();
+    const found = rows.findIndex((asset) => asset.path === place.anchor);
+    // Gone since: the row it stood on is the nearest thing to where it was.
+    const at = found >= 0 ? found : Math.min(place.at, rows.length - 1);
+    if (at < 0) return;
+    this.page = Math.floor(at / PER_PAGE);
+    this.visibleCount = Math.ceil((at % PER_PAGE + 1) / PAGE_SIZE) * PAGE_SIZE;
+    this.pin = { path: rows[at].path, off: place.off };
+    this.sawTop = false;
+  }
+
+  /** Write down where this view stands. Under a search or a setup the grid is
+   *  not the folder, so the place it had before stands. */
+  leavePlace() {
+    if (!this.loaded || this.loadError || !this.gridRows) return;
+    if (this.atTop()) this.sawTop = true;
+    const key = this.placeKey();
+    const before = this.prefs.places?.[key];
+    let place = { folder: this.shelf, anchor: null, off: 0, at: 0, seen: this.newSince };
+    if (this.query || this.only) {
+      if (before?.folder === this.shelf) place = { ...before };
+      this.keep({ places: { ...this.prefs.places, [key]: place } });
+      return;
+    }
+    if (this.sawTop || !this.newSince) place.seen = this.newestTime();
+    if (!this.atTop()) {
+      const top = this.grid.scrollTop ?? 0;
+      const row = this.gridRows.findIndex((asset) => {
+        const cell = this.cells.get(asset.path);
+        return cell && (cell.offsetTop ?? 0) + (cell.offsetHeight ?? 0) > top;
+      });
+      const at = Math.max(row, 0);
+      const cell = this.gridRows[at] && this.cells.get(this.gridRows[at].path);
+      if (cell) {
+        place.anchor = this.gridRows[at].path;
+        place.off = Math.round((cell.offsetTop ?? 0) - top);
+        place.at = this.page * PER_PAGE + at;
+      }
+    }
+    this.keep({ places: { ...this.prefs.places, [key]: place } });
+  }
+
+  /** Put the grid back on the file it was left at. Called again as thumbnails
+   *  land, since each can change the height of what is above, until somebody
+   *  takes hold of the grid. */
+  holdPin() {
+    const cell = this.pin && this.cells.get(this.pin.path);
+    if (cell) this.grid.scrollTop = Math.max(0, (cell.offsetTop ?? 0) - this.pin.off);
+  }
+
+  newestTime() {
+    return this.visible().reduce((newest, asset) => Math.max(newest, asset.mtime ?? 0), 0);
+  }
+
+  /** The button over a grid opened below files that have landed since. */
+  drawNew() {
+    const count = this.newSince && !this.query && !this.only && (this.page > 0 || this.pin)
+      ? this.visible().filter((asset) => (asset.mtime ?? 0) > this.newSince).length : 0;
+    this.newButton.hidden = !count;
+    if (count) this.newButton.textContent = t("{count} new — show the newest", { count });
+  }
+
+  newest() {
+    this.pin = null;
+    this.sawTop = true;
+    this.page = 0;
+    this.visibleCount = PAGE_SIZE;
+    this.renderGrid();
+    this.grid.scrollTop = 0;
+    this.newButton.hidden = true;
   }
 
   // ---- shelves -------------------------------------------------------------
@@ -400,23 +709,12 @@ export class Picker {
     const favorites = this.isFav(asset.path)
       ? this.prefs.favorites.filter((p) => p !== asset.path)
       : [...this.prefs.favorites, asset.path];
-    this.prefs = { ...this.prefs, favorites };
-    savePickerPrefs(this.prefs);
+    this.keep({ favorites });
     this.renderShelves();
     // On the favorites shelf a star changes what is visible; anywhere else it
     // only changes the one cell.
     if (this.shelf === "fav") this.renderGrid();
     else this.refreshCell(asset);
-  }
-
-  /** The Meshes tab takes no upload and organizes nothing: a mesh arrives by
-   *  being built, and the move and delete routes act on the media roots, which
-   *  would leave the papers beside a moved GLB behind. */
-  hideFolderTools() {
-    this.uploadButton.style.display = "none";
-    this.organizeButton.style.display = "none";
-    this.revealButton.style.display = "none";
-    if (this.organize) this.setOrganize(false);
   }
 
   /** The listing the current tab is browsing. The one place that knows the
@@ -446,43 +744,13 @@ export class Picker {
     this.renderShelves();
     this.renderGrid();
     // Uploaded here is picked here, as far as there is room for it.
-    if (!this.organize) this.take(added.filter((asset) => asset.kind === this.kind));
+    if (!this.organize) this.take(added.filter((asset) => this.onView(asset)));
   }
 
   /** Which root the tab is browsing, as the server names it. */
   rootName() {
     return this.kind === "renders" ? "output"
       : this.kind === "refmods" || this.kind === "meshes" ? this.kind : "input";
-  }
-
-  /** Which root the tab is browsing. The shelf is remembered per root, not per
-   *  kind: the image and video tabs share a folder, so they share the place in
-   *  it they were left. */
-  rootKey() {
-    return this.rootKeyOf(this.kind);
-  }
-
-  rootKeyOf(kind) {
-    return kind === "renders" || kind === "refmods" || kind === "meshes" ? kind : "input";
-  }
-
-  /** Open where the picker was last left. A remembered folder that has since
-   *  been renamed, emptied out or deleted is not a place any more, so the
-   *  fallback is the whole folder rather than an empty grid nobody asked for. */
-  rememberedShelf() {
-    const shelf = this.prefs.lastShelf?.[this.rootKey()] ?? "all";
-    if (shelf === "all" || shelf === "fav") return shelf;
-    return this.folders().includes(shelf) ? shelf : "all";
-  }
-
-  /** Write the shelf down as the place to open on next time. Through the same
-   *  prefs file the stars go in, so it follows the ComfyUI user across browsers
-   *  rather than living in one machine's localStorage. */
-  rememberShelf() {
-    const key = this.rootKey();
-    if (this.prefs.lastShelf?.[key] === this.shelf) return;
-    this.prefs = { ...this.prefs, lastShelf: { ...this.prefs.lastShelf, [key]: this.shelf } };
-    savePickerPrefs(this.prefs);
   }
 
   /** Every place a file can live, as the disk has them.
@@ -507,10 +775,7 @@ export class Picker {
     return [...seen].sort((a, b) => a.localeCompare(b));
   }
 
-  /** The folders one step inside `parent` — "" is the root. The shelf row
-   *  shows a level at a time, not the whole tree flattened: an output folder
-   *  dated by day and cut by take has hundreds of leaves, and all of them at
-   *  once is a wall of chips with a gallery hiding behind it. */
+  /** The folders one step inside `parent` — "" is the root. */
   childFolders(parent) {
     const prefix = parent ? `${parent}/` : "";
     return this.folders().filter((folder) =>
@@ -518,8 +783,8 @@ export class Picker {
   }
 
   /** Is `subfolder` that folder or anywhere under it? Browsing a folder shows
-   *  everything it holds, however deep — the child chips narrow from there, so
-   *  no folder is ever an empty room with the files one level down. */
+   *  everything it holds, however deep — the tree narrows from there, so no
+   *  folder is ever an empty room with the files one level down. */
   under(subfolder, folder) {
     if (!folder) return true;
     const sub = subfolder || "";
@@ -534,36 +799,76 @@ export class Picker {
 
   setShelf(shelf) {
     this.shelf = shelf;
-    this.rememberShelf();
     this.page = 0;
     this.visibleCount = PAGE_SIZE;
+    this.pin = null;
+    this.menuOpen = false;
     this.renderShelves();
     this.renderGrid();
+    this.grid.scrollTop = 0;
+    this.sawTop = true;
+    this.leavePlace();
+    this.newButton.hidden = true;
+    this.dressSide();
+    if (this.organize) this.renderFoot();
   }
 
-  renderShelves() {
-    if (!this.loaded || this.loadError) {
-      this.shelfRow.style.display = "none";
-      return;
-    }
-    this.shelfRow.style.display = "";
-    if (!this.uploadButton.disabled && this.kind !== "renders" && this.kind !== "meshes") {
-      this.uploadButton.textContent = this.uploadLabel();
-    }
-    // The renders tab is not a kind, so it counts everything the output folder
-    // holds; an input tab counts only its own kind, because that is the slice
-    // its grid is showing.
-    const scoped = this.kind === "renders"
-      ? (this.options.only ? this.renders.filter((a) => a.kind === this.options.only) : this.renders)
-      : this.kind === "guides" ? this.assets.filter((a) => isGuide(a)
-                                 && (!this.options.only || a.kind === this.options.only))
-      : this.kind === "meshes" ? this.meshes
-      : this.assets.filter((a) => a.kind === this.kind);
-    const count = (test) => scoped.filter(test).length;
-    const here = this.here();
+  /** Beside the grid, or behind the button in the head: by choice, or because
+   *  the window is too narrow to have both. */
+  dressSide() {
+    const folded = this.narrow || !this.prefs.sidebar;
+    this.side.classList.toggle("over", folded);
+    this.side.hidden = !this.loaded || !!this.loadError || (folded && !this.menuOpen);
+    this.menuButton.hidden = !folded;
+    this.menuButton.setAttribute("aria-expanded", String(this.menuOpen));
+    this.menuLabel.textContent = this.shelf === "all" ? t("All folders")
+      : this.shelf === "fav" ? t("Favorites") : this.shelf.split("/").slice(-2).join(" / ");
+  }
 
-    // Any chip or crumb can be dropped on: dragging a cell onto a place moves
-    // the file there, and that is as true of the parent above as of a child.
+  fit() {
+    const width = this.modal?.clientWidth;
+    if (!width || (width < NARROW) === this.narrow) return;
+    this.narrow = width < NARROW;
+    this.renderShelves();
+  }
+
+  /** Fold the tree away or bring it back. A preference and not a state: it is
+   *  how much room somebody wants for the pictures, on every picker. */
+  foldSide() {
+    this.keep({ sidebar: !this.prefs.sidebar });
+    this.menuOpen = false;
+    this.renderShelves();
+    if (this.shotsRow) this.renderShots();
+  }
+
+  /** The tree. Each folder counts the files of the open view under it, however
+   *  deep. One that holds files, but none of this view, is left out: under
+   *  Videos the stills' folders are noise. An empty one stays, because it was
+   *  made to be filled. */
+  renderShelves() {
+    this.dressSide();
+    if (!this.loaded || this.loadError) return;
+    if (!this.uploadButton.disabled) this.uploadButton.textContent = this.uploadLabel();
+    const here = this.here();
+    const counts = new Map();
+    const holds = new Set();
+    let all = 0;
+    let stars = 0;
+    for (const asset of this.activeAssets()) {
+      const shown = this.onView(asset);
+      if (shown && !this.derived(asset)) all += 1;
+      if (shown && this.isFav(asset.path)) stars += 1;
+      const parts = asset.subfolder ? asset.subfolder.split("/") : [];
+      for (let i = 1; i <= parts.length; i++) {
+        const folder = parts.slice(0, i).join("/");
+        holds.add(folder);
+        if (shown) counts.set(folder, (counts.get(folder) ?? 0) + 1);
+      }
+    }
+    const folders = this.folders().filter((folder) =>
+      counts.has(folder) || !holds.has(folder) || folder === here);
+    // Any row can be dropped on: dragging a cell onto a place moves the file
+    // there.
     const droppable = (node, target) => {
       node.addEventListener("dragover", (event) => {
         if (!this.dragging) return;
@@ -578,82 +883,33 @@ export class Picker {
       });
       return node;
     };
-
-    const chip = ({ key, label, title, iconName, n, deep, drops = true }) => {
-      const node = el("button", {
-        class: "mmc-shelf",
-        "aria-selected": this.shelf === key,
-        title: title || label,
-      }, [
-        ...(iconName ? [icon(iconName, 13)] : []),
-        ...(label ? [el("span", { class: "mmc-shelf-name", text: label })] : []),
-        ...(n ? [el("span", { class: "mmc-shelf-n", text: String(n) })] : []),
-        // A chip that has folders of its own says so, so the row reads as a
-        // way in rather than a flat list of filters.
-        ...(deep ? [chevron("mmc-shelf-into")] : []),
-      ]);
-      node.addEventListener("click", () => this.setShelf(key));
-      return drops ? droppable(node, key) : node;
-    };
-
-    // The trail: where you are, and every step back out. Always present, so
-    // leaving a folder is one click however deep it goes.
-    const crumbs = el("div", { class: "mmc-crumbs" });
-    const crumb = (key, label, current) => {
-      const node = el("button", {
-        class: "mmc-crumb", "aria-selected": current, title: label,
-        onclick: () => this.setShelf(key),
-      }, [el("span", { text: label })]);
-      return droppable(node, key);
-    };
-    crumbs.appendChild(crumb("all", t("All"), this.shelf === "all"));
-    const parts = here ? here.split("/") : [];
-    parts.forEach((part, i) => {
-      crumbs.appendChild(chevron("mmc-crumb-sep"));
-      crumbs.appendChild(crumb(parts.slice(0, i + 1).join("/"), part, i === parts.length - 1));
-    });
-
-    // One line, scrolled sideways when it needs to be: the row keeps its
-    // height no matter how many folders a level holds, and the gallery keeps
-    // the rest of the modal.
-    const strip = el("div", { class: "mmc-shelf-strip" });
-    if (!here) {
-      strip.appendChild(chip({
-        key: "fav", label: "", title: t("favorites"), iconName: "star",
-        n: count((a) => this.isFav(a.path)), drops: false,
-      }));
-    }
-    for (const folder of this.childFolders(here)) {
-      strip.appendChild(chip({
-        key: folder, label: folder.slice(here ? here.length + 1 : 0), title: folder, iconName: "folder",
-        n: count((a) => this.under(a.subfolder, folder)),
-        deep: this.childFolders(folder).length > 0,
-      }));
-    }
-    strip.addEventListener("scroll", () => this.markStripEdges(strip));
-    // A trackpad swipes sideways on its own; a wheel only ever sends deltaY,
-    // and without this the row is unreachable for anyone using one.
-    strip.addEventListener("wheel", (event) => {
-      if (event.deltaX || !event.deltaY) return;
-      event.preventDefault();
-      strip.scrollLeft += event.deltaY;
-    }, { passive: false });
-
-    // Folders on the mesh shelf are made in a file manager, if at all: the
+    const fold = this.prefs.sidebar ? t("Fold the folders away") : t("Keep the folders open");
+    // Folders under the meshes are made in a file manager, if at all: the
     // folder routes act on the media roots.
-    const drop = this.kind === "meshes" ? null : this.emptyShelfChip(here);
-    this.shelfRow.replaceChildren(crumbs, strip, ...(this.kind === "meshes" ? [] : [this.newShelfChip(here)]),
-                                  ...(drop ? [drop] : []));
-    requestAnimationFrame(() => this.markStripEdges(strip));
-  }
-
-  /** Fade the end the row runs past, and only that end — a strip that fits
-   *  shows no fade at all, so the cue always means "there is more". */
-  markStripEdges(strip) {
-    if (!strip.isConnected) return;
-    const slack = strip.scrollWidth - strip.clientWidth;
-    strip.classList.toggle("more-l", strip.scrollLeft > 2);
-    strip.classList.toggle("more-r", slack > 2 && strip.scrollLeft < slack - 2);
+    const fixed = this.kind === "meshes";
+    const list = this.side.querySelector(".mmc-gal-tree");
+    const top = list?.scrollTop ?? 0;
+    const tree = folderTree({
+      shelves: [
+        { key: "all", label: t("All folders"), iconName: "gallery", n: all },
+        { key: "fav", label: t("Favorites"), iconName: "star", n: stars, drops: false },
+      ],
+      folders, counts, at: this.shelf, here, unfolded: this.unfolded,
+      pick: (key) => this.setShelf(key), redraw: () => this.renderShelves(), dress: droppable,
+    });
+    const drop = fixed ? null : this.emptyShelfChip(here);
+    this.side.replaceChildren(
+      el("div", { class: "mmc-gal-side-head" }, [
+        el("span", { text: t("Folders") }),
+        ...(fixed ? [] : [this.newShelfChip(here)]),
+        ...(this.narrow ? [] : [el("button", {
+          class: "mmc-gal-fold", title: fold, "aria-label": fold, onclick: () => this.foldSide(),
+        }, [icon("panel", 16)])]),
+      ]),
+      tree,
+      ...(drop ? [drop] : []),
+    );
+    tree.scrollTop = top;
   }
 
   /** The trailing "+" that flips into a name field. A new shelf is the folder:
@@ -663,8 +919,7 @@ export class Picker {
    *  is how a shelf came to outlive its directory (#40). Making it now costs one
    *  round trip and means the row is never showing a place that is not there.
    *
-   *  It lands inside the folder being browsed, so the row makes the tree it
-   *  navigates. */
+   *  It lands inside the folder being browsed. */
   newShelfChip(parent = "") {
     const add = el("button", { class: "mmc-shelf mmc-shelf-new", text: "+", title: t("New shelf") });
     add.addEventListener("click", () => {
@@ -694,8 +949,7 @@ export class Picker {
    *  removable from where they made it. Full ones are a file manager's job —
    *  the server refuses those, and this does not offer them.
    *
-   *  Asks once, the way Delete does: the press is irreversible and it sits at
-   *  the end of a row you click along. */
+   *  Asks once, the way Delete does: the press is irreversible. */
   emptyShelfChip(here) {
     if (!here) return null;
     if (this.childFolders(here).length) return null;
@@ -779,7 +1033,11 @@ export class Picker {
       try {
         const path = await moveAsset(asset.path, target);
         const rename = (p) => (p === asset.path ? path : p);
-        this.prefs = { ...this.prefs, favorites: this.prefs.favorites.map(rename) };
+        // The places held by it go along too, or the next opening looks for it
+        // where it was.
+        this.prefs = { ...this.prefs, favorites: this.prefs.favorites.map(rename),
+          places: Object.fromEntries(Object.entries(this.prefs.places ?? {})
+            .map(([key, place]) => [key, { ...place, anchor: rename(place.anchor) }])) };
         if (this.settings.has(asset.path)) {
           this.settings.set(path, this.settings.get(asset.path));
           this.settings.delete(asset.path);
@@ -792,7 +1050,7 @@ export class Picker {
         failures.push(t("{name}: {error}", { name: asset.name, error: error.message }));
       }
     }
-    savePickerPrefs(this.prefs);
+    this.keep({});
     await this.load({ force: true });
     this.renderFoot();
     if (failures.length) {
@@ -907,7 +1165,7 @@ export class Picker {
         failures.push(t("{name}: {error}", { name: asset.name, error: error.message }));
       }
     }
-    savePickerPrefs(this.prefs);
+    this.keep({});
     await this.load({ force: true });
     this.renderFoot();
     if (failures.length) {
@@ -916,34 +1174,20 @@ export class Picker {
     }
   }
 
+  /** Files the pack wrote for itself: the `_plates` composites. "All" leaves
+   *  them out. A sheet is made *of* the grid's pictures, and a folder of them
+   *  mixed back in offers every old sheet as a panel for the next one. They stay
+   *  reachable in their own folder. */
+  derived(asset) {
+    return (asset.subfolder || "").startsWith("_");
+  }
+
   visible() {
-    // "All" leaves out the derived shelves — the `_plates` composites the
-    // picker itself writes. A sheet is made *of* the grid's pictures, and a
-    // folder of them mixed back in offers every old sheet as a panel for the
-    // next one. They stay reachable on their own shelf.
-    const onShelf = this.shelf === "all"
-      ? (asset) => !(asset.subfolder || "").split("/")[0].startsWith("_")
+    const onShelf = this.shelf === "all" ? (asset) => !this.derived(asset)
       : this.shelf === "fav" ? (asset) => this.isFav(asset.path)
         : (asset) => this.under(asset.subfolder, this.shelf);
-    // "renders" is a tab and not a kind, so it shows every kind the output
-    // folder holds — a still and the clip it seeded are both renders. Unless
-    // the caller is replacing one file with another, where anything but that
-    // kind is a pick it would have to refuse.
-    const only = this.options.only;
-    // The guide tab stays the bench's folder with `only` set — a pre-stage asks
-    // for still tracings, not for every picture in the input folder.
-    const onKind = only && this.kind === "guides" ? (asset) => isGuide(asset) && asset.kind === only
-      : only ? (asset) => asset.kind === only
-      : this.kind === "renders" ? () => true
-      // Mods are a place too, and every one is a reference of its own kind.
-      : this.kind === "refmods" ? () => true
-      : this.kind === "meshes" ? () => true
-      // The guide tab is a place, not a kind: everything the bench has traced,
-      // clips and stills, and nothing else in the input folder.
-      : this.kind === "guides" ? isGuide
-      : (asset) => asset.kind === this.kind;
     const rows = this.activeAssets().filter((asset) =>
-      onKind(asset) && onShelf(asset)
+      this.onView(asset) && onShelf(asset)
       && (!this.only || madeWith(asset)?.setup.key === this.only.key)
       && this.matches(asset));
     // A shot's working file is shown under the render it went into, wherever
@@ -1093,6 +1337,7 @@ export class Picker {
     this.observer = null;
     this.cells.clear();
     this.grid.replaceChildren();
+    this.gridRows = [];
     this.pages = 1;
     this.renderPager();
     if (!this.loaded) {
@@ -1111,12 +1356,17 @@ export class Picker {
         text: this.query
           ? (this.kind === "renders"
               ? t("No renders matching “{query}”.", { query: this.query })
+              : this.kind === "inputs" ? t("No files matching “{query}”.", { query: this.query })
               : t("No {kind} files matching “{query}”.", { kind: t(this.kind), query: this.query }))
           : this.kind === "refmods"
             ? t("No RefMods yet — import a .safetensors and they join the cast, or save "
               + "a cast member's pictures from their card.")
           : this.kind === "meshes" && this.shelf === "all"
             ? t("No meshes yet. Build one in Image to 3D and it is kept here.")
+          : this.shelf === "all" && this.kind === "renders" && this.renders.length
+            ? (this.renderType === "image" ? t("No stills here yet.") : t("No videos here yet."))
+          : this.kind === "inputs"
+            ? t("Nothing in the input folder yet — upload a file.")
           : this.shelf === "fav"
             ? t("No favorites yet — hover a file and hit the star.")
             : this.shelf !== "all"
@@ -1142,8 +1392,11 @@ export class Picker {
     if (page === this.page || page < 0 || page >= this.pages) return;
     this.page = page;
     this.visibleCount = PAGE_SIZE;
+    this.pin = null;
     this.renderGrid();
     this.grid.scrollTop = 0;
+    this.leavePlace();
+    this.drawNew();
   }
 
   /** The page numbers worth a button: first, last, and the current page's
@@ -1186,11 +1439,25 @@ export class Picker {
    *  their thumbnails are never re-fetched. */
   appendCells(from) {
     const to = Math.min(this.visibleCount, this.gridRows.length);
+    if (from === 0) this.day = null;
+    // The filler that closed the last line would now stand in the middle of one.
+    this.tail?.remove();
+    // Newest first is the media folders' order alone; the mods and the meshes
+    // are not a diary.
+    const dated = this.source() === "renders" || this.source() === "inputs";
     for (const asset of this.gridRows.slice(from, to)) {
+      const day = dated && asset.mtime ? dayLabel(asset.mtime) : null;
+      if (day && day !== this.day) {
+        if (this.day) this.grid.appendChild(el("i", { class: "mmc-gal-fill" }));
+        this.grid.appendChild(el("h3", { class: "mmc-gal-day", text: day }));
+        this.day = day;
+      }
       const cell = this.cell(asset);
       this.cells.set(asset.path, cell);
       this.grid.appendChild(cell);
     }
+    this.tail = el("i", { class: "mmc-gal-fill" });
+    this.grid.appendChild(this.tail);
     this.wantMade(this.gridRows.slice(from, to));
     this.renderShots();
     if (to >= this.gridRows.length) {
@@ -1235,9 +1502,12 @@ export class Picker {
       if (!this.gridRows.some((row) => row.path === asset.path)) this.cells.set(asset.path, cell);
       return cell;
     }));
+    this.shotsRow.appendChild(el("i", { class: "mmc-gal-fill" }));
     let last = home;
     while (last.nextElementSibling?.classList.contains("mmc-cell")
            && last.nextElementSibling.offsetTop === home.offsetTop) last = last.nextElementSibling;
+    // The filler belongs to the line it closes.
+    if (last.nextElementSibling?.classList.contains("mmc-gal-fill")) last = last.nextElementSibling;
     last.after(this.shotsRow);
   }
 
@@ -1284,7 +1554,7 @@ export class Picker {
     // A div rather than a button: the segment badge is itself a button, and a
     // button inside a button is not something the DOM is willing to lay out.
     const cell = el("div", {
-      class: "mmc-cell",
+      class: `mmc-cell${asset.mod || asset.kind === "mesh" ? " named" : ""}`,
       role: "button",
       tabindex: "0",
       "aria-selected": chosen,
@@ -1321,6 +1591,12 @@ export class Picker {
       },
     });
 
+    this.shape(cell, asset, SHAPES.get(shapeKey(asset)) ?? GUESS[asset.kind] ?? 1);
+    if (this.newSince && (asset.mtime ?? 0) > this.newSince) {
+      cell.classList.add("new");
+      cell.appendChild(el("i", { class: "mmc-gal-dot", title: t("New since you last looked") }));
+    }
+
     // Which route shows this file is `api.stillUrl`'s to know — the same
     // question the preset library's cards ask, answered in one place.
     const framing = this.settings.get(asset.path)?.crop ?? null;
@@ -1339,6 +1615,13 @@ export class Picker {
     if (still) {
       // Filenames reach the DOM only as attributes/text, never as markup.
       const thumb = el("img", { src: held?.url ?? still, loading: "lazy", alt: asset.name });
+      thumb.addEventListener("load", () => {
+        if (!thumb.naturalWidth || !thumb.naturalHeight) return;
+        const ratio = thumb.naturalWidth / thumb.naturalHeight;
+        // A framed or cut cell is that picture's shape for now, not the file's.
+        if (!framing && !held?.url) SHAPES.set(shapeKey(asset), ratio);
+        if (this.shape(cell, asset, ratio) && this.pin) this.holdPin();
+      });
       // A clip the decoder cannot open answers 404, and the cell falls back to
       // the same icon tile audio uses rather than showing a broken image.
       if (asset.kind === "video") {
@@ -1352,9 +1635,15 @@ export class Picker {
       cell.appendChild(thumb);
     } else {
       // A mesh kept without its papers has no picture to be shown by.
-      cell.appendChild(this.fallback(asset, asset.kind === "mesh" ? "cube" : "audio"));
+      const tile = this.fallback(asset, asset.kind === "mesh" ? "cube" : "audio");
+      cell.appendChild(tile);
+      if (asset.kind === "audio") this.wave(tile, asset);
     }
 
+    // Told apart from a still at a glance, which nothing about a first frame is.
+    if (asset.kind === "video" && !asset.mod) {
+      cell.appendChild(el("div", { class: "mmc-gal-play" }, [icon("play", 11)]));
+    }
     cell.appendChild(el("div", { class: "mmc-check" }));
     // Paired: this picture is a panel of the connected sheet, and the number is
     // where it sits — the same numbering the sheet editor and the card use.
@@ -1454,12 +1743,48 @@ export class Picker {
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("text/plain", asset.path);
       this.modal.classList.add("dragging");
+      // Folded away, the places to drop it are too.
+      if (this.side.hidden) { this.menuOpen = this.menuForDrag = true; this.dressSide(); }
     });
     cell.addEventListener("dragend", () => {
       this.dragging = null;
       this.modal.classList.remove("dragging");
+      if (this.menuForDrag) { this.menuOpen = this.menuForDrag = false; this.dressSide(); }
     });
     return cell;
+  }
+
+  /** Give a cell its file's shape. -> whether that changed anything. */
+  shape(cell, asset, ratio) {
+    const next = shapeOf(ratio).toFixed(3);
+    if (cell.style.getPropertyValue("--mmc-ar") === next) return false;
+    cell.style.setProperty("--mmc-ar", next);
+    return true;
+  }
+
+  /** The sound itself on an audio cell, over the icon that stands in for it.
+   *  Asked for as the cell comes into view and one file at a time: the server
+   *  decodes a file whole the first time, and a folder of albums is not decoded
+   *  because somebody opened it. */
+  wave(tile, asset) {
+    this.waves ??= new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        this.waves.unobserve(entry.target);
+        const job = entry.target.mmcWave;
+        this.waveQueue = (this.waveQueue ?? Promise.resolve()).then(() => job?.());
+      }
+    }, { root: this.grid });
+    tile.mmcWave = async () => {
+      if (this.closed || !tile.isConnected) return;
+      const data = await peaks(asset.path);
+      if (!data?.length || this.closed || !tile.isConnected) return;
+      const canvas = el("canvas", { class: "mmc-gal-wave", "aria-hidden": "true" });
+      tile.querySelector("svg")?.remove();
+      tile.insertBefore(canvas, tile.firstChild);
+      draw(canvas, data, getComputedStyle(canvas).color);
+    };
+    this.waves.observe(tile);
   }
 
   /** The icon tile a cell shows when there is no picture to show: every audio
@@ -1579,6 +1904,11 @@ export class Picker {
   warn(message, { ms = 4000, quiet = false } = {}) {
     this.slots.textContent = message;
     this.slots.classList.toggle("full", !quiet);
+    // Browsing has no foot, and still has things to be told.
+    if (this.options.viewOnly && !this.organize) {
+      this.foot.replaceChildren(this.slots);
+      this.foot.style.display = "";
+    }
     clearTimeout(this.warnTimer);
     this.warnTimer = setTimeout(() => this.renderFoot(), ms);
   }
@@ -1650,7 +1980,8 @@ export class Picker {
    *  sheet of references), and only on the tabs pictures live on. */
   sheetsPossible() {
     if (!this.plate || this.organize || this.options.viewOnly) return false;
-    return this.kind === "image" || this.kind === "renders";
+    return this.kind === "image" || this.kind === "inputs"
+      || (this.kind === "renders" && this.renderKinds().includes("image"));
   }
 
   /** The images selected, in click order. Renders count: a character you
@@ -2264,6 +2595,19 @@ export class Picker {
     this.renderFoot();
   }
 
+  /** The bucket the counter reads. A view of one kind counts that kind. A
+   *  view of several has no bucket of its own, so it counts where the last pick
+   *  went — and before there is one, what the opener is mostly after. */
+  bucket() {
+    if (this.kind === "refmods") return "image";
+    if (this.kind === "renders" && this.renderType !== "all") return this.renderType;
+    if (this.kind !== "renders" && this.kind !== "inputs") return this.kind;
+    const last = this.selected.at(-1);
+    if (last) return this.targetKind(last);
+    return this.kind === "renders" ? (this.options.rendersBucket ?? "video")
+      : this.options.kinds.find((kind) => MEDIA.includes(kind));
+  }
+
   renderFoot() {
     clearTimeout(this.warnTimer);
     clearTimeout(this.armTimer);
@@ -2332,7 +2676,7 @@ export class Picker {
       this.addButton,
     ];
     // Every picture in sight, for an opener that wants a folder of them. Clips
-    // are left out: the renders tab holds both, and a set is one or the other.
+    // are left out: "all" holds both, and a set is one or the other.
     const pictures = this.options.bulk ? this.visible().filter((asset) => asset.kind === "image") : [];
     if (pictures.length) {
       const all = pictures.every((asset) => this.selected.some((a) => a.path === asset.path));
@@ -2368,7 +2712,7 @@ export class Picker {
       this.slots.textContent = this.selected.length ? t("1 selected") : t("Pick one");
       this.slots.classList.remove("full");
     } else if (!this.options.capacity
-        || this.options.capacity(this.options.rendersBucket ?? this.kind).max === Infinity) {
+        || this.options.capacity(this.bucket()).max === Infinity) {
       // Nothing to fill, so nothing is reported as filling it: a caller with no
       // buckets gets a count. "0 / ∞ slots filled" would be a control pretending
       // to be a limit.
@@ -2377,17 +2721,12 @@ export class Picker {
         : t("Pick as many as you like");
       this.slots.classList.remove("full");
     } else {
-      // The renders tab has no bucket of its own — a picked render is a video
-      // and counts where a video counts.
-      // Unless the opener only takes pictures: a pre-stage's renders tab is
-      // counted in stills, the one kind it can attach.
-      const bucket = this.kind === "renders" ? (this.options.rendersBucket ?? "video")
-        : this.kind === "refmods" ? "image" : this.kind;
+      const bucket = this.bucket();
       const { used, max } = this.options.capacity(bucket);
       const filled = used + this.claimed(bucket);
       // A clip taken for its sound alone is not in this tab's bucket, so it is
       // reported against the one it does land in rather than silently omitted.
-      const elsewhere = this.selected.length - this.claimed(bucket);
+      const elsewhere = bucket === "audio" ? 0 : this.claimed("audio");
       const audio = this.options.capacity("audio");
       this.slots.textContent = t("{filled} / {max} slots filled", { filled, max })
         + (elsewhere ? t(" · {used} / {max} audio", { used: audio.used + this.claimed("audio"), max: audio.max }) : "");
@@ -2531,6 +2870,12 @@ export class Picker {
   }
 
   close(result) {
+    // Written before anything is taken down: the place is read off the grid.
+    this.leavePlace();
+    // Which view is "last" is whichever was chosen, browsed or picked from. One
+    // that was only opened on because the slot takes nothing else, and then
+    // cancelled, leaves it alone.
+    if (this.loaded && !this.moved && (this.options.viewOnly || result?.length)) this.rememberView();
     this.closed = true;
     clearTimeout(this.warnTimer);
     clearTimeout(this.armTimer);
@@ -2543,6 +2888,7 @@ export class Picker {
     this.cutUrls.clear();
     this.resize?.disconnect();
     this.observer?.disconnect();
+    this.waves?.disconnect();
     this.unmount();
     this.resolve(result);
   }

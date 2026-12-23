@@ -162,10 +162,87 @@ out.full = await laid([
   picks.label = find("mmc-all").textContent;
   p.renders = [{ path: "x.png", name: "x", kind: "image", subfolder: "", mtime: 1 },
                { path: "y.mp4", name: "y", kind: "video", subfolder: "", mtime: 1 }];
-  p.kind = "renders"; p.shelf = "all"; p.selected = []; p.renderGrid();
+  p.openView("renders", "image"); p.renderGrid();
   find("mmc-all").listeners.click[0]();
   picks.mixed = paths(p);
   out.picks = picks;
+}
+
+// Where it was left. Three pages of clips and a few stills, in folders of their
+// own, with one picker closed and the next opened from another caller.
+{
+  const { savePickerPrefs } = await import("./web/creator/api.js");
+  savePickerPrefs({ favorites: [] });
+  const settle = async () => { for (let n = 0; n < 10; n++) await new Promise((done) => setTimeout(done, 0)); };
+  const clip = (n) => ({ path: `v/${n}.mp4 [output]`, name: `${n}.mp4`, kind: "video", subfolder: "v", mtime: 1000 + n });
+  const still = (n) => ({ path: `s/${n}.png [output]`, name: `${n}.png`, kind: "image", subfolder: "s", mtime: 500 + n });
+  const newestFirst = (rows) => rows.sort((a, b) => b.mtime - a.mtime);
+  let disk = newestFirst([...Array.from({ length: 600 }, (_, n) => clip(n)), still(1), still(2)]);
+  // The listing is stubbed empty, so the disk is handed over the way load does.
+  const open = async (options) => {
+    document.body.children.length = 0;
+    const picker = new Picker(options, () => {});
+    picker.mount();
+    await settle();
+    picker.renders = disk;
+    picker.assets = [{ path: "in.png", name: "in.png", kind: "image", subfolder: "", mtime: 5 }];
+    picker.openPlace(); picker.renderHead(); picker.renderShelves(); picker.renderGrid(); picker.drawNew();
+    return picker;
+  };
+  const gallery = { kinds: ["renders", "image", "video", "audio"], kind: "renders", viewOnly: true };
+  const at = (picker) => [picker.source(), picker.type(), picker.shelf, picker.page];
+  const place = {};
+  let p = await open(gallery);
+  place.first = at(p);
+  place.types = [p.types("renders"), p.types("inputs")];
+  place.onlyClips = p.visible().every((a) => a.kind === "video");
+  p.setShelf("v"); p.setPage(1);
+  const held = p.gridRows[0].path;
+  p.openView("renders", "image");
+  place.stills = [...at(p), p.visible().length];
+  p.setShelf("s");
+  p.openView("renders", "video");
+  place.back = at(p);
+  p.close(null);
+  // 300 renders later that file is a page further on.
+  disk = newestFirst([...Array.from({ length: 300 }, (_, n) => clip(600 + n)), ...disk]);
+  p = await open(gallery);
+  place.reopened = [...at(p), p.gridRows.some((a) => a.path === held), p.pin?.path === held];
+  place.fresh = [p.newButton.hidden, p.newButton.textContent];
+  p.newest();
+  place.newest = [p.page, p.newButton.hidden];
+  p.setPage(2);
+  p.close(null);
+  // A search is not a place.
+  p = await open(gallery);
+  p.query = "nothing"; p.renderGrid(); p.close(null);
+  p = await open(gallery);
+  place.searched = p.page;
+  p.close(null);
+  // Attaching opens where the gallery was, on what the slot takes.
+  p = await open({ kinds: ["image", "video", "audio", "renders"], kind: "image" });
+  place.attach = at(p).slice(0, 2); p.close(null);
+  p = await open({ kinds: ["image", "video", "audio", "renders"], kind: "image", asked: true });
+  place.asked = at(p).slice(0, 3); p.close(null);
+  p = await open({ kinds: ["image", "video", "audio", "renders"], kind: "audio", asked: true });
+  place.sound = at(p).slice(0, 2); p.close(null);
+  p = await open({ kinds: ["image", "renders"], kind: "image", single: true });
+  place.stillSlot = [...at(p).slice(0, 2), p.types("renders")]; p.close(null);
+  // ...and being made to look elsewhere does not move "last".
+  p = await open(gallery);
+  place.kept = at(p).slice(0, 2);
+  p.foldSide();
+  place.folded = [p.side.hidden, p.menuButton.hidden];
+  p.close(null);
+  p = await open(gallery);
+  place.stillFolded = [p.side.hidden, p.menuButton.hidden];
+  p.close(null);
+  // A folder deleted since is not a place.
+  disk = [still(1)];
+  p = await open(gallery);
+  place.gone = [p.shelf, p.page];
+  p.close(null);
+  out.place = place;
 }
 console.log(JSON.stringify(out));
 """
@@ -174,7 +251,7 @@ with layout.pack(skip=("atlas",)) as target:
     got = layout.in_pack(SCRIPT, target)
 
 check("a caller with no buckets mounts at all", got["lane"]["ok"], True)
-check("...on the tabs it asked for", got["lane"]["tabs"], ["Audio", "Video"])
+check("...on the source it asked for", got["lane"]["tabs"], ["Inputs"])
 # The readout counts rather than prices. "0 / Infinity slots filled" is the
 # failure this is guarding against as much as the throw is.
 check("...and the readout invites a pick instead of naming a maximum",
@@ -210,6 +287,29 @@ check("a single pick stays single", picks["single"], "e")
 check("Select all is only for who asked for it", picks["noButton"], True)
 check("Select all takes the open folder", (picks["shelf"], picks["label"]), ("abc", "Select none"))
 check("...and leaves clips out of a set of pictures", picks["mixed"], "x")
+
+# ---- where it was left -------------------------------------------------------
+
+place = got["place"]
+check("the gallery opens on the clips, not on everything", place["first"], ["renders", "video", "all", 0])
+check("...and nothing but clips is there", place["onlyClips"], True)
+check("each source is cut into its own types", place["types"],
+      [["video", "image", "all"], ["image", "video", "audio", "all"]])
+check("the stills have a place of their own", place["stills"], ["renders", "image", "all", 0, 2])
+check("going back lands where the clips were left", place["back"], ["renders", "video", "v", 1])
+check("reopened, it is on the page that file is on now", place["reopened"],
+      ["renders", "video", "v", 2, True, True])
+check("...and says how many landed in front of it", place["fresh"], [False, "300 new — show the newest"])
+check("...which is a press away", place["newest"], [0, True])
+check("a search is not a place", place["searched"], 2)
+check("attaching opens where you last were", place["attach"], ["renders", "video"])
+check("a button that names a kind gets it, in the source last used", place["asked"], ["renders", "image", "s"])
+check("...or where that kind is", place["sound"], ["inputs", "audio"])
+check("a slot for a picture is offered no clips", place["stillSlot"], ["renders", "image", ["image"]])
+check("...and leaves the last view alone", place["kept"], ["renders", "video"])
+check("the folders fold into a menu", place["folded"], [True, False])
+check("...and stay folded", place["stillFolded"], [True, False])
+check("a folder that is gone is not opened on", place["gone"], ["all", 0])
 
 # ---- and what the lane does with the picks -----------------------------------
 

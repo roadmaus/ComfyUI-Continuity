@@ -408,7 +408,7 @@ maps, each opening at full size.
 The finished GLB lands in `output/continuity/meshes/`, beside your renders,
 with what it was made from kept next to it (the cut-out, the camera, the
 settings). **Open mesh** in the bar lists that shelf in the picker, the same
-picker as everywhere with a **Meshes** tab, and puts a mesh back on the stage
+gallery as everywhere with **Meshes** beside Renders, and puts a mesh back on the stage
 with its picture at its camera and its settings in the drawer, ready to be
 built again. A GLB with nothing kept beside it still opens, without a picture.
 
@@ -995,7 +995,7 @@ darker"* replaces that shot; a new shot after an earlier one cuts the strip
 there, as edit-and-resend cuts the transcript. A clip asked for with no
 "next" starts a new film of one shot. The strip's seam widths, restore and
 one-pass mode are the timeline's own controls; the finished clip's file
-carries the whole piece in its metadata, and the picker's Renders tab is
+carries the whole piece in its metadata, and the gallery's Renders is
 where it goes back onto a node.
 
 The room's handles are `pic-N`, `clip-N` and `snd-N` — a namespace apart
@@ -1139,6 +1139,43 @@ sidecar metadata sits beside each file (CiviMeta, Civitai Helper,
 ComfyUI-Lora-Manager formats all read). Per-LoRA strength, trigger words
 prefixed at compile time and shown under the chips, versions grouped per
 model, favourites, and saved stacks. Strengths you set are remembered.
+
+Folders, favourites and recently used files are down the left, and fold away
+into a button. The manager reopens on the folder and the card you left it on.
+**Checkpoints** shows diffusion models, checkpoints, text encoders and VAEs the
+same way.
+
+### Clearing out models
+
+**Organize** (the checklist button beside the search) lists every file of the
+folder, for LoRAs and for each kind of checkpoint. It shows how often a file was
+used, when last, when it was added and its size. Press a heading to sort by it;
+**No use found** keeps only the files without a use.
+
+Click to mark, Shift-click for a run. **Mark all** passes over what is starred
+or in use, meaning named by the piece you opened the manager from or picked in
+the settings. **Delete** first says how many files and sidecars go and how much
+space that is, and deletes on the second press. Files are deleted from disk, not
+moved to a trash.
+
+**Archive** puts files away instead. They move with their sidecars to a
+`continuity_archive` folder beside the model folder they were in (for a LoRA,
+usually `models/continuity_archive/loras`), so ComfyUI no longer lists them.
+**Archived** shows them, with **Restore** to put them back where they were, or
+**Delete**. Stars and the strengths you set come back with a restored LoRA. On
+the same disk archiving frees no space; you can move the archive folder's
+contents to another drive yourself, but they are only listed while they are there.
+
+Sidecars are the previews, galleries and metadata files other tools leave next
+to a model. Only those named after the marked file go. A sidecar shared by two
+formats of one model stays until both are deleted. ComfyUI-Lora-Manager's
+central example-image folder is left alone.
+
+Uses are counted from this version on, for every workflow you run, not just
+Continuity's. The first time you open Organize it also reads the renders still in
+your output folder. Renders you deleted, or saved elsewhere or without metadata,
+cannot be counted, so *no use found* does not prove a file was never used. Other
+saved workflows are not checked either.
 
 Card labels use the existing metadata title and base-model/version subtitle by
 default, including the shared title for a group of versions. To avoid inherited

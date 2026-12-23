@@ -5,14 +5,9 @@ export const css = `
 /* Wider cells than the asset grid: a card carries a name, a base model, trigger
    words and, once active, three controls. */
 .mmc-lora-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
-/* Which folder under models/loras is being browsed. A native select: the list
-   is as deep as the user's collection and the browser's own scrolling popup
-   handles a hundred entries better than anything built here would. */
-.mmc-folder {
-  flex: none; max-width: calc(260px * var(--mmc-type)); height: calc(40px * var(--mmc-type)); border-radius: calc(12px * var(--mmc-round));
-  background: var(--mmc-surface); border: 1px solid var(--mmc-line); color: var(--mmc-text);
-  padding: 0 10px; font-size: calc(13px * var(--mmc-type)); font-family: inherit; cursor: pointer; outline: none;
-}
+/* The tabs are the head's only control, so the close button keeps its corner. */
+.mmc-models .mmc-modal-head .mmc-close { margin-left: auto; }
+.mmc-models .mmc-modal-bar { flex-wrap: wrap; padding: 14px 20px; }
 /* Sits after the last card and spans the grid: how many are still unrendered
    while scrolling, and what the server left out when it stops. */
 .mmc-grid-note {

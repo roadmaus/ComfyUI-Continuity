@@ -171,16 +171,15 @@ const out = {};
 
   // The folder picker still decides what is on screen; grouping happens inside
   // whatever it sent.
-  const picker = find("mmc-folder");
-  picker.value = "chars";
-  fire(picker, "change", { target: picker });
+  const go = (label) => click(all("mmc-gal-folder").find(
+    (node) => find("mmc-gal-folder-name", node).textContent === label));
+  go("chars");
   await settle();
   out.scoped = { cards: cards().length, pills: pills("lena").length };
 
   // Back to everything: the scope is remembered across openings, and the cases
   // below want the whole collection.
-  picker.value = "";
-  fire(picker, "change", { target: picker });
+  go("All folders");
   await settle();
 }
 

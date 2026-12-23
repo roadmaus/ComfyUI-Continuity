@@ -19,18 +19,24 @@ Type `@` anywhere in the prompt. The menu lists what is already attached
 first, then the cast, the cast library, piece references and your input
 folder. Picking a file that isn't attached yet attaches it.
 
-The rail buttons open the same library as a full picker: a tab per kind,
-search, shelves, favourites and upload, plus a **Renders** tab over your
-output folder, so a clip you just made can go straight back in as a reference. Click
-one file and Shift-click another to pick everything between them, as far as there
-are slots.
+The rail buttons open the gallery. **Renders** and **Inputs** choose where to
+look, and the row beside them which type: videos, stills or images, audio, or
+all of them. Click one file and Shift-click another to pick everything between
+them, as far as there are slots.
 
-A shelf is a folder on disk and nothing else. The "+" makes the directory,
-dragging a thumbnail onto a chip moves the file into it, and the row shows what
-is actually there, so a folder you delete from a terminal is gone from the
-picker on the next listing. An empty one you made by mistake has a *Remove
-shelf* at the end of the row; a folder with anything in it is a file manager's
-job.
+It opens where you last were, on any node: the same source, type and folder, at
+the file you had scrolled to. Each type keeps its own folder and place, so
+switching between stills and videos does not lose either. When renders have
+landed since, a button offers the newest. The rail's image, video and audio
+buttons open their own type, in whichever of Renders and Inputs you used last.
+
+The folders are down the left. The panel button folds them away, and the same
+list then opens from a button in the bar. A folder is a directory on disk and
+nothing else: the "+" makes one, dragging a thumbnail onto one moves the file
+there, and one you delete from a terminal is gone on the next listing. An empty
+one you made by mistake has a *Remove shelf* under the list; a folder with
+anything in it is a file manager's job. **Organize** marks several files to
+move, download or delete.
 
 ![Two references cited in a prompt](img/mentions.png)
 

@@ -357,7 +357,7 @@ const found = (cls) => {
 out.picker = {
   tabs: found("mmc-tab").map((n) => n.textContent),
   cells: found("mmc-cell-mod").map((n) => n.textContent),
-  upload: found("mmc-upload").map((n) => [n.style.display, n.textContent]),
+  upload: found("mmc-upload").map((n) => [n.style.display || null, n.textContent]),
   organize: found("mmc-organize").map((n) => n.style.display),
 };
 console.log(JSON.stringify(out));
@@ -532,7 +532,7 @@ check("sent as words, the sentence says so and the blob carries the choice",
       got["wordsTab"],
       {"sentence": "When MiniMax H3 renders @anna it gets their description only.", "blob": {"h3": {"send": "words"}}})
 
-check("the picker has a RefMod tab", got["picker"]["tabs"], ["Image", "RefMod"])
+check("the picker has a RefMod tab", got["picker"]["tabs"], ["Inputs", "RefMod"])
 check("...whose cells say what a mod costs, and whose it is when not H3's", got["picker"]["cells"],
       ["compressed · 64 tokens", "full · 768 tokens", "Flux 2 · compressed · 1024 tokens"])
 check("...with an import in the upload slot and nothing to organize",

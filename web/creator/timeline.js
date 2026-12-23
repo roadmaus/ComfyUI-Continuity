@@ -450,7 +450,7 @@ export class TimelineBody {
       // View-only: a timeline's references live on its segments, so a pick from
       // here would have no card to land on. The Creator attaches; this browses.
       onGallery: () => openPicker({
-        kinds: ["renders"],
+        kinds: ["renders", "image", "video", "audio"],
         kind: "renders",
         viewOnly: true,
         home: this.settingsHome(),
@@ -1158,7 +1158,7 @@ export class TimelineBody {
         tool("Gallery", "gallery",
              t("Browse and organize finished renders and pre-stage stills"),
              () => openPicker({
-               kinds: ["renders"], kind: "renders", viewOnly: true,
+               kinds: ["renders", "image", "video", "audio"], kind: "renders", viewOnly: true,
                home: this.settingsHome(),
                capacity: () => ({ used: 0, max: 0, filesLeft: 0 }),
              })),
@@ -1198,6 +1198,7 @@ export class TimelineBody {
     const chosen = await openPicker({
       kinds: [kind, "renders", "refmods"],
       kind,
+      asked: true,
       capacity: () => ({ used: 0, max: S.refCaps(this.timeline).files, filesLeft: S.refCaps(this.timeline).files }),
       // `sheet` off, as on the modal's pool picker: the pool serves many
       // segments, so loose pictures stay loose and Connect builds a sheet.

@@ -143,10 +143,23 @@ export async function deleteAsset(filename) {
 
 // ---- picker preferences -----------------------------------------------------
 //
-// Favorites and the folder each root was last left in. Stored per ComfyUI user
-// via the userdata API, so they follow the user across browsers; localStorage is
-// the fallback for frontends without it. One object:
-// {favorites: [path], lastShelf: {input, renders}}.
+// Favorites, and where the picker was last left. Stored per ComfyUI user via the
+// userdata API, so they follow the user across browsers and are one answer for
+// every node and workflow; localStorage is the fallback for frontends without
+// it. One object:
+//
+//   {favorites: [path],
+//    places: {"renders:video": {folder, anchor, off, at, seen}, ...},
+//    last: {source, types: {source: type}},
+//    sidebar: true}
+//
+// A place is one view of one source, because finished clips and stills are filed
+// in different folders and one shared folder would be empty in half the views.
+// It is held by a *file* and not a page number: renders land at the front, so
+// page three is a different page three after every one of them. `at` is the row
+// it stood on, for when that file has been moved or deleted since, and `seen` is
+// the newest file that had been looked at. `lastShelf` was one folder per root;
+// it is read as the starting folder of that root's views and never written.
 //
 // Shelves are *not* here, and used to be: `folders` and `renderFolders` held the
 // names typed into the picker's "+", and the directory caught up with them the
@@ -168,18 +181,45 @@ const LEGACY_PREFS_KEY = "mmc-picker-prefs";
 let prefsCache = null;
 
 const names = (value) => (Array.isArray(value) ? value.filter((p) => typeof p === "string") : []);
-const shelfName = (value) => (typeof value === "string" ? value : "all");
+const PLACE_KEYS = {
+  input: ["inputs:image", "inputs:video", "inputs:audio", "inputs:all"],
+  renders: ["renders:video", "renders:image", "renders:all"],
+};
+const number = (value) => (Number.isFinite(value) ? value : 0);
+
+/** One remembered place, or null for something that is not one. */
+function place(raw) {
+  if (typeof raw?.folder !== "string") return null;
+  return {
+    folder: raw.folder,
+    anchor: typeof raw.anchor === "string" ? raw.anchor : null,
+    off: number(raw.off),
+    at: number(raw.at),
+    seen: number(raw.seen),
+  };
+}
 
 function normalizePrefs(raw) {
+  const places = {};
+  for (const [root, keys] of Object.entries(PLACE_KEYS)) {
+    const folder = raw?.lastShelf?.[root];
+    if (typeof folder === "string" && folder !== "all") {
+      for (const key of keys) places[key] = place({ folder });
+    }
+  }
+  for (const [key, value] of Object.entries(raw?.places ?? {})) {
+    const kept = place(value);
+    if (kept) places[key] = kept;
+  }
+  const types = Object.fromEntries(Object.entries(raw?.last?.types ?? {})
+    .filter(([, type]) => typeof type === "string"));
   return {
     favorites: names(raw?.favorites),
-    // Where the picker was last left, one per root. The picker checks the
-    // folder is still there before opening on it — a remembered place can be
-    // renamed or emptied between sessions.
-    lastShelf: {
-      input: shelfName(raw?.lastShelf?.input),
-      renders: shelfName(raw?.lastShelf?.renders),
-    },
+    // The picker checks a remembered folder is still there before opening on
+    // it: a place can be renamed or emptied between sessions.
+    places,
+    last: typeof raw?.last?.source === "string" ? { source: raw.last.source, types } : null,
+    sidebar: raw?.sidebar !== false,
   };
 }
 
@@ -226,10 +266,12 @@ export async function clearPickerPrefs() {
  *  say what it is about to remove. */
 export async function pickerPrefsHeld() {
   const prefs = await loadPickerPrefs();
-  // Remembered folders are records too: an empty star list must not disable
-  // the only control that clears where the picker was left.
+  // Remembered places are records too: an empty star list must not disable the
+  // only control that clears where the picker was left. A view left at the top
+  // of everything holds nothing anybody would miss.
   return prefs.favorites.length
-    + Object.values(prefs.lastShelf).filter((shelf) => shelf !== "all").length;
+    + Object.values(prefs.places).filter((held) => held.folder !== "all" || held.anchor).length
+    + (prefs.last ? 1 : 0) + (prefs.sidebar ? 0 : 1);
 }
 
 // ---- settings ---------------------------------------------------------------
@@ -546,15 +588,55 @@ export function weightsKnown(kind) {
  * @returns {Promise<{loras: object[], missing: string[],
  *                    folders: {path: string, count: number}[]}>}
  */
-export async function listLorasNamed(names) {
+export async function listLorasNamed(names, kind = "loras") {
   if (!names.length) return { loras: [], missing: [], folders: [] };
   const response = await api.fetchApi("/continuity/loras_named", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ names }),
+    body: JSON.stringify({ names, kind }),
   });
   if (!response.ok) throw new Error(t("LoRA listing failed ({status})", { status: response.status }));
   return await response.json();
+}
+
+// ---- organizing model files ------------------------------------------------
+
+/**
+ * Every file in one model folder, with how often it was rendered with. No cap
+ * and no sidecars: `creator/routes/organize.py` says why.
+ *
+ * @returns {Promise<{files: {name: string, size: number, mtime: number, count: number, last: number}[],
+ *                    since: number, reading: {done: number, total: number}|null}>}
+ */
+export async function listOrganize(kind) {
+  const response = await api.fetchApi(`/continuity/organize?${new URLSearchParams({ kind })}`);
+  if (!response.ok) throw new Error(t("Model listing failed ({status})", { status: response.status }));
+  return await response.json();
+}
+
+async function organize(path, kind, names, archived) {
+  const response = await api.fetchApi(`/continuity/organize/${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ kind, names, archived }),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || t("delete failed ({status})", { status: response.status }));
+  return body;
+}
+
+/** What deleting these would take: `{files, sidecars, bytes}`. Changes nothing. */
+export const planDelete = (kind, names, archived = false) => organize("plan", kind, names, archived);
+
+/** Delete them from disk with their sidecars, or move them into the archive or
+ *  (`archived`) back out of it, and drop every listing that is wrong by then.
+ *  `what` is "delete" or "archive". -> `{done: [name], sidecars, bytes, failed: [{name, error}]}` */
+export async function clearModels(what, kind, names, archived = false) {
+  const body = await organize(what, kind, names, archived);
+  if (kind === "loras") loraCache.clear();
+  weightsCache.clear();
+  modelsCache = null;
+  return body;
 }
 
 // ---- LoRA manager preferences -----------------------------------------------
@@ -570,7 +652,12 @@ export async function listLorasNamed(names) {
 // open at once — the asset picker and this — and the second to write would
 // clobber the first's half of a shared object.
 //
+// `folder` is the shelf or folder the LoRA grid was left on. `place` is the rest
+// of where the window was: the file at the top of each view, the checkpoints
+// tab's kind and folder, and whether the folders are kept open beside the grid.
+//
 // {folder, favorites: [name],
+//  place: {kind, folders: {[kind]: folder}, tops: {[view]: name}, sidebar},
 //  used: {[name]: {strength, on: [word], custom: [word], modes: {[family]: [id]}, at}}}
 //
 // `on` is what was in the prompt and `custom` is the vocabulary you have added
@@ -673,8 +760,21 @@ function normalizeGuide(raw) {
   return { role: typeof raw?.role === "string" ? raw.role : "", files };
 }
 
+const texts = (raw) => Object.fromEntries(
+  Object.entries(raw && typeof raw === "object" ? raw : {}).filter(([, value]) => typeof value === "string"));
+
+function normalizeLoraPlace(raw) {
+  return {
+    kind: typeof raw?.kind === "string" ? raw.kind : "",
+    folders: texts(raw?.folders),
+    tops: texts(raw?.tops),
+    sidebar: raw?.sidebar !== false,
+  };
+}
+
 function normalizeLoraPrefs(raw) {
   return {
+    place: normalizeLoraPlace(raw?.place),
     folder: typeof raw?.folder === "string" ? raw.folder : "",
     favorites: names(raw?.favorites),
     used: normalizeUsed(raw?.used),
@@ -714,6 +814,10 @@ export async function loadLoraPrefs() {
 }
 
 export function saveLoraPrefs(prefs) {
+  return storeLoraPrefs({ ...prefs, place: loraPlace() });
+}
+
+function storeLoraPrefs(prefs) {
   loraPrefsCache = normalizeLoraPrefs(prefs);
   const body = JSON.stringify(loraPrefsCache);
   try { localStorage.setItem(LORA_PREFS_KEY, body); } catch { /* quota; userdata still tries */ }
@@ -721,6 +825,43 @@ export function saveLoraPrefs(prefs) {
   // instant, and losing one write is recoverable in a way a blocked click is not.
   try { api.storeUserData(LORA_PREFS_FILE, loraPrefsCache, { stringify: true }); } catch { /* offline */ }
   return loraPrefsCache;
+}
+
+/** Where the manager's window was left, and a change to it. Written on its own
+ *  because the LoRA grid and the checkpoints pane are open at the same time and
+ *  each holds a copy of the rest: `saveLoraPrefs` leaves `place` alone. */
+export const loraPlace = () => loraPrefsCache?.place ?? normalizeLoraPlace(null);
+
+export function keepLoraPlace(patch) {
+  if (!loraPrefsCache) return;
+  storeLoraPrefs({ ...loraPrefsCache, place: { ...loraPrefsCache.place, ...patch } });
+}
+
+/** Remember which file was at the top of one view, or that it was at its top. */
+export function keepLoraTop(view, name) {
+  if (name === undefined) return;
+  const { [view]: held, ...rest } = loraPlace().tops;
+  if ((held ?? null) === name) return;
+  // The view left last goes last, and the oldest fall off the front.
+  keepLoraPlace({ tops: Object.fromEntries([...Object.entries(rest), ...(name ? [[view, name]] : [])].slice(-100)) });
+}
+
+/** Drop every note on LoRA files that are gone from disk. The stacks in other
+ *  pieces are theirs, and say so themselves when a file is missing. */
+export function forgetLoraFiles(gone) {
+  if (!loraPrefsCache) return null;
+  const left = (name) => !gone.includes(name);
+  const keep = (map) => Object.fromEntries(Object.entries(map).filter(([, name]) => left(name)));
+  const prefs = loraPrefsCache;
+  return storeLoraPrefs({
+    ...prefs,
+    favorites: prefs.favorites.filter(left),
+    used: Object.fromEntries(Object.entries(prefs.used).filter(([name]) => left(name))),
+    pinned: keep(prefs.pinned),
+    wears: Object.fromEntries(Object.entries(prefs.wears)
+      .map(([family, list]) => [family, list.filter((entry) => left(entry.name))])),
+    guide: { ...prefs.guide, files: keep(prefs.guide.files) },
+  });
 }
 
 /** Forget the LoRA manager's stars, its pins, and everything it remembers about

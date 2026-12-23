@@ -51,14 +51,19 @@ const DICTIONARIES = { ja, ko, zh, "zh-TW": zh };
  *  Read per call rather than cached: the setting can change under a running
  *  page, and everything this pack draws is rebuilt often enough to follow. */
 function dictionary() {
-  let locale;
+  const spoken = locale();
+  return DICTIONARIES[spoken] ?? DICTIONARIES[spoken.split("-")[0]] ?? null;
+}
+
+/** The locale tag itself, for what the browser words on its own: a date. */
+export function locale() {
+  let set;
   try {
-    locale = globalThis.app?.extensionManager?.setting?.get?.("Comfy.Locale");
+    set = globalThis.app?.extensionManager?.setting?.get?.("Comfy.Locale");
   } catch {
-    locale = null;
+    set = null;
   }
-  locale ||= (typeof navigator !== "undefined" && navigator.language) || "en";
-  return DICTIONARIES[locale] ?? DICTIONARIES[locale.split("-")[0]] ?? null;
+  return set || (typeof navigator !== "undefined" && navigator.language) || "en";
 }
 
 /** The language the UI is in, as a model is told to write it, or "" for

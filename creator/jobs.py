@@ -59,6 +59,8 @@ import uuid
 
 from server import PromptServer
 
+from . import usage
+
 log = logging.getLogger(__name__)
 
 # What a saved workflow would name, if one could hold this node — none can, since
@@ -177,6 +179,8 @@ async def enqueue(prompt, client_id=None):
     server.number += 1
     extra_data = {"client_id": client_id} if client_id else {}
     server.prompt_queue.put((number, prompt_id, prompt, extra_data, valid[2], {}))
+    # This road does not pass ComfyUI's own prompt handlers.
+    usage.queued(prompt)
     return prompt_id
 
 

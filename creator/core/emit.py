@@ -62,7 +62,7 @@ import json
 from comfy_api.latest import io
 from comfy_execution.graph_utils import GraphBuilder
 
-from .. import canvas, guide as guides, media, outputs, settings
+from .. import canvas, guide as guides, media, outputs, settings, usage
 
 PASS_FRAMES_NODE = "MiniMaxH3PassFrames"
 PASS_AUDIO_NODE = "MiniMaxH3PassAudio"
@@ -771,4 +771,8 @@ def expanded(graph):
     the part that failed.
     """
     ends = [node.out(0) for node in graph.nodes.values() if node.class_type in ENDS]
-    return io.NodeOutput(*ends, expand=graph.finalize())
+    finished = graph.finalize()
+    # Here because this is the one place that sees every file a render loads,
+    # with the muted and the spare already gone. See `usage`.
+    usage.rendered(finished)
+    return io.NodeOutput(*ends, expand=finished)

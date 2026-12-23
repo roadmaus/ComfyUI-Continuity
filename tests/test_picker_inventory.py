@@ -36,10 +36,16 @@ for (const fixture of [
   { favorites: [], input: "all", renders: "all", plate: null, view: "simple", count: 1 },
   { favorites: ["a.png [input]"], input: "references", renders: "renders", plate: "1", view: "full", count: 5 },
   { favorites: [], input: "all", renders: "all", plate: null, view: null, count: 0 },
+  // A place held by a file deep in All, the view last open and a folded sidebar.
+  { favorites: [], input: "all", renders: "all", anchor: "a.mp4 [output]", plate: null, view: null, count: 1 },
+  { favorites: [], input: "all", renders: "all", last: { source: "renders", types: {} }, sidebar: false,
+    plate: null, view: null, count: 2 },
 ]) {
   await row.remove();
   prefs.savePickerPrefs({ favorites: fixture.favorites,
-    lastShelf: { input: fixture.input, renders: fixture.renders } });
+    places: { "inputs:image": { folder: fixture.input },
+              "renders:video": { folder: fixture.renders, anchor: fixture.anchor } },
+    last: fixture.last, sidebar: fixture.sidebar });
   if (fixture.plate !== null) localStorage.setItem("mmc.fullscreen.plate", fixture.plate);
   if (fixture.view !== null) localStorage.setItem("mmc.fullscreen.view", fixture.view);
   localStorage.setItem("unrelated-preference", "preserve me");
@@ -54,9 +60,16 @@ for (const fixture of [
   assert.equal(localStorage.getItem("unrelated-preference"), "preserve me");
   cases++;
 }
+// What an older pack stored: one folder per root, read as where its views start.
+prefs.savePickerPrefs({ favorites: [], lastShelf: { input: "refs", renders: "all" } });
+const old = await prefs.loadPickerPrefs();
+assert.deepEqual(Object.keys(old.places).sort(),
+  ["inputs:all", "inputs:audio", "inputs:image", "inputs:video"]);
+assert.equal(old.places["inputs:video"].folder, "refs");
+await row.remove();
 console.log(JSON.stringify({ cases }));
 '''
 
 with layout.pack(skip=["atlas"]) as target:
     result = layout.in_pack(DOM + SCRIPT, target)
-check("preferences can be counted and cleared independently", result["cases"], 6)
+check("preferences can be counted and cleared independently", result["cases"], 8)

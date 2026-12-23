@@ -12,7 +12,7 @@
 // parameters, the precision its tensors are stored at, whether a VAE or text
 // encoder is bundled.
 //
-// Read-only in the manager's tab: a checkpoint is a field of the weights panel,
+// Nothing is picked in the manager's tab: a checkpoint is a field of the weights panel,
 // and which field depends on the family and the route, which the panel knows
 // and the manager does not. Opened from a field (`use`), each card and the
 // sheet get a button that picks the file for it.
@@ -20,8 +20,11 @@
 // No chunking, unlike the LoRA grid: a checkpoint folder is tens of files, not
 // thousands, and the server caps a listing at the same MAX_LORAS anyway.
 
-import { el, ICONS, svg, fileFace, releaseVideo, mountOverlay } from "./dom.js";
-import { listWeights, weightsKnown, loraPreviewUrl } from "./api.js";
+import { el, ICONS, svg, icon, fileFace, releaseVideo, mountOverlay } from "./dom.js";
+import { listWeights, weightsKnown, loraPreviewUrl, loadLoraPrefs, loraPlace, keepLoraPlace,
+         keepLoraTop } from "./api.js";
+import { FolderSide, folderList, topOf } from "./foldertree.js";
+import { OrganizePane } from "./organize.js";
 import { openLoraDetail } from "./loradetail.js";
 import { openChoicePopover } from "./pills.js";
 import { t } from "./i18n.js";
@@ -64,9 +67,16 @@ export function weightSubline(row) {
  * @param {boolean} [options.fixed]   hide the folder-kind picker: a window
  *        opened for one field browses that field's folder only
  * @param {{current: string, label: string, onUse: (name: string) => void}} [options.use]
+ * @param {() => Set<string>} [options.inUse]  the files Organize should warn about
+ * @param {() => void} [options.onOrganize]    Organize was turned on or off
  */
 export class WeightsPane {
-  constructor({ kind = WEIGHT_KINDS[0].kind, fixed = false, use = null } = {}) {
+  constructor({ kind = WEIGHT_KINDS[0].kind, fixed = false, use = null,
+                inUse = () => new Set(), onOrganize = null } = {}) {
+    this.inUse = inUse;
+    this.onOrganize = onOrganize;
+    this.organize = null;
+    this.cards = new Map();
     this.kind = kind;
     this.fixed = fixed;
     this.use = use;
@@ -79,35 +89,115 @@ export class WeightsPane {
   }
 
   mount() {
-    this.kindPicker = el("select", {
-      class: "mmc-folder",
-      title: t("Which model folder the grid shows."),
-      onchange: (event) => { this.kind = event.target.value; this.folder = ""; this.load(); },
-    }, [...WEIGHT_KINDS, ...(WEIGHT_KINDS.some((entry) => entry.kind === this.kind)
-      ? [] : [{ kind: this.kind, label: this.kind }])]
-      .map((entry) => el("option", { value: entry.kind, text: t(entry.label) })));
-    this.kindPicker.value = this.kind;
-    this.folderPicker = el("select", {
-      class: "mmc-folder",
-      title: t("Narrow the grid to one folder."),
-      onchange: (event) => { this.folder = event.target.value; this.load(); },
+    this.kindPicker = el("div", { class: "mmc-gal-types", role: "group" });
+    this.side = new FolderSide({
+      open: () => loraPlace().sidebar, keep: (sidebar) => keepLoraPlace({ sidebar }),
+      pick: (folder) => this.setFolder(folder),
     });
     this.search = el("input", {
       class: "mmc-search", type: "search", placeholder: t("Search models..."),
-      oninput: (event) => { this.query = event.target.value.toLowerCase(); this.renderGrid(); },
+      oninput: (event) => {
+        this.query = event.target.value.toLowerCase();
+        if (this.organize) this.organize.show({ query: this.query });
+        else this.renderGrid();
+      },
     });
     this.grid = el("div", { class: "mmc-grid mmc-lora-grid" });
     this.element = el("div", { class: "mmc-weights-panel" }, [
       el("div", { class: "mmc-modal-bar" }, [
         this.fixed ? null : this.kindPicker,
-        this.folderPicker,
+        this.side.button,
         this.search,
-        el("button", { class: "mmc-ghost", text: t("Rescan"), onclick: () => this.load({ force: true }) }),
+        this.fixed ? null : this.organizeButton = el("button", {
+          class: "mmc-organize mmc-gal-icon", "aria-pressed": false, "aria-label": t("Organize"),
+          title: t("See how often each file is used, and delete several at once"),
+          onclick: () => this.setOrganize(!this.organize),
+        }, [icon("check", 17)]),
+        el("button", { class: "mmc-ghost", text: t("Rescan"), onclick: () => this.rescan() }),
       ]),
-      this.grid,
+      el("div", { class: "mmc-gal-body" }, [
+        this.side.side,
+        this.main = el("div", { class: "mmc-gal-main" }, [this.grid]),
+      ]),
     ]);
-    this.load();
+    this.side.watch(this.element);
+    this.start();
     return this.element;
+  }
+
+  /** The tab reopens on the kind, the folder and the card it was left on. A
+   *  window opened for one field starts at the top instead, where the file that
+   *  field holds is. */
+  async start() {
+    await loadLoraPrefs();
+    if (this.gone) return;
+    if (!this.fixed) {
+      const { kind, folders } = loraPlace();
+      if (WEIGHT_KINDS.some((entry) => entry.kind === kind)) this.kind = kind;
+      this.folder = folders[this.kind] ?? "";
+    }
+    this.load();
+  }
+
+  setKind(kind) {
+    if (kind === this.kind) return;
+    this.leaveGrid();
+    this.kind = kind;
+    this.folder = loraPlace().folders[kind] ?? "";
+    keepLoraPlace({ kind });
+    if (this.organize) {
+      this.organize.dispose();
+      this.openOrganize();
+    }
+    this.load();
+  }
+
+  setFolder(folder) {
+    this.leaveGrid();
+    this.folder = folder;
+    if (!this.fixed) keepLoraPlace({ folders: { ...loraPlace().folders, [this.kind]: folder } });
+    this.organize?.show({ view: (name) => this.inFolder(name) });
+    this.load();
+  }
+
+  inFolder(name) { return !this.folder || name.startsWith(`${this.folder}/`); }
+
+  leaveGrid() {
+    if (this.fixed || this.organize || !this.loaded || this.query) return;
+    keepLoraTop(`${this.kind}:${this.folder}`, topOf(this.grid, this.cards));
+  }
+
+  rescan() {
+    if (!this.organize) return this.load({ force: true });
+    clearTimeout(this.organize.poll);
+    this.organize.load();
+  }
+
+  openOrganize() {
+    this.organize = new OrganizePane({
+      kind: this.kind, inUse: this.inUse,
+      // Read again for the folder counts beside the list.
+      onGone: () => this.load({ force: true }),
+      onDone: () => this.setOrganize(false),
+    });
+    this.organize.show({ view: (name) => this.inFolder(name), query: this.query });
+    this.main.replaceChildren(this.organize.element);
+  }
+
+  setOrganize(on) {
+    if (on === !!this.organize) return;
+    if (on) {
+      this.leaveGrid();
+      this.releaseVideos();
+      this.openOrganize();
+    } else {
+      this.organize.dispose();
+      this.organize = null;
+      this.main.replaceChildren(this.grid);
+      this.load();
+    }
+    this.organizeButton.setAttribute("aria-pressed", String(on));
+    this.onOrganize?.();
   }
 
   focus() { this.search?.focus(); }
@@ -115,6 +205,7 @@ export class WeightsPane {
   async load({ force = false } = {}) {
     const kind = this.kind;
     const folder = this.folder;
+    this.renderKinds();
     this.loaded = false;
     this.renderGrid();
     let body;
@@ -125,7 +216,7 @@ export class WeightsPane {
       body = { rows: [], folders: [] };
       this.error = error.message;
     }
-    if (kind !== this.kind || folder !== this.folder || !this.element?.isConnected) return;
+    if (this.gone || kind !== this.kind || folder !== this.folder) return;
     this.rows = body.rows ?? [];
     this.folders = body.folders ?? [];
     this.truncated = !!body.truncated;
@@ -133,16 +224,24 @@ export class WeightsPane {
     this.loaded = true;
     this.renderFolders();
     this.renderGrid();
+    if (this.fixed || this.organize || this.query) return;
+    this.cards.get(loraPlace().tops[`${kind}:${folder}`])?.scrollIntoView({ block: "start" });
   }
 
   renderFolders() {
-    const folders = this.folders.length ? this.folders : [{ path: "", count: 0 }];
-    this.folderPicker.replaceChildren(...folders.map((entry) => el("option", {
-      value: entry.path, text: `${entry.path || t("All folders")} (${entry.count})`,
+    // One folder is no choice; the tree would only repeat the count.
+    const list = folderList(this.folders, this.folder);
+    this.side.show(list.folders.length ? {
+      ...list, at: this.folder,
+      shelves: [{ key: "", label: t("All folders"), iconName: "gallery", n: list.counts.get("") }],
+    } : null);
+  }
+
+  renderKinds() {
+    this.kindPicker.replaceChildren(...WEIGHT_KINDS.map(({ kind, label }) => el("button", {
+      class: "mmc-gal-type", "aria-pressed": kind === this.kind, text: t(label),
+      onclick: () => this.setKind(kind),
     })));
-    this.folderPicker.value = this.folder;
-    // One folder is no choice; the picker would only repeat the count.
-    this.folderPicker.style.display = folders.length > 1 ? "" : "none";
   }
 
   visible() {
@@ -158,7 +257,8 @@ export class WeightsPane {
   }
 
   renderGrid() {
-    if (!this.grid) return;
+    // Out of the page while organizing; read again on the way back.
+    if (!this.grid || this.organize) return;
     if (!this.loaded) return this.message(t("Loading…"));
     if (this.error) return this.message(t("Could not read {kind}: {error}", { kind: kindLabel(this.kind), error: this.error }));
     const rows = this.visible();
@@ -173,7 +273,8 @@ export class WeightsPane {
     const ordered = current
       ? [...rows.filter((row) => row.name === current), ...rows.filter((row) => row.name !== current)]
       : rows;
-    this.grid.replaceChildren(...ordered.map((row) => this.card(row)),
+    this.cards = new Map(ordered.map((row) => [row.name, this.card(row)]));
+    this.grid.replaceChildren(...this.cards.values(),
       ...(this.truncated ? [el("div", {
         class: "mmc-grid-note",
         text: t("Only the {shown} most recent of {matched} here were listed — try a narrower folder.",
@@ -238,7 +339,13 @@ export class WeightsPane {
     return el("div", { class: "mmc-lora", "aria-selected": chosen }, [art, body]);
   }
 
-  dispose() { this.releaseVideos(); }
+  dispose() {
+    this.leaveGrid();
+    this.gone = true;
+    this.organize?.dispose();
+    this.side.dispose();
+    this.releaseVideos();
+  }
 }
 
 /**
@@ -263,7 +370,7 @@ export function openWeightsBrowser({ kind, title, current = "", onPick }) {
         onUse: (name) => { close(); onPick(name); },
       },
     });
-    const modal = el("div", { class: "mmc-modal" }, [
+    const modal = el("div", { class: "mmc-modal mmc-gal mmc-models" }, [
       el("div", { class: "mmc-modal-head" }, [
         el("button", { class: "mmc-tab", "aria-selected": true, text: title }),
         el("button", { class: "mmc-close", text: "✕", onclick: () => close() }),

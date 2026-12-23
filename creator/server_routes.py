@@ -498,7 +498,7 @@ async def list_weights(request):
     return web.json_response(body)
 
 
-def _collect_named(names):
+def _collect_named(names, kind="loras"):
     """The rows for an explicit list of names, in the order asked for.
 
     The folder listing above is newest-first and capped, which is the right
@@ -511,11 +511,11 @@ def _collect_named(names):
     the day it was starred and the day the shelf is opened, and a shelf that
     quietly showed nine of ten would be lying about which ten.
     """
-    known = set(_lora_names())
+    known = set(_names(kind))
     rows = []
     missing = []
     for name in names:
-        path = folder_paths.get_full_path("loras", name) if name in known else None
+        path = _full_path(kind, name) if name in known else None
         if path is None:
             missing.append(name)
             continue
@@ -532,8 +532,12 @@ async def loras_named(request):
     body = await request.json()
     raw = body.get("names")
     names = [str(name) for name in raw][:MAX_LORAS] if isinstance(raw, list) else []
+    # `kind` is Organize describing the checkpoints it is showing.
+    kind = body.get("kind") or "loras"
+    if not isinstance(kind, str) or kind not in _kinds():
+        return web.json_response({"error": "no such model folder"}, status=404)
     loop = asyncio.get_running_loop()
-    return web.json_response(await loop.run_in_executor(None, _collect_named, names))
+    return web.json_response(await loop.run_in_executor(None, _collect_named, names, kind))
 
 
 def _lora_path(request):

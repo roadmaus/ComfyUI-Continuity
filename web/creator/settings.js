@@ -356,7 +356,7 @@ const STORED = [
     id: "picker",
     group: "This browser",
     name: "Picker stars and folders",
-    note: "Starred files, the folder each picker tab opens on, and how large the "
+    note: "Starred files, where each view of the picker was left, and how large the "
         + "fullscreen editor draws a take. No file is touched.",
     held: (kept) => kept.picker ?? 0,
     remove: async () => { await clearPickerPrefs(); forgetLayout(); },

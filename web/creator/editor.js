@@ -690,6 +690,7 @@ export class CreatorEditor {
       kinds: edit ? ["image", "renders"] : ["image", "video", "audio", "renders", "refmods"],
       aspect: this.pickerAspect(),
       kind,
+      asked: true,
       capacity: (k) => S.capacity(this.state, k, this.piece, sheet),
       cardSeconds: this.cardSeconds(),
       // A plain attachment seeds as the sheet of one it already is. Its own
@@ -925,7 +926,7 @@ export class CreatorEditor {
    *  image or Add video, whose picker has a renders tab. */
   openGallery() {
     return openPicker({
-      kinds: ["renders"], kind: "renders", viewOnly: true,
+      kinds: ["renders", "image", "video", "audio"], kind: "renders", viewOnly: true,
       home: this.settingsHome(),
       capacity: () => ({ used: 0, max: 0, filesLeft: 0 }),
     });

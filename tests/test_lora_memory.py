@@ -140,6 +140,12 @@ const add = (base) => { click(find("mmc-lora-art", card(base))); };
 const rangeIn = (node) => node.querySelectorAll("input").find((n) => n.attrs.type === "range");
 const tab = (label) => all("mmc-tab").find((node) => node.textContent === label);
 
+// The folders beside the grid: the row that is pressed, and pressing one.
+const pressed = () => find("mmc-gal-folder-name", all("mmc-gal-folder").find(
+  (node) => node.attrs["aria-pressed"] === "true"))?.textContent ?? null;
+const go = (label) => click(all("mmc-gal-folder").find(
+  (node) => find("mmc-gal-folder-name", node).textContent === label));
+
 const out = {};
 
 // ---- 1. what a LoRA was set to comes back -----------------------------------
@@ -202,7 +208,7 @@ const out = {};
   // where the file is, and no other scope is guaranteed to hold it.
   await open({ loras: [], assets: [] }, { reveal: "chars/lena.safetensors" });
   out.revealed = {
-    scope: find("mmc-folder").value,
+    scope: pressed(),
     marked: all("mmc-lora-found").length,
     which: find("mmc-lora-name", all("mmc-lora-found")[0])?.textContent ?? null,
   };
@@ -215,9 +221,7 @@ const out = {};
   click(find("mmc-lora-star", card("lena")));
   await settle();
   globalThis.__calls.length = 0;
-  const picker = find("mmc-folder");
-  picker.value = ":favorites";
-  fire(picker, "change", { target: picker });
+  go("Favorites");
   await settle();
   out.shelf = {
     // By name: the one route a listing cap cannot hide a starred file behind.

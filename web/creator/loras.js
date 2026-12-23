@@ -12,12 +12,15 @@
 // both labels along with showcase images, trigger words and settings.
 //
 // A real collection is hundreds or thousands of files, so the grid never holds
-// all of them: a folder picker narrows what the server even walks, and what
-// comes back is appended a screenful at a time as you scroll.
+// all of them: the folders beside it narrow what the server even walks, and what
+// comes back is appended a screenful at a time as you scroll. Organize puts the
+// whole folder in a list instead, to see what is used and delete what is not
+// (`organize.js`).
 //
 // Three things outlive the window, in `api.loadLoraPrefs`. The scope it was last
-// left in, so it opens where you were. Which files are starred, which is the
-// only way back to a LoRA in a folder too large to list. And what you last had
+// left in and the card it was scrolled to, so it opens where you were. Which
+// files are starred, which is the only way back to a LoRA in a folder too large
+// to list. And what you last had
 // each LoRA set to — the strength you settled on and the trigger words you kept
 // — because that is the part that took the trying, and it used to be thrown away
 // the moment the LoRA left the stack.
@@ -27,9 +30,11 @@
 // a set of sections, and a LoRA stack is one of its sections; a second store for
 // the same data would be a second set of those answers to keep in step.
 
-import { el, ICONS, svg, drawFrame, releaseVideo, mountOverlay } from "./dom.js";
+import { el, ICONS, svg, icon, drawFrame, releaseVideo, mountOverlay } from "./dom.js";
 import { listLoras, listLorasNamed, loraPreviewUrl, loadLoraPrefs, loraPrefsNow, saveLoraPrefs,
-         primeSettings, uiSetting } from "./api.js";
+         loraPlace, keepLoraPlace, keepLoraTop, forgetLoraFiles, primeSettings, uiSetting } from "./api.js";
+import { FolderSide, folderList, topOf } from "./foldertree.js";
+import { OrganizePane, filesInUse } from "./organize.js";
 import { openLoraDetail } from "./loradetail.js";
 import { WeightsPane } from "./weights.js";
 import { forgetLoraNames } from "./turbo.js";
@@ -855,16 +860,20 @@ class LoraManager {
       class: "mmc-grid mmc-lora-grid",
       onscroll: () => this.fill(),
     });
-    this.picker = el("select", {
-      class: "mmc-folder",
-      title: t("What the grid shows: a shelf of your own, or a folder under models/loras."),
-      onchange: (event) => this.setScope(event.target.value),
+    this.organize = null;   // the Organize list, while it is what the window shows
+    this.side = new FolderSide({
+      open: () => loraPlace().sidebar, keep: (sidebar) => keepLoraPlace({ sidebar }),
+      pick: (scope) => this.setScope(scope),
     });
     this.search = el("input", {
       class: "mmc-search",
       type: "search",
       placeholder: t("Search LoRAs..."),
-      oninput: (event) => { this.query = event.target.value.toLowerCase(); this.renderGrid(); },
+      oninput: (event) => {
+        this.query = event.target.value.toLowerCase();
+        if (this.organize) this.organize.show({ query: this.query });
+        else this.renderGrid();
+      },
     });
     this.foot = el("div", { class: "mmc-modal-foot" }, [
       this.slots = el("span", { class: "mmc-slots" }),
@@ -877,9 +886,15 @@ class LoraManager {
     ]);
 
     this.bar = el("div", { class: "mmc-modal-bar" }, [
-      this.picker,
+      this.side.button,
       this.search,
-      el("button", { class: "mmc-ghost", text: t("Rescan"), onclick: () => this.load({ force: true }) }),
+      // Not while swapping: every card there is a candidate for one slot.
+      this.swapping ? null : this.organizeButton = el("button", {
+        class: "mmc-organize mmc-gal-icon", "aria-pressed": false, "aria-label": t("Organize"),
+        title: t("See how often each file is used, and delete several at once"),
+        onclick: () => this.setOrganize(!this.organize),
+      }, [icon("check", 17)]),
+      el("button", { class: "mmc-ghost", text: t("Rescan"), onclick: () => this.rescan() }),
     ]);
     this.stacksPane = el("div", { class: "mmc-stacks", style: { display: "none" } });
     this.stacks = [];
@@ -912,18 +927,22 @@ class LoraManager {
           }),
         ];
 
-    this.modal = el("div", { class: "mmc-modal" }, [
+    this.modal = el("div", { class: "mmc-modal mmc-gal mmc-models" }, [
       el("div", { class: "mmc-modal-head" }, [
-        ...this.tabs,
+        el("div", { class: "mmc-gal-tabs" }, this.tabs),
         el("button", { class: "mmc-close", text: "✕", onclick: () => this.close() }),
       ]),
       this.bar,
-      this.grid,
+      this.body = el("div", { class: "mmc-gal-body" }, [
+        this.side.side,
+        this.main = el("div", { class: "mmc-gal-main" }, [this.grid]),
+      ]),
       this.stacksPane,
       this.weightsSlot = el("div", { class: "mmc-weights-panel", style: { display: "none" } }),
       this.foot,
     ]);
     this.modal.style.position = "relative";
+    this.side.watch(this.modal);
 
     this.overlay = el("div", {
       class: "mmc-overlay",
@@ -962,6 +981,9 @@ class LoraManager {
     // for the life of the page, and "look again" includes them.
     if (force) forgetLoraNames();
     const scope = this.scope;
+    // Coming to a view goes back to the card it was left on. Asked for one by
+    // name, the window is about that one instead.
+    this.back = this.reveal ? null : loraPlace().tops[`loras:${scope}`] ?? null;
     this.loaded = false;
     this.renderGrid();
     let body;
@@ -1009,34 +1031,94 @@ class LoraManager {
   }
 
   setScope(scope) {
+    this.leaveGrid();
     this.scope = scope;
-    // Only a folder is a place to open on next time. A shelf is a way of
-    // looking at the collection rather than part of it, and landing on an empty
-    // Favorites every morning is not where anyone means to start.
-    if (!isShelf(scope)) {
-      this.prefs.folder = scope;
-      this.writePrefs();
+    // The shelves too: it reopens where it was left, whatever that was.
+    this.prefs.folder = scope;
+    this.writePrefs();
+    this.renderPicker();
+    // The grid is out of the page while organizing, and `fill` cannot tell how
+    // much of it to build. It is read again on the way back.
+    if (this.organize) this.organize.show({ view: (name) => this.inScope(name) });
+    else this.load();
+  }
+
+  /** Remember the card at the top, for the next time this view is opened. */
+  leaveGrid() {
+    if (this.organize || !this.loaded || this.query || this.swapping || this.tab !== "loras") return;
+    const cards = [...this.cards].map(([key, card]) =>
+      [this.groups.find((group) => group.key === key)?.members[0].name, card]);
+    keepLoraTop(`loras:${this.scope}`, topOf(this.grid, cards));
+  }
+
+  inScope(name) {
+    if (this.scope === FAVORITES) return this.isFavorite(name);
+    if (this.scope === RECENT) return !!this.prefs.used[name];
+    return !this.scope || name.startsWith(`${this.scope}/`);
+  }
+
+  rescan() {
+    if (!this.organize) return this.load({ force: true });
+    clearTimeout(this.organize.poll);
+    this.organize.load();
+  }
+
+  /** Swap the cards for the list that files are deleted from, or back. */
+  setOrganize(on) {
+    if (on === !!this.organize) return;
+    if (on) {
+      this.leaveGrid();
+      this.organize = new OrganizePane({
+        kind: "loras",
+        inUse: () => filesInUse(this.state),
+        starred: () => this.prefs.favorites,
+        setUp: () => this.prefs.used,
+        onGone: (names, what) => this.filesMoved(names, what),
+        onDone: () => this.setOrganize(false),
+      });
+      this.organize.show({ view: (name) => this.inScope(name), query: this.query });
+      for (const video of this.grid.querySelectorAll("video")) releaseVideo(video);
+      this.main.replaceChildren(this.organize.element);
+    } else {
+      this.organize.dispose();
+      this.organize = null;
+      this.main.replaceChildren(this.grid);
+      this.load();
     }
-    this.load();
+    this.organizeButton.setAttribute("aria-pressed", String(on));
+    this.renderFoot();
+  }
+
+  /** Files left the folder or came back. This piece's stack lets go of one that
+   *  left, or it could not run. The stars, the pins and what each was last set
+   *  to go only with a deleted one: an archived one wants them when it is back. */
+  filesMoved(names, what) {
+    if (what === "delete") this.prefs = { ...forgetLoraFiles(names) };
+    forgetLoraNames();
+    const held = what === "restore" ? [] : names.filter((name) => S.findLora(this.state, name));
+    for (const name of held) S.removeLora(this.state, name);
+    if (held.length) this.onChange?.();
+    this.renderFoot();
+    listLoras({ folder: isShelf(this.scope) ? "" : this.scope }).then((body) => {
+      if (this.closed) return;
+      this.folders = body.folders ?? this.folders;
+      this.renderPicker();
+    }).catch(() => {});
   }
 
   renderPicker() {
-    // The remembered folder may have been renamed or emptied since; it stays in
-    // the list so the picker still shows what it is actually browsing.
-    const known = isShelf(this.scope) || this.folders.some((entry) => entry.path === this.scope);
-    const folders = known ? this.folders : [...this.folders, { path: this.scope, count: 0 }];
-    const option = (value, text) => el("option", { value, text });
-    // Shelves and folders in one control, because they answer one question —
-    // what is the grid showing — and two controls would let them disagree. The
-    // groups are what keep "Favorites" from reading as a directory.
-    const shelves = el("optgroup", { label: t("Shelves") }, [
-      option(FAVORITES, `★ ${t("Favorites")} (${this.prefs.favorites.length})`),
-      option(RECENT, `${t("Recently used")} (${Object.keys(this.prefs.used).length})`),
-    ]);
-    const places = el("optgroup", { label: t("Folders") }, folders.map(
-      (entry) => option(entry.path, `${entry.path || t("All folders")} (${entry.count})`)));
-    this.picker.replaceChildren(shelves, places);
-    this.picker.value = this.scope;
+    // Shelves and folders in one list, because they answer one question (what
+    // is the grid showing) and two controls would let them disagree.
+    this.side.show({
+      ...folderList(this.folders, isShelf(this.scope) ? "" : this.scope),
+      at: this.scope,
+      shelves: [
+        { key: "", label: t("All folders"), iconName: "gallery",
+          n: this.folders.find((entry) => !entry.path)?.count ?? 0 },
+        { key: FAVORITES, label: t("Favorites"), iconName: "star", n: this.prefs.favorites.length },
+        { key: RECENT, label: t("Recently used"), iconName: "clock", n: Object.keys(this.prefs.used).length },
+      ],
+    });
   }
 
   /** Anything the user could reasonably type: filename, Civitai title, base
@@ -1439,6 +1521,7 @@ class LoraManager {
     this.grid.scrollTop = 0;
     this.fill();
     this.revealNow();
+    this.goBack();
   }
 
   /** What to call the scope in a sentence. */
@@ -1478,6 +1561,18 @@ class LoraManager {
     // A grid of near-identical cards does not say which one moved under you.
     card.classList.add("mmc-lora-found");
     setTimeout(() => card.classList.remove("mmc-lora-found"), 1600);
+  }
+
+  /** Scroll to where this view was left, once, when it has just been read. */
+  goBack() {
+    const name = this.back;
+    this.back = null;
+    if (!name || this.query) return;
+    const at = this.pending.findIndex((group) => group.members.some((row) => row.name === name));
+    if (at < 0) return;
+    while (this.shown <= at && this.shown < this.pending.length) this.appendChunk();
+    this.cards.get(this.pending[at].key)?.scrollIntoView({ block: "start" });
+    this.fill();
   }
 
   /** Append chunks until the note sits far enough below the fold. */
@@ -2080,6 +2175,8 @@ class LoraManager {
   // you build a stack in this window, and this is where you reach for one.
 
   setTab(tab) {
+    this.leaveGrid();
+    if (this.tab === "weights") this.weights.leaveGrid();
     this.tab = tab;
     this.loraTab?.setAttribute("aria-selected", String(tab === "loras"));
     this.stackTab?.setAttribute("aria-selected", String(tab === "stacks"));
@@ -2087,13 +2184,15 @@ class LoraManager {
     const stacks = tab === "stacks";
     const weights = tab === "weights";
     this.bar.style.display = tab === "loras" ? "" : "none";
-    this.grid.style.display = tab === "loras" ? "" : "none";
+    this.body.style.display = tab === "loras" ? "" : "none";
     this.stacksPane.style.display = stacks ? "" : "none";
     this.weightsSlot.style.display = weights ? "" : "none";
     // Built the first time it is asked for: most visits to this window are for
     // LoRAs, and the pane's first act is a folder listing.
     if (weights && !this.weights) {
-      this.weights = new WeightsPane();
+      this.weights = new WeightsPane({
+        inUse: () => filesInUse(this.state), onOrganize: () => this.renderFoot(),
+      });
       this.weightsSlot.replaceChildren(this.weights.mount());
     }
     if (weights) this.weights.focus();
@@ -2258,6 +2357,9 @@ class LoraManager {
   }
 
   renderFoot() {
+    // Organize has a foot of its own, with Delete on it.
+    const organizing = (this.tab === "loras" && this.organize) || (this.tab === "weights" && this.weights?.organize);
+    this.foot.style.display = organizing ? "none" : "";
     if (this.swapping) {
       this.slots.textContent = t("Pick what takes {name}'s place — its strength, checkpoint and "
                                + "triggers come from the file you pick.", { name: baseName(this.swapping) });
@@ -2276,7 +2378,10 @@ class LoraManager {
 
   close() {
     if (this.closed) return;
+    this.leaveGrid();
     this.closed = true;
+    this.organize?.dispose();
+    this.side.dispose();
     // The observer holds strong references to every card it still watches, and
     // a still left loaded holds its player until the collector gets to it.
     this.stillWatch.disconnect();

@@ -49,6 +49,7 @@ import bisect
 import json
 import os
 import re
+import shutil
 import struct
 import time
 import zlib
@@ -1603,3 +1604,141 @@ def detail(name, path):
                       "nsfw": item.get("nsfw", False)}
                      for index, item in enumerate(gallery)],
     }
+
+
+# ---------------------------------------------------------------------------
+# throwing a file away, with what belongs to it
+# ---------------------------------------------------------------------------
+
+MODEL_FILES = (".safetensors", ".sft", ".gguf", ".ckpt", ".pt", ".pt2", ".pth", ".bin", ".pkl")
+
+# What the readers above look for beside a model, by what follows its stem. A
+# list of its own because reading is forgiving and deleting must not be: only an
+# exact name on it goes, and anything else that shares the prefix stays.
+COMPANIONS = (".cm-info.json", ".metadata.json", ".civitai.info", ".api_info.json",
+              ".json", ".txt", ".description.txt", ".md")
+_PICTURE = re.compile(r"(?:\.preview|_\d+)?(\.[a-z0-9]+)\Z")
+
+
+def companions(path, leaving=()):
+    """The files and folders beside `path` that belong to it and to nothing else.
+
+    Read from the disk rather than from `_scan`, whose half-minute memory is
+    fine for a picture and not for a delete. Matched case and all, for the same
+    reason.
+
+    A name another model has the better claim to is left alone. `style_3.jpg` is
+    picture three of `style`, unless there is a `style_3.safetensors`, whose
+    preview it then is. Two formats of one model share their sidecars, which
+    stay until the last of the two goes; `leaving` names files that are going in
+    the same breath and so have no claim.
+    """
+    directory, filename = os.path.split(path)
+    stem, extension = os.path.splitext(filename)
+    gone = {os.path.normcase(os.path.abspath(other)) for other in leaving}
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+    others = []
+    for name in names:
+        other, kind = os.path.splitext(name)
+        if name != filename and kind.lower() in MODEL_FILES \
+                and os.path.normcase(os.path.abspath(os.path.join(directory, name))) not in gone:
+            others.append(other)
+
+    found = []
+    for name in names:
+        full = os.path.join(directory, name)
+        if name == filename + CIVIMETA_SUFFIX:
+            # Named after the whole filename, so no other format shares it.
+            if os.path.isdir(full):
+                found.append(full)
+            continue
+        if not name.startswith(stem) or not os.path.isfile(full):
+            continue
+        rest = name[len(stem):]
+        picture = _PICTURE.fullmatch(rest.lower())
+        if rest not in COMPANIONS and not (picture and picture.group(1) in MEDIA_KINDS):
+            continue
+        if any(other == stem or (len(other) > len(stem) and name.startswith(other + "."))
+               for other in others):
+            continue
+        found.append(full)
+    return sorted(found)
+
+
+def weight(path):
+    """The bytes deleting `path` would free: a link's own, not its target's."""
+    try:
+        if os.path.islink(path) or not os.path.isdir(path):
+            return os.lstat(path).st_size
+    except OSError:
+        return 0
+    return sum(weight(os.path.join(directory, name))
+               for directory, _, names in os.walk(path) for name in names)
+
+
+def remove(path):
+    """Delete one model file, then what was beside it. Permanent.
+
+    -> `{gone, sidecars, bytes, error}`. The model first: when that is refused
+    (Windows holds a file that is loaded) its sidecars are still wanted, so
+    nothing else is touched. A sidecar that will not go does not undo the rest,
+    and is reported.
+    """
+    beside = companions(path)
+    size = weight(path)
+    try:
+        os.remove(path)
+    except OSError as exc:
+        return {"gone": False, "sidecars": 0, "bytes": 0, "error": exc.strerror or str(exc)}
+    out = {"gone": True, "sidecars": 0, "bytes": size, "error": None}
+    for extra in beside:
+        size = weight(extra)
+        try:
+            if os.path.isdir(extra) and not os.path.islink(extra):
+                shutil.rmtree(extra)
+            else:
+                os.remove(extra)
+        except OSError as exc:
+            out["error"] = f"{os.path.basename(extra)}: {exc.strerror or exc}"
+            continue
+        out["sidecars"] += 1
+        out["bytes"] += size
+    return out
+
+
+def move(path, target):
+    """Move one model file to `target`, then what was beside it. -> as `remove`.
+
+    What Archive and Restore both are. Nothing is ever written over: a name that
+    is taken at the other end is an error, and that file stays where it is. A
+    link is left alone, because a relative one would point nowhere from there.
+    """
+    out = {"gone": False, "sidecars": 0, "bytes": 0, "error": None}
+    if os.path.islink(path):
+        return {**out, "error": "this file is a link"}
+    if os.path.lexists(target):
+        return {**out, "error": "a file of that name is already there"}
+    beside = companions(path)
+    size = weight(path)
+    try:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.move(path, target)
+    except OSError as exc:
+        return {**out, "error": exc.strerror or str(exc)}
+    out.update(gone=True, bytes=size)
+    for extra in beside:
+        there = os.path.join(os.path.dirname(target), os.path.basename(extra))
+        size = weight(extra)
+        try:
+            if os.path.lexists(there):
+                raise OSError("a file of that name is already there")
+            shutil.move(extra, there)
+        except OSError as exc:
+            out["error"] = f"{os.path.basename(extra)}: {exc.strerror or exc}"
+            continue
+        out["sidecars"] += 1
+        out["bytes"] += size
+    return out
