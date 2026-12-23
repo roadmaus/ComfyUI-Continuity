@@ -97,6 +97,10 @@ let open = null;
  *  that. It survives a reload, which is all it has to do. */
 const VIEW_KEY = "mmc.fullscreen.view";
 const VIEWS = ["full", "simple"];
+/** Simple until somebody says otherwise: most pieces start as one prompt, and
+ *  the desk is one press away for the ones that grow. Only a press on the
+ *  switch or a step link is ever stored, so a desk somebody chose stays. */
+const DEFAULT_VIEW = "simple";
 
 /** How big the live picture is drawn, as a fraction of the room the plate has.
  *  Stored beside the view and for the same reason: it is a thing you reach for
@@ -170,9 +174,9 @@ const STEPS = [["pre", "Pre-stage"], ["shot", "Shot"]];
 function storedView() {
   try {
     const seen = localStorage.getItem(VIEW_KEY);
-    return VIEWS.includes(seen) ? seen : "full";
+    return VIEWS.includes(seen) ? seen : DEFAULT_VIEW;
   } catch {
-    return "full";
+    return DEFAULT_VIEW;
   }
 }
 
@@ -314,7 +318,12 @@ class Fullscreen {
     this.preStill = el("div", { class: "mmc-fs-still" });
     this.pre = el("div", { class: "mmc-fs-pre" });
     this.face = el("div", { class: "mmc-fs-face" });
-    this.col = el("div", { class: "mmc-fs-col" });
+    this.col = el("div", { class: "mmc-fs-col", oninput: () => { this.paintWritten(); this.fitRun(); } });
+    // The card's own size decides whether Render fits beside the pills, and it
+    // changes with the window, the text size and the reel opening beside it.
+    if (typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(() => this.fitRun()).observe(this.col);
+    }
     // The dock is never empty, because an empty dock is a third of the window
     // with nothing in it and a hairline border ending in mid-air. Until there
     // is a picture it holds the frame the piece is about to make, drawn at its
@@ -583,7 +592,9 @@ class Fullscreen {
     // shot's canvas and length, or the still's canvas. The body says when it
     // has redrawn — which is after every commit, and so is also the only
     // notice the bar gets that the family pill moved.
-    body.onRender = () => { this.paintFrame(); this.paintMark(); };
+    body.onRender = () => {
+      this.paintFrame(); this.paintMark(); this.paintWritten(); this.fitRun();
+    };
     this.paintFrame();
 
     // Whatever is no longer where it belongs goes home first. This is the path
@@ -752,6 +763,72 @@ class Fullscreen {
       // transition on is in force for the placement itself.
       requestAnimationFrame(() => this.stepInk.classList.add("travels"));
     }
+  }
+
+  /** Whether there is a sentence on the card, told to Render. Read off the box
+   *  rather than off a blob, because the two bodies keep theirs in different
+   *  places; a strip has no box and is never unwritten. */
+  paintWritten() {
+    const boxes = [...this.face.querySelectorAll(".mmc-prompt")];
+    this.run.classList.toggle("unwritten",
+      boxes.length > 0 && boxes.every((box) => !box.textContent.trim()));
+  }
+
+  /**
+   * Put Render on the pills' last line where there is room for it, and leave it
+   * on a line of its own where there is not.
+   *
+   * Always measured with the row back on its own line, so the answer does not
+   * depend on the last one. In offsets rather than client rects: this runs in
+   * the middle of `turnTo`, while the card is edge-on and every rect on it has
+   * no width. Not where anything scrolls: the row holds to the foot of whatever
+   * does, and there it needs its own surface under it.
+   *
+   * Then the card itself: held open past what is on it, the room goes to the
+   * writing and not under Render. See .roomy in styles/fullscreen.js.
+   */
+  fitRun() {
+    const row = this.runRow;
+    row.classList.remove("beside");
+    this.col.classList.remove("roomy");
+    this.seatRun(row);
+    if (this.view === "simple" && row.offsetTop + row.offsetHeight < this.col.clientHeight - 4) {
+      this.col.classList.add("roomy");
+    }
+  }
+
+  seatRun(row) {
+    if (this.view !== "simple" || !this.col.offsetWidth) return;
+    if ([this.col, this.body].some((box) => box.scrollHeight > box.clientHeight + 1)) return;
+
+    const place = (node) => {
+      let left = 0, top = 0;
+      for (let at = node; at && at !== this.col; at = at.offsetParent) {
+        left += at.offsetLeft; top += at.offsetTop;
+      }
+      return { left, right: left + node.offsetWidth, top, bottom: top + node.offsetHeight };
+    };
+    const shown = (nodes) => [...nodes].filter((node) => node.offsetWidth).map(place);
+    const pills = shown([...this.face.querySelectorAll(".mmc-pills")].flatMap((set) =>
+      [...set.children].flatMap((pill) =>
+        pill.classList.contains("mmc-pills-tail") ? [...pill.children] : [pill])));
+    const buttons = shown(row.children);
+    if (!pills.length || !buttons.length) return;
+
+    const middle = (box) => (box.top + box.bottom) / 2;
+    const foot = Math.max(...pills.map((pill) => pill.bottom));
+    const line = pills.filter((pill) => pill.bottom > foot - 12);
+    const run = place(this.run);
+    // Something else between the two, a notice, and that line is not the last.
+    // Or the row is over the pills already: it is being held to the foot of
+    // something that scrolls, and where it is says nothing about where it goes.
+    if (run.top < foot || run.top - foot > 40) return;
+    const gap = 16;
+    const wants = buttons.reduce((sum, box) => sum + box.right - box.left + gap, 0);
+    const edge = Math.max(...buttons.map((box) => box.right));
+    if (Math.max(...line.map((pill) => pill.right)) + wants > edge) return;
+    row.style.setProperty("--mmc-fs-rise", `${middle(run) - middle(line[0])}px`);
+    row.classList.add("beside");
   }
 
   /**
@@ -1825,6 +1902,8 @@ class Fullscreen {
     const sampling = Object.values(this.runs).some((run) => run.state === "sampling");
     const left = Math.max(0, (this.remaining ?? 0) - (sampling ? 1 : 0));
     this.note.textContent = left > 0 ? t("{count} more in the queue", { count: left }) : "";
+    this.paintWritten();
+    this.fitRun();
   }
 }
 

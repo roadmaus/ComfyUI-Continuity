@@ -1125,7 +1125,7 @@ export class PreStageEditor {
           state: this.state, commit: () => this.commit(),
           pick: (kind) => this.pickScreenContent(kind),
         }),
-        tool(t("Contact sheet"), "gallery",
+        tool(t("Contact sheet"), "storyboard",
              t("A strip of footage as one picture, so an edit model can be asked about a "
              + "whole shot at once — and the same tool cuts the edited sheet back into "
              + "frames. Hand it a clip to lay one, or a sheet to split one."),

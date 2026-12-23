@@ -111,6 +111,7 @@ export const css = `
      the depth of the pack is one decision rather than nine. */
   --mmc-shadow: color-mix(in srgb, black 55%, transparent);
   --mmc-shadow-soft: color-mix(in srgb, black 40%, transparent);
+  --mmc-shadow-faint: color-mix(in srgb, black 22%, transparent);
 
   /* The ground behind a picture or a video. Black in every palette, because a
      letterbox is not chrome: it is the part of the frame the picture did not

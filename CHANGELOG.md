@@ -6,6 +6,17 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**The fullscreen editor opens in the simple view.** It used to open on the full desk until you switched. Now a first
+visit gets the one card, and Full is still one press away in the bar. If you have picked a view yourself, that choice
+is kept.
+
+**The simple view is one card you write straight on.** The shot's prompt used to sit in a dark box while the
+pre-stage's did not. Neither has one now, and the text is larger. The card is a
+flat slab with a lit edge on a dotted canvas like the graph's, its switch is a raised key in a slot, and it is the same size on both steps, so the switch no longer moves under the pointer.
+Render shares the last line with the pills wherever there is room. It is a quiet wash of the accent until something is
+written, then fills; it can be pressed either way. Pinned LoRAs are small tinted capsules under the writing instead of
+solid tiles over it. The contact sheet has its own icon, which it used to share with the gallery.
+
 **Render stays on screen however much is on the card.** In the fullscreen editor's simple view the whole card scrolls
 once the window is shorter than what is on it, and Render was its last row, so a long prompt with a rewrite scrolled
 it away. It showed mostly in a browser, where a tab has less height than the desktop app. The row now holds to the

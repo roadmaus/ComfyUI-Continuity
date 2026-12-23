@@ -851,7 +851,7 @@ try {
     && body.root.parent.parent?.className === "mmc-fs-col";
   // Read before the press below, which puts the shell into its working state
   // and turns the Render label into a progress report.
-  const opened = shell?.className === "mmc-fs";
+  const opened = shell?.className === "mmc-fs simple";
   const hasRender = (shell?.text ?? "").includes("Render");
 
   // Each press names its node. Both bodies are outputs of one graph, so a
@@ -3626,7 +3626,7 @@ full = report.get("fullscreen", {})
 check("the DOM widget is handed a wrapper, not the body",
       full.get("widgetHost"), "mmc-widget-host")
 check("...which is where the body sits on the canvas", full.get("parkedOnTheNode"), True)
-check("the shell opens", full.get("opened"), True)
+check("the shell opens, on the simple view when nothing is stored", full.get("opened"), True)
 check("...and the body moves into its column", full.get("bodyMoved"), True)
 check("...with a Render button, since ComfyUI's is behind it", full.get("hasRender"), True)
 # A pre-stage is an output node of the same graph, so a plain queue runs it
