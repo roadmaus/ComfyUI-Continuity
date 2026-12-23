@@ -144,8 +144,10 @@ def twice(failure, cache_type):
     prompt = {"1": {"class_type": "TestExpansionParent", "inputs": {"x": 1}}}
     results = []
     for prompt_id in ("first", "second"):
-        asyncio.run(executor.execute_async(prompt, prompt_id, {}, ["1"]))
-        results.append(executor.success)
+        run = asyncio.run(executor.execute_async(prompt, prompt_id, {}, ["1"]))
+        # A core that runs several prompts at once answers with the run, and the
+        # outcome is on that; before, it was on the executor.
+        results.append((run or executor).success)
     return results
 
 

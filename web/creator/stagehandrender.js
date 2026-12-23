@@ -8,7 +8,7 @@
 import { api } from "../../../scripts/api.js";
 import { watchSubmittedPrompts } from "./queue.js";
 
-const VIDEO_NODES = /^MiniMaxH3(Creator|Timeline)$/;
+const VIDEO_NODES = ["MiniMaxH3Creator", "MiniMaxH3Timeline"];
 const EVENTS = ["executed", "execution_success", "execution_error", "execution_interrupted"];
 /** How long a press may take to reach the queue: guides are drawn first. */
 const PRESS_MS = 10 * 60 * 1000;
@@ -59,7 +59,7 @@ export function followRender(landed) {
     else if (String(detail.prompt_id) === promptId) handle(type, detail);
   };
   const unwatch = watchSubmittedPrompts(
-    (output) => (Object.values(output ?? {}).some((node) => VIDEO_NODES.test(node?.class_type)) ? true : null),
+    (output) => (Object.values(output ?? {}).some((node) => VIDEO_NODES.includes(node?.class_type)) ? true : null),
     (accepted) => {
       if (done || promptId !== null) return;
       promptId = accepted;

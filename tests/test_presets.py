@@ -924,7 +924,7 @@ console.log(JSON.stringify(out));
 work = tempfile.mkdtemp(prefix="mmc-presets-")
 try:
     pack = os.path.join(work, "pack")
-    shutil.copytree(os.path.join(ROOT, "web"), os.path.join(pack, "web"))
+    layout.copy_web(os.path.join(pack, "web"))
     os.makedirs(os.path.join(work, "scripts"), exist_ok=True)
     for name, source in STUBS.items():
         with open(os.path.join(work, "scripts", name), "w", encoding="utf-8") as handle:

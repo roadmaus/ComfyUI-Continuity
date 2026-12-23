@@ -342,7 +342,7 @@ try:
     pack = os.path.join(work, "pack")
     # The stills are half a thousand files this half of the suite never opens —
     # the Python half above is what checks them, off the real tree.
-    shutil.copytree(os.path.join(ROOT, "web"), os.path.join(pack, "web"),
+    layout.copy_web(os.path.join(pack, "web"),
                     ignore=shutil.ignore_patterns("atlas"))
     os.makedirs(os.path.join(work, "scripts"), exist_ok=True)
     for name, stub in STUBS.items():

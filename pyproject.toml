@@ -14,3 +14,9 @@ Repository = "https://github.com/roadmaus/ComfyUI-Continuity"
 PublisherId = "roadmaus"
 DisplayName = "Continuity"
 Icon = "https://raw.githubusercontent.com/roadmaus/ComfyUI-Continuity/main/docs/img/icon.svg"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --import-mode=importlib"
+suite_timeout = "30"
+run_budget = "60"

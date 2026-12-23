@@ -51,6 +51,11 @@ except Exception as exc:  # noqa: BLE001
 
 from harness import FAILURES, check, passed
 
+layout.cheap_resize()
+
+# The smallest canvas the family takes: a seam is a question of when, not of how
+# many pixels, and 64 frames at 768p were 800 MB for every case below.
+EDGE = compiler.h3.RULES.min_short_edge
 
 # ---- stubs -------------------------------------------------------------------
 #
@@ -103,7 +108,7 @@ class AudioVae:
 def compiled_segment(tail=1.7, **segment):
     """A chained segment, compiled the way the Timeline node compiles it."""
     blob = {
-        "version": 2, "render": "chained", "prompt": "", "aspect": "16:9", "short_edge": 768,
+        "version": 2, "render": "chained", "prompt": "", "aspect": "16:9", "short_edge": EDGE,
         "audio_tail_s": tail,
         "segments": [{"duration_s": 6, "prompt": "one"},
                      {"duration_s": 6, "prompt": "two", **segment}],
@@ -121,7 +126,7 @@ def encode(compiled, tail_frames=64):
     clip, vae = Clip(), Vae()
     samples = max(1, round(compiled.audio_tail_s * AudioVae.audio_sample_rate))
     loaded = {
-        encoder.PREV_FRAME: {"image": torch.zeros(tail_frames, 768, 1344, 3)},
+        encoder.PREV_FRAME: {"image": torch.zeros(tail_frames, 96, 168, 3)},
         encoder.PREV_AUDIO: {"audio": {"waveform": torch.zeros(1, 2, samples),
                                        "sample_rate": 32000}},
     }
@@ -262,7 +267,7 @@ check("a start frame beside a sound seam stays on frame 0", anchors(values), [0.
 def presented(compiled, **loaded_extra):
     """The pictures the tokenizer was shown, for this compiled seam."""
     clip, vae = Clip(), Vae()
-    loaded = {encoder.PREV_FRAME: {"image": torch.zeros(64, 768, 1344, 3)},
+    loaded = {encoder.PREV_FRAME: {"image": torch.zeros(64, 96, 168, 3)},
               **loaded_extra}
     encoder._encode_frames(clip, vae, AudioVae(), compiled, loaded)
     kwargs = clip.tokenized

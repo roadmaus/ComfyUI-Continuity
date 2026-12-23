@@ -3332,7 +3332,7 @@ try:
     # way the frontend serves them — so the copy keeps that shape: the js tree
     # inside a stand-in for the pack, and the stubs beside it.
     pack = os.path.join(work, "pack")
-    shutil.copytree(os.path.join(ROOT, "web"), os.path.join(pack, "web"))
+    layout.copy_web(os.path.join(pack, "web"))
     os.makedirs(os.path.join(work, "scripts"), exist_ok=True)
     for name, source in STUBS.items():
         with open(os.path.join(work, "scripts", name), "w", encoding="utf-8") as handle:

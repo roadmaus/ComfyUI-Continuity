@@ -45,6 +45,8 @@ latents, compiler, media, encoder = pkg.latents, pkg.compile, pkg.media, pkg.enc
 
 from harness import FAILURES, check, passed
 
+layout.cheap_resize()
+
 # The store lives in a temporary of its own, and the settings file this machine
 # happens to be carrying is not allowed to decide whether the suite runs.
 STORE = tempfile.mkdtemp(prefix="mmc-latents-")

@@ -310,7 +310,7 @@ console.log(JSON.stringify(out));
 work = tempfile.mkdtemp(prefix="mmc-say-")
 try:
     pack = os.path.join(work, "pack")
-    shutil.copytree(os.path.join(ROOT, "web"), os.path.join(pack, "web"),
+    layout.copy_web(os.path.join(pack, "web"),
                     # The atlas's half a thousand stills, and nothing else: the
                     # modules under presets/ are imported by api.js.
                     ignore=shutil.ignore_patterns("*.jpg", "*.png", "*.webp"))

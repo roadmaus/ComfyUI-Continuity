@@ -337,6 +337,40 @@ export const api = {
 }
 
 
+def cheap_resize():
+    """Resize pictures by nearest neighbour for the rest of this process.
+
+    For suites that run whole reference clips through an encoder and look at
+    shapes, positions and caching. Core's lanczos goes frame by frame through
+    PIL, and on two hundred full-size frames it was nearly all the time they took.
+    """
+    import comfy.utils
+    import torch
+    comfy.utils.lanczos = lambda samples, width, height: torch.nn.functional.interpolate(
+        samples, size=(height, width), mode="nearest")
+
+
+def _place(source, target):
+    """Copy a source file; link anything else.
+
+    Suites rewrite modules in their copy, so a module has to be a real one. The
+    rest of the tree is 140 MB of pictures, meshes and skies that nobody writes
+    to, and copying those was most of what a frontend suite spent its time on.
+    """
+    if not source.endswith((".js", ".mjs", ".css", ".json", ".html")):
+        try:
+            os.link(source, target)
+            return
+        except OSError:  # another volume, or a filesystem without links
+            pass
+    shutil.copy2(source, target)
+
+
+def copy_web(target, ignore=None):
+    """The frontend tree at `target`, free to be edited. See `_place`."""
+    shutil.copytree(os.path.join(ROOT, "web"), target, ignore=ignore, copy_function=_place)
+
+
 @contextlib.contextmanager
 def pack(extra_stubs=None, skip=None):
     """The frontend in a temp tree it can actually be imported from. -> its dir.
@@ -352,8 +386,8 @@ def pack(extra_stubs=None, skip=None):
     work = tempfile.mkdtemp(prefix="mmc-pack-")
     try:
         target = os.path.join(work, "pack")
-        shutil.copytree(os.path.join(ROOT, "web"), os.path.join(target, "web"),
-                        ignore=shutil.ignore_patterns(*skip) if skip else None)
+        copy_web(os.path.join(target, "web"),
+                 ignore=shutil.ignore_patterns(*skip) if skip else None)
         scripts = os.path.join(work, "scripts")
         os.makedirs(scripts, exist_ok=True)
         for name, source in {**STUBS, **(extra_stubs or {})}.items():
