@@ -3994,4 +3994,13 @@ export const ko = {
   "What is heard": "들리는 내용",
   "The listener is not sure of some of the words. Compare them with the sound.": "일부 말은 확실하지 않습니다. 소리와 비교해 보세요.",
   "It could not be told whose voice this is. Say it under “What is heard”.": "누구 목소리인지 알 수 없었습니다. “들리는 내용”에서 지정하세요.",
+  "Checking the words with Whisper": "Whisper로 말을 확인하는 중",
+  "Whisper hears the same words.": "Whisper도 같은 말로 들었습니다.",
+  "Whisper hears no words.": "Whisper는 말을 듣지 못했습니다.",
+  "Whisper hears: “{words}”": "Whisper가 들은 말: “{words}”",
+  "Use these words": "이 말로 바꾸기",
+  "Whisper ({name}) listens for the words only. Nothing changes until you say so.": "Whisper({name})는 말만 듣습니다. 직접 고르기 전에는 아무것도 바뀌지 않습니다.",
+  "Check with Whisper": "Whisper로 확인",
+  "Let Stagehand ask about the set": "Stagehand가 세트에 대해 묻게 하기",
+  "I have added the first files. Look at them and ask me what you need to know: what the set should teach, and who is who.": "첫 파일을 추가했습니다. 살펴보고 필요한 것을 물어봐 주세요. 이 세트가 무엇을 가르쳐야 하는지, 누가 누구인지.",
 };

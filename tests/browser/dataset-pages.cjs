@@ -100,8 +100,8 @@ async function open(work) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   // What a script turns: `broken` fails every save, `slow` runs before an answer,
-  // `listener` is whether something can listen.
-  const turn = { broken: false, slow: null, asked: [], talk: null, listener: { available: false, missing: [{ file: 'moss-audio-4b/model-00001-of-00003.safetensors', folder: 'audio_encoders', url: 'https://example.com/1' }] } };
+  // `listener` is whether something can listen, `whisper` the words Whisper hears.
+  const turn = { broken: false, slow: null, asked: [], talk: null, whisper: [], listener: { available: false, missing: [{ file: 'moss-audio-4b/model-00001-of-00003.safetensors', folder: 'audio_encoders', url: 'https://example.com/1' }] } };
   async function tab() {
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
@@ -116,7 +116,8 @@ async function open(work) {
         const door = url.pathname.split('/').pop();
         if (turn.broken && door === 'save') return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"the disk is full"}' });
         if (door === 'listener') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(turn.listener) });
-        if (['look', 'write', 'hear'].includes(door)) { const given = route.request().postDataJSON(); turn.asked.push([door, given.file, given.for]); if (turn.slow) await turn.slow(door, given); }
+        if (['look', 'write', 'hear', 'whisper'].includes(door)) { const given = route.request().postDataJSON(); turn.asked.push([door, given.file, given.for]); if (turn.slow) await turn.slow(door, given); }
+        if (door === 'whisper') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { words: turn.whisper } }) });
         const [status, body] = await ask(door, route.request().postDataJSON() ?? Object.fromEntries(url.searchParams));
         return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
       }

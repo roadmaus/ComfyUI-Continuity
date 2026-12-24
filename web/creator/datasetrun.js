@@ -216,8 +216,8 @@ export class Run {
     // The server reads the set off the disk, so what is not on it cannot be
     // asked about. Why is on the line already.
     if (bench.unsaved) { this.stopped = true; return null; }
-    // The listener is no part of the chosen model's requests, nor of its ejecting.
-    const listening = door === "hear";
+    // What listens is no part of the chosen model's requests, nor of its ejecting.
+    const listening = door === "hear" || door === "whisper";
     if (!listening) this.left -= 1;
     const { eject, ...model } = refinerRequest();
     this.prompt = null;
@@ -301,4 +301,34 @@ export class Run {
   land(change) {
     if (this.bench.history.step(this.doc, change, this.step, { join: true })) this.bench.dirty();
   }
+}
+
+/** Whisper asked for the words of one file. A run like the others, so that it
+ *  waits its turn and can be stopped, but one that changes nothing: what it
+ *  heard is held on the bench for the person to compare (`datasetheard.js`). */
+export class WordCheck extends Run {
+  constructor(bench, id) {
+    super(bench, []);
+    this.file = id;
+  }
+
+  async go() {
+    const { bench, file: id } = this;
+    const trim = structuredClone(byId(this.doc.files, id).trim);
+    bench.trouble.delete(id);
+    this.say(t("Checking the words with Whisper"), id);
+    const answer = await this.ask("whisper", id);
+    if (answer) {
+      bench.second.set(id, { words: answer.words, trim });
+      bench.landed(id);
+    }
+    this.at = null;
+    return this;
+  }
+}
+
+/** What Whisper heard in a file, where that is about the stretch it has now. */
+export function secondIn(bench, file) {
+  const held = bench.second.get(file.id);
+  return held && !bench.replaced.has(file.id) && same(held.trim, file.trim) ? held.words : null;
 }

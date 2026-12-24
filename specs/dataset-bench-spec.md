@@ -1,6 +1,6 @@
 # Continuity: the Dataset bench
 
-Status: all phases of §15 are built, except what §7.1 and §12.8 name as not built. Phases 2 to 6 still need their
+Status: everything in §15 is built. Phases 2 to 6 still need their
 checks by hand (§14); phase 6 is not done until its ten clips have been compared by ear. Written 2026-12-24 on
 `claude/fervent-einstein-xlf5nr`, on `main` at `2f10267`.
 Mockup: https://claude.ai/artifact/JbdvDZMVBtseEwPKQ34S7A (private to its owner; this
@@ -204,6 +204,7 @@ New modules in `creator/`, each importable without ComfyUI where it can be (`tes
 | `dataset_export.py` | the folder, the clips, the config text | `bench.py`, `mux.py` |
 | `hear.py` | "what is heard in this file", whoever listens | `lift.py` (`needs`, `missing`) |
 | `mossaudio.py` | the listener itself | `refine_local.py` |
+| `whisper_check.py` | a second opinion on the words, from a Whisper already on disk | |
 | `routes/dataset.py` | the doors | `routes/cast.py`, `routes/library.py` |
 
 In `web/creator/`: `dataset.js` (the window), `datasetdoc.js` (the document and undo), `datasetlist.js`,
@@ -225,11 +226,12 @@ Routes, all with `@same_origin` on writes, registered from `__init__.py` like th
 | `POST …/remove` | moves the set to `datasets/.removed/` | now |
 | `POST …/look` | one file → facts | job or later |
 | `POST …/hear` | one file → `facts.heard` | job |
+| `POST …/whisper` | the words of one file as Whisper hears them; nothing is kept | job |
 | `POST …/write` | one file, one model → parts | job or later |
 | `POST …/stop` | closes the connection of a run's request to a server | now |
 | `POST …/plan` | what an export for one model would write, for the set or one file: name, folder, size, frames, and what stands in the way | now |
 | `POST …/export` | the folder; refused while a check is a stop | job |
-| `GET …/listener` | whether the listener's files are there, and where to get them | now |
+| `GET …/listener` | whether the listener's files are there, where to get them, and which Whisper there is | now |
 
 "Job or later" is `routes/cast.py`'s bargain: a model in ComfyUI is `jobs.submit`, a server's is
 `jobs.answer_later`. The browser waits for either with `queue.run`. Listening is always a job, since
@@ -412,8 +414,10 @@ the file panel has empty fields to type the words into. Everything else must wor
 - **A run listens to all its files, then looks, then writes**, and lets the listener go before the first look. A clip whose
   listening fails is captioned without its sound and flagged; a recording is not captioned.
 - **A recording of one person is that person's voice.** With several, the bench asks.
-- **Not built: "Check with Whisper".** Whisper's packages download their weights by themselves when they are first used,
-  and §7 says nothing does. The fields can be corrected by hand. Worth another look if the English is poor.
+- **"Check with Whisper"** (`whisper_check.py`) is offered where `faster-whisper` or `openai-whisper` is installed **and** a
+  model of it is already in that package's own cache. These packages download a model when they are given its name, so they
+  are only given a path. The largest model is taken, an English-only one last. It runs on the processor. Its words are shown
+  beside the listener's and change nothing until the person presses *Use these words*. Not run with real weights yet.
 
 ## 8. What each model is told
 
@@ -719,13 +723,16 @@ view moves to them, and a bar offers *Caption the new files*. Nothing is looked 
   *Add a frame*. In the other sets there is one frame, and a file dragged stays in it.
 - **A framed clip does not play on hover**: the player would show the whole picture.
 - **Read for** uses the browser's Highlight API, so the caption being edited stays plain text. Without it the control is not shown.
-- The questions of §12.8 after the first files are not built. The new set's page asks what it teaches, and *Who is this* asks
-  the rest.
 
 ### 12.8 First run
 An empty board says what to do in one line, with *Add files*. After the first files Stagehand asks, with
 `ask_person`: what the set should teach, and for people, who is who. It proposes trigger words from the
 known good list.
+
+Settled while building it: **it is a button**, *Let Stagehand ask about the set*, in the bar that says the first files were
+added. Asking who is who means looking at files, and nothing is looked at until the person says so (§12.6). The button sends
+a message; how to ask is a paragraph in `dataset.txt`. The trigger words come from `set_subject`, which takes the next one
+of the known good list when none is given. It writes no captions.
 
 ## 13. Export
 

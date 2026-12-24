@@ -115,13 +115,28 @@ export class SetHand {
   }
 
   /** Say the waiting notes to Stagehand, in its window. */
-  async sendNotes() {
+  sendNotes() {
+    return waiting(this.desk.doc).length ? this.tell(notesMessage) : null;
+  }
+
+  /** Have Stagehand ask what the set should teach and who is who, once the
+   *  first files are there. Not by itself: it looks at files, and nothing is
+   *  looked at until the person says so. How it asks is in `dataset.txt`. */
+  askAbout() {
+    return this.tell(() => ({
+      words: t("I have added the first files. Look at them and ask me what you need to know: what the set should teach, and who is who."), files: [],
+    }), () => { this.desk.fresh = false; this.desk.paintSay(); });
+  }
+
+  /** A message the bench writes for the person. `sent` is called when it went
+   *  out: without a model it does not, and the window says so. */
+  async tell(message, sent = null) {
     const { doc } = this.desk;
-    if (this.working || !waiting(doc).length) return;
+    if (this.working) return;
     if (!this.shown) await this.toggle();
     if (this.desk.doc !== doc || !this.talk || this.talk.working) return;
-    const { words, files } = notesMessage(doc);
-    this.talk.send(words, files);
+    const { words, files } = message(doc);
+    if (this.talk.send(words, files)) sent?.();
   }
 
   /** The set's newest conversation, where nothing was said on this page yet. */

@@ -44,6 +44,20 @@ require('./dataset-pages.cjs')(async ({ tab, start, drop, shot, row, text, saved
     await page.waitForSelector('.mmc-ds-start');
     await drop(page, [['a1.png', 'image/png'], ['b2.mp4', 'video/mp4'], ['c3.png', 'image/png']]);
     await page.waitForSelector('.mmc-ds-row');
+    // The first files: Stagehand can be let ask about them, once.
+    const asks = page.locator('.mmc-ds-say button', { hasText: 'Let Stagehand ask about the set' });
+    assert.equal(sent.length, 0);
+    script = [[['ask_person', { questions: [{ question: 'What should the set teach?', options: [{ label: 'People' }, { label: 'A style' }] }] }]]];
+    await asks.click();
+    await page.locator('.mmc-sh-log', { hasText: 'What should the set teach?' }).waitFor();
+    assert.match(JSON.stringify(sent[0].messages.at(-1)), /I have added the first files/);
+    assert.equal(await asks.count(), 0);
+    await shot(page, 'first-run');
+    await page.locator('.mmc-sh-box').fill('People.');
+    await page.locator('.mmc-sh-box').press('Enter');
+    await idle();
+    assert.match(sent.at(-1).messages.at(-1).content, /People\./);
+    await page.locator('.mmc-ds-hand').click();
     await page.locator('.mmc-ds-panel button', { hasText: 'Somebody new' }).click();
     await page.locator('.mmc-ds-pop input').nth(0).fill('Mara');
     await page.locator('.mmc-ds-pop input').nth(2).fill('woman');

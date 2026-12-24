@@ -73,5 +73,36 @@ require('./dataset-pages.cjs')(async ({ tab, start, drop, shot, row, saved, sett
     await page.waitForFunction(() => document.querySelector('.mmc-ds-found').textContent.includes('not sure'));
     assert.equal(doors(), 'hear');
     assert.equal((await saved('heard')).files[1].heard, null);
+    // The button that asked has the focus, and the panel is drawn all the same.
+    await page.waitForFunction(() => document.querySelector('.mmc-ds-panel .mmc-ds-heard.unsure') !== null);
+  });
+
+  await check('Whisper is offered where it is there, and changes nothing until its words are taken', async () => {
+    assert.equal(await part.locator('button', { hasText: 'Check with Whisper' }).count(), 0);
+    turn.listener = { available: true, missing: [], whisper: 'large-v3' };
+    await page.reload();
+    await start(page);
+    await page.waitForSelector('.mmc-ds-row');
+    await row(page, 1).locator('.mmc-ds-meta').click();
+    const second = part.locator('.mmc-ds-second');
+    const whisper = part.locator('button', { hasText: 'Check with Whisper' });
+    turn.whisper = [{ start: 0.4, end: 1.9, text: 'we land at six', language: 'English', sure: true }];
+    await whisper.click();
+    await second.waitFor();
+    assert.equal(await second.textContent(), 'Whisper hears the same words.');
+    turn.whisper = [{ start: 0.5, end: 1.8, text: 'We land at sea.', language: 'English', sure: true }];
+    await whisper.click();
+    await page.waitForFunction(() => document.querySelector('.mmc-ds-second')?.textContent.includes('We land at sea.'));
+    await settle(page);
+    assert.equal((await saved('heard')).files[1].heard, null);
+    await shot(page, 'heard-whisper');
+    await second.locator('button', { hasText: 'Use these words' }).click();
+    assert.equal(await second.textContent(), 'Whisper hears the same words.');
+    await settle(page);
+    const { heard } = (await saved('heard')).files[1];
+    assert.deepEqual([heard.by, heard.words.map(({ text, sure }) => [text, sure]), heard.sounds.length], ['hand', [['We land at sea.', true]], 1]);
+    await undo(page);
+    await settle(page);
+    assert.equal((await saved('heard')).files[1].heard, null);
   });
 });

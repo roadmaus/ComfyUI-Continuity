@@ -238,6 +238,7 @@ else:
     route.hear.unload = lambda: let_go.append(True)
     folders.get_full_path = lambda folder, name: None
     check("what is missing for the listener", (ask("listener", query={})[1]["available"], len(ask("listener", query={})[1]["missing"])), (False, 3))
+    check("Whisper is a job too", (ask("whisper", {"id": "mara-and-teo", "file": "f1"})[1], queued[-1]), ({"prompt_id": "prompt-1"}, ("dataset_whisper", "f1")))
     check("listening is a job", (ask("hear", {"id": "mara-and-teo", "file": "f1"})[1], queued[-1]), ({"prompt_id": "prompt-1"}, ("dataset_hear", "f1")))
     got = route._hear({"id": "mara-and-teo", "file": "f1"})["facts"]
     check("the trim is listened to, and what was seen stays", (heard, got["seen"], got["listened"]["sound"], let_go),

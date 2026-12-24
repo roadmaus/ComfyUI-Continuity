@@ -78,9 +78,11 @@ class Dataset {
     this.facts = {};           // what was seen in each file: the server's, by id
     this.listener = null;      // whether what is heard can be written down here, and what is missing for it
     this.checks = [];          // what the server's checks found, as of the last save
+    this.second = new Map();   // file id -> what Whisper heard in it, where it was asked
     this.trouble = new Map();  // file id -> what went wrong with it in the last run
     this.run = null;
     this.offer = [];           // files just added, to be captioned if asked
+    this.fresh = false;        // whether those are the set's first
     this.notice = null;
     this.side = "file";        // which panel is beside the list: "file", "set" or "export"
     this.chosen = new Set();
@@ -296,7 +298,9 @@ class Dataset {
     this.gone = new Set(answer.gone);
     this.replaced = new Set(answer.changed);
     this.trouble = new Map();
+    this.second = new Map();
     this.offer = [];
+    this.fresh = false;
     this.notice = null;
     this.exporter.forget();
     this.history = new History();
@@ -544,7 +548,9 @@ class Dataset {
     this.list.refresh(fileId);
     this.list.flag(fileId);
     if (this.chosen.size === 1 && this.chosen.has(fileId)) {
-      if (this.panel.root.contains(document.activeElement)) this.panel.refresh(); else this.panel.render();
+      // A field keeps what is being typed. A button that was pressed does not
+      // hold the panel back: it is often the one that asked for this.
+      if (this.typing() && this.panel.root.contains(document.activeElement)) this.panel.refresh(); else this.panel.render();
     }
     this.paintBar();
     this.pills.replaceChildren(...this.filters());
@@ -564,6 +570,7 @@ class Dataset {
 
   land(rows) {
     let ids = [];
+    this.fresh = !this.doc.files.length;
     this.history.rest();
     this.filter = "all";
     this.history.step(this.doc, (doc) => { ids = addFiles(doc, rows); });
@@ -889,6 +896,7 @@ class Dataset {
     } else if (this.working) row = [el("span", { text: this.working })];
     else if (!this.run && this.offer.length) {
       row = [el("span", { text: t("{n} files added.", { n: this.offer.length }) }),
+        this.fresh ? act(t("Let Stagehand ask about the set"), () => this.hand.askAbout()) : null,
         act(t("Caption the new files"), () => this.begin(() => Run.named(this, this.offer))),
         act(t("Later"), () => { this.offer = []; this.paintSay(); })];
     } else if (!this.run && this.notice) {

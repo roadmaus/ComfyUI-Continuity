@@ -3994,4 +3994,13 @@ export const zh = {
   "What is heard": "听到的内容",
   "The listener is not sure of some of the words. Compare them with the sound.": "有些话听得不确定。请对照声音检查。",
   "It could not be told whose voice this is. Say it under “What is heard”.": "无法判断这是谁的声音。请在“听到的内容”里指定。",
+  "Checking the words with Whisper": "正在用 Whisper 核对词句",
+  "Whisper hears the same words.": "Whisper 听到的词句相同。",
+  "Whisper hears no words.": "Whisper 没有听到话语。",
+  "Whisper hears: “{words}”": "Whisper 听到的是：“{words}”",
+  "Use these words": "用这些词句",
+  "Whisper ({name}) listens for the words only. Nothing changes until you say so.": "Whisper（{name}）只听词句。在你确认之前什么都不会改变。",
+  "Check with Whisper": "用 Whisper 核对",
+  "Let Stagehand ask about the set": "让 Stagehand 询问这个集合",
+  "I have added the first files. Look at them and ask me what you need to know: what the set should teach, and who is who.": "我已添加第一批文件。请先看一看，再问我你需要知道的：这个集合要教什么，以及谁是谁。",
 };

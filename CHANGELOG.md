@@ -35,7 +35,13 @@ wording stands out.
 the music. Type it in, or put MOSS-Audio 4B in `models/audio_encoders/moss-audio-4b` (10.4 GB, the bench links the files) and
 ComfyUI listens before it looks. The words are asked for twice, and where the two do not agree the bench asks you to
 compare. With several people in a clip, a voice goes to the one whose mouth moves. Recordings are captioned from what is
-heard in them. How well it understands English has not been measured yet, so read the words before you train on them.
+heard in them. How well it understands English has not been measured yet, so read the words before you train on them. If
+`faster-whisper` or `openai-whisper` is installed with a model already downloaded, **Check with Whisper** shows what it hears
+beside them, and you choose whose words to keep.
+
+**Stagehand asks about a new training set.** After the first files are added, press **Let Stagehand ask about the set**. It
+looks at a few of them, asks what the set should teach and who is who, gives each person a trigger word known to train
+well, and sorts the files. It writes no captions until you ask for them.
 
 **Talk to Stagehand about a training set.** **Stagehand** is on the Dataset bench too. Tell it "always say her hair colour"
 and it makes that a rule and writes again only the captions that have to change. It can read all captions side by side, look

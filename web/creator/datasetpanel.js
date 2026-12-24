@@ -98,6 +98,8 @@ export class FilePanel {
     const ids = files.map((file) => file.id);
     const busy = Boolean(bench.run);
     const written = files.some((file) => bench.doc.models.some((model) => captioned(file, model)));
+    // Those under "What is heard" wait for a run as these do.
+    for (const button of this.root.querySelectorAll("[data-listens]")) button.disabled = busy;
     this.doing.hidden = !files.length;
     this.doing.replaceChildren(...(files.length ? [
       el("button", {

@@ -26,7 +26,7 @@ from aiohttp import web
 
 from server import PromptServer
 
-from .. import dataset, dataset_checks, dataset_export, dataset_look, dataset_write, hear, jobs, media, outputs, refine_local, refine_remote, stagehand
+from .. import dataset, dataset_checks, dataset_export, dataset_look, dataset_write, hear, jobs, media, outputs, refine_local, refine_remote, stagehand, whisper_check
 from ..families import refine
 from ..guard import same_origin
 
@@ -237,6 +237,22 @@ def _look(body, held_open=None):
     return {"facts": dataset.keep_facts(root, held["id"], file["id"], found)}
 
 
+def _stretch(file):
+    """Which seconds of a clip or a recording are listened to."""
+    if file["kind"] == "video":
+        return dataset_look.window(file)
+    return (file["trim"] or {}).get("start") or 0.0, (file["trim"] or {}).get("end")
+
+
+def _whisper(body):
+    """The words of one file as Whisper hears them -> `{words}`. Nothing is kept:
+    whose words are right is for the person to say."""
+    _, file = _find(body)
+    if file["kind"] == "image":
+        raise ValueError("there is nothing to hear in a picture")
+    return {"words": hear.second(media.resolve(file["file"]), *_stretch(file))}
+
+
 def _hear(body):
     """One file listened to -> `{facts}`, kept already. With `last` the model is
     let go: what comes next is most likely the one that looks."""
@@ -245,8 +261,7 @@ def _hear(body):
     if file["kind"] == "image":
         raise ValueError("there is nothing to hear in a picture")
     path, stamp = media.resolve(file["file"]), _stamp(file["file"])
-    start, end = dataset_look.window(file) if file["kind"] == "video" else (
-        (file["trim"] or {}).get("start") or 0.0, (file["trim"] or {}).get("end"))
+    start, end = _stretch(file)
     try:
         heard = hear.listen(path, start, end)
     finally:
@@ -332,6 +347,7 @@ def _job(work):
 
 
 jobs.register("dataset_hear", _job(_hear))
+jobs.register("dataset_whisper", _job(_whisper))
 jobs.register("dataset_export", _job(_export))
 for _kind, _run in _WORK.items():
     jobs.register(f"dataset_{_kind}", _job(_run))
@@ -376,26 +392,39 @@ async def look(request):
 
 @PromptServer.instance.routes.get("/continuity/dataset/listener")
 async def listener(request):
-    """-> `{available, missing: [{file, folder, url}]}`."""
+    """-> `{available, missing: [{file, folder, url}], whisper}`, the last being
+    the name of the Whisper that can check the words, or None."""
     def find():
         rows = hear.missing()
-        return {"available": not rows, "missing": rows}
+        return {"available": not rows, "missing": rows, "whisper": (whisper_check.found() or {}).get("name")}
 
     return await _answer(find)
+
+
+async def _listened(kind, request):
+    """Always a job, whichever model looks and writes: what listens is in
+    ComfyUI."""
+    body = await _body(request)
+    if not body.get("id") or not body.get("file"):
+        return web.json_response({"error": "expected a set and a file"}, status=400)
+    try:
+        return web.json_response({"prompt_id": await jobs.submit(kind, body, body.get("client_id"))})
+    except jobs.JobError as problem:
+        return web.json_response({"error": str(problem)}, status=500)
 
 
 @PromptServer.instance.routes.post("/continuity/dataset/hear")
 @same_origin
 async def listen(request):
-    """`{id, file, last}` -> a prompt id, then `{facts}`. Always a job: this
-    model is in ComfyUI whichever one looks and writes."""
-    body = await _body(request)
-    if not body.get("id") or not body.get("file"):
-        return web.json_response({"error": "expected a set and a file"}, status=400)
-    try:
-        return web.json_response({"prompt_id": await jobs.submit("dataset_hear", body, body.get("client_id"))})
-    except jobs.JobError as problem:
-        return web.json_response({"error": str(problem)}, status=500)
+    """`{id, file, last}` -> a prompt id, then `{facts}`."""
+    return await _listened("dataset_hear", request)
+
+
+@PromptServer.instance.routes.post("/continuity/dataset/whisper")
+@same_origin
+async def second_opinion(request):
+    """`{id, file}` -> a prompt id, then `{words}`."""
+    return await _listened("dataset_whisper", request)
 
 
 @PromptServer.instance.routes.post("/continuity/dataset/write")

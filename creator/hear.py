@@ -209,6 +209,17 @@ def listen(path, start=0.0, end=None, answers=None):
     return record(dict(zip(asked, answers(sound, list(asked.values())))), start, length)
 
 
+def second(path, start=0.0, end=None, ask=None):
+    """The words of the same stretch as Whisper hears them, `[]` where there is
+    no sound. Nothing else of the record is its business."""
+    from . import whisper_check
+
+    found = _sound(path, start, start + LONGEST if end is None else min(end, start + LONGEST))
+    if found is None or float(found[0].abs().max()) < 1e-4:
+        return []
+    return whisper_check.words(found[0].numpy(), start, found[1], **({"ask": ask} if ask else {}))
+
+
 def unload():
     from . import mossaudio
 

@@ -15,7 +15,7 @@ import types
 import layout
 from harness import check, passed
 
-pkg = layout.load("prompting", "refine_remote", "crop", "dataset", "dataset_look", "mossaudio", "hear")
+pkg = layout.load("prompting", "refine_remote", "crop", "dataset", "dataset_look", "mossaudio", "whisper_check", "hear")
 hear, moss = pkg.hear, pkg.mossaudio
 
 # ---- the answers -------------------------------------------------------------
@@ -87,11 +87,68 @@ else:
     check("the trim is what is listened to", (len(heard[0]), abs(int(loud.nonzero()[0]) - 8000) < 80), (40000, True))
     check("and times are the source's", (row["words"][0]["start"], row["words"][0]["sure"]), (2.0, True))
     check("silence is asked nothing", (hear.listen(path, 0.0, 1.5, answers)["words"], len(heard)), ([], 1))
+    whisper = pkg.whisper_check
+    looked_up = whisper.found
+    whisper.found = lambda: {"package": "whisper", "name": "small", "path": "/small.pt"}
+    given = []
+
+    def second(which, samples):
+        given.append((which["name"], samples.dtype.name, len(samples)))
+        return "en", [(0.5, 1.0, " Go."), (2.0, 30.0, " Now."), (3.0, 3.0, " ")]
+
+    check("Whisper's words, in the source's seconds and no longer than the sound", hear.second(path, 1.5, 4.0, second),
+          [{"start": 2.0, "end": 2.5, "text": "Go.", "language": "English", "sure": True},
+           {"start": 3.5, "end": 4.0, "text": "Now.", "language": "English", "sure": True}])
+    check("it is given the same stretch", given, [("small", "float32", 40000)])
+    check("and silence is not", (hear.second(path, 0.0, 1.5, second), len(given)), ([], 1))
+
+    def broken(which, samples):
+        raise RuntimeError("bad weights")
+
+    try:
+        hear.second(path, 1.5, 4.0, broken)
+        check("a Whisper that fails is said", "ran", "refused")
+    except ValueError as problem:
+        check("a Whisper that fails is said", "bad weights" in str(problem), True)
+    whisper.found = looked_up
     try:
         hear.listen(path, 0.0, 1.5)
         check("no files, no listening", "ran", "refused")
     except ValueError as problem:
         check("no files, no listening", "model-00002" in str(problem), True)
+
+# ---- which Whisper -----------------------------------------------------------
+
+whisper = pkg.whisper_check
+cache = tempfile.mkdtemp(prefix="whisper-")
+os.environ["XDG_CACHE_HOME"] = cache
+hub = types.ModuleType("huggingface_hub.constants")
+hub.HF_HUB_CACHE = os.path.join(cache, "hub")
+sys.modules.update({"huggingface_hub": types.ModuleType("huggingface_hub"), "huggingface_hub.constants": hub})
+
+
+def put(name, size):
+    path = os.path.join(cache, *name.split("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as out:
+        out.write(b"0" * size)
+
+
+here = {"whisper", "faster_whisper"}
+whisper._installed = lambda package: package in here
+check("installed, but without weights: none, and nothing is fetched", whisper.found(), None)
+put("whisper/small.pt", 20)
+put("whisper/base.pt", 10)
+put("whisper/medium.en.pt", 30)
+check("the largest that knows more than English", whisper.found()["name"], "small")
+snapshot = "hub/models--Systran--faster-whisper-large-v3/snapshots/abc/"
+put(snapshot + "model.bin", 5)
+put(snapshot + "config.json", 1)
+check("one whose tokenizer would be fetched is passed over", whisper.found()["package"], "whisper")
+put(snapshot + "tokenizer.json", 1)
+check("with it, it is asked by its folder", (whisper.found()["name"], whisper.found()["path"]), ("large-v3", os.path.join(cache, *snapshot.strip("/").split("/"))))
+here.clear()
+check("weights without a package are no use", whisper.found(), None)
 
 # ---- the prompt --------------------------------------------------------------
 

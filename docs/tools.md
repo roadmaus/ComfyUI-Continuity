@@ -568,7 +568,9 @@ ai-toolkit reads. It does not train.
 
 1. **Make a set and add files**: pictures, clips and, for H3, recordings, from
    the picker or dropped on the page.
-2. **Say who is in them.** Select files, tick a name or press **Somebody new**.
+2. **Say who is in them.** After the first files, **Let Stagehand ask about the
+   set** has Stagehand look at a few, ask what the set should teach and who is
+   who, and sort the files. Or do it yourself: select files, tick a name or press **Somebody new**.
    Each person gets a made-up trigger word. Captions hold the person and not the
    word, so you can change it at any time.
 3. **Press Caption all.** Every file is looked at once and gets a caption for
@@ -594,7 +596,10 @@ MOSS-Image train on pictures, so one sharp still stands for the clip, and
 **What is heard**, for H3: the words, who says them, the voice, the sounds and
 the music. Type it in, or let ComfyUI listen with
 [MOSS-Audio 4B](models.md#the-dataset-bench). Compare the words with the sound
-before you train on them, above all where the bench says it is not sure. A
+before you train on them, above all where the bench says it is not sure. Where
+`faster-whisper` or `openai-whisper` is installed in ComfyUI's Python and has
+already downloaded a model, **Check with Whisper** shows its words beside them,
+and **Use these words** takes them over. The bench downloads neither. A
 recording can be captioned once something is known to be heard in it. **Train
 without its sound** leaves a clip's sound out.
 

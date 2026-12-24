@@ -3993,4 +3993,13 @@ export const ja = {
   "What is heard": "聞こえる内容",
   "The listener is not sure of some of the words. Compare them with the sound.": "一部の言葉は確かではありません。音声と比べてください。",
   "It could not be told whose voice this is. Say it under “What is heard”.": "誰の声か判別できませんでした。「聞こえる内容」で指定してください。",
+  "Checking the words with Whisper": "Whisper で言葉を確認しています",
+  "Whisper hears the same words.": "Whisper も同じ言葉を聞き取りました。",
+  "Whisper hears no words.": "Whisper は言葉を聞き取れませんでした。",
+  "Whisper hears: “{words}”": "Whisper が聞き取った言葉：「{words}」",
+  "Use these words": "この言葉を使う",
+  "Whisper ({name}) listens for the words only. Nothing changes until you say so.": "Whisper（{name}）は言葉だけを聞き取ります。あなたが選ぶまで何も変わりません。",
+  "Check with Whisper": "Whisper で確認",
+  "Let Stagehand ask about the set": "Stagehand にセットについて質問してもらう",
+  "I have added the first files. Look at them and ask me what you need to know: what the set should teach, and who is who.": "最初のファイルを追加しました。見たうえで、必要なことを私に質問してください。このセットで何を学ばせるか、誰が誰なのか。",
 };

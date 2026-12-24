@@ -10,7 +10,7 @@
 
 import { el, icon } from "./dom.js";
 import { byId, whoIn } from "./datasetdoc.js";
-import { heardIn, Run } from "./datasetrun.js";
+import { heardIn, Run, secondIn, WordCheck } from "./datasetrun.js";
 import { t } from "./i18n.js";
 
 const EMPTY = { words: [], voices: [], sounds: [], music: "" };
@@ -19,6 +19,18 @@ const KINDS = {
   voices: { text: "voice", ends: true, name: () => t("Voice"), add: () => t("Add a voice"), hint: () => t("a woman, low and calm") },
   sounds: { text: "what", ends: false, name: () => t("Sounds"), add: () => t("Add a sound"), hint: () => t("heels on a hard floor") },
 };
+
+/** Words alone: how they are written is not what is compared. */
+const bare = (rows) => rows.map((row) => row.text).join(" ").toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, "");
+
+/** Whisper's words, each said by whoever says the words they fall on. */
+function given(words, before) {
+  const shared = (one, row) => Math.min(one.end, row.end ?? one.end) - Math.max(one.start, row.start ?? 0);
+  return words.map((one) => {
+    const [row] = before.filter((held) => shared(one, held) > 0).sort((a, b) => shared(one, b) - shared(one, a));
+    return { ...one, ...(row?.who ? { who: row.who } : {}), ...(row?.unclear ? { unclear: true } : {}) };
+  });
+}
 
 /** The section for one file. `again` draws the panel anew. */
 export function heardPart(bench, file, again, state) {
@@ -79,6 +91,7 @@ export function heardPart(bench, file, again, state) {
 
   const listener = bench.listener;
   const known = bench.facts[file.id]?.listened;
+  const second = secondIn(bench, file);
   const doubt = held.words.some((row) => row.sure === false);
   const parts = [];
   if (!any && !state.adding) {
@@ -97,6 +110,14 @@ export function heardPart(bench, file, again, state) {
         el("button", { class: "mmc-ds-small", text: t("Yes"), onclick: () => change((next) => { for (const row of next.words) row.sure = true; }) }),
       ]));
     }
+    if (kind === "words" && held.words.length && second) {
+      const same = bare(second) === bare(held.words);
+      parts.push(el("div", { class: "mmc-ds-ask mmc-ds-second" }, [
+        el("span", { text: same ? t("Whisper hears the same words.") : !second.length ? t("Whisper hears no words.")
+          : t("Whisper hears: “{words}”", { words: second.map((row) => row.text).join(" ") }) }),
+        same || !second.length ? null : el("button", { class: "mmc-ds-small", text: t("Use these words"), onclick: () => change((next) => { next.words = given(second, next.words); }) }),
+      ].filter(Boolean)));
+    }
   }
   if (any || state.adding) {
     parts.push(el("h4", { text: t("Music") }), el("div", { class: "mmc-ds-heard" }, [el("input", {
@@ -110,12 +131,16 @@ export function heardPart(bench, file, again, state) {
       class: "mmc-ds-small", onclick: () => { state.adding = kind; again(); },
     }, [icon("plus", 12), el("span", { text: add() })])),
     listener?.available && !bench.gone.has(file.id) ? el("button", {
-      class: "mmc-ds-small", disabled: Boolean(bench.run), title: t("Listen to the file and write down what is heard. What you corrected here is replaced; it can be undone."),
+      class: "mmc-ds-small", "data-listens": "", disabled: Boolean(bench.run), title: t("Listen to the file and write down what is heard. What you corrected here is replaced; it can be undone."),
       onclick: () => {
         if (file.heard) bench.edit((held) => { byId(held.files, file.id).heard = null; });
         bench.begin(() => new Run(bench, [], { listen: [file.id] }));
       },
     }, [icon("audio", 13), el("span", { text: known ? t("Listen again") : t("Listen") })]) : null,
+    listener?.whisper && held.words.length && !bench.gone.has(file.id) ? el("button", {
+      class: "mmc-ds-small", "data-listens": "", disabled: Boolean(bench.run), title: t("Whisper ({name}) listens for the words only. Nothing changes until you say so.", { name: listener.whisper }),
+      onclick: () => bench.begin(() => new WordCheck(bench, file.id)),
+    }, [icon("audio", 13), el("span", { text: t("Check with Whisper") })]) : null,
   ].filter(Boolean)));
   if (listener && !listener.available) {
     parts.push(el("details", { class: "mmc-ds-help" }, [
