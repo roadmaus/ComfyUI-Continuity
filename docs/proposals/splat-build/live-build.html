@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Splat bench live build</title>
+<meta name="claude:search" content="An interactive mockup of a gaussian splat bench that shows the splat being built live. Photographs fly out to become cameras, points appear and grow into a garden scene; a second mode condenses a toy mushroom house out of noise. Play, scrub, turn the view, and compare with the static preview. Dark tool interface with an amber accent.">
+<style>
+/* The splat room as it ships (web/creator/styles/splat.js), on ComfyUI's Dark palette. One dark look on
+   purpose, as the other proposals have: these are the pack's own tokens and nothing here is a new colour. */
+:root {
+  color-scheme: dark;
+  --ground: #171718; --ink: #fff; --text: #ddd; --dim: #a0a0a0; --accent: #f0a63c; --on-accent: #141414;
+  --surface: color-mix(in oklab, var(--ground) 94%, var(--ink));
+  --surface-2: color-mix(in oklab, var(--ground) 90%, var(--ink));
+  --surface-3: color-mix(in oklab, var(--ground) 86%, var(--ink));
+  --line: color-mix(in srgb, var(--ink) 9%, transparent);
+  --line-2: color-mix(in srgb, var(--ink) 18%, transparent);
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--ground); color: var(--text); font: 13px/1.45 Inter, system-ui, sans-serif;
+  display: flex; flex-direction: column; overflow: hidden; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.top { flex: none; display: flex; align-items: center; gap: 9px; height: 46px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+.top b { color: var(--ink); font-weight: 600; } .top i { color: var(--dim); font-style: normal; }
+.room { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) min(320px, 38vw); }
+
+.stage { position: relative; overflow: hidden; background: #000; }
+.stage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#glass { cursor: grab; touch-action: none; } #glass:active { cursor: grabbing; }
+#behind, #front { pointer-events: none; }
+
+.empty { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); width: min(44ch, 80%); text-align: center; pointer-events: none; }
+.empty b { display: block; margin-bottom: 8px; font-size: 15px; color: var(--ink); } .empty span { color: var(--dim); }
+#today { position: absolute; inset: 45% auto auto 50%; height: auto; transform: translate(-50%, -50%); max-width: 72%; width: 384px;
+  border: 1px solid var(--line); border-radius: 8px; }
+
+.inset { position: absolute; left: 16px; top: 16px; width: clamp(130px, 24%, 220px); margin: 0; transition: opacity .5s; }
+.inset.off { opacity: 0; pointer-events: none; }
+.inset canvas { display: block; width: 100%; border-radius: 8px; border: 1px solid var(--line-2); cursor: ew-resize; touch-action: none; }
+.inset figcaption { display: flex; justify-content: space-between; margin-top: 5px; font-size: 12px; color: var(--dim); }
+
+.foot { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: flex-end; gap: 14px; padding: 30px 16px 16px;
+  background: linear-gradient(transparent, rgba(0,0,0,.88) 45%); pointer-events: none; }
+.foot > * { pointer-events: auto; }
+.prog { flex: 1; display: flex; flex-direction: column; gap: 7px; padding-bottom: 6px; }
+.say { display: flex; flex-wrap: wrap; gap: 2px 16px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000; }
+.say span:not(:first-child) { color: var(--dim); } .say em { font-style: normal; color: var(--ink); }
+#curve { display: block; width: 100%; height: 30px; }
+.bar { height: 3px; border-radius: 2px; background: var(--line-2); overflow: hidden; } .bar i { display: block; height: 100%; background: var(--accent); }
+.go { flex: none; width: 150px; text-align: center; }
+.run { width: 100%; border: 0; border-radius: 12px; padding: 11px 14px; background: var(--accent); color: var(--on-accent); font-size: 13.5px; font-weight: 650; }
+.run.stop { background: var(--surface-3); color: var(--ink); }
+.go div { margin-top: 4px; min-height: 1.4em; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+
+.drawer { overflow: auto; border-left: 1px solid var(--line); padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+.field { display: flex; flex-direction: column; gap: 7px; } .field > b { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.field p { margin: 0; font-size: 12px; color: var(--dim); }
+.seg { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); }
+.seg button, .seg span { flex: 1; border: 0; background: none; padding: 6px 8px; border-radius: 7px; color: var(--dim); font-size: 12.5px; text-align: center; white-space: nowrap; }
+.seg [aria-pressed=true], .seg .on { background: var(--surface-3); color: var(--ink); }
+#shots { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; }
+#shots canvas { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; }
+
+.mock { flex: none; display: flex; align-items: center; gap: 12px; padding: 9px 16px; border-top: 1px solid var(--line-2); background: var(--surface); }
+.mock .seg { flex: none; background: var(--ground); } .mock .seg button { flex: none; padding: 6px 12px; }
+.mock > button { flex: none; width: 74px; padding: 8px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--surface-2); }
+.mock input { flex: 1; accent-color: var(--accent); height: 28px; } .mock small { flex: none; font-size: 12px; color: var(--dim); }
+@media (max-width: 860px) {
+  body { overflow: auto; height: auto; } .room { flex: none; grid-template-columns: minmax(0, 1fr); }
+  .stage { height: 68vh; min-height: 420px; } .drawer { border: 0; border-top: 1px solid var(--line); }
+  .foot { flex-direction: column; align-items: stretch; gap: 8px; } .go { width: auto; }
+  .mock { position: sticky; bottom: 0; flex-wrap: wrap; } .mock input { flex-basis: 45%; }
+}
+</style>
+</head>
+<body>
+<header class="top"><b>Continuity</b><i>/</i><span>Splats</span></header>
+<main class="room">
+  <section class="stage" id="stage" aria-label="Splat viewer">
+    <canvas id="behind"></canvas><canvas id="glass"></canvas><canvas id="front"></canvas>
+    <canvas id="today" width="384" height="256" hidden></canvas>
+    <div class="empty" id="empty" hidden><b></b><span></span></div>
+    <figure class="inset off" id="inset"><canvas id="pair" width="384" height="256" aria-label="Photo against splat"></canvas>
+      <figcaption><span id="capA"></span><span id="capB"></span></figcaption></figure>
+    <div class="foot">
+      <div class="prog"><div class="say" id="say"></div><svg id="curve" aria-hidden="true"></svg><div class="bar"><i id="bar"></i></div></div>
+      <div class="go"><button class="run stop" id="run">Stop</button><div id="note"></div></div>
+    </div>
+  </section>
+  <aside class="drawer" aria-label="Settings">
+    <div class="field"><b>What it is</b><div class="seg" id="mode"><button data-v="object">Object</button><button data-v="scene">Scene</button></div><p id="hint"></p></div>
+    <div class="field"><b id="shotsName"></b><div id="shots"></div></div>
+    <div class="field"><b id="optName"></b><div class="seg" id="opts"></div><p id="optHint"></p></div>
+  </aside>
+</main>
+<footer class="mock" aria-label="Mockup controls">
+  <button id="play">Pause</button>
+  <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Position in the build">
+  <div class="seg" id="look"><button data-v="live">Live build</button><button data-v="today">Today</button></div>
+  <small>Mockup, simulated and sped up</small>
+</footer>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+const { sin, cos, PI, exp, min, max, hypot, floor, sqrt, abs } = Math;
+const clamp = (x, a = 0, b = 1) => min(b, max(a, x)), mix = (a, b, t) => a + (b - a) * t;
+const ease = (x) => { x = clamp(x); return x * x * (3 - 2 * x); };
+const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]], add = (a, b) => [a[0]+b[0], a[1]+b[1], a[2]+b[2]];
+const times = (a, k) => [a[0]*k, a[1]*k, a[2]*k], dot = (a, b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const unit = (a) => times(a, 1 / (hypot(...a) || 1));
+let seed = 7;
+const R = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const G = () => sqrt(-2 * Math.log(1 - R())) * cos(2 * PI * R());
+const AMBER = [.94, .65, .24];
+
+// ---- the things being built: gaussians laid on simple shapes, as a finished splat would have them ------
+// One gaussian is Σ = a²·I + (b² − a²)·u·uᵀ: a disc when b < a (u its normal), a blade when b > a.
+function builder() {
+  const rows = [];
+  const put = (p, u, a, b, c, o = .92, soft = c) => rows.push({ p, u, a, b, c, o, soft });
+  const sun = unit([.5, .8, .35]);
+  const lit = (c, n, amb = .52) => times(c, amb + (1.08 - amb) * max(0, dot(n, sun)));
+  const jit = (c, k) => { const j = 1 + (R() - .5) * k; return times(c, j); };
+  const ball = (centre, r, n, colour, size, squash = 1) => {
+    for (let i = 0; i < n; i++) {
+      const v = unit([G(), G(), G()]);
+      put(add(centre, [v[0]*r, v[1]*r*squash, v[2]*r]), v, size, size * .15, lit(jit(colour(v), .12), v));
+    }
+  };
+  // A surface of revolution about a vertical axis; profile(t) -> [radius, height].
+  const lathe = (centre, profile, n, colour, size) => {
+    const reach = max(...Array.from({ length: 40 }, (_, k) => profile(k / 39)[0]));
+    for (let i = 0; i < n;) {
+      const t = R(), [r, h] = profile(t);
+      if (R() * reach > r + .02) continue;
+      i++;
+      const [r2, h2] = profile(min(1, t + .01)), [r1, h1] = profile(max(0, t - .01)), a = R() * 2 * PI;
+      const v = unit([cos(a) * (h2 - h1), -(r2 - r1), sin(a) * (h2 - h1)]);
+      put(add(centre, [cos(a)*r, h, sin(a)*r]), v, size, size * .15, lit(jit(colour(t, a, v), .08), v));
+    }
+  };
+  return { rows, put, lit, jit, ball, lathe };
+}
+
+function garden() {
+  const { rows, put, lit, jit, ball, lathe } = builder(), up = [0, 1, 0];
+  const stones = Array.from({ length: 130 }, () => { const r = 2.35 * sqrt(R()), a = R() * 2 * PI; return [r*cos(a), r*sin(a), .72 + R() * .38, R()]; });
+  for (let i = 0; i < 23000; i++) {
+    const r = 2.3 * sqrt(R()), a = R() * 2 * PI, x = r*cos(a), z = r*sin(a);
+    let d1 = 9, d2 = 9, s = null;
+    for (const q of stones) { const d = hypot(x-q[0], z-q[1]); if (d < d1) { d2 = d1; d1 = d; s = q; } else if (d < d2) d2 = d; }
+    const joint = d2 - d1 < .035, shade = 1 - .55 * exp(-((((x+.4)**2 + (z+.3)**2) / .95) ** 2));
+    const c = joint ? [.24, .27, .17] : [.6*s[2], .55*s[2], (.48 + s[3]*.07)*s[2]];
+    put([x, joint ? -.015 : R()*.008, z], up, joint ? .016 : .021, .004, times(jit(c, .16), shade), .95, times([.5, .47, .4], shade));
+  }
+  for (let i = 0; i < 17000; i++) {
+    const r = sqrt(mix(2.2*2.2, 3.7*3.7, R())), a = R() * 2 * PI;
+    if (R() < ease((r - 3) / .8)) continue;
+    const h = .05 + R() * .08, lean = unit([G()*.35, 1, G()*.35]);
+    put([r*cos(a), h*.6, r*sin(a)], lean, .0085, h * .6, jit([.3 + R()*.13, .47 + R()*.1, .15], .35), .9, [.33, .48, .17]);
+  }
+  for (let k = 0; k < 17; k++) {                    // low shrubs round the back
+    const a = 2.5 + k * .235 + R() * .08, r = 2.75 + R() * .4, s = .27 + R() * .2, x = r*cos(a), z = r*sin(a);
+    const tone = R() < .3 ? [.45, .52, .3] : [.2 + R()*.09, .4 + R()*.08, .17];
+    for (let i = 0; i < 950; i++) {
+      const v = unit([G(), G(), G()]), q = s * (.72 + .34 * R());
+      const y = s * .8 + v[1] * q; if (y < 0) continue;
+      put([x + v[0]*q, y, z + v[2]*q], unit([G(), G(), G()]), .021, .006, times(lit(jit(tone, .45), v, .35), .7 + .5 * y / s / 1.8), .9, times(tone, .85));
+    }
+    if (k % 3 === 0) for (let i = 0; i < 55; i++) { const v = unit([G(), abs(G()), G()]); ball([x+v[0]*s, s*.8+v[1]*s, z+v[2]*s], .022, 12, () => [.92, .87, .95], .012); }
+  }
+  for (let i = 0; i < 13000; i++) {                 // the table: planks, then its edge
+    const r = sqrt(R()), a = R() * 2 * PI, x = r*cos(a), z = r*sin(a), plank = floor((x + 1) / .2), gap = abs((x + 1) / .2 - plank - .5) > .47;
+    const grain = .9 + .12 * sin(z * 7 + plank * 5 + sin(x * 60 + z * 3) * 1.6), vase = 1 - .5 * exp(-((x+.2)**2 + (z+.15)**2) / .06);
+    const c = gap ? [.2, .12, .07] : times([.66, .43, .25], grain * (.9 + .16 * ((plank * 7) % 5) / 5));
+    put([x, .76, z], up, .0155, .004, times(jit(c, .08), vase), .97, times([.6, .39, .23], vase));
+  }
+  for (let i = 0; i < 2600; i++) { const a = R()*2*PI, v = [cos(a), 0, sin(a)]; put([v[0], .7 + R()*.06, v[2]], v, .014, .004, lit(jit([.5, .31, .18], .15), v), .97); }
+  lathe([0, 0, 0], (t) => t < .2 ? [mix(.5, .1, ease(t / .2)), mix(0, .1, t / .2)] : [.085 + .03 * sin(t * 9), mix(.1, .72, (t - .2) / .8)], 3600, () => [.3, .29, .28], .017);
+  lathe([0, .765, 0], (t) => [.085 + .115 * sin(PI * min(1, t * 1.12)) ** 1.2 * (1 - .25 * t), .42 * t], 6500, (t, a) => {
+    const band = abs(t - .82) < .025 || abs(t - .1) < .02 || (abs(t - .45) < .2 && sin(a * 6) * sin((t - .25) * 16) > .5);
+    return band ? [.13, .28, .6] : [.93, .93, .9];
+  }, .0088);
+  for (let k = 0; k < 17; k++) {                    // stems, leaves and blooms
+    const a = k * 2.4, out = .1 + .3 * sqrt((k + .5) / 17), tip = [out*cos(a), 1.72 - out * .75 + R() * .1, out*sin(a)], root = [0, 1.15, 0];
+    const at = (t) => [tip[0]*t*t, mix(root[1], tip[1], t), tip[2]*t*t];
+    for (let i = 0; i < 90; i++) { const t = R(), p = at(t), d = unit(sub(at(t + .02), p)); put(p, d, .005, .02, jit([.27, .45, .2], .3)); }
+    for (let i = 0; i < 95; i++) { const p = at(.25 + R() * .5); put(add(p, times([G(), G()*.6, G()], .04)), unit([G(), G()+.6, G()]), .009, .03, jit([.28, .5, .22], .5), .92); }
+    const face = unit([tip[0], .38, tip[2]]), side = unit(cross(face, [.1, 1, .2])), over = cross(face, side), hue = [[.96, .47, .3], [.98, .74, .32], [.93, .4, .5], [.97, .9, .84]][k % 4], size = .075 + R() * .035;
+    for (let i = 0; i < 360; i++) {
+      const w = R()*2*PI, q = sqrt(R()), petal = size * (.55 + .45 * abs(cos(w * 3))) * q;
+      const p = add(tip, add(times(add(times(side, cos(w)), times(over, sin(w))), petal), times(face, .03 * q * q)));
+      put(p, face, .0085, .003, q < .27 ? jit([.45, .26, .1], .3) : jit(times(hue, .72 + .32 * q), .14), .95, hue);
+    }
+  }
+  for (const [x, z] of [[.5, .42], [.63, .3], [.42, .27]]) ball([x, .825, z], .065, 750, () => [.97, .8, .2], .0085, .85);
+  lathe([-.52, .765, .42], (t) => t < .3 ? [mix(.15, .05, t / .3), .012] : [mix(.05, .085, sqrt((t - .3) / .7)), (t - .3) / .7 * .11], 2000, () => [.55, .74, .74], .008);
+  return rows;
+}
+
+function mushroom() {
+  const { rows, put, lit, jit, ball, lathe } = builder();
+  const spots = Array.from({ length: 15 }, (_, k) => { const y = .12 + .86 * ((k * .618) % 1), a = k * 2.4, r = sqrt(1 - y*y); return [r*cos(a), y, r*sin(a), .09 + .08 * R()]; });
+  lathe([0, 0, 0], (t) => [.33 + .1 * (1 - t) ** 3 - .05 * sin(t * PI), .72 * t], 13000, (t, a) => {
+    const da = Math.atan2(sin(a - PI / 2), cos(a - PI / 2)), door = hypot(da * .36 / .13, max(0, t * .72 - .27) / .13) < 1 && t < .56;
+    if (door) return abs(da) > .28 || t > .5 ? [.36, .2, .11] : hypot(da - .17, (t - .28) * 2) < .06 ? [.95, .75, .3] : times([.58, .33, .17], .85 + .2 * sin(da * 45));
+    for (const w of [-1.15, 1.15]) { const dw = hypot((da - w) * .33, (t - .58) * .72); if (dw < .085) return dw > .066 || abs((da - w) * .33) < .009 || abs(t - .58) < .012 ? [.4, .24, .14] : [1, .82, .42]; }
+    return times([.95, .88, .74], .93 + .1 * sin(t * 25 + a * 3));
+  }, .0125);
+  for (let i = 0; i < 21000; i++) {
+    const v = unit([G(), abs(G()) * .95 + .01, G()]), p = [v[0]*.78, .66 + v[1]*.56, v[2]*.78], n = unit([v[0], v[1]*1.35, v[2]]);
+    const spot = spots.some((s) => hypot(v[0]-s[0], v[1]-s[1], v[2]-s[2]) < s[3]);
+    const shine = max(0, dot(n, unit([.35, .8, .55]))) ** 24 * .35;
+    put(p, n, .0145, .003, add(lit(jit(spot ? [.98, .94, .86] : [.83, .16, .13], .07), n), [shine, shine, shine]), .96);
+  }
+  for (let i = 0; i < 6500; i++) { const r = mix(.32, .78, sqrt(R())), a = R()*2*PI, g = .8 + .22 * sin(a * 60); put([r*cos(a), .665 + .03 * sin(r * 6), r*sin(a)], [0, -1, 0], .013, .004, times([.72, .58, .45], g * (.5 + .5 * r)), .95); }
+  lathe([.32, 1.02, -.22], (t) => [t < .75 ? .075 : .1, .36 * t], 1700, (t) => t < .75 ? [.6, .4, .32] : [.4, .26, .2], .0105);
+  for (let i = 0; i < 6500; i++) {
+    const r = .8 * sqrt(R()), a = R()*2*PI, path = abs(cos(a) * r) < .11 && sin(a) > 0 && r > .36;
+    if (path) put([r*cos(a), .012, r*sin(a)], [0, 1, 0], .018, .004, jit([.72, .66, .56], .3), .95);
+    else put([r*cos(a), .025, r*sin(a)], unit([G()*.4, 1, G()*.4]), .01, .035, jit([.34, .56, .22], .4), .93);
+  }
+  for (const [x, z, c] of [[.6, .35, [.98, .8, .3]], [-.6, .3, [.95, .5, .6]], [-.48, .52, [.96, .95, .9]], [.5, -.45, [.95, .5, .6]]]) ball([x, .1, z], .04, 260, () => c, .009);
+  return rows;
+}
+
+// Rows into arrays, each gaussian with the dice it keeps for the whole build.
+function pack(rows, order) {
+  const n = rows.length, f = (k) => new Float32Array(n * k);
+  const s = { n, p: f(3), u: f(3), a: f(1), b: f(1), c: f(3), o: f(1), soft: f(3), j: f(3), r: f(1), birth: f(1), cam: new Uint8Array(n) };
+  for (let i = n - 1; i > 0; i--) { const j = floor(R() * (i + 1)); [rows[i], rows[j]] = [rows[j], rows[i]]; }
+  rows.forEach((g, i) => {
+    s.p.set(g.p, 3*i); s.u.set(g.u, 3*i); s.a[i] = g.a; s.b[i] = g.b; s.c.set(g.c, 3*i); s.o[i] = g.o; s.soft.set(g.soft, 3*i);
+    s.j.set([G(), G(), G()], 3*i); s.r[i] = R(); s.birth[i] = i / n;
+    s.cam[i] = floor(R() ** 1.6 * order);
+  });
+  return s;
+}
+
+// ---- the cameras of the scene -------------------------------------------------------------------------
+const VIEWS = 24, FOV = 50 * PI / 180, ASPECT = 1.5;
+const cams = Array.from({ length: VIEWS }, (_, i) => {
+  const a = .35 + i / VIEWS * 5.6, r = 3.75 + .25 * sin(i * 2.1), eye = [r*sin(a), 1.75 + .55 * sin(i * 1.3), r*cos(a)];
+  return { eye, target: [.12 * sin(i), .72, .12 * cos(i * 2)], phase: R() };
+});
+// COLMAP starts from a pair and works outward from it.
+const placing = [9, 10]; for (let k = 1; placing.length < VIEWS; k++) { if (10 + k < VIEWS) placing.push(10 + k); if (9 - k >= 0) placing.push(9 - k); }
+const rank = []; placing.forEach((cam, k) => { rank[cam] = k; });
+const visits = Array.from({ length: 80 }, (_, k) => (k * 7 + floor(k / VIEWS) * 5) % VIEWS);
+
+const things = { scene: pack(garden(), VIEWS), object: pack(mushroom(), 1) };
+
+// ---- the snapshots: what the server would send, one array at a time ------------------------------------
+const STEPS = 15000, EVERY = 250, SHOTS = STEPS / EVERY, CAP = 1.5e6, START = 21400;
+const counted = (step) => step < 500 ? START : min(CAP, START * 1.05 ** ((step - 500) / 100));
+const psnr = (q) => 13.8 + 15.4 * (1 - exp(-q * 5.2)) + .16 * sin(q * 71) * exp(-q * 3);
+const WIDE = 2048, TEXELS = 4;
+const TALL = Math.ceil(max(things.scene.n, things.object.n) * TEXELS / WIDE);
+
+function write(out, i, x, y, z, a, b, ux, uy, uz, r, g, bl, o, heat) {
+  const k = i * 16, a2 = a * a, d = b * b - a2;
+  out[k] = x; out[k+1] = y; out[k+2] = z; out[k+3] = heat;
+  out[k+4] = a2 + d*ux*ux; out[k+5] = d*ux*uy; out[k+6] = d*ux*uz; out[k+7] = a2 + d*uy*uy;
+  out[k+8] = d*uy*uz; out[k+9] = a2 + d*uz*uz; out[k+12] = r; out[k+13] = g; out[k+14] = bl; out[k+15] = o;
+}
+// key 0..VIEWS: cameras placed. After that, training pictures.
+function sceneAt(key, out) {
+  const s = things.scene, SEEDS = .15, training = key > VIEWS, q = training ? (key - VIEWS) / SHOTS : 0;
+  const swell = 1 + 2.7 * exp(-q * 6.5), blur = .85 * exp(-q * 5.5);
+  for (let i = 0; i < s.n; i++) {
+    const t = 3 * i, first = s.birth[i] < SEEDS, born = first ? 0 : mix(.035, .66, ((s.birth[i] - SEEDS) / (1 - SEEDS)) ** 1.25), age = q - born;
+    let e, size, o, heat = 0;
+    if (!training) {
+      const since = key - s.cam[i];
+      e = 1; size = .5; o = first && since > 0 ? .95 : 0; heat = first && since > 0 ? exp(-(since - 1) * .8) : 0;
+    } else {
+      e = age < 0 ? 1 : exp(-age * (first ? 7 : 16));
+      size = swell * (first ? mix(.5, 1, ease(q / .035)) : 1 + .8 * e);
+      o = age < 0 ? 0 : s.o[i] * mix(1, .62, e); heat = age < 0 || first ? 0 : .6 * exp(-age / .009);
+    }
+    const wob = training ? .012 * exp(-q * 4) * sin(s.r[i] * 900 + key * 2.3) : 0, far = first ? .045 : .13;
+    write(out, i, s.p[t] + s.j[t]*far*e + wob, s.p[t+1] + s.j[t+1]*far*e*.7 + wob, s.p[t+2] + s.j[t+2]*far*e - wob,
+      min(.12, s.a[i] * size), mix(s.b[i], s.a[i], e) * size, s.u[t], s.u[t+1], s.u[t+2],
+      mix(s.c[t], s.soft[t], blur), mix(s.c[t+1], s.soft[t+1], blur), mix(s.c[t+2], s.soft[t+2], blur), o, heat);
+  }
+}
+// key 0..20: the estimate after that many sampling steps, a coarse decode. 21: the full decode.
+const SAMPLING = 20;
+function objectAt(key, out) {
+  const s = things.object, whole = key > SAMPLING, w = whole ? 0 : (1 - key / SAMPLING) ** 1.9;
+  for (let i = 0; i < s.n; i++) {
+    const t = 3 * i, coarse = s.birth[i] < .42, churn = key * 1.7 + s.r[i] * 60;
+    const nx = s.j[t]*.44 + .07 * sin(churn), ny = .68 + s.j[t+1]*.44 + .07 * cos(churn * 1.1), nz = s.j[t+2]*.44 + .07 * sin(churn * .9);
+    const size = whole ? 1 : 1.55 + 1.2 * w, c = w ** .55, grey = .28 + .5 * s.r[i];
+    write(out, i, mix(s.p[t], nx, w), mix(s.p[t+1], ny, w), mix(s.p[t+2], nz, w), s.a[i] * size, mix(s.b[i], s.a[i], min(1, w * 3)) * size, s.u[t], s.u[t+1], s.u[t+2],
+      mix(s.c[t], grey, c), mix(s.c[t+1], grey * .95, c), mix(s.c[t+2], grey * .9, c), coarse || whole ? s.o[i] * mix(1, .5, w) : 0, coarse ? 0 : whole ? 0 : 1);
+  }
+}
+
+// ---- the bench's splat shader, reading two snapshots instead of one -------------------------------------
+const VERTEX = `#version 300 es
+precision highp float; precision highp int;
+uniform highp sampler2D u_from; uniform highp sampler2D u_to; uniform float u_mix;
+uniform mat4 u_view; uniform mat4 u_proj; uniform vec2 u_focal; uniform vec2 u_viewport;
+in vec2 a_corner; in uint a_index; out vec4 v_colour; out vec2 v_at;
+vec4 both(uint i) { ivec2 at = ivec2(int(i) % ${WIDE}, int(i) / ${WIDE}); return mix(texelFetch(u_from, at, 0), texelFetch(u_to, at, 0), u_mix); }
+void main() {
+  uint base = a_index * 4u;
+  vec4 colour = both(base + 3u);
+  gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+  if (colour.a < 0.01) return;
+  vec4 c0 = both(base), c1 = both(base + 1u), c2 = both(base + 2u);
+  vec4 cam = u_view * vec4(c0.xyz, 1.0), clip = u_proj * cam;
+  float bound = 1.2 * clip.w;
+  if (cam.z > -0.05 || abs(clip.x) > bound || abs(clip.y) > bound) return;
+  mat3 sigma = mat3(c1.x, c1.y, c1.z, c1.y, c1.w, c2.x, c1.z, c2.x, c2.y);
+  float z = -cam.z;
+  mat3 J = mat3(u_focal.x / z, 0.0, 0.0, 0.0, u_focal.y / z, 0.0, u_focal.x * cam.x / (z * z), u_focal.y * cam.y / (z * z), 0.0);
+  mat3 T = J * mat3(u_view); mat3 cov = T * sigma * transpose(T);
+  float a = cov[0][0] + 0.3, b = cov[0][1], d = cov[1][1] + 0.3, mid = 0.5 * (a + d);
+  float radius = length(vec2(0.5 * (a - d), b)), major = mid + radius, minor = max(mid - radius, 0.1);
+  vec2 axis = abs(b) > 1e-6 ? normalize(vec2(b, major - a)) : (a >= d ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+  vec2 one = min(sqrt(2.0 * major), 1024.0) * axis, two = min(sqrt(2.0 * minor), 1024.0) * vec2(axis.y, -axis.x);
+  // What has only just been added is amber for a moment, then takes its own colour.
+  v_colour = vec4(mix(colour.rgb, vec3(1.0, 0.7, 0.26), clamp(c0.w, 0.0, 1.0)), colour.a);
+  v_at = a_corner;
+  gl_Position = vec4(clip.xy / clip.w + (a_corner.x * one + a_corner.y * two) * 2.0 / u_viewport, 0.0, 1.0);
+}`;
+const FRAGMENT = `#version 300 es
+precision highp float; in vec4 v_colour; in vec2 v_at; out vec4 o;
+void main() { float power = -dot(v_at, v_at); if (power < -4.0) discard; float alpha = exp(power) * v_colour.a; o = vec4(v_colour.rgb * alpha, alpha); }`;
+const glass = $("glass"), gl = glass.getContext("webgl2", { antialias: false, premultipliedAlpha: true });
+if (!gl) { $("empty").hidden = false; $("empty").firstChild.textContent = "This mockup needs WebGL2."; }
+const program = gl.createProgram();
+for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
+  const shader = gl.createShader(type); gl.shaderSource(shader, source); gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+  gl.attachShader(program, shader);
+}
+gl.linkProgram(program); gl.useProgram(program);
+const U = Object.fromEntries(["u_from", "u_to", "u_mix", "u_view", "u_proj", "u_focal", "u_viewport"].map((n) => [n, gl.getUniformLocation(program, n)]));
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-2,-2, 2,-2, 2,2, -2,2]), gl.STATIC_DRAW);
+const corner = gl.getAttribLocation(program, "a_corner"); gl.enableVertexAttribArray(corner); gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+const indices = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, indices);
+const index = gl.getAttribLocation(program, "a_index"); gl.enableVertexAttribArray(index); gl.vertexAttribIPointer(index, 1, gl.UNSIGNED_INT, 0, 0); gl.vertexAttribDivisor(index, 1);
+gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+const slot = () => {
+  const texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, texture);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, WIDE, TALL);
+  return { texture, key: null, data: new Float32Array(WIDE * TALL * 4) };
+};
+let from = slot(), to = slot(), mode = "scene";
+function fill(into, key) {
+  const tag = mode + key; if (into.key === tag) return;
+  (mode === "scene" ? sceneAt : objectAt)(key, into.data); into.key = tag;
+  gl.bindTexture(gl.TEXTURE_2D, into.texture);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, WIDE, TALL, gl.RGBA, gl.FLOAT, into.data);
+}
+function hold(a, b) {
+  if (to.key === mode + a && a !== b) [from, to] = [to, from];
+  fill(from, a); fill(to, b);
+}
+
+function look(eye, target) {
+  const f = unit(sub(target, eye)), s = unit(cross(f, [0, 1, 0])), u = cross(s, f);
+  return { eye, s, u, f, m: new Float32Array([s[0], u[0], -f[0], 0, s[1], u[1], -f[1], 0, s[2], u[2], -f[2], 0, -dot(s, eye), -dot(u, eye), dot(f, eye), 1]) };
+}
+const keys = new Uint16Array(1e5), depth = new Float32Array(1e5), counts = new Uint32Array(65537), sorted = new Uint32Array(1e5);
+function sort(view) {
+  const v = view.m, n = things[mode].n, p = to.data; let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < n; i++) { const k = 16 * i, z = v[2]*p[k] + v[6]*p[k+1] + v[10]*p[k+2]; depth[i] = z; if (z < lo) lo = z; if (z > hi) hi = z; }
+  const scale = 65535 / (hi - lo || 1); counts.fill(0);
+  for (let i = 0; i < n; i++) counts[(keys[i] = ((depth[i] - lo) * scale) | 0) + 1]++;
+  for (let k = 1; k < 65537; k++) counts[k] += counts[k-1];
+  for (let i = 0; i < n; i++) sorted[counts[keys[i]]++] = i;
+  gl.bindBuffer(gl.ARRAY_BUFFER, indices); gl.bufferData(gl.ARRAY_BUFFER, sorted.subarray(0, n), gl.DYNAMIC_DRAW);
+}
+function paint(view, w, h, blend) {
+  sort(view);
+  gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  const f = 1 / Math.tan(FOV / 2), near = .05, far = 100, focal = h * f / 2;
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, from.texture); gl.uniform1i(U.u_from, 0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, to.texture); gl.uniform1i(U.u_to, 1);
+  gl.activeTexture(gl.TEXTURE0); gl.uniform1f(U.u_mix, blend);
+  gl.uniformMatrix4fv(U.u_view, false, view.m);
+  gl.uniformMatrix4fv(U.u_proj, false, new Float32Array([f * h / w, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]));
+  gl.uniform2f(U.u_focal, focal, focal); gl.uniform2f(U.u_viewport, w, h);
+  gl.drawArraysInstanced(gl.TRIANGLE_FAN, 0, 4, things[mode].n);
+}
+// A small picture through one camera, taken off the same glass before the main view is drawn on it.
+function snap(view, into, w, h, backdrop) {
+  const c = into.getContext("2d"), dpr = min(1, glass.width / w, glass.height / h), W = floor(w * dpr), H = floor(h * dpr);
+  paint(view, W, H, 1);
+  if (backdrop) backdrop(c, w, h); else { c.fillStyle = "#000"; c.fillRect(0, 0, w, h); }
+  c.drawImage(glass, 0, glass.height - H, W, H, 0, 0, w, h);
+}
+
+// ---- photographs, taken of the finished thing -----------------------------------------------------------
+const canvas = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h });
+const outdoors = (c, w, h) => {
+  const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, "#a9bfae"); g.addColorStop(.3, "#66835a"); g.addColorStop(.55, "#4f6e38"); g.addColorStop(1, "#5b7a3c");
+  c.fillStyle = g; c.fillRect(0, 0, w, h);
+};
+const studio = (c, w, h) => {
+  c.fillStyle = "#b9b2a6"; c.fillRect(0, 0, w, h); c.fillStyle = "#8f7a63"; c.fillRect(0, h * .74, w, h);
+  c.fillStyle = "#c9c4ba"; c.fillRect(w * .08, 0, w * .2, h * .5); c.fillStyle = "#a39c90"; c.fillRect(w * .74, h * .12, w * .2, h * .3);
+};
+const objectView = look([0, 1.05, 2.75], [0, .62, 0]);
+const pictures = { full: canvas(420, 420), cut: canvas(420, 420) };
+glass.width = 800; glass.height = 600;
+hold(VIEWS + SHOTS, VIEWS + SHOTS);
+for (const cam of cams) { cam.view = look(cam.eye, cam.target); cam.photo = canvas(384, 256); snap(cam.view, cam.photo, 384, 256, outdoors); }
+mode = "object"; hold(SAMPLING + 1, SAMPLING + 1);
+snap(objectView, pictures.full, 420, 420, studio); snap(objectView, pictures.cut, 420, 420);
+
+// ---- the build, on a clock --------------------------------------------------------------------------------
+const PLANS = {
+  scene: [["frames", 1.8], ["features", 2.8], ["match", 3], ["map", 8.4], ["train", 27], ["save", .8], ["done", 7]],
+  object: [["cutout", 2.8], ["load", 1], ["encode", 2.2], ["sample", 16], ["decode", 1.2], ["save", .4], ["done", 7]],
+};
+const BARS = { frames: [0,.03], features: [.03,.06], match: [.06,.1], map: [.1,.15], train: [.15,.95], save: [.95,1], done: [1,1],
+  cutout: [0,.08], load: [.08,.15], encode: [.15,.2], sample: [.2,.85], decode: [.85,.95] };
+let T = 0, playing = !still.matches, today = false, running = true, orbit = { yaw: 0, pitch: 0, zoom: 1 }, W = 1, H = 1, pairAt = .5, shown = "", last = 0;
+const starts = () => { let at = 0; return PLANS[mode].map(([name, long]) => { const row = { name, at, long }; at += long; return row; }); };
+let plan = starts(), length = 1;
+const when = (name) => plan.find((row) => row.name === name);
+const now = () => { let row = plan[0]; for (const r of plan) if (T >= r.at) row = r; return { ...row, f: clamp((T - row.at) / row.long) }; };
+
+/** When a photograph leaves for its place, and how many have reached theirs. */
+const leaves = (k) => when("map").at + .7 + k * (when("map").long - 1.7) / VIEWS;
+const arrived = () => mode !== "scene" ? 0 : clamp((T - leaves(0) - .8) / (leaves(VIEWS) - leaves(0))) * VIEWS;
+
+/** Which two snapshots the glass is between, and how far. */
+function where(at) {
+  let k;
+  if (mode === "scene") {
+    const map = when("map"), train = when("train");
+    k = at.name === "map" ? arrived() : T < map.at ? 0 : at.name === "train" ? VIEWS + at.f * SHOTS : VIEWS + SHOTS;
+    k = min(k, VIEWS + SHOTS);
+  } else {
+    k = at.name === "sample" ? at.f * SAMPLING : T < when("sample").at ? 0 : at.name === "decode" ? SAMPLING + at.f : SAMPLING + 1;
+  }
+  const last = mode === "scene" ? VIEWS + SHOTS : SAMPLING + 1, a = min(floor(k), last);
+  return { k, a, b: min(a + 1, last), f: k - a };
+}
+
+/** Where the viewer stands: a slow turn, then home to where the first photograph was taken. */
+function standing(at) {
+  const drift = still.matches ? 0 : 1, done = when("done");
+  let yaw, pitch, distance, target;
+  if (mode === "scene") {
+    const t = min(T, done.at), near = ease((t - when("train").at) / 12);
+    yaw = 1.1 + t * .115 * drift; pitch = mix(.52, .36, near); distance = mix(8.6, 6, near); target = [0, .55, 0];
+    if (at.name === "done") {
+      const e = ease((T - done.at) / 2.6), cam = cams[0], back = sub(cam.eye, cam.target), d = hypot(...back);
+      const hy = Math.atan2(back[0], back[2]), turn = Math.atan2(sin(hy - yaw), cos(hy - yaw));
+      yaw += turn * e; pitch = mix(pitch, Math.asin(back[1] / d), e); distance = mix(distance, d, e); target = target.map((v, i) => mix(v, cam.target[i], e));
+    }
+  } else {
+    const t = max(0, T - when("sample").at);
+    yaw = .15 + t * .36 * drift; pitch = .26; distance = 3.3; target = [0, .58, 0];
+  }
+  if (W / H < 1) distance *= 1.3;
+  yaw += orbit.yaw; pitch = clamp(pitch + orbit.pitch, -1.4, 1.4); distance *= orbit.zoom;
+  return look(add(target, times([sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)], distance)), target);
+}
+
+const behind = $("behind").getContext("2d"), front = $("front").getContext("2d");
+function seen(view, p) {
+  const d = sub(p, view.eye), z = dot(d, view.f), f = H / 2 / Math.tan(FOV / 2);
+  return z < .1 ? null : [W / 2 + dot(d, view.s) * f / z, H / 2 - dot(d, view.u) * f / z, z];
+}
+/** A photograph's place on the contact sheet, before it has one in the world. */
+function sheet(i) {
+  const cols = W < 560 ? 4 : W < 900 ? 6 : 8, rows = Math.ceil(VIEWS / cols), gap = 10;
+  const w = min((W * .84 - gap * (cols - 1)) / cols, (H * .68 - gap * (rows - 1)) / rows * ASPECT), h = w / ASPECT;
+  const x = (W - cols * w - (cols - 1) * gap) / 2 + (i % cols) * (w + gap), y = max(16, H * .42 - (rows * h + (rows - 1) * gap) / 2) + floor(i / cols) * (h + gap);
+  return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+}
+/** Then the queue along the top, out of the way of what is being built. */
+function strip(i) {
+  const gap = 6, w = min(64, (W * .9 - gap * 11) / 12), h = w / ASPECT, x = (W - 12 * w - 11 * gap) / 2 + (i % 12) * (w + gap), y = 16 + floor(i / 12) * (h + gap);
+  return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+}
+function plane(cam, size = .32) {
+  const { eye, s, u, f } = cam.view, c = add(eye, times(f, size * 1.25)), x = times(s, size * ASPECT / 2), y = times(u, size / 2);
+  return [add(sub(c, x), y), add(add(c, x), y), sub(add(c, x), y), sub(sub(c, x), y)];
+}
+function card(c, q, photo, alpha, edge, width = 1) {
+  c.globalAlpha = alpha; c.save();
+  c.transform((q[1][0]-q[0][0]) / photo.width, (q[1][1]-q[0][1]) / photo.width, (q[3][0]-q[0][0]) / photo.height, (q[3][1]-q[0][1]) / photo.height, q[0][0], q[0][1]);
+  c.drawImage(photo, 0, 0); c.restore();
+  c.globalAlpha = min(1, alpha * 1.5); c.strokeStyle = edge; c.lineWidth = width; c.beginPath();
+  c.moveTo(...q[0]); c.lineTo(...q[1]); c.lineTo(q[0][0] * 0 + q[1][0] + q[3][0] - q[0][0], q[1][1] + q[3][1] - q[0][1]); c.lineTo(...q[3]); c.closePath(); c.stroke();
+  c.globalAlpha = 1;
+}
+const marks = cams.map(() => Array.from({ length: 34 }, () => [.06 + .88 * R(), .22 + .7 * R(), R()]));
+const inQuad = (q, m) => [mix(q[0][0], q[1][0], m[0]), mix(q[0][1], q[3][1], m[1])];
+
+function photographs(at, spot, view) {
+  const map = when("map"), train = when("train"), gone = 1 - ease((T - when("save").at) / 1.6);
+  if (gone <= 0) return;
+  const active = at.name === "train" ? visits[floor(spot.k) % visits.length] : -1, onTrain = ease((T - train.at) / 1.5);
+  cams.forEach((cam, i) => {
+    const start = leaves(rank[i]), moved = still.matches ? +(T >= start) : ease((T - start) / .95);
+    const queued = still.matches ? +(T >= map.at) : ease((T - map.at + .1) / .8), flat = sheet(i).map((p, k) => { const q = strip(i)[k]; return [mix(p[0], q[0], queued), mix(p[1], q[1], queued)]; }), solid = plane(cam).map((p) => seen(view, p)), eye = seen(view, cam.eye);
+    const placed = solid.every(Boolean) && eye, pop = clamp((T - i * .055) / .35);
+    if (pop <= 0 || (moved > 0 && !placed)) return;
+    const q = flat.map((p, k) => moved ? [mix(p[0], solid[k][0], moved), mix(p[1], solid[k][1], moved) + 30 * sin(moved * PI)] : [p[0], p[1] + 14 * (1 - ease(pop))]);
+    const c = moved === 1 && eye[2] > hypot(...view.eye) ? behind : front;
+    if (moved === 1) {
+      c.strokeStyle = i === active ? "#f0a63c" : "#fff"; c.globalAlpha = (i === active ? .95 : mix(.45, .2, onTrain)) * gone; c.lineWidth = i === active ? 1.6 : 1;
+      c.beginPath(); for (const p of solid) { c.moveTo(eye[0], eye[1]); c.lineTo(p[0], p[1]); } c.stroke();
+      const fresh = 1 - clamp((T - start - .95) / .8);
+      if (fresh > 0 && at.name === "map") {               // what this view added
+        c.strokeStyle = "#f0a63c"; c.globalAlpha = .4 * fresh; c.lineWidth = 1; c.beginPath();
+        const s = things.scene; let n = 0;
+        for (let g = 0; g < s.n * .15 && n < 26; g += 7) if (s.cam[g] === rank[i]) { const p = seen(view, [s.p[3*g], s.p[3*g+1], s.p[3*g+2]]); if (p) { c.moveTo(eye[0], eye[1]); c.lineTo(p[0], p[1]); n++; } }
+        c.stroke();
+      }
+    }
+    card(c, q, cam.photo, (moved < 1 ? pop : i === active ? 1 : mix(.9, c === front ? .05 : .32, onTrain)) * gone, i === active ? "#f0a63c" : "rgba(255,255,255,.55)", i === active ? 2 : 1);
+    if (T < map.at && at.name !== "frames") {
+      const read = at.name === "features" ? clamp(at.f * VIEWS * 1.15 - i) : 1;
+      front.fillStyle = "#f0a63c";
+      for (const m of marks[i]) if (m[1] < read * 1.1) { const p = inQuad(flat, m); front.globalAlpha = .55 + .45 * m[2]; front.fillRect(p[0] - 1.2, p[1] - 1.2, 2.4, 2.4); }
+      if (read > 0 && read < 1) { const y = mix(flat[0][1], flat[3][1], read); front.globalAlpha = .9; front.fillRect(flat[0][0], y, flat[1][0] - flat[0][0], 1.5); }
+      front.globalAlpha = 1;
+    }
+  });
+  if (at.name === "match") {                              // the pair being compared, and a few before it
+    const pair = floor(at.f * 60);
+    for (let back = 0; back < 5; back++) {
+      const k = pair - back; if (k < 0) continue;
+      const i = (k * 5) % VIEWS, j = (i + 1 + (k % 3)) % VIEWS, a = sheet(i), b = sheet(j);
+      front.strokeStyle = "#f0a63c"; front.globalAlpha = .75 - back * .15; front.lineWidth = 1; front.beginPath();
+      for (let m = 0; m < 13; m++) { const p = inQuad(a, marks[i][m]), q = inQuad(b, marks[i][m]); front.moveTo(...p); front.lineTo(...q); }
+      front.stroke(); front.strokeRect(a[0][0], a[0][1], a[1][0] - a[0][0], a[3][1] - a[0][1]); front.strokeRect(b[0][0], b[0][1], b[1][0] - b[0][0], b[3][1] - b[0][1]);
+    }
+    front.globalAlpha = 1;
+  }
+}
+
+function picture(at) {                                     // the one picture an object starts from
+  const leave = ease((T - when("sample").at) / 1.1); if (leave >= 1) return;
+  const big = min(W * .6, H * .58), box = $("inset").getBoundingClientRect(), stage = $("stage").getBoundingClientRect();
+  const size = mix(big, box.width || 160, leave), x = mix((W - big) / 2, box.left - stage.left, leave), y = mix(H * .42 - big / 2, box.top - stage.top, leave);
+  const wipe = at.name === "cutout" ? ease(at.f * 1.5 - .35) : 1, cut = wipe * size;
+  front.globalAlpha = ease(T / .4);
+  front.drawImage(pictures.cut, x, y, size, size);
+  if (wipe < 1) {
+    front.save(); front.beginPath(); front.rect(x + cut, y, size - cut, size); front.clip(); front.drawImage(pictures.full, x, y, size, size); front.restore();
+    if (wipe > 0) { front.fillStyle = "#f0a63c"; front.fillRect(x + cut - 1, y, 2, size); }
+  }
+  if (at.name === "encode") {
+    const n = 16, s = size / n, head = at.f * 1.25;
+    front.fillStyle = "#f0a63c";
+    for (let k = 0; k < n * n; k++) { const row = floor(k / n), lag = head - (row + (k * .618 % 1) * 3) / (n + 3); if (lag > 0) { front.globalAlpha = .5 * exp(-lag * 5); front.fillRect(x + (k % n) * s + 1, y + row * s + 1, s - 2, s - 2); } }
+  }
+  front.globalAlpha = 1;
+}
+
+// ---- the inset: the photograph against the splat, from the same place -------------------------------------
+const latest = canvas(384, 256), pair = $("pair");
+function drawPair() {
+  const c = pair.getContext("2d");
+  if (mode === "object") { if (pair.height !== 384) pair.height = 384; c.drawImage(pictures.cut, 0, 0, 384, 384); return; }
+  if (pair.height !== 256) pair.height = 256;
+  const x = 384 * pairAt;
+  c.drawImage(cams[0].photo, 0, 0); c.save(); c.beginPath(); c.rect(x, 0, 384, 256); c.clip(); c.drawImage(latest, 0, 0); c.restore();
+  c.fillStyle = "#fff"; c.fillRect(x - 1, 0, 2, 256);
+}
+
+const short = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n);
+function words(at, spot) {
+  const n = (total) => max(1, min(total, Math.ceil(at.f * total)));
+  const step = clamp((spot.k - VIEWS) / SHOTS) * STEPS;
+  return {
+    frames: ["Choosing the sharpest frames"], features: [`COLMAP — reading picture ${n(VIEWS)} of ${VIEWS}`], match: [`COLMAP — comparing pair ${n(276)} of 276`],
+    map: [`COLMAP — placing camera ${Math.ceil(arrived())} of ${VIEWS}`],
+    train: [`Training — step ${(floor(step / EVERY) * EVERY || 1).toLocaleString("en")} of ${STEPS.toLocaleString("en")}`, `${short(counted(step))} gaussians`, `${psnr(step / STEPS).toFixed(1)} dB`],
+    cutout: ["Cutting out the subject"], load: ["Loading the models"], encode: ["Reading the picture"],
+    sample: [`Sampling the splat — step ${n(SAMPLING)} of ${SAMPLING}`], decode: ["Decoding the gaussians", "262k gaussians"], save: ["Writing the files"], done: [""],
+  }[at.name];
+}
+function curve(at, spot) {
+  const svg = $("curve"); svg.style.display = !today && running && mode === "scene" && (at.name === "train" || at.name === "save") ? "block" : "none";
+  if (svg.style.display === "none") return;
+  // The line rides over the bar's own training stretch, so its tip is the bar's tip.
+  const w = svg.clientWidth, q = clamp((spot.k - VIEWS) / SHOTS), pts = [], y = (v) => 28 - (v - 13) / 17 * 26;
+  for (let i = 0; i <= 80 * q; i++) pts.push([(.15 + .8 * i / 80) * w, y(psnr(i / 80))]);
+  pts.push([(.15 + .8 * q) * w, y(psnr(q))]);
+  const d = "M" + pts.map((p) => p.map((v) => v.toFixed(1)).join(" ")).join("L"), tip = pts[pts.length - 1];
+  svg.innerHTML = `<path d="${d}L${tip[0]} 30L${pts[0][0]} 30Z" fill="#f0a63c" opacity=".13"/><path d="${d}" fill="none" stroke="#f0a63c" stroke-width="1.5"/><circle cx="${tip[0]}" cy="${tip[1]}" r="2.5" fill="#f0a63c"/>`;
+}
+
+// ---- one frame ----------------------------------------------------------------------------------------------
+function frame() {
+  const at = now(), spot = where(at), blend = still.matches ? 0 : spot.f, dpr = min(1.5, devicePixelRatio || 1);
+  W = max(1, $("stage").clientWidth); H = max(1, $("stage").clientHeight);
+  for (const c of [glass, $("behind"), $("front")]) { const w = max(400, Math.round(W * dpr)), h = max(400, Math.round(H * dpr)); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } }
+  for (const c of [behind, front]) { c.setTransform(c.canvas.width / W, 0, 0, c.canvas.height / H, 0, 0); c.clearRect(0, 0, W, H); }
+  hold(spot.a, spot.b);
+  const training = mode === "scene" && spot.k > VIEWS, tag = mode + spot.a + today;
+  if (tag !== shown && training) {
+    if (today) snap(cams[at.name === "done" ? 0 : visits[spot.a % visits.length]].view, $("today"), 384, 256);
+    else snap(cams[0].view, latest, 384, 256, outdoors);
+  }
+  const finished = at.name === "done", live = !today || finished;
+  if (tag !== shown) { shown = tag; drawPair(); }
+  for (const c of [glass, $("behind"), $("front")]) c.style.visibility = live && running ? "visible" : "hidden";
+  $("today").hidden = !(running && today && !finished && training);
+  const blank = !running || (today && !finished && !training);
+  $("empty").hidden = !blank;
+  $("inset").classList.toggle("off", !(running && live && !today && (mode === "scene" ? training : T > when("sample").at + 1)) || finished);
+  if (live && running) {
+    const view = standing(at);
+    const visible = mode === "scene" ? T >= when("map").at : T >= when("sample").at;
+    if (visible) { glass.style.opacity = mode === "object" ? ease((T - when("sample").at) / .8) : 1; paint(view, glass.width, glass.height, blend); }
+    else { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
+    if (!today) mode === "scene" ? photographs(at, spot, view) : picture(at);
+  }
+  const [low, high] = BARS[at.name];
+  $("bar").style.width = running ? mix(low, high, at.f) * 100 + "%" : 0; $("bar").parentNode.style.visibility = finished || !running ? "hidden" : "visible";
+  const said = running ? words(at, spot) : [""];
+  $("say").replaceChildren(...said.map((s) => Object.assign(document.createElement("span"), { textContent: s })));
+  curve(at, spot);
+  $("run").textContent = finished || !running ? "Build splat" : "Stop"; $("run").classList.toggle("stop", running && !finished);
+  $("note").textContent = !running ? "" : finished ? (mode === "scene" ? "1.5M gaussians · 29.1 dB" : "262k gaussians") : "";
+  if (document.activeElement !== $("scrub") || playing) $("scrub").value = T / length * 1000;
+}
+function loop(t) {
+  const dt = min(.1, (t - last) / 1000 || 0); last = t;
+  if (playing && running) { T += dt; if (T >= length) { T = length; setPlay(false); } }
+  try { frame(); } catch (error) { console.error(error); $("say").textContent = String(error); return; }
+  requestAnimationFrame(loop);
+}
+
+// ---- the controls ---------------------------------------------------------------------------------------------
+const press = (group, value) => $(group).querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === value)));
+function setPlay(on) { playing = on; $("play").textContent = on ? "Pause" : "Play"; }
+function setMode(next) {
+  mode = next; plan = starts(); length = plan.reduce((n, r) => n + r.long, 0); T = 0; running = true; shown = ""; orbit = { yaw: 0, pitch: 0, zoom: 1 };
+  const scene = mode === "scene"; press("mode", mode);
+  $("hint").textContent = scene ? "A clip, or 4 to 500 pictures of one place. Reconstructed: nothing is made up." : "One picture of one thing. Generative: the back is a guess.";
+  $("shotsName").textContent = scene ? `${VIEWS} pictures` : "Picture";
+  $("shots").replaceChildren(...(scene ? cams.map((cam) => cam.photo) : [pictures.full]).map((p) => { const c = canvas(96, 96), s = min(p.width, p.height); c.getContext("2d").drawImage(p, (p.width - s) / 2, 0, s, s, 0, 0, 96, 96); return c; }));
+  $("optName").textContent = scene ? "Quality" : "Model";
+  $("opts").innerHTML = (scene ? ["Draft", "Standard", "High"] : ["TripoSplat", "Idol"]).map((w, i) => `<span class="${i === +scene ? "on" : ""}">${w}</span>`).join("");
+  $("optHint").textContent = scene ? "Up to 200 views, trained at 1080 px for 15,000 steps, up to 1.5M gaussians." : "VAST-AI's model, best on stylised objects.";
+  $("empty").children[0].textContent = scene ? "A place, from footage of it" : "One picture, all the way round";
+  $("empty").children[1].textContent = scene ? "Drop a clip that moves through a place, or photographs of it." : "Drop a picture of one thing.";
+  $("capA").textContent = scene ? "Photo 1" : "The picture"; $("capB").textContent = scene ? "Splat" : "";
+}
+$("mode").onclick = (e) => { if (e.target.dataset.v) { setMode(e.target.dataset.v); setPlay(!still.matches); } };
+$("look").onclick = (e) => { if (e.target.dataset.v) { today = e.target.dataset.v === "today"; press("look", e.target.dataset.v); } };
+$("play").onclick = () => { if (T >= length || !running) { T = T >= length ? 0 : T; running = true; } setPlay(!playing); };
+$("scrub").oninput = (e) => { running = true; setPlay(false); T = e.target.value / 1000 * length; };
+$("run").onclick = () => { if (running && now().name !== "done") { running = false; T = 0; setPlay(false); } else { running = true; T = 0; orbit = { yaw: 0, pitch: 0, zoom: 1 }; setPlay(true); } };
+let drag = null;
+glass.onpointerdown = (e) => { glass.setPointerCapture(e.pointerId); drag = [e.clientX, e.clientY]; };
+glass.onpointermove = (e) => { if (!drag) return; orbit.yaw -= (e.clientX - drag[0]) * .006; orbit.pitch += (e.clientY - drag[1]) * .006; drag = [e.clientX, e.clientY]; };
+glass.onpointerup = glass.onpointercancel = () => { drag = null; };
+glass.addEventListener("wheel", (e) => { e.preventDefault(); orbit.zoom = clamp(orbit.zoom * exp(e.deltaY * .0012), .25, 3); }, { passive: false });
+glass.ondblclick = () => { orbit = { yaw: 0, pitch: 0, zoom: 1 }; };
+pair.onpointermove = (e) => { const r = pair.getBoundingClientRect(); pairAt = clamp((e.clientX - r.left) / r.width); drawPair(); };
+
+press("look", "live"); setMode("scene");
+const asked = /^#(scene|object)-(\d+)$/.exec(location.hash);       // #scene-20 opens paused at 20 s
+if (asked) { setMode(asked[1]); T = +asked[2]; setPlay(false); }
+else if (still.matches) { T = 34; setPlay(false); }
+loop(0);
+}
+</script>
+</body>
+</html>

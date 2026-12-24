@@ -22,7 +22,37 @@ export const css = `
 .mmc-sp-glass { position: absolute; inset: 0; }
 .mmc-sp-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 .mmc-sp-canvas:active { cursor: grabbing; }
-/* What the trainer is seeing, under the glass until the splat arrives. */
+/* A build while it runs (splatlive.js): the views and their cameras, on either
+   side of the glass, and never in the way of turning it. */
+.mmc-sp-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* A photograph against the splat from the same place, or an object's picture:
+   in the middle while it is all there is, then in the corner. */
+.mmc-sp-pair {
+  position: absolute; left: 16px; top: 16px; width: clamp(130px, 24%, 230px); margin: 0; z-index: 1;
+  transition: left 900ms ease, top 900ms ease, width 900ms ease, transform 900ms ease;
+}
+.mmc-sp-pair[hidden] { display: none; }
+.mmc-sp-pair.lead { left: 50%; top: 42%; width: min(52%, 46vh); transform: translate(-50%, -50%); }
+.mmc-sp-pics {
+  position: relative; overflow: hidden; border-radius: calc(8px * var(--mmc-round));
+  border: 1px solid rgba(255, 255, 255, .18); cursor: ew-resize;
+}
+.mmc-sp-pair.single .mmc-sp-pics { cursor: default; }
+.mmc-sp-pics img { display: block; width: 100%; }
+.mmc-sp-pics .mmc-sp-half { position: absolute; inset: 0; height: 100%; clip-path: inset(0 0 0 var(--cut, 50%)); }
+.mmc-sp-pics i { position: absolute; top: 0; bottom: 0; left: var(--cut, 50%); width: 1.5px; margin-left: -1px; background: #fff; }
+.mmc-sp-pair.single .mmc-sp-half, .mmc-sp-pair.single .mmc-sp-pics i { display: none; }
+.mmc-sp-pair figcaption {
+  display: flex; justify-content: space-between; margin-top: 5px;
+  font-size: calc(11.5px * var(--mmc-type)); color: rgba(255, 255, 255, .72); text-shadow: 0 1px 2px #000;
+}
+/* How closely it matches, over the bar and in step with it. */
+.mmc-sp-curve { height: 30px; margin-bottom: -5px; }
+.mmc-sp-curve[hidden] { display: none; }
+.mmc-sp-curve svg { display: block; width: 100%; height: 100%; }
+.mmc-sp-curve .fill { fill: var(--mmc-accent); opacity: .14; }
+.mmc-sp-curve .line { fill: none; stroke: var(--mmc-accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+/* What the trainer is seeing, where the viewer could not start. */
 .mmc-sp-trainshot {
   position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%);
   max-width: min(72%, 900px); max-height: 62%; object-fit: contain;
@@ -256,6 +286,6 @@ export const css = `
   .mmc-sp-go { width: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mmc-sp-bar i, .mmc-sp-toast, .mmc-sp-x { transition: none; }
+  .mmc-sp-bar i, .mmc-sp-toast, .mmc-sp-x, .mmc-sp-pair { transition: none; }
 }
 `;

@@ -1,10 +1,11 @@
 """`/continuity/splat/*`: the splat bench, served.
 
-Four routes. `status` answers the two questions the bench asks before anybody
+Five routes. `status` answers the two questions the bench asks before anybody
 presses anything: which of the models this machine has, and where gsplat and
 COLMAP stand (`splat.status`, `splat.colmap_status`). `install` puts either
 there. `run` validates a
 request and queues it. `shelf` lists what has been made, for opening again.
+`live` hands over a build's newest snapshot while it runs (`splatlive.py`).
 
 **Install is not on the queue.** It runs pip and a compiler, neither of which
 touches the GPU a render is using, and it can take many minutes — a queued
@@ -23,7 +24,7 @@ import json
 from aiohttp import web
 from server import PromptServer
 
-from .. import jobs, media, splat
+from .. import jobs, media, splat, splatlive
 from ..guard import same_origin
 
 
@@ -40,6 +41,17 @@ async def get_status(request):
 async def get_shelf(request):
     loop = asyncio.get_running_loop()
     return web.json_response({"splats": await loop.run_in_executor(None, splat.shelf)})
+
+
+@PromptServer.instance.routes.get("/continuity/splat/live")
+async def get_live(request):
+    """The splat as it stands, or the contact sheet of its views. 404 once the
+    build is over, which the stage takes to mean the finished one is coming."""
+    held = splatlive.get(request.query.get("token"), request.query.get("part"))
+    if held is None:
+        return web.json_response({"error": "nothing to show"}, status=404)
+    data, mime = held
+    return web.Response(body=data, content_type=mime, headers={"Cache-Control": "no-store"})
 
 
 @PromptServer.instance.routes.post("/continuity/splat/install")

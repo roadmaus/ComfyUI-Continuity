@@ -65,6 +65,7 @@ import time
 
 import numpy as np
 
+from . import splatlive
 from .outputs import SPLATS  # noqa: F401  (re-exported)
 
 log = logging.getLogger(__name__)
@@ -600,13 +601,14 @@ def ply_bytes(positions, scales, rotations, opacities, sh):
     return header.encode("ascii") + np.ascontiguousarray(body).tobytes()
 
 
-def splat_bytes(positions, scales, rotations, opacities, sh):
+def splat_bytes(positions, scales, rotations, opacities, sh, ranked=True):
     """Activated gaussians -> the 32-byte-a-gaussian `.splat` the bench's
     viewer reads (antimatter15's layout): position and linear scale as float32,
     base colour and opacity as bytes, the rotation as four bytes, w first.
 
     Sorted largest and most opaque first, so a viewer that has only loaded
-    part of the file shows the part that matters.
+    part of the file shows the part that matters — unless not `ranked`: a
+    snapshot of a build keeps the order it was given (`splatlive.py`).
     """
     xyz = np.asarray(positions, dtype=np.float32).reshape(-1, 3)
     n = xyz.shape[0]
@@ -615,7 +617,7 @@ def splat_bytes(positions, scales, rotations, opacities, sh):
     rgb = 0.5 + SH_C0 * np.asarray(sh, dtype=np.float32).reshape(n, -1, 3)[:, 0, :]
     quat = np.asarray(rotations, dtype=np.float32).reshape(n, 4)
     quat = quat / np.clip(np.linalg.norm(quat, axis=1, keepdims=True), 1e-12, None)
-    order = np.argsort(-(scale.prod(axis=1) * alpha), kind="stable")
+    order = np.argsort(-(scale.prod(axis=1) * alpha), kind="stable") if ranked else slice(None)
     record = np.empty(n, dtype=[("pos", "<f4", 3), ("scale", "<f4", 3), ("rgba", "u1", 4), ("rot", "u1", 4)])
     record["pos"] = xyz[order]
     record["scale"] = scale[order]
@@ -811,13 +813,16 @@ def run(body, tell=None):
         raise SplatError("missing " + ", ".join(f"{e['folder']}/{e['file']}" for e in absent))
     files = {role: models[role]["file"] for role in models}
     began = time.time()
-    if settings["mode"] == "object":
-        gaussians, extra = _object(settings, files, tell)
-    else:
-        state = status()
-        if state["state"] != "ready":
-            raise SplatError(state.get("reason") or "gsplat is not ready")
-        gaussians, extra = _scene(settings, files, tell)
+    try:
+        if settings["mode"] == "object":
+            gaussians, extra = _object(settings, files, tell)
+        else:
+            state = status()
+            if state["state"] != "ready":
+                raise SplatError(state.get("reason") or "gsplat is not ready")
+            gaussians, extra = _scene(settings, files, tell)
+    finally:
+        splatlive.drop(settings["token"])
     _say(settings["token"], "save")
     result = save(gaussians, settings, dict(extra, seconds=round(time.time() - began, 1)))
     tell(1.0)
@@ -909,11 +914,11 @@ def _object(settings, files, tell):
     _say(token, "load")
     unet, decoder, dino, flux_vae = _object_models(settings, files)
     tell(0.15)
-    _say(token, "encode")
+    _say(token, "encode", picture=_jpeg(prepared[0].cpu().numpy()))
     positive, negative, latent = TripoSplatConditioning.execute(dino, flux_vae, prepared).args
     _interrupted()
     _say(token, "sample")
-    sampled = nodes.common_ksampler(unet, settings["seed"], OBJECT_STEPS, OBJECT_CFG,
+    sampled = nodes.common_ksampler(_watched(unet, decoder, settings) if token else unet, settings["seed"], OBJECT_STEPS, OBJECT_CFG,
                                     OBJECT_SAMPLER[0], OBJECT_SAMPLER[1], positive, negative, latent)[0]
     _interrupted()
     _say(token, "decode")
@@ -923,6 +928,102 @@ def _object(settings, files, tell):
                       (splat.positions, splat.scales, splat.rotations, splat.opacities, splat.sh))
     preview = _jpeg(prepared[0].cpu().numpy())
     return gaussians, {"picture": preview}
+
+
+# What each sampling step's look at the splat is decoded at: core's own numbers
+# for its preview node. Coarse, and a fraction of a step.
+LOOK_LEVEL, LOOK_GAUSSIANS = 5, 16384
+LOOK_SHARE = 0.25         # the most of the sampling's time that looking may take
+
+
+def _watched(unet, decoder, settings):
+    """The model, sending the bench the splat as it stands after each step.
+
+    Core's `TripoSplatSamplingPreview` does this and draws a picture of it on
+    the server; the bench wants the gaussians, to turn and to move, so this is
+    that node's wrapper with a different last line. One seed for every decode:
+    the octree is sampled in order from it, which is what keeps most gaussians
+    where they were from one step to the next.
+
+    A look is worth nothing beside the splat, so one that fails is the last
+    one, and on a machine where decoding is slow, steps go by without.
+    """
+    import comfy.model_management as mm
+    import comfy.patcher_extension
+    import torch
+
+    token = settings["token"]
+    network = decoder.first_stage_model
+    state = {"on": True, "loaded": False, "free": 0.0}
+
+    def look(step, x0, total):
+        began = time.monotonic()
+        if not state["on"] or step + 1 >= total or began < state["free"]:
+            _say(token, "sample", step=step + 1, steps=total)
+            return
+        try:
+            from comfy.ldm.triposplat.preview import _extract_latent
+
+            latent = _extract_latent(x0)
+            if not state["loaded"]:
+                points = LOOK_GAUSSIANS // network.gaussians_per_point
+                memory = (latent.shape[1] * 4 + points * 10) * network.gs.model_channels * mm.dtype_size(decoder.vae_dtype)
+                mm.load_models_gpu(mm.loaded_models(only_currently_used=True) + [decoder.patcher], memory_required=memory)
+                state["loaded"] = True
+            generator = torch.Generator(device="cpu").manual_seed(settings["seed"])
+            splat = network.decode(latent.to(decoder.device, decoder.vae_dtype), num_gaussians=LOOK_GAUSSIANS,
+                                   level=LOOK_LEVEL, generator=generator)[0].render_tensors()
+            splatlive.put(token, "splat", splat_bytes(*(t.float().cpu().numpy() for t in splat), ranked=False))
+            now = time.monotonic()
+            state["free"] = now + (now - began) * (1 / LOOK_SHARE - 1)
+            _say(token, "sample", step=step + 1, steps=total, live=True)
+        except Exception as exc:  # noqa: BLE001 — watching must not cost the build
+            state["on"] = False
+            log.warning("[Continuity] the splat cannot be shown while it is sampled: %s", exc)
+
+    def wrapper(executor, *args, **kwargs):
+        # outer_sample(noise, latent_image, sampler, sigmas, denoise_mask, callback, disable_pbar, seed)
+        args = list(args)
+        theirs = args[5] if len(args) > 5 else kwargs.get("callback")
+
+        def callback(step, x0, x, total):
+            if theirs is not None:
+                theirs(step, x0, x, total)
+            look(step, x0, total)
+
+        if len(args) > 5:
+            args[5] = callback
+        else:
+            kwargs["callback"] = callback
+        return executor(*args, **kwargs)
+
+    watched = unet.clone()
+    watched.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.OUTER_SAMPLE, "continuity_splat_live", wrapper)
+    return watched
+
+
+def _contact_sheet(token, stage, pictures, total, **extra):
+    """Every view on one page, for the stage to lay out and then to put where
+    COLMAP or DA3 says each was taken. Nice to have: never a reason to fail."""
+    if not token:
+        return
+    try:
+        data, layout = splatlive.sheet(pictures, total)
+        splatlive.put(token, "sheet", data, "image/jpeg")
+        _say(token, stage, sheet=layout, **extra)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("[Continuity] the views could not be laid out for the bench: %s", exc)
+
+
+def _reopened(paths, long_edge=splatlive.CELL):
+    """Each picture, read no bigger than a thumbnail of it needs."""
+    from PIL import Image
+
+    for path in paths:
+        _interrupted()
+        with Image.open(path) as opened:
+            opened.draft("RGB", (long_edge, long_edge))
+            yield opened.convert("RGB")
 
 
 def _jpeg(frame, long_edge=384):
@@ -1254,7 +1355,7 @@ def _scene(settings, files, tell):
                 raise SplatError(f"{exc}. Depth Anything 3 could not either: {also}") from None
     else:
         posed = _by_da3(paths, settings, files, tell)
-    points, rgb, footprint, images, w2c, Ks, counted = posed
+    points, rgb, footprint, images, w2c, Ks, photos, counted = posed
     quality = QUALITY[who][settings["quality"]]
     scale = scene_scale(w2c, points)
     preview = _jpeg(images[0])
@@ -1263,7 +1364,9 @@ def _scene(settings, files, tell):
     mm.unload_all_models()
     mm.soft_empty_cache()
 
-    _say(token, "train", steps=quality["steps"], picture=preview)
+    start = first_camera(w2c[0], points)
+    _say(token, "train", steps=quality["steps"], camera=start,
+         cameras=splatlive.cameras(w2c, Ks, [(i.shape[1], i.shape[0]) for i in images], photos))
     gaussians, psnr = _train(points, rgb, footprint, images, w2c.astype(np.float32), Ks, scale,
                              quality, settings, tell, who == "colmap")
     return gaussians, {
@@ -1275,7 +1378,7 @@ def _scene(settings, files, tell):
 def _by_da3(paths, settings, files, tell):
     """A few dozen views, posed by DA3 in one pass, seeded from its depth.
     -> what `_scene` trains from: (points, rgb, footprint, images, w2c, Ks,
-    what to add to the record)."""
+    each view's place on the contact sheet, what to add to the record)."""
     import torch
     from PIL import Image
 
@@ -1290,6 +1393,7 @@ def _by_da3(paths, settings, files, tell):
     _interrupted()
 
     _say(token, "pose", views=len(frames))
+    _contact_sheet(token, "pose", (Image.fromarray(f) for f in frames), len(frames), views=len(frames))
     try:
         depth, confidence, w2c, K_pose, pose_size = _pose(frames, files["da3"])
     except torch.cuda.OutOfMemoryError:
@@ -1308,7 +1412,7 @@ def _by_da3(paths, settings, files, tell):
     size = train_size(frames[0].shape[1], frames[0].shape[0], quality["long_edge"])
     images = [np.asarray(Image.fromarray(f).resize(size, Image.LANCZOS)) for f in frames]
     Ks = np.stack([scaled_intrinsics(K, pose_size, size) for K in K_pose]).astype(np.float32)
-    return points, rgb, footprint, images, w2c, Ks, {}
+    return points, rgb, footprint, images, w2c, Ks, range(len(images)), {}
 
 
 def _sharpest(paths, count):
@@ -1351,6 +1455,11 @@ def _by_colmap(paths, settings, tell):
                 Image.fromarray(frame).save(os.path.join(images, "c000", f"{index:05d}.jpg"), "JPEG", quality=97)
         else:
             _photo_work(_sharpest(paths, quality["frames"]), images)
+        # By file name, which is the order they were given: the folder in front
+        # is only which camera took it.
+        views = sorted((os.path.join(at, name) for at, _, names in os.walk(images) for name in names),
+                       key=os.path.basename)
+        _contact_sheet(token, "features", _reopened(views), len(views), done=0, total=len(views))
         tell(0.03)
         with open(os.path.join(work, "job.json"), "w", encoding="utf-8") as handle:
             json.dump({"features": FEATURES, "sequence": film}, handle)
@@ -1374,11 +1483,13 @@ def _by_colmap(paths, settings, tell):
                 size = train_size(*opened.size, quality["long_edge"])
                 frames.append(np.asarray(opened.convert("RGB").resize(size, Image.LANCZOS)))
             Ks.append(scaled_intrinsics(K, tuple(was), size))
+        photo = {os.path.basename(path): index for index, path in enumerate(views)}
+        photos = [photo[str(name).split("/")[-1]] for name in solved["names"]]
     finally:
         shutil.rmtree(work, ignore_errors=True)
     points = points.astype(np.float32)
     return (points, solved["rgb"].astype(np.float32) / 255.0, spacing(points), frames, w2c,
-            np.stack(Ks).astype(np.float32), {"placed": placed, "given": total})
+            np.stack(Ks).astype(np.float32), photos, {"placed": placed, "given": total})
 
 
 def spacing(points, share=0.1):
@@ -1496,6 +1607,7 @@ def _fit(points, rgb, footprint, images, w2c, Ks, scale, quality, settings, tell
     state = strategy.initialize_state()
 
     views = len(images)
+    shown = splatlive.Sample(n, quality["cap"], settings["seed"]) if token else None
     # A 3x3 and an offset a view, held near "no change" so the scene keeps
     # its own colours rather than drifting with all of them together.
     neutral = torch.eye(3, 4, device=device)
@@ -1547,9 +1659,13 @@ def _fit(points, rgb, footprint, images, w2c, Ks, scale, quality, settings, tell
             tell(0.15 + 0.8 * step / steps)
             _interrupted()
         if step % PREVIEW_EVERY == 0 or step == steps - 1:
+            if token:
+                splatlive.put(token, "splat", _snapshot(params, shown))
+            # The view it has just learned from, as it renders and as it was
+            # taken: the stage lights that camera and holds the two together.
             _say(token, "train", step=step + 1, steps=steps, count=int(len(params["means"])),
-                 psnr=round(sum(recent) / len(recent), 2),
-                 picture=_jpeg(render[0].detach().cpu().numpy()))
+                 psnr=round(sum(recent) / len(recent), 2), view=view, live=True,
+                 picture=_jpeg(render[0].detach().cpu().numpy()), photo=_jpeg(images[view]))
 
     with torch.no_grad():
         opacity = torch.sigmoid(params["opacities"])
@@ -1562,3 +1678,17 @@ def _fit(points, rgb, footprint, images, w2c, Ks, scale, quality, settings, tell
     del params, optimizers
     torch.cuda.empty_cache()
     return arrays, (sum(recent) / len(recent) if recent else 0.0)
+
+
+def _snapshot(params, shown):
+    """The scene as it stands, thinned to what the stage is sent, in the
+    order `splatlive.py` promises it."""
+    import torch
+
+    with torch.no_grad():
+        members, widen = shown.at(len(params["means"]))
+        at = torch.from_numpy(members).to(params["means"].device)
+        parts = (params["means"][at], torch.exp(params["scales"][at]), params["quats"][at],
+                 torch.sigmoid(params["opacities"][at]), params["sh0"][at])
+        means, scales, quats, opacities, sh = (t.float().cpu().numpy() for t in parts)
+    return splat_bytes(means, scales * widen[:, None], quats, opacities, sh, ranked=False)

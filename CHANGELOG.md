@@ -6,6 +6,14 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**You can watch a splat being built.** The Splats stage used to show one small, still picture that changed every few
+hundred steps. Now it shows the splat itself, turning slowly and yours to drag at any time. In a scene, your photographs
+fly to where they were taken, scattered points fill out into soft shapes, and those sharpen into the place, with new
+gaussians lit in amber. The camera being learned from lights up, with its photograph in the corner against the splat from
+the same spot, and a line over the progress bar shows how closely they match. In Object, the splat takes shape out of
+noise step by step. When it is finished the view glides to where the splat opens. The build itself is unchanged: the
+trainer sends a thinned copy every 250 steps, and in Object at most about a quarter of the sampling time goes on looking.
+
 **The LoRA manager can show what you use and delete what you don't.** The new **Organize** button lists every file in a
 folder with how often it was rendered with, when last, and its size, least used first. Mark as many as you like and
 delete them together with their previews and metadata files; it says how many files and gigabytes go before anything

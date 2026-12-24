@@ -532,10 +532,22 @@ gsplat. With no toolkit, use a
 the drawer names both versions.
 
 **Build splat** queues the build like any other render, so Cancel and the
-progress bar work. While a scene trains, the stage shows what the splat
-looks like from one of the views, with the step, the gaussian count and how
-closely it matches (in dB). The finished splat appears on the stage: drag to
-turn it, right-drag or Shift-drag to pan, scroll to zoom, double-click to go
+progress bar work.
+
+**Watching it build.** The stage shows the splat itself as it is made, turning
+slowly; drag, pan and zoom work the whole time. For a scene, the views are laid
+out while their cameras are worked out, then each flies to where it was taken
+and stays there as an outline. The splat grows between them from scattered
+points to the finished scene, with new gaussians lit in amber. The camera it is
+learning from lights up, and its photograph is in the corner against the splat
+from the same spot: move the pointer across it to compare. The line over the
+progress bar is how closely the splat matches (in dB). For an object, the
+splat takes shape out of noise as it is sampled. What you see is a coarser copy
+(up to 131k gaussians), so the finished splat is sharper than its last moment
+of training. With *reduce motion* on in your system settings, nothing turns or
+flies.
+
+The finished splat then takes the stage: drag to turn it, right-drag or Shift-drag to pan, scroll to zoom, double-click to go
 back to the starting view (a scene starts from its first camera). **Take a
 still** writes the view to `input/continuity/splat/shots/`, ready to cite with
 `@` in a shot.

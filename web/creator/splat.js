@@ -20,15 +20,18 @@
 // under every button the one line that does the same by hand, with a Copy.
 // Without an NVIDIA GPU the card says so and offers nothing it cannot do.
 //
-// **Training is watched, not waited for.** The job says what it is doing on
-// the websocket (`creator/splat.py`, `_say`): which stage, and while training,
-// the step, the gaussian count, the PSNR and a small render of the first view
-// as it sharpens. The stage shows that render until the splat arrives.
+// **A build is watched, not waited for.** The job says what it is doing on the
+// websocket (`creator/splat.py`, `_say`), and what it has so far is on the
+// stage: the splat itself, a snapshot every few seconds, turning slowly and
+// always yours to turn (`splatlive.js`). When the finished one arrives the view
+// glides to where it opens. Where the viewer could not start, the trainer's own
+// small render stands in for it.
 
 import { el, icon, mark, dragsFiles, mountOverlay, keepScroll, copyText, spinner } from "./dom.js";
 import { upload, outputUrl, thumbUrl, revealFolder, download, splatStatus, splatShelf, splatRun,
-         splatInstall } from "./api.js";
+         splatInstall, viewUrl } from "./api.js";
 import { api } from "../../../scripts/api.js";
+import { SplatLive } from "./splatlive.js";
 import { openPicker } from "./picker.js";
 import { t } from "./i18n.js";
 import { stopPrompt, watch as watchQueue } from "./queue.js";
@@ -51,7 +54,7 @@ const STAGE_WORDS = {
   cutout: () => t("Cutting out the subject"),
   load: () => t("Loading the models"),
   encode: () => t("Reading the picture"),
-  sample: () => t("Sampling the splat"),
+  sample: (m) => (m.step ? t("Sampling the splat — step {step} of {steps}", { step: m.step, steps: m.steps }) : t("Sampling the splat")),
   decode: () => t("Decoding the gaussians"),
   frames: () => t("Choosing the sharpest frames"),
   features: (m) => t("COLMAP — reading picture {done} of {total}", { done: m.done, total: m.total }),
@@ -169,6 +172,7 @@ class SplatRoom {
 
   mount() {
     this.glass = el("div", { class: "mmc-sp-glass" });
+    this.live = new SplatLive();
     this.trainShot = el("img", { class: "mmc-sp-trainshot", alt: "", hidden: true });
     this.empty = el("div", { class: "mmc-sp-empty" });
     this.toolsBox = el("div", { class: "mmc-sp-tools" });
@@ -178,9 +182,9 @@ class SplatRoom {
     this.runButton = el("button", { class: "mmc-sp-run", onclick: () => this.press() });
     this.note = el("div", { class: "mmc-sp-note" });
     const stageBox = el("section", { class: "mmc-sp-stage", "aria-label": t("Splat viewer") }, [
-      this.trainShot, this.glass, this.empty, this.toolsBox, this.toastBox,
+      this.trainShot, this.live.behind, this.glass, this.live.front, this.empty, this.live.pair, this.toolsBox, this.toastBox,
       el("div", { class: "mmc-sp-foot" }, [
-        el("div", { class: "mmc-sp-progress" }, [this.stageLine, this.bar]),
+        el("div", { class: "mmc-sp-progress" }, [this.stageLine, this.live.line, this.bar]),
         el("div", { class: "mmc-sp-go" }, [this.runButton, this.note]),
       ]),
     ]);
@@ -244,6 +248,7 @@ class SplatRoom {
       const { SplatView } = await import("./splatview.js");
       if (!this.overlay.isConnected) return;
       this.view = new SplatView(this.glass);
+      this.live.attach(this.view);
     } catch (error) {
       console.error("[Continuity] the splat viewer could not start", error);
       this.error = t("The viewer could not start: {message}", { message: String(error.message || error) });
@@ -300,7 +305,7 @@ class SplatRoom {
   // ---- the stage ----------------------------------------------------------------
 
   paintEmpty() {
-    const showing = this.result || this.picture;
+    const showing = this.result || this.picture || this.running;
     this.empty.hidden = Boolean(showing);
     if (showing) return;
     const object = this.settings.mode === "object";
@@ -324,7 +329,10 @@ class SplatRoom {
     );
   }
 
-  async show(result) {
+  /** Put a splat on the stage. `built` is one that was being watched until now. */
+  async show(result, built = false) {
+    if (built) this.live.end();
+    else { this.live.reset(); this.view?.clear(); }
     this.result = result;
     this.picture = null;
     this.trainShot.hidden = true;
@@ -333,7 +341,7 @@ class SplatRoom {
     if (!file || !this.view) return;
     try {
       await this.view.load(outputUrl(file), {
-        mode: result.mode, camera: result.camera ?? null,
+        mode: result.mode, camera: result.camera ?? null, glide: built,
         onProgress: (fraction) => { this.stageLine.textContent = t("Loading the splat — {p}%", { p: Math.round(fraction * 100) }); },
       });
       this.stageLine.textContent = "";
@@ -577,7 +585,7 @@ class SplatRoom {
       el("div", { class: "mmc-sp-label", text: t("On the shelf") }),
       el("div", { class: "mmc-sp-shelf" }, this.shelf.slice(0, 12).map((row) => el("button", {
         class: "mmc-sp-shelfrow", "aria-current": String(this.result?.name === row.name),
-        disabled: !row.files?.view,
+        disabled: !row.files?.view || this.running,
         onclick: () => this.show(row),
       }, [
         row.picture ? el("img", { src: `data:image/jpeg;base64,${row.picture}`, alt: "" }) : el("i"),
@@ -720,11 +728,11 @@ class SplatRoom {
       });
     }
     this.stageLine.textContent = line;
-    if (detail.picture) {
+    this.live.hear(detail);
+    if (detail.picture && !this.view) {
       this.picture = `data:image/jpeg;base64,${detail.picture}`;
       this.trainShot.src = this.picture;
       this.trainShot.hidden = false;
-      this.view?.clear();
       this.paintEmpty();
     }
   }
@@ -743,6 +751,7 @@ class SplatRoom {
     this.token = `sp${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
     this.result = null;
     this.view?.clear();
+    this.live.begin(this.token, this.settings.mode === "object" ? viewUrl(this.sources[0].path) : null);
     this.stageLine.textContent = t("Queued");
     this.clock = setInterval(() => this.paintRun(), 1000);
     this.render();
@@ -752,13 +761,18 @@ class SplatRoom {
         onQueued: (id) => { this.promptId = id; },
       });
       this.running = false;
-      await this.show(result);
+      await this.show(result, true);
       this.toast(t("Splat written to output/{folder}", { folder: result.folder }));
       splatShelf().then((shelf) => { this.shelf = shelf; if (this.overlay.isConnected) this.paintDrawer(); }).catch(() => {});
     } catch (error) {
       this.running = false;
       this.error = error.cancelled ? t("Stopped.") : String(error.message || error);
-      if (!this.result) { this.picture = null; this.trainShot.hidden = true; }
+      if (!this.result) {
+        this.picture = null;
+        this.trainShot.hidden = true;
+        this.live.reset();
+        this.view?.clear();
+      }
     }
     clearInterval(this.clock);
     this.promptId = null;

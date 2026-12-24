@@ -76,6 +76,17 @@ with mock.patch.dict(sys.modules, {"gsplat": gsplat, "gsplat.strategy": gsplat.s
     mixed_arrays, tinted = splat._train(points, rgb, np.full(n, 0.01, dtype=np.float32), mixed, poses, Ks, 1.0,
                                   {"steps": 200, "cap": 100}, {"seed": 0, "token": None}, lambda fraction: None, True)
 
+    # Watched: what the stage is told, and that the snapshot is all there.
+    told = []
+    with mock.patch.object(splat, "_say", lambda token, stage, **extra: told.append(extra)):
+        splat._train(points, rgb, np.full(n, 0.01, dtype=np.float32), images, poses, Ks, 1.0,
+                     {"steps": 30, "cap": 100}, {"seed": 0, "token": "tok"}, lambda fraction: None)
+
+check("the first step and the last are shown", [line["step"] for line in told], [1, 30])
+check("with the view it learned from, both ways", all(line["live"] and line["photo"] and line["picture"]
+      and 0 <= line["view"] < views for line in told), True)
+check("and every gaussian there is", len(splat.splatlive.get("tok", "splat")[0]), n * 32)
+
 check("every gaussian comes back", [a.shape for a in arrays],
       [(n, 3), (n, 3), (n, 4), (n, 1), (n, 16, 3)])
 check("training moved the colour toward the frames",

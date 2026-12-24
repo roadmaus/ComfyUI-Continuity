@@ -1561,6 +1561,19 @@ export async function splatRun(body, options) {
   return answer;
 }
 
+/** Where a running build's newest `part` is: its "splat", or the "sheet" of its views. */
+export function splatLiveUrl(token, part) {
+  return api.apiURL(`/continuity/splat/live?${new URLSearchParams({ token, part })}`);
+}
+
+/** The newest `part` of a running build, as bytes, or null when there is none:
+ *  the build is over, or has none yet. */
+export async function splatLive(token, part) {
+  const response = await api.fetchApi(`/continuity/splat/live?${new URLSearchParams({ token, part })}`,
+                                      { cache: "no-store" });
+  return response.ok ? await response.arrayBuffer() : null;
+}
+
 /** Install `what`: "gsplat", kernels and all, or "colmap". -> its new status. */
 export async function splatInstall(what = "gsplat") {
   return await runJob("/continuity/splat/install", { what });
