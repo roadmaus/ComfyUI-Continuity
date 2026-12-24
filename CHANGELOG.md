@@ -20,7 +20,7 @@ train on pictures, a clip is stood for by its best still, and you can pick anoth
 teaches, who is in it, a rule for each part of the caption, and how it will be trained. When a rule or a file changes,
 only the captions it touches are offered for rewriting. Tick the best captions as good examples and the rest are written
 like them. The bench also points out what would spoil a training, such as a missing caption, a clip that is too short, two
-people with one trigger word or a blurred still. Recordings are captioned by hand for now.
+people with one trigger word or a blurred still.
 
 **The training set on a board.** The Dataset bench has three views now: **Board**, **Grid** and **List**. On the board the
 files lie as pictures on a table without edges: the wheel zooms, space or the middle button pans, clips play under the
@@ -29,6 +29,13 @@ set or on a marked part of a picture ("Not Mara. Keep her a stranger."), and **S
 which changes the captions and answers each. The grid is for going through pictures quickly with the arrow keys. In the
 grid and the list, **Read for** lights one thing up in every caption, such as the clothes, so that a missing or different
 wording stands out.
+
+**What is heard in a training clip goes into its caption.** MiniMax H3 trains on sound as well, so the Dataset bench now has
+**What is heard** beside every clip and recording: the words with their times and who says them, the voice, the sounds and
+the music. Type it in, or put MOSS-Audio 4B in `models/audio_encoders/moss-audio-4b` (10.4 GB, the bench links the files) and
+ComfyUI listens before it looks. The words are asked for twice, and where the two do not agree the bench asks you to
+compare. With several people in a clip, a voice goes to the one whose mouth moves. Recordings are captioned from what is
+heard in them. How well it understands English has not been measured yet, so read the words before you train on them.
 
 **Talk to Stagehand about a training set.** **Stagehand** is on the Dataset bench too. Tell it "always say her hair colour"
 and it makes that a rule and writes again only the captions that have to change. It can read all captions side by side, look

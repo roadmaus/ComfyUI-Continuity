@@ -344,3 +344,14 @@ def fresh(facts, file, stamp=None):
     of = (facts or {}).get("of") or {}
     return (bool((facts or {}).get("seen")) and of.get("trim") == file.get("trim") and of.get("crop") == file.get("crop")
             and (stamp is None or of.get("stamp") == list(stamp)))
+
+
+def heard(file, facts, stamp=None):
+    """What is heard in a file: what the person says, else what the listener
+    wrote down where that is still about this stretch. None where nothing is."""
+    found = file.get("heard")
+    if not found:
+        of = (facts or {}).get("listened") or {}
+        if of.get("trim") == file.get("trim") and (stamp is None or of.get("stamp") == list(stamp)):
+            found = (facts or {}).get("heard")
+    return found if found and any(found.get(key) for key in ("words", "voices", "sounds", "music")) else None

@@ -1,0 +1,14 @@
+## words
+Transcribe everything that is said or sung, in the language it is in. Write one line for each sentence, in this form: the second it starts, a dash, the second it ends, the language in square brackets, a colon, the exact words. For example: 0.4 - 1.9 [English]: the words. If nobody speaks, answer with the single word none.
+
+## check
+Please transcribe this audio.
+
+## voices
+Describe the voice of each speaker, never what is said. Write one line for each stretch in which one person speaks, in this form: the second it starts, a dash, the second it ends, a colon, the voice: a man, a woman or a child, how high, how fast, the mood, how close to the microphone. If nobody speaks, answer with the single word none.
+
+## sounds
+List the sounds in this audio that are not speech and not music. Write one line for each, in this form: the second it starts, a colon, the sound. If there are none, answer with the single word none.
+
+## music
+Describe the music in this audio in one sentence: the instruments, the style and the tempo. If there is no music, answer with the single word none.

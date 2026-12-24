@@ -196,7 +196,7 @@ else:
     check("a set that cannot be kept is a 400", ask("save", {"set": caption([["mood", "sad"]])})[0], 400)
     check("no body is a 400", ask("save")[0], 400)
     check("the list is served", [row["id"] for row in ask("list")[1]["sets"]], ["mara-and-teo"])
-    for door in ("save", "remove", "look", "write", "stop", "plan", "export"):
+    for door in ("save", "remove", "look", "write", "hear", "stop", "plan", "export"):
         check(f"{door} from another site is refused",
               ask(door, {"id": "mara-and-teo"}, headers={"Content-Type": "text/plain", "Host": "x"})[0], 415)
 
@@ -230,6 +230,22 @@ else:
     except ValueError as problem:
         check("a file has to be looked at first", "looked at first" in str(problem), True)
     check("a model in ComfyUI is a job", (ask("look", {**remote, "backend": "local"})[1], queued[-1]), ({"prompt_id": "prompt-1"}, ("dataset_look", "f1")))
+
+    # ---- listening: always a job, and it keeps what was seen
+    heard, let_go = [], []
+    row = {"start": 1.6, "end": 3.0, "text": "We land at six.", "language": "English", "sure": True}
+    route.hear.listen = lambda path, start, end: (heard.append((path, start, round(end, 2))), {"words": [row], "voices": [], "sounds": [], "music": ""})[1]
+    route.hear.unload = lambda: let_go.append(True)
+    folders.get_full_path = lambda folder, name: None
+    check("what is missing for the listener", (ask("listener", query={})[1]["available"], len(ask("listener", query={})[1]["missing"])), (False, 3))
+    check("listening is a job", (ask("hear", {"id": "mara-and-teo", "file": "f1"})[1], queued[-1]), ({"prompt_id": "prompt-1"}, ("dataset_hear", "f1")))
+    got = route._hear({"id": "mara-and-teo", "file": "f1"})["facts"]
+    check("the trim is listened to, and what was seen stays", (heard, got["seen"], got["listened"]["sound"], let_go),
+          ([("clips/1.mp4", 1.2, 5.66)], seen["seen"], True, []))
+    check("and it is what the set holds", dataset.facts(route.dataset_root(), "mara-and-teo")["f1"]["heard"]["words"][0]["text"], "We land at six.")
+    route.hear.listen = lambda *args: None
+    quiet = route._hear({"id": "mara-and-teo", "file": "f1", "last": True})["facts"]
+    check("a clip without sound has nothing heard, and the last lets the model go", ("heard" in quiet, quiet["listened"]["sound"], let_go), (False, False, [True]))
 
     now = dataset.load(route.dataset_root(), "mara-and-teo")
     now["files"][1].update(still={"at": 3.0, "by": "hand"}, captions={"krea2": caption})

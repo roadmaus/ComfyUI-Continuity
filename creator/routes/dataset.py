@@ -26,7 +26,7 @@ from aiohttp import web
 
 from server import PromptServer
 
-from .. import dataset, dataset_checks, dataset_export, dataset_look, dataset_write, jobs, media, outputs, refine_local, refine_remote, stagehand
+from .. import dataset, dataset_checks, dataset_export, dataset_look, dataset_write, hear, jobs, media, outputs, refine_local, refine_remote, stagehand
 from ..families import refine
 from ..guard import same_origin
 
@@ -60,7 +60,8 @@ def _changed(held, facts):
     """The ids of the files that are not the ones that were looked at."""
     out = []
     for file in held["files"]:
-        of = (facts.get(file["id"]) or {}).get("of")
+        known = facts.get(file["id"]) or {}
+        of = known.get("of") or known.get("listened")
         try:
             if of and of.get("stamp") != _stamp(file["file"]):
                 out.append(file["id"])
@@ -230,8 +231,32 @@ def _look(body, held_open=None):
         start, end = dataset_look.window(file, (found["of"].get("seconds")))
         if chosen and start <= chosen < max(end, (file["trim"] or {}).get("end") or end) and chosen != found["still"]["at"]:
             found = dataset_look.look_at_still(file, path, found, chosen, ask, subjects)
-        if before and before.get("heard"):
-            found["heard"] = before["heard"]
+        found.update({key: before[key] for key in ("heard", "listened") if before and before.get(key)})
+        if found.get("heard"):
+            found["heard"] = hear.matched(found["heard"], found["seen"], start)
+    return {"facts": dataset.keep_facts(root, held["id"], file["id"], found)}
+
+
+def _hear(body):
+    """One file listened to -> `{facts}`, kept already. With `last` the model is
+    let go: what comes next is most likely the one that looks."""
+    root = dataset_root()
+    held, file = _find(body)
+    if file["kind"] == "image":
+        raise ValueError("there is nothing to hear in a picture")
+    path, stamp = media.resolve(file["file"]), _stamp(file["file"])
+    start, end = dataset_look.window(file) if file["kind"] == "video" else (
+        (file["trim"] or {}).get("start") or 0.0, (file["trim"] or {}).get("end"))
+    try:
+        heard = hear.listen(path, start, end)
+    finally:
+        if body.get("last") is True:
+            hear.unload()
+    found = dict(dataset.facts(root, held["id"]).get(file["id"]) or {})
+    found.pop("heard", None)
+    found["listened"] = {"stamp": stamp, "trim": file["trim"], "sound": heard is not None}
+    if heard is not None:
+        found["heard"] = hear.matched(heard, found["seen"] if dataset_look.fresh(found, file, stamp) else None, start)
     return {"facts": dataset.keep_facts(root, held["id"], file["id"], found)}
 
 
@@ -242,7 +267,11 @@ def _write(body, held_open=None):
     if model not in held["models"] or file["kind"] not in dataset.MODEL_TABLE[model]["takes"]:
         raise ValueError("this file has no caption for that model")
     facts = dataset.facts(dataset_root(), held["id"]).get(file["id"])
-    if not dataset_look.fresh(facts, file, _stamp(file["file"])):
+    stamp = _stamp(file["file"])
+    if file["kind"] == "audio":
+        if not dataset_look.heard(file, facts, stamp):
+            raise ValueError("nothing is known of what is heard in this recording: let it be listened to, or type it in")
+    elif not dataset_look.fresh(facts, file, stamp):
         raise ValueError("the file has to be looked at first")
     if file["kind"] == "video" and not dataset_write.takes_sound(model) \
             and dataset_write.still_time(file, facts) != (facts.get("still") or {}).get("at"):
@@ -302,6 +331,7 @@ def _job(work):
     return run
 
 
+jobs.register("dataset_hear", _job(_hear))
 jobs.register("dataset_export", _job(_export))
 for _kind, _run in _WORK.items():
     jobs.register(f"dataset_{_kind}", _job(_run))
@@ -342,6 +372,30 @@ async def look(request):
     """`{id, file, again, run, backend, model, …}` -> an id, then `{facts}`.
     With `again` the whole file is looked at, else only what is not known."""
     return await _begin("look", request)
+
+
+@PromptServer.instance.routes.get("/continuity/dataset/listener")
+async def listener(request):
+    """-> `{available, missing: [{file, folder, url}]}`."""
+    def find():
+        rows = hear.missing()
+        return {"available": not rows, "missing": rows}
+
+    return await _answer(find)
+
+
+@PromptServer.instance.routes.post("/continuity/dataset/hear")
+@same_origin
+async def listen(request):
+    """`{id, file, last}` -> a prompt id, then `{facts}`. Always a job: this
+    model is in ComfyUI whichever one looks and writes."""
+    body = await _body(request)
+    if not body.get("id") or not body.get("file"):
+        return web.json_response({"error": "expected a set and a file"}, status=400)
+    try:
+        return web.json_response({"prompt_id": await jobs.submit("dataset_hear", body, body.get("client_id"))})
+    except jobs.JobError as problem:
+        return web.json_response({"error": str(problem)}, status=500)
 
 
 @PromptServer.instance.routes.post("/continuity/dataset/write")

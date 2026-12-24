@@ -27,7 +27,7 @@ import json
 import re
 
 from . import dataset
-from .dataset_look import noted, prompt
+from .dataset_look import heard as heard_in, noted, prompt
 from .families import refine
 
 TOKENS = 2500
@@ -62,9 +62,29 @@ def _notes(doc, file):
     return here
 
 
+def _whose(heard, who, recording):
+    """What is heard as the writer is told it: a voice goes by the token of
+    somebody who is in the file, or by none. A recording of one person is that
+    person's. Whether the listener was sure is for the person, not the caption.
+    A time that has been through the browser comes back as 0 where it was 0.0,
+    and is the same time: every one is a float here."""
+    def plain(row):
+        return {key: float(value) if key in ("start", "end") and isinstance(value, (int, float)) else value for key, value in row.items()}
+
+    def told(row):
+        whose = row.get("who") if row.get("who") in who else who[0] if recording and len(who) == 1 else ""
+        return {**{key: value for key, value in plain(row).items() if key not in ("who", "sure", "unclear")}, **({"who": f"{{{whose}}}"} if whose else {})}
+
+    out = {key: value for key, value in heard.items() if key != "by"}
+    out.update({key: [told(row) for row in heard[key] if isinstance(row, dict)] for key in ("words", "voices") if isinstance(heard.get(key), list)})
+    if isinstance(heard.get("sounds"), list):
+        out["sounds"] = [plain(row) for row in heard["sounds"] if isinstance(row, dict)]
+    return out
+
+
 def basis(doc, file, model, facts):
     """What a caption says something about -> plain data."""
-    seen = dict(facts["seen"])
+    seen = dict((facts or {}).get("seen") or {})
     clip, moving = file["kind"] == "video", takes_sound(model)
     if doc["teaches"] == "style":
         seen.pop("look", None)
@@ -80,11 +100,12 @@ def basis(doc, file, model, facts):
         seen["people"] = [{key: row[key] for key in ("subject", "looks", "hair", "wears") if key in row} for row in seen["people"]]
         seen["camera"] = {key: value for key, value in seen["camera"].items() if key == "angle"}
     elif moving and not file["mute"]:
-        heard = file.get("heard") or facts.get("heard")
+        heard = heard_in(file, facts)
         if heard:
-            out["heard"] = heard
-    seen.pop("unsure", None)
-    out["seen"] = seen
+            out["heard"] = _whose(heard, out["who"], file["kind"] == "audio")
+    if file["kind"] != "audio":
+        seen.pop("unsure", None)
+        out["seen"] = seen
     return out
 
 
@@ -118,7 +139,7 @@ def _told(value, names):
 
 
 _NAMES = {"what": "what happens", "at": "at second", "text": "writing", "on": "written on", "look": "medium and look",
-          "mouth_moves": "mouth moves, seconds", "subject": "token"}
+          "mouth_moves": "mouth moves, seconds", "subject": "token", "who": "spoken by"}
 
 
 def _as_objects(parts):
@@ -157,11 +178,12 @@ def message(doc, file, held, shorter=(), now=None, asked=""):
     if "still" in held:
         lines += ["", "WHAT IS SEEN IN THE STILL", held["still"], "",
                   "MORE ABOUT THE SAME THINGS, from the whole clip. Where it disagrees with the still, the still is right."]
-    else:
+    elif "seen" in held:
         lines += ["", "WHAT IS SEEN"]
-    seen = {**held["seen"], "people": [{**row, "subject": f"{{{row['subject']}}}" if row["subject"] in held["who"] else "none"}
-                                       for row in held["seen"]["people"]]}
-    lines += _told(seen, _NAMES)
+    if "seen" in held:
+        seen = {**held["seen"], "people": [{**row, "subject": f"{{{row['subject']}}}" if row["subject"] in held["who"] else "none"}
+                                           for row in held["seen"]["people"]]}
+        lines += _told(seen, _NAMES)
     if "heard" in held:
         lines += ["", "WHAT IS HEARD", *_told(held["heard"], _NAMES)]
     if held["notes"]:
@@ -314,7 +336,9 @@ def stale(doc, file, model, facts):
     """Whether a caption Stagehand wrote was written from something else than
     what stands now. One by hand never is: it is the person's."""
     caption = file["captions"].get(model)
-    if not caption or caption["by"] != "stagehand" or not (facts or {}).get("seen"):
+    if not caption or caption["by"] != "stagehand":
+        return False
+    if not (heard_in(file, facts) if file["kind"] == "audio" else (facts or {}).get("seen")):
         return False
     if file["kind"] == "video" and not takes_sound(model):
         if not facts.get("still") or still_time(file, facts) != facts["still"]["at"]:

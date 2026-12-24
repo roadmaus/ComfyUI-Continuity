@@ -19,7 +19,7 @@ SHORTEST = 5 / 24
 SHORTEST_VOICE = 22 / 24
 SLOWEST = 23.5
 # These are only so for the model that trains on the clip itself.
-_OF_CLIPS = ("too_short", "too_long", "cut", "slow", "short_voice")
+_OF_CLIPS = ("too_short", "too_long", "cut", "slow", "short_voice", "check_words", "whose_voice")
 
 STYLE_WORDS = re.compile(
     r"\b(in the style of|watercolou?rs?|oil painting|gouache|acrylic|ink drawing|line art|pencil sketch|illustrations?|illustrated|"
@@ -123,6 +123,10 @@ def _files(doc, facts, gone, changed):
             flag("gone", file)
             continue
         held = facts.get(file["id"])
+        heard = dataset_look.heard(file, held) if trained and not file["mute"] and not file["heard"] and file["id"] not in changed else None
+        if held and not held.get("seen"):
+            # Only listened to so far.
+            held = None
         if held and (file["id"] in changed or not dataset_look.fresh(held, file)):
             flag("look_again", file)
             held = None
@@ -138,6 +142,12 @@ def _files(doc, facts, gone, changed):
                     flag("too_long", file)
         if file["kind"] == "audio" and trained and file["trim"] and file["trim"]["end"] - file["trim"]["start"] < SHORTEST_VOICE - 0.01:
             flag("short_voice", file)
+        spoken = [*heard.get("words", []), *heard.get("voices", [])] if heard else []
+        if any(row.get("sure") is False for row in spoken):
+            flag("check_words", file)
+        if doc["teaches"] == "people" and (any(row.get("unclear") for row in spoken) or
+                                           (spoken and file["kind"] == "audio" and len(dataset.who_in(doc, file)) > 1)):
+            flag("whose_voice", file)
         if not held:
             continue
         # Called good, or written by hand: somebody has looked.
@@ -167,5 +177,5 @@ def run(doc, facts, gone=(), changed=()):
 
 
 CHECKS = ("no_word", "same_word", "gone", "too_short", "short_voice", "no_caption", "no_still", "word_qr", "word_real", "word_shape", "near_words",
-          "look_again", "too_long", "unsure", "cut", "slow", "blurred", "isolation", "stranger", "not_named", "style_words",
+          "look_again", "too_long", "unsure", "check_words", "whose_voice", "cut", "slow", "blurred", "isolation", "stranger", "not_named", "style_words",
           "other_words", "moving_words", "stale")

@@ -6,7 +6,8 @@
 // slip in between two files, and "the rest" is the same run once more over what
 // is missing.
 //
-// **Looks first, then the writing.** Looking is the slow half and the writing
+// **Listens, looks, then writes.** One model after another, so that none is
+// loaded twice: the listener is let go before the first look. Looking is the slow half and the writing
 // of every model waits for it, so a run stopped half way has the facts, which
 // are never asked for twice.
 //
@@ -42,9 +43,27 @@ export function needsLook(bench, file) {
   return file.kind === "video" && stills && file.still && file.still.at !== facts.still?.at ? "still" : null;
 }
 
-/** Files that can be captioned: a recording waits for a model that hears, and
- *  a file that is gone for its return. */
-const possible = (bench) => bench.doc.files.filter((file) => file.kind !== "audio" && !bench.gone.has(file.id));
+/** What is heard in a file: the person's word for it, else the listener's where
+ *  that is about this stretch. The server's `dataset_look.heard`. */
+export function heardIn(bench, file) {
+  const facts = bench.facts[file.id];
+  const found = file.heard ?? (facts?.listened && !bench.replaced.has(file.id) && same(facts.listened.trim, file.trim) ? facts.heard : null);
+  return found && ["words", "voices", "sounds"].some((key) => found[key]?.length) || found?.music ? found : null;
+}
+
+/** Whether a file is still to be listened to, by a listener there is. */
+export function needsHearing(bench, file) {
+  if (!bench.listener?.available || file.kind === "image" || file.heard || (file.kind === "video" && file.mute)) return false;
+  const listened = bench.facts[file.id]?.listened;
+  return !listened || bench.replaced.has(file.id) || !same(listened.trim, file.trim);
+}
+
+/** Whether a file can be captioned: one that is gone waits for its return, and
+ *  a recording for somebody to say what is heard in it, the listener or the
+ *  person. */
+export const canCaption = (bench, file) => !bench.gone.has(file.id)
+  && (file.kind !== "audio" || Boolean(heardIn(bench, file)) || needsHearing(bench, file));
+const possible = (bench) => bench.doc.files.filter((file) => canCaption(bench, file));
 const takenBy = (bench, file) => bench.doc.models.filter((id) => bench.model(id).takes.includes(file.kind));
 
 /** The captions that are missing, as `[file id, model]`. */
@@ -82,17 +101,19 @@ export class Run {
    * @param {object} bench
    * @param {Array<[string, string]>} writes  the captions to write
    * @param {string[]} [look]  files to look at again whatever is known of them
+   * @param {string[]} [listen]  files to listen to again, the same
    * @param {string} [asked]  what to change in the captions as they stand
    * @param {string} [step]  the step back these belong to, where a message of
    *   Stagehand's asked for them; one of their own otherwise
    * @param {Function} [told]  `(what, n, model)`, once per stretch of work:
    *   "looked" at n files, "wrote" n captions for a model
    */
-  constructor(bench, writes, { look = [], asked = "", step = null, told = null } = {}) {
+  constructor(bench, writes, { look = [], listen = [], asked = "", step = null, told = null } = {}) {
     this.bench = bench;
     this.doc = bench.doc;
     this.writes = writes;
     this.again = new Set(look);
+    this.listen = new Set(listen);
     this.id = `run/${Math.random().toString(36).slice(2)}`;
     Object.assign(this, { asked, told, step: step ?? this.id });
     this.stopped = false;
@@ -122,7 +143,7 @@ export class Run {
   static named(bench, ids, { look = false } = {}) {
     const files = possible(bench).filter((file) => ids.includes(file.id));
     return new Run(bench, files.flatMap((file) => takenBy(bench, file).map((model) => [file.id, model])),
-      { look: look ? files.map((file) => file.id) : [] });
+      { look: look ? files.filter((file) => file.kind !== "audio").map((file) => file.id) : [] });
   }
 
   get live() { return !this.stopped && this.bench.doc === this.doc && this.bench.run === this; }
@@ -143,13 +164,22 @@ export class Run {
 
   async go() {
     const { bench, doc } = this;
-    const files = [...new Set([...this.again, ...this.writes.map(([id]) => id)])];
+    const files = [...new Set([...this.listen, ...this.again, ...this.writes.map(([id]) => id)])];
     for (const id of files) bench.trouble.delete(id);
     const looks = files.filter((id) => this.again.has(id) || needsLook(bench, byId(doc.files, id)));
+    // Only for a model that trains on the sound.
+    const sounding = new Set(this.writes.filter(([, model]) => !onStills(bench.model(model))).map(([id]) => id));
+    const hears = files.filter((id) => this.listen.has(id) || (sounding.has(id) && needsHearing(bench, byId(doc.files, id))));
     this.left = looks.length + this.writes.length;
     this.stood = new Map(this.writes.map(([id, model]) => [`${id}/${model}`, this.caption(id, model)]));
     const bad = new Set();
     let looked = 0;
+    for (const [at, id] of hears.entries()) {
+      if (!this.live) break;
+      this.say(t("Listening to {n} of {of}", { n: at + 1, of: hears.length }), id);
+      // A clip can be captioned without its sound. A recording cannot.
+      if (!(await this.hear(id, at === hears.length - 1)) && byId(doc.files, id)?.kind === "audio") bad.add(id);
+    }
     for (const [at, id] of looks.entries()) {
       if (!this.live) break;
       this.say(t("Looking at {n} of {of}", { n: at + 1, of: looks.length }), id);
@@ -167,6 +197,12 @@ export class Run {
       this.say(t("Writing {n} of {of}, for {model}", { n: at + 1, of: this.writes.length, model: bench.model(model).label }), id);
       // The trim or the still may have been changed since the looks.
       if (needsLook(bench, file) && !(await this.look(id))) { bad.add(id); continue; }
+      if (file.kind === "audio" && !heardIn(bench, file)) {
+        if (!bench.trouble.has(id)) bench.trouble.set(id, t("Nothing was heard in this recording. Type in what is said."));
+        bad.add(id);
+        bench.landed(id);
+        continue;
+      }
       if (this.live) await this.write(id, model);
     }
     tell();
@@ -180,11 +216,13 @@ export class Run {
     // The server reads the set off the disk, so what is not on it cannot be
     // asked about. Why is on the line already.
     if (bench.unsaved) { this.stopped = true; return null; }
-    this.left -= 1;
+    // The listener is no part of the chosen model's requests, nor of its ejecting.
+    const listening = door === "hear";
+    if (!listening) this.left -= 1;
     const { eject, ...model } = refinerRequest();
     this.prompt = null;
     try {
-      const answer = await runJob(`/continuity/dataset/${door}`, {
+      const answer = await runJob(`/continuity/dataset/${door}`, listening ? { id: this.doc.id, file: id, ...more } : {
         ...model, max_tokens: refineRequest().max_tokens,
         // Not where Stagehand asked for it: it goes on talking on the same model.
         eject: eject && this.left <= 0 && !this.told, run: this.id, id: this.doc.id, file: id, ...more,
@@ -206,6 +244,17 @@ export class Run {
     } finally {
       this.prompt = null;
     }
+  }
+
+  async hear(id, last) {
+    const { bench } = this;
+    const answer = await this.ask("hear", id, { last });
+    if (!answer) return false;
+    bench.facts[id] = answer.facts;
+    // Of a clip there is a look to be had still.
+    if (byId(this.doc.files, id)?.kind === "audio") bench.replaced.delete(id);
+    bench.landed(id);
+    return true;
   }
 
   async look(id, again = false) {

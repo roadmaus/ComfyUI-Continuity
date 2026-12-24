@@ -26,7 +26,7 @@ import re
 import shutil
 
 from . import crop as framing
-from . import dataset, dataset_write
+from . import dataset, dataset_look, dataset_write
 from .forge import project
 
 RATE = 24
@@ -213,7 +213,7 @@ def fields(doc, file, caption, facts):
     """
     parts, told, around = caption["parts"], [], []
     moving = file["kind"] != "image"
-    heard = (file.get("heard") or (facts or {}).get("heard") or {}) if moving and not file["mute"] else {}
+    heard = (dataset_look.heard(file, facts) or {}) if moving and not file["mute"] else {}
     spoken = heard.get("words") if isinstance(heard.get("words"), list) else []
     speakers = []
 

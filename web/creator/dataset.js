@@ -31,7 +31,7 @@ import { BoardView } from "./datasetboard.js";
 import { FilePanel } from "./datasetpanel.js";
 import { ExportPanel } from "./datasetexport.js";
 import { SetHand } from "./datasethand.js";
-import { missing, outdated, Run } from "./datasetrun.js";
+import { canCaption, missing, outdated, Run } from "./datasetrun.js";
 import { SetPanel, TEACHES } from "./datasetsetup.js";
 import { t } from "./i18n.js";
 
@@ -76,6 +76,7 @@ class Dataset {
     this.gone = new Set();     // files whose source is no longer there
     this.replaced = new Set(); // files whose source is another one than was looked at
     this.facts = {};           // what was seen in each file: the server's, by id
+    this.listener = null;      // whether what is heard can be written down here, and what is missing for it
     this.checks = [];          // what the server's checks found, as of the last save
     this.trouble = new Map();  // file id -> what went wrong with it in the last run
     this.run = null;
@@ -275,6 +276,16 @@ class Dataset {
     }
     this.working = null;
     this.render();
+    this.findListener();
+  }
+
+  /** Asked for with every set that is opened: its files may have been put there. */
+  async findListener() {
+    const before = JSON.stringify(this.listener);
+    this.listener = await datasetCall("listener").catch(() => null);
+    if (open !== this || !this.doc || JSON.stringify(this.listener) === before) return;
+    this.paintBar();
+    if (this.panel.root.contains(document.activeElement)) this.panel.paintDoing(); else this.panel.render();
   }
 
   take(answer) {
@@ -507,12 +518,12 @@ class Dataset {
   }
 
   outcome(run) {
-    const said = [t("Captions written: {n}.", { n: run.wrote })];
+    const said = run.writes.length ? [t("Captions written: {n}.", { n: run.wrote })] : [];
     if (this.trouble.size) said.push(t("Files that need a look: {n}.", { n: this.trouble.size }));
     if (run.first && !run.stopped) {
       said.push(t("This was a first batch. Look it through and tick “Good example” on the best ones: the rest are written like them."));
     }
-    return said.join(" ");
+    return said.join(" ") || null;
   }
 
   /** Stop a run because the set is being left. */
@@ -558,7 +569,7 @@ class Dataset {
     this.history.step(this.doc, (doc) => { ids = addFiles(doc, rows); });
     this.chosen = new Set(ids);
     this.anchor = ids[0];
-    this.offer = ids.filter((id) => byId(this.doc.files, id).kind !== "audio");
+    this.offer = ids.filter((id) => canCaption(this, byId(this.doc.files, id)));
     this.notice = null;
     this.dirty();
     this.changed();

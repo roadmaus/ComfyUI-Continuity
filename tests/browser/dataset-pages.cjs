@@ -18,7 +18,7 @@ const STORE = `
 import json, sys, tempfile
 sys.path.insert(0, "tests")
 import layout
-pkg = layout.load("prompting", "crop", "dataset", "dataset_look", "dataset_write", "dataset_checks", "dataset_export")
+pkg = layout.load("prompting", "crop", "dataset", "dataset_look", "dataset_write", "dataset_checks", "dataset_export", "hear")
 dataset, look = pkg.dataset, pkg.dataset_look
 def state(ident):
     facts = dataset.facts(root, ident)
@@ -35,6 +35,11 @@ def scripted(held, file, asked):
     hair = " with dark red hair" if "who" in held["rules"] and "colour" in held["rules"]["who"] else " with red hair"
     one = [{"part": "who", "text": who + hair}, {"part": "does", "text": " waits" + (" " + asked if asked else "") + "."}]
     return lambda system, content, schema, tokens: json.dumps({"parts": one, "shorter": [one] * 2})
+def heard(file):
+    start = (file["trim"] or {}).get("start") or 0.0
+    said = {"words": "0.4 - 1.9 [English]: We land at six.", "check": "We land at sea." if file["file"].endswith("b2.mp4") else "We land at six.",
+            "voices": "0.4 - 1.9: a woman, low and calm", "sounds": "0: heels on a hard floor", "music": "none"}
+    return {"listened": {"stamp": [1, 1], "trim": file["trim"], "sound": True}, "heard": pkg.hear.matched(pkg.hear.record(said, start, 4.0), None, start)}
 root = tempfile.mkdtemp(prefix="dataset-bench-")
 for line in sys.stdin:
     door, given = json.loads(line)
@@ -44,11 +49,14 @@ for line in sys.stdin:
         elif door == "save":
             kept = dataset.save(root, given["set"])
             answer = [200, {**state(kept["id"]), **kept}]
-        elif door in ("look", "write"):
+        elif door in ("look", "write", "hear"):
             held = dataset.load(root, given["id"])
             file = next(one for one in held["files"] if one["id"] == given["file"])
-            if door == "look": result = {"facts": dataset.keep_facts(root, given["id"], file["id"], seen(file))}
-            else: result = {"caption": pkg.dataset_write.write(held, file, given["for"], dataset.facts(root, given["id"])[file["id"]], scripted(held, file, given.get("asked") or ""), given.get("asked") or "")}
+            before = dataset.facts(root, given["id"]).get(file["id"]) or {}
+            kept = {key: before[key] for key in ("listened", "heard") if key in before}
+            if door == "look": result = {"facts": dataset.keep_facts(root, given["id"], file["id"], {**seen(file), **kept})}
+            elif door == "hear": result = {"facts": dataset.keep_facts(root, given["id"], file["id"], {**before, **heard(file)})}
+            else: result = {"caption": pkg.dataset_write.write(held, file, given["for"], dataset.facts(root, given["id"]).get(file["id"]), scripted(held, file, given.get("asked") or ""), given.get("asked") or "")}
             answer = [200, {"result": result}]
         elif door == "plan":
             held = dataset.load(root, given["id"])
@@ -91,8 +99,9 @@ async function open(work) {
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined, headless: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const errors = [];
-  // What a script turns: `broken` fails every save, `slow` runs before an answer.
-  const turn = { broken: false, slow: null, asked: [], talk: null };
+  // What a script turns: `broken` fails every save, `slow` runs before an answer,
+  // `listener` is whether something can listen.
+  const turn = { broken: false, slow: null, asked: [], talk: null, listener: { available: false, missing: [{ file: 'moss-audio-4b/model-00001-of-00003.safetensors', folder: 'audio_encoders', url: 'https://example.com/1' }] } };
   async function tab() {
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
@@ -106,7 +115,8 @@ async function open(work) {
       if (url.pathname.startsWith('/continuity/dataset/')) {
         const door = url.pathname.split('/').pop();
         if (turn.broken && door === 'save') return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"the disk is full"}' });
-        if (door === 'look' || door === 'write') { const given = route.request().postDataJSON(); turn.asked.push([door, given.file, given.for]); if (turn.slow) await turn.slow(door, given); }
+        if (door === 'listener') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(turn.listener) });
+        if (['look', 'write', 'hear'].includes(door)) { const given = route.request().postDataJSON(); turn.asked.push([door, given.file, given.for]); if (turn.slow) await turn.slow(door, given); }
         const [status, body] = await ask(door, route.request().postDataJSON() ?? Object.fromEntries(url.searchParams));
         return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
       }

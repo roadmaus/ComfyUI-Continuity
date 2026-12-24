@@ -262,6 +262,23 @@ export const css = `
 .mmc-ds-part h3 { margin: 0; font-size: calc(12px * var(--mmc-type)); font-weight: 600; color: var(--mmc-dim); }
 .mmc-ds-part h4 { margin: 4px 0 -2px; font-size: calc(11.5px * var(--mmc-type)); font-weight: 500; color: var(--mmc-dim); }
 .mmc-ds-part > .mmc-ds-small { align-self: flex-start; }
+.mmc-ds-heard { display: flex; flex-direction: column; gap: 5px; }
+.mmc-ds-heard input, .mmc-ds-heard select {
+  min-width: 0; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--mmc-line-2); border-radius: calc(7px * var(--mmc-round));
+  background: var(--mmc-wash); color: var(--mmc-strong); font: inherit; font-size: calc(12.5px * var(--mmc-type));
+}
+.mmc-ds-heard.unsure > input { border-color: var(--mmc-accent); }
+.mmc-ds-heardmore { display: flex; align-items: center; gap: 5px; }
+.mmc-ds-heardmore select { flex: 1; }
+.mmc-ds-heardmore .mmc-ds-edit { margin-left: auto; }
+.mmc-ds-heard .mmc-ds-when { width: calc(58px * var(--mmc-type)); padding: 4px 6px; font-size: calc(11.5px * var(--mmc-type)); color: var(--mmc-dim); font-variant-numeric: tabular-nums; }
+.mmc-ds-ask { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: calc(12.5px * var(--mmc-type)); color: var(--mmc-dim); }
+.mmc-ds-ask.unsure { color: var(--mmc-accent); }
+.mmc-ds-help summary { cursor: pointer; }
+.mmc-ds-help p { margin: 6px 0; }
+.mmc-ds-need { display: flex; justify-content: space-between; gap: 10px; margin-top: 4px; overflow-wrap: anywhere; }
+.mmc-ds-need span { min-width: 0; }
+.mmc-ds-need a { flex: none; color: var(--mmc-accent); }
 .mmc-ds-found { display: flex; flex-direction: column; gap: 6px; }
 .mmc-ds-doing { display: flex; flex-wrap: wrap; gap: 6px; }
 .mmc-ds-panel .mmc-ds-text { margin: 0; border-color: var(--mmc-line-2); min-height: 6em; font-size: calc(13.5px * var(--mmc-type)); }

@@ -14,7 +14,8 @@ import { addSubject, byId, captioned, captionText, changeSubject, frameFor, free
 import { says } from "./datasetchecks.js";
 import { captionEditor, leftOut, momentFor, nameOf, thumb } from "./datasetlist.js";
 import { comesTo } from "./datasetexport.js";
-import { Run } from "./datasetrun.js";
+import { heardPart } from "./datasetheard.js";
+import { canCaption, Run } from "./datasetrun.js";
 import { t } from "./i18n.js";
 
 const LENGTHS = { medium: () => t("Medium"), short: () => t("Short") };
@@ -32,6 +33,7 @@ export class FilePanel {
     this.doing = el("div", { class: "mmc-ds-doing" });
     this.comes = el("p", { class: "mmc-ds-help" });
     this.asked = 0;
+    this.sound = {};  // what is being added under "What is heard"
   }
 
   render() {
@@ -92,7 +94,7 @@ export class FilePanel {
   /** Captioning what is selected. */
   paintDoing() {
     const { bench } = this;
-    const files = this.chosen().filter((file) => file.kind !== "audio" && !bench.gone.has(file.id));
+    const files = this.chosen().filter((file) => canCaption(bench, file));
     const ids = files.map((file) => file.id);
     const busy = Boolean(bench.run);
     const written = files.some((file) => bench.doc.models.some((model) => captioned(file, model)));
@@ -102,7 +104,7 @@ export class FilePanel {
         class: "mmc-ds-small", disabled: busy, title: t("Writes the captions for every model again, yours too. It can be undone."),
         onclick: () => bench.begin(() => Run.named(bench, ids)),
       }, [icon("wand", 13), el("span", { text: written ? t("Write again") : t("Write the captions") })]),
-      written ? el("button", {
+      written && files.some((file) => file.kind !== "audio") ? el("button", {
         class: "mmc-ds-small", disabled: busy, title: t("Look at the file again first, then write the captions"),
         onclick: () => bench.begin(() => Run.named(bench, ids, { look: true })),
       }, [icon("zoomIn", 13), el("span", { text: t("Look again") })]) : null,
@@ -159,10 +161,11 @@ export class FilePanel {
         ...shorter.flatMap((length, at) => [el("h4", { text: LENGTHS[length]() }), this.editors[at + 1].root]),
         this.names(), this.doing,
       ]),
+      file.kind !== "image" && !file.mute && bench.model().takes.includes("audio") ? this.section(t("What is heard"), this.heard(file)) : null,
       file.kind === "video" && bench.model().takes.includes("audio") ? el("label", { class: "mmc-ds-tick" }, [
         el("input", {
           type: "checkbox", checked: file.mute,
-          onchange: (event) => bench.edit((doc) => { byId(doc.files, file.id).mute = event.target.checked; }),
+          onchange: (event) => { bench.edit((doc) => { byId(doc.files, file.id).mute = event.target.checked; }); this.render(); },
         }),
         el("span", { text: t("Train without its sound") }),
       ]) : null,
@@ -176,6 +179,14 @@ export class FilePanel {
       out ? null : this.section(t("What training reads"), [this.reads, this.comes]),
       this.remove([file]),
     ];
+  }
+
+  heard(file) {
+    if (this.sound.id !== file.id) this.sound = { id: file.id, adding: null };
+    return heardPart(this.bench, file, () => {
+      this.render();
+      if (this.sound.adding) this.root.querySelector(".mmc-ds-heard input[data-new]")?.focus();
+    }, this.sound);
   }
 
   several(files) {
@@ -218,7 +229,7 @@ export class FilePanel {
   stillPicker(anchor, file, choices, pick) {
     const face = (at) => el("div", { class: "mmc-ds-moment" }, [thumb(file, false, at)]);
     const done = (at) => { close(); pick(at); };
-    const seconds = file.trim ?? { start: 0, end: this.bench.facts[file.id]?.of.seconds ?? 0 };
+    const seconds = file.trim ?? { start: 0, end: this.bench.facts[file.id]?.of?.seconds ?? 0 };
     const last = Math.max(seconds.start, seconds.end - LAST);
     let at = Math.min(last, Math.max(seconds.start, file.still?.at ?? seconds.start)), wait;
     const big = el("div", {}, [face(at)]);

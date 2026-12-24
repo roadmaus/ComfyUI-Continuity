@@ -23,7 +23,7 @@ import {
   rawText, replaceWords, setTeaches, shorterFor, tokened, waiting, whoIn, withPart,
 } from "./datasetdoc.js";
 import { filesWith, says } from "./datasetchecks.js";
-import { missing, outdated } from "./datasetrun.js";
+import { canCaption, heardIn, missing, outdated } from "./datasetrun.js";
 import { t } from "./i18n.js";
 
 /** How many files a tool's answer lists, and how many characters of captions. */
@@ -206,7 +206,7 @@ const compact = (value) => JSON.stringify(value, (key, held) => (held === "" || 
 /** What was seen and heard in a file, as it is written down. */
 function factsText(bench, file) {
   const facts = bench.facts[file.id];
-  const heard = file.heard ?? facts?.heard;
+  const heard = heardIn(bench, file);
   return [facts?.seen ? `Written down when it was looked at: ${compact(facts.seen)}` : "It has not been looked at yet.",
     heard ? `What is heard${file.heard ? ", as the person corrected it" : ""}: ${compact(heard)}` : ""].filter(Boolean).join("\n");
 }
@@ -305,7 +305,7 @@ Returns:
       const rows = doc.files.map((file) => {
         const who = whoIn(doc, file).map((id) => byId(doc.subjects, id)?.name).join(" ");
         const places = [["name", `${nameOf(file)} ${who}`], ...doc.models.map((id) => [`the ${id} caption`, `${captionText(partsOf(file, id), doc.subjects)} ${who}`]),
-          ["what was seen", `${compact(bench.facts[file.id]?.seen ?? {})} ${who}`], ["what is heard", compact(file.heard ?? bench.facts[file.id]?.heard ?? {})]];
+          ["what was seen", `${compact(bench.facts[file.id]?.seen ?? {})} ${who}`], ["what is heard", compact(heardIn(bench, file) ?? {})]];
         const all = places.map(([, said]) => said).join(" ").toLowerCase();
         if (!words.every((word) => all.includes(word))) return null;
         return `${fileLine(bench, file)}. In ${places.filter(([, said]) => words.some((word) => said.toLowerCase().includes(word))).map(([place]) => place).join(", ")}.`;
@@ -338,7 +338,7 @@ Returns:
       const models = modelsIn(bench, args.models);
       const word = Array.isArray(args.files) && args.files.length === 1 ? args.files[0] : args.files;
       const files = ["missing", "changed"].includes(word) ? null : filesIn(doc, args.files);
-      const takes = (file) => file.kind !== "audio" && !bench.gone.has(file.id);
+      const takes = (file) => canCaption(bench, file);
       const wanted = (word === "missing" ? missing(bench) : word === "changed" ? outdated(bench)
         : files.filter(takes).flatMap((file) => doc.models.filter((id) => bench.model(id).takes.includes(file.kind)).map((id) => [file.id, id])))
         .filter(([, model]) => models.includes(model));
@@ -348,7 +348,7 @@ Returns:
       const writes = models.flatMap((model) => wanted.filter((one) => one[1] === model && !mine(one)));
       const out = (files ?? []).filter((file) => !takes(file));
       const beside = [kept.length && `Left as the person wrote them by hand: ${kept.join(", ")}.`,
-        out.length && `Not captioned here, being recordings or files that are gone: ${listed(out)}.`].filter(Boolean);
+        out.length && `Not captioned, being files that are gone or recordings nobody has said the words of (set_heard): ${listed(out)}.`].filter(Boolean);
       if (!writes.length) return [word === "changed" ? "No caption is stale." : word === "missing" ? "No caption is missing." : "Nothing was written.", ...beside].join(" ");
       const asked = captionWords(doc, text(args, "asked", "", 2000).trim());
       const run = await host.write(writes, { asked, hand });
@@ -579,16 +579,16 @@ Returns:
 
 Args:
     file (str): The file's id.
-    words (list, optional): Everything that is said, in order, each an object with text (str) and, where known, start and end (seconds) and language (str). Replaces the words there were.
-    voices (list, optional): Each an object with voice (str: "a woman, low and calm"), start and end.
+    words (list, optional): Everything that is said, in order, each an object with text (str) and, where known, start and end (seconds), language (str) and who (str: the id of who says it). Replaces the words there were.
+    voices (list, optional): Each an object with voice (str: "a woman, low and calm"), start, end and who.
     sounds (list, optional): Each an object with what (str) and start.
     music (str, optional): The music, or "" for none.
 
 Returns:
     str: What is heard now, and how many captions are stale because of it.`,
     properties: { file: str,
-      words: { type: "array", items: { type: "object", properties: { text: str, start: num, end: num, language: str }, required: ["text"] } },
-      voices: { type: "array", items: { type: "object", properties: { voice: str, start: num, end: num }, required: ["voice"] } },
+      words: { type: "array", items: { type: "object", properties: { text: str, start: num, end: num, language: str, who: str }, required: ["text"] } },
+      voices: { type: "array", items: { type: "object", properties: { voice: str, start: num, end: num, who: str }, required: ["voice"] } },
       sounds: { type: "array", items: { type: "object", properties: { what: str, start: num }, required: ["what"] } }, music: str },
     required: ["file"],
     ready: async (hand, args) => {
@@ -602,13 +602,13 @@ Returns:
           if (typeof row?.[what] !== "string" || !row[what].trim()) throw new Error(`every one of ${key} needs ${what}`);
           return { ...Object.fromEntries(numbers.filter((name) => Number.isFinite(row[name])).map((name) => [name, row[name]])), [what]: row[what].trim(),
             ...Object.fromEntries(more.filter((name) => typeof row[name] === "string" && row[name].trim()).map((name) => [name, row[name].trim()])),
-            ...(key === "words" ? { sure: true } : {}) };
+            ...(row.who ? { who: subjectIn(bench.doc, row.who).id } : {}), ...(key === "words" ? { sure: true } : {}) };
         }) };
       };
-      const given = { ...rows("words", "text", ["start", "end"], ["language"]), ...rows("voices", "voice", ["start", "end"]), ...rows("sounds", "what", ["start"]),
+      const given = { ...rows("words", "text", ["start", "end"], ["language", "who"]), ...rows("voices", "voice", ["start", "end"], ["who"]), ...rows("sounds", "what", ["start"]),
         ...(args.music === undefined || args.music === null ? {} : { music: text(args, "music", "", 600).trim() }) };
       if (!Object.keys(given).length) throw new Error("nothing to correct: give words, voices, sounds or music");
-      const heard = { words: [], voices: [], sounds: [], music: "", ...(file.heard ?? bench.facts[file.id]?.heard), ...given, by: "hand" };
+      const heard = { words: [], voices: [], sounds: [], music: "", ...heardIn(bench, file), ...given, by: "hand" };
       host.edit((draft) => { byId(draft.files, file.id).heard = heard; });
       await host.save();
       return `What is heard in ${file.id} now: ${compact(heard)}${file.mute ? "\nThe file is trained without its sound, so captions do not say it." : ""}\n${staleWords(bench)}`;

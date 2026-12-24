@@ -86,6 +86,15 @@ one = ask(reply(("who", "{s1} waves."), shorter=[[{"part": "who", "text": "{s1} 
 check("three lengths are three captions", len(writer.write(three, f1, "moss", FACTS, one)["shorter"]), 2)
 heard = document(files=[file("f1", heard={"words": [{"text": "We land at six."}]}), file("f2", mute=True, heard={"music": "a waltz"})])
 check("what is heard is told, unless it is muted", ["heard" in writer.basis(heard, row, "h3", FACTS) for row in heard["files"]], [True, False])
+HEARD = lambda **row: {"listened": {"trim": {"start": 1.0, "end": 5.0}}, "heard": {"words": [{"text": "We land at six.", "who": "s1", **row}], "voices": []}}
+known = {**FACTS, **HEARD(sure=False)}
+check("the writer is told whose words they are, and not that they are in doubt", writer.basis(doc, f1, "h3", known)["heard"]["words"], [{"text": "We land at six.", "who": "{s1}"}])
+check("a new trim is not what was listened to", "heard" in writer.basis(doc, {**f1, "trim": {"start": 2.0, "end": 5.0}}, "h3", known), False)
+voice = document(files=[file("f1", kind="audio")])
+one = ask(reply(("sound", "{s1} says in a low voice"), ("words", ", saying \"We land at six.\"")))
+spoken = writer.write(voice, voice["files"][0], "h3", {key: known[key] for key in ("listened", "heard")}, one)
+check("a recording is written from what is heard alone", ("WHAT IS SEEN" in one.asks[0][1], "spoken by: {s1}" in one.asks[0][1], [part for part, _ in spoken["parts"]]),
+      (False, True, ["sound", "words"]))
 good = copy.deepcopy(doc)
 good["files"][1].update(approved=True, captions={"h3": {"parts": [["who", "{s1} at a desk"]], "by": "hand"}})
 check("a good example goes along", "{s1} at a desk" in writer.message(good, f1, writer.basis(good, f1, "h3", FACTS)), True)
@@ -155,6 +164,8 @@ CASES = {
     "look_again": (doc, {"facts": {"f1": FACTS}, "changed": ["f1"]}),
     "too_short": (document(files=[file("f1", trim={"start": 1, "end": 1.1})]), {}),
     "short_voice": (document(files=[file("f1", kind="audio", trim={"start": 1, "end": 1.5})]), {}),
+    "check_words": (doc, {"facts": {"f1": {**FACTS, **HEARD(sure=False)}}}),
+    "whose_voice": (doc, {"facts": {"f1": {**FACTS, **HEARD(unclear=True)}}}),
     "no_still": (document(files=[written("{s1} waves")]), {}),
     "too_long": (document(files=[file("f1", trim={"start": 1, "end": 9})]), {}),
     "unsure": (doc, {"facts": {"f1": {**FACTS, "seen": {**SEEN, "unsure": ["which is Mara"]}}}}),

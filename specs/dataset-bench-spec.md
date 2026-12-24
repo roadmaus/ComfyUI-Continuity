@@ -1,7 +1,7 @@
 # Continuity: the Dataset bench
 
-Status: phases 1 to 5 of §15 are built; phases 2 to 5 still need their checks by hand (§14). The rest is
-not started. Written 2026-12-24 on
+Status: all phases of §15 are built, except what §7.1 and §12.8 name as not built. Phases 2 to 6 still need their
+checks by hand (§14); phase 6 is not done until its ten clips have been compared by ear. Written 2026-12-24 on
 `claude/fervent-einstein-xlf5nr`, on `main` at `2f10267`.
 Mockup: https://claude.ai/artifact/JbdvDZMVBtseEwPKQ34S7A (private to its owner; this
 spec stands without it. Where the two differ, this file wins).
@@ -203,7 +203,7 @@ New modules in `creator/`, each importable without ComfyUI where it can be (`tes
 | `dataset_write.py` | one caption written for one model | `castdescribe.py` |
 | `dataset_export.py` | the folder, the clips, the config text | `bench.py`, `mux.py` |
 | `hear.py` | "what is heard in this file", whoever listens | `lift.py` (`needs`, `missing`) |
-| `mossaudio/` | the listener itself | `refine_local.py` |
+| `mossaudio.py` | the listener itself | `refine_local.py` |
 | `routes/dataset.py` | the doors | `routes/cast.py`, `routes/library.py` |
 
 In `web/creator/`: `dataset.js` (the window), `datasetdoc.js` (the document and undo), `datasetlist.js`,
@@ -347,8 +347,8 @@ through them. Those they keep become the examples for the rest.
 
 ## 7. The listener: MOSS-Audio 4B
 
-`OpenMOSS-Team/MOSS-Audio-4B-Instruct`, Apache 2.0, 4.6B parameters: about 9 GB at 16 bit
-(calculated, not measured). It hears words, voices, sounds and music, with times. It is only given the
+`OpenMOSS-Team/MOSS-Audio-4B-Instruct`, Apache 2.0, 5.2B parameters: 10.4 GB at 16 bit
+(the checkpoint's index; memory in use is not measured). It hears words, voices, sounds and music, with times. It is only given the
 trim, which is seldom more than a few seconds.
 
 **Behind an interface**, so it can be replaced: `hear.listen(filename, trim) -> heard`.
@@ -393,8 +393,27 @@ project has run it on English. So:
 - *What is heard* in the file panel shows the words with "Are these the right words?".
 - Where Whisper is installed in ComfyUI's Python, offer "Check with Whisper" for the words only.
 
-**Before the port is finished**, `hear.available()` is false, clips are captioned without sound, and
+**Without the files** `hear.available()` is false, clips are captioned without sound, and
 the file panel has empty fields to type the words into. Everything else must work without it.
+
+### 7.1 Settled while building it
+
+- **The config, checked on 2026-12-24** at `3d06de33`: vocabulary 151,936, rope theta 1,000,000, an output layer of its own
+  (`lm_head: True` in core's `Qwen3_4BConfig`). `test_mossaudio.py` holds that the model built here has exactly the
+  checkpoint's 5,222,820,736 weights. It was ported from the makers' code, not from ai-toolkit's.
+- **Not compared with the makers' code by running both.** The structure was read against theirs and tested at toy widths.
+  Whether the port gives the same words takes the weights.
+- **One file, `mossaudio.py`**, not a package: most of the model is core's.
+- **Five questions, not three**: the words with times, the words again without, the voices, the sounds, the music. The
+  second is the "second pass" of `sure`.
+- **Times are in seconds of the source file**, like a still's.
+- **What was listened to is kept as `listened`** (stamp, trim, whether there was sound). After a new trim the old words are
+  no longer used and the clip is listened to again.
+- **A run listens to all its files, then looks, then writes**, and lets the listener go before the first look. A clip whose
+  listening fails is captioned without its sound and flagged; a recording is not captioned.
+- **A recording of one person is that person's voice.** With several, the bench asks.
+- **Not built: "Check with Whisper".** Whisper's packages download their weights by themselves when they are first used,
+  and §7 says nothing does. The fields can be corrected by hand. Worth another look if the English is poor.
 
 ## 8. What each model is told
 
@@ -787,6 +806,8 @@ Follow the suites that are there; `pytest` runs all of them in under a minute, s
 | `test_dataset_export_panel.py` | the panel mounted in node: what shuts the button, late answers, Stop |
 | `test_hear.py` | the three answers into one record, times shifted by the trim, missing files listed |
 | the routes, in `test_dataset.py` | refusals, both ways of answering, stopping |
+| `test_mossaudio.py` | the listener's structure at toy widths, and its number of weights |
+| `browser/test-dataset-heard.cjs` | *What is heard* typed in, listened to, called right, corrected, listened to again |
 | `browser/test-dataset-captions.cjs` | a run over 10 files, stopping, typing during a run, stale captions, stills, shorter captions; a scripted model |
 | `browser/test-dataset-stagehand.cjs` | the tools over the real store: a rule as one step back, *Keep* and *Put back*, typing while it writes, a refused group, Stop, the set's conversation; a scripted Stagehand |
 | `browser/test-dataset-board.cjs` | who is in a file by where it lies, a marked area as a note, *Send* and its answer, the grid's keys, *Read for*, 300 files panned with the time per frame |
