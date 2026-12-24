@@ -162,7 +162,7 @@ the server writes facts as each look ends, so a closed tab never loses one.
              "by": "stagehand",    // stagehand | hand
              "was": null,          // the parts before the last change, until Keep or Put back
              "from": "a1b2"},      // hash of what it was written from, see §6.4
-      "moss": {"parts": [], "shorter": ["…", "…"], "by": "stagehand"}
+      "moss": {"parts": [], "shorter": [[["who", "…"]], [["who", "…"]]], "by": "stagehand"}
     }
   }],
   "notes": [{"id": "n1", "x": 850, "y": -190, "text": "Not Mara. Keep her a stranger.",
@@ -174,6 +174,8 @@ the server writes facts as each look ends, so a closed tab never loses one.
 
 - **A caption is a list of `[part, text]`.** Joined with nothing between, the texts are the
   caption. That is what "Read for: Clothes" highlights and what a rule for one part rewrites.
+- **`shorter` holds the medium and short captions, each a list of parts like the long one**, so rules,
+  *Read for*, `replace_words` and the checks reach them too. The long one is `parts`.
 - **`{s1}` stands for a subject.** It renders as `word, a class` the first time in a caption
   (`zwxem, a woman`) and as the word alone after that, or as the word alone where the class is
   empty (a style). Changing a trigger word therefore changes every caption and rewrites none. In
@@ -310,14 +312,18 @@ captions of the same model; this file's facts and what is heard (the person's co
 is one); its notes, its frame's and the set's; and, for a rewrite, the caption as it stands and what
 was asked.
 
-It answers `{"parts": [["who", "…"], …], "shorter": ["…"]}`. Code then checks that every part is
+It answers `{"parts": [["who", "…"], …], "shorter": [[["who", "…"]]]}`, the shorter ones in
+the same form. Code then checks that every part is
 known, that the tokens are subjects that are in the file, and that the text reads as one caption (no
 doubled spaces or stops). A reply that fails is asked again once with the reason, then said on the
 file.
 
-`from` is a hash of everything above except the previous caption. When it no longer matches, the
-caption is **stale**: shown with a dot, and *Rewrite what changed* does those files only. A caption
-written by hand is never rewritten by a run unless the person asks for that file by name.
+`from` is a hash of what the caption says something about: the model and what the set teaches, the
+rules, this file's facts and what is heard, its notes, and the ids of its subjects. Left out on purpose:
+the previous caption, the subjects' names, trigger words and classes (they are filled in when the caption
+is rendered, §4), and the approved examples (or marking one *Good example* would make the whole set
+stale). When the hash no longer matches, the caption is **stale**: shown with a dot, and *Rewrite what
+changed* does those files only. A caption written by hand is never rewritten by a run unless the person asks for that file by name.
 
 For large sets (more than 30 files): write 20 varied ones first, stop, and ask the person to look
 through them. Those they keep become the examples for the rest.
@@ -496,7 +502,7 @@ and answers with what now stands there.
 | `look_at_file(file, ask?)` | shows the picture or clip again | reads |
 | `find_files(words)` | files whose facts or captions match | reads |
 | `write_captions(files, models?, asked)` | runs §6.4, looking and listening where facts are missing | captions |
-| `change_caption(file, model, part, text)` | one part of one caption | captions |
+| `change_caption(file, model, part, text, length?)` | one part of one caption; the long one unless `length` says otherwise | captions |
 | `replace_words(find, put, models?)` | the same words everywhere | captions |
 | `set_rule(part, text)` | a rule; says how many captions are now stale | set |
 | `set_subject(…)`, `set_teaches(…)` | trigger, class, name, face; what the set teaches | set |
@@ -606,8 +612,13 @@ For reading. A thumbnail, and the caption at full reading size, editable in plac
 
 ### 12.4 File panel
 - The file large, `openLoupe` on click, *Trim* with `openTrim`.
+- In a people set, **Who is this**: a tick for each subject, and *Somebody new*, which asks for a name and
+  adds the subject and its frame. It sets the file's `frame`: the one with exactly the
+  ticked subjects, made if there is none (two of three people are not *Together*), or `null` for nobody. The file takes the next free place in that frame, so the board is right when it is
+  opened. With several files selected in the list it sets all of them.
 - For Krea 2 and MOSS, on a clip: the still that stands for it, and *Pick another still*.
-- The caption, and the shorter ones where the set has them.
+- The caption, and the shorter ones where the set has them, each editable. After a change by hand to the
+  long one, *Rewrite the shorter ones* is offered; nothing rewrites them unasked.
 - **What is heard**: words with times and speaker, voice, sounds, music. All editable. "Are these the
   right words? *Yes*". A tick for *Train without its sound*.
 - **What training reads**: the exact text of the `.txt`, and for Fizgig with Isolation the joined form
@@ -695,7 +706,7 @@ Follow the suites that are there; `pytest` runs all of them in under a minute, s
 |---|---|
 | `test_dataset.py` | load, save, `rev` conflict, a broken file moved aside, caption rendering (first and later mention, a/an, empty class), every check |
 | `test_dataset_look.py` | the request that is built, replies read, bad JSON, still candidates on a made clip with one sharp frame |
-| `test_dataset_write.py` | the request for each model and kind of set, the retry, staleness |
+| `test_dataset_write.py` | the request for each model and kind of set, the retry, staleness: a rule or a note makes a caption stale; a trigger word, a class or a *Good example* does not |
 | `test_dataset_export.py` | made clips at 25, 30 and variable rates, portrait, 3 s and 9 s: probe the result for 24 fps, a legal frame count, multiples of 32 and sound length; `_mute`; group pictures; the config text |
 | `test_hear.py` | the three answers into one record, times shifted by the trim, missing files listed |
 | `test_dataset_route.py` | refusals, both ways of answering |
@@ -705,7 +716,7 @@ Also keep green: `test_js_links`, `test_css_owners`, `test_locales`, and the gro
 `test-stagehand-tools.cjs`.
 
 By hand, before calling a phase done: a real set of about 10 files on a server's model and on one in ComfyUI;
-from phase 5, one export opened in Fizgig, and one short training started.
+from phase 3, one export opened in Fizgig, and one short training started.
 
 ## 15. Build order
 
@@ -713,7 +724,8 @@ Each phase works by itself and is worth a commit. Do not start one before the on
 tested.
 
 1. **The set and the list.** `dataset.py`, the document routes, the dashboard card, sets page, *Add files*, the
-   list and the file panel, typing captions by hand, undo.
+   list and the file panel with *Who is this*, typing captions by hand, undo. Frames are in the document
+   from here on; only the board that draws them comes later.
    *Done when* a set of 50 files survives a reload, and two tabs cannot overwrite each other.
 2. **Looking and writing.** `dataset_look.py`, `dataset_write.py`, the cards, stills, runs with Stop, the set
    panel, the checks.
@@ -723,8 +735,10 @@ tested.
    *Done when* Fizgig accepts the H3 folder without a complaint. **From here the bench is useful.**
 4. **Stagehand.** The seam alone first, then the tools, `dataset.txt`, the list's changes with *Keep* and *Put
    back*.
+   All the tools but `answer_note`, which comes with the notes in phase 5.
    *Done when* "always say her hair colour" changes the rule, rewrites only what it must, and is one undo.
-5. **The board and the grid.** Pan, zoom, frames, notes, areas.
+5. **The board and the grid.** Pan, zoom, frames, areas, and notes with their *Send* bar and
+   `answer_note` (§10.3).
    *Done when* 300 files pan smoothly and a note on an area reaches the caption.
 6. **The listener.** Check the checkpoint, port, *What is heard*, voices to people, voice files.
    *Done when* ten English clips have been compared by ear with what it wrote, and the result is written in this
