@@ -66,6 +66,15 @@ check("each photograph keeps its shape", laid["sizes"], [[144, 72], [72, 144]])
 pixel = Image.open(io.BytesIO(page)).getpixel((144 + 30, 100))
 check("and is in its own cell", pixel[2] > 200 and pixel[0] < 60, True)
 
+# COLMAP's line has a `total` of its own beside the sheet, which has to get through.
+said, say = [], splat._say
+splat._say = lambda token, stage, **extra: said.append((stage, extra))
+splat._contact_sheet("c", "features", [Image.new("RGB", (400, 200))], 1, done=0, total=1)
+splat._say = say
+live.drop("c")
+check("the page goes out with COLMAP's count beside it", [(stage, extra["done"], extra["total"], extra["sheet"]["sizes"])
+      for stage, extra in said], [("features", 0, 1, [[144, 72]])])
+
 K = np.array([[100.0, 0, 50], [0, 100.0, 25], [0, 0, 1]])
 pose = np.eye(4)
 pose[:3, 3] = [-1, -2, -3]                      # stands at (1, 2, 3), Y down

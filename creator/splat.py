@@ -1002,13 +1002,13 @@ def _watched(unet, decoder, settings):
     return watched
 
 
-def _contact_sheet(token, stage, pictures, total, **extra):
+def _contact_sheet(token, stage, pictures, count, **extra):
     """Every view on one page, for the stage to lay out and then to put where
     COLMAP or DA3 says each was taken. Nice to have: never a reason to fail."""
     if not token:
         return
     try:
-        data, layout = splatlive.sheet(pictures, total)
+        data, layout = splatlive.sheet(pictures, count)
         splatlive.put(token, "sheet", data, "image/jpeg")
         _say(token, stage, sheet=layout, **extra)
     except Exception as exc:  # noqa: BLE001
