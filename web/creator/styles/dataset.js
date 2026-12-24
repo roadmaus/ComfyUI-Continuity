@@ -109,6 +109,18 @@ export const css = `
 .mmc-ds-list .mmc-ds-none { padding: 24px 12px; }
 .mmc-ds-bad { margin: 0; font-size: calc(12.5px * var(--mmc-type)); line-height: 1.5; color: var(--mmc-bad); }
 
+/* What Stagehand changed in a caption, until it is kept or put back. */
+.mmc-ds-change { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mmc-ds-change p {
+  flex: 1 1 100%; margin: 0; padding-left: 10px; border-left: 2px solid var(--mmc-line-2); overflow-wrap: anywhere;
+  font-size: calc(13px * var(--mmc-type)); line-height: 1.55; color: var(--mmc-dim);
+}
+.mmc-ds-change del { color: var(--mmc-bad); text-decoration: line-through; }
+.mmc-ds-change ins { color: var(--mmc-strong); background: var(--mmc-wash-2); text-decoration: none; border-radius: calc(3px * var(--mmc-round)); }
+.mmc-ds-all { margin-left: 2px; border-radius: calc(14px * var(--mmc-round)); }
+.mmc-ds-hand { position: relative; }
+.mmc-ds-hand[aria-pressed="true"] { background: var(--mmc-wash-2); border-color: var(--mmc-line-3); }
+
 /* What there is to say about a file: amber, one line, under its caption. */
 .mmc-ds-flag { margin: 0; font-size: calc(12px * var(--mmc-type)); line-height: 1.5; color: var(--mmc-accent); overflow-wrap: anywhere; }
 .mmc-ds-flag:empty { display: none; }

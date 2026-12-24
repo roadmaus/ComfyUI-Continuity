@@ -155,8 +155,149 @@ export function typeCaption(doc, fileId, model, text, at = 0) {
     while (next.shorter.length < at) next.shorter.push([]);
     next.shorter[at - 1] = parts;
   }
+  // Typed over, a change of Stagehand's is the person's caption now.
+  if (!at) delete next.was;
   if (!next.shorter?.some((one) => one.length)) delete next.shorter;
   if (next.parts.length || next.shorter) file.captions[model] = next; else delete file.captions[model];
+}
+
+// ---- what Stagehand changed --------------------------------------------------
+//
+// `was` holds a caption's parts as they stood before Stagehand changed it, until
+// the person keeps the change or puts it back. A second change before that
+// leaves the first `was`: what the person last agreed to is what to go back to.
+
+/** Put a caption Stagehand wrote on a file, remembering what it replaced. */
+export function landCaption(doc, fileId, model, caption) {
+  const file = byId(doc.files, fileId);
+  const held = file.captions[model];
+  const was = held?.was ?? held?.parts ?? [];
+  const next = { ...caption };
+  delete next.was;
+  if (rawText(was).trim() && rawText(was) !== rawText(next.parts)) next.was = was;
+  file.captions[model] = next;
+}
+
+/** The files whose caption for a model has a change nobody has judged. */
+export const unjudged = (doc, model) => doc.files.filter((file) => file.captions[model]?.was).map((file) => file.id);
+
+/** Keep what Stagehand changed in these files' captions, or put them back. One
+ *  that is put back is the person's from then on: a run that may rewrite
+ *  Stagehand's own must not bring the change in again. */
+export function judge(doc, fileIds, model, keep) {
+  for (const file of doc.files) {
+    const caption = file.captions[model];
+    if (!caption?.was || !fileIds.includes(file.id)) continue;
+    if (!keep) Object.assign(caption, { parts: caption.was, by: "hand" });
+    delete caption.was;
+  }
+}
+
+/** Two captions side by side, for the eye: `[{text, kind}]`, where kind is
+ *  "same", "gone" or "new". Compared by words, a subject's token being one. */
+export function compared(was, now) {
+  const cut = (text) => text.match(/\{s[0-9a-z]{1,12}\}|[\p{L}\p{N}_'’-]+|\s+|[^\p{L}\p{N}_\s]/gu) ?? [];
+  const a = cut(was), b = cut(now);
+  let head = 0, tail = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head += 1;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail += 1;
+  const from = a.slice(head, a.length - tail), to = b.slice(head, b.length - tail);
+  const best = Array.from({ length: from.length + 1 }, () => new Uint16Array(to.length + 1));
+  for (let i = from.length - 1; i >= 0; i -= 1) for (let j = to.length - 1; j >= 0; j -= 1) {
+    best[i][j] = from[i] === to[j] ? best[i + 1][j + 1] + 1 : Math.max(best[i + 1][j], best[i][j + 1]);
+  }
+  const out = [];
+  const say = (kind, text) => {
+    if (!text) return;
+    if (out.at(-1)?.kind === kind) out.at(-1).text += text; else out.push({ kind, text });
+  };
+  say("same", a.slice(0, head).join(""));
+  // What went and what came between two words that stayed, each in one piece: a
+  // new sentence is not shown shuffled into the old one at every space.
+  let gone = "", came = "";
+  const flush = () => { say("gone", gone); say("new", came); gone = came = ""; };
+  let i = 0, j = 0;
+  while (i < from.length || j < to.length) {
+    if (i < from.length && j < to.length && from[i] === to[j]) {
+      const next = i + 1 < from.length && j + 1 < to.length && from[i + 1] === to[j + 1];
+      if (/^\s+$/.test(from[i]) && (gone || came) && !next) { gone += from[i]; came += to[j]; } else { flush(); say("same", from[i]); }
+      i += 1; j += 1;
+    } else if (j >= to.length || (i < from.length && best[i + 1][j] >= best[i][j + 1])) { gone += from[i]; i += 1; }
+    else { came += to[j]; j += 1; }
+  }
+  flush();
+  say("same", a.slice(a.length - tail).join(""));
+  return out;
+}
+
+const literal = (words) => words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A name written out where its token belongs, turned into the token. */
+export function tokened(text, subjects) {
+  for (const { id, name } of subjects) {
+    if (name) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${literal(name)}(?![\\p{L}\\p{N}_])`, "gu"), `{${id}}`);
+  }
+  return text;
+}
+
+/** One part of a caption said in other words; "" takes the part out. What
+ *  stood around the old words, a comma before or a full stop after, is kept, so
+ *  the caption still reads as one. */
+export function withPart(parts, part, words) {
+  const text = words.replace(/\s+/g, " ").trim();
+  const at = parts.findIndex(([name]) => name === part);
+  const out = parts.filter(([name], n) => name !== part || n === at).map((row) => [...row]);
+  const bare = text.replace(/^[\s,.;:]+|[\s,.;:]+$/g, "");
+  if (at >= 0) {
+    const old = parts[at][1];
+    const lead = /^[\s,.;:]*/.exec(old)[0], end = /[\s,.;:]*$/.exec(old.slice(lead.length))[0];
+    if (bare) out[at][1] = lead + bare + (/[!?"”]$/.test(bare) ? end.replace(/[.]/g, "") : end);
+    else {
+      out.splice(at, 1);
+      if (out[at - 1] && /[.!?]/.test(end) && !/[.!?]["”]?\s*$/.test(out[at - 1][1])) out[at - 1][1] = `${out[at - 1][1].replace(/[\s,;:]+$/, "")}${end}`;
+      if (at === 0 && out[0]) out[0][1] = out[0][1].replace(/^[\s,.;:]+/, "");
+    }
+    return out;
+  }
+  if (!bare) return out;
+  const order = PARTS.indexOf(part);
+  const after = out.findLastIndex(([name]) => PARTS.indexOf(name) < order) + 1;
+  const next = out[after]?.[1] ?? "";
+  // The person, what they do, wear and where are one sentence: a part among
+  // them goes on with it, and the full stop moves behind the new words.
+  const flows = (name) => ["who", "does", "wears", "where"].includes(name);
+  if (after && flows(part) && flows(out[after - 1][0])) out[after - 1][1] = out[after - 1][1].replace(/\.\s*$/, "");
+  const before = out[after - 1]?.[1] ?? "";
+  const apart = !before || /[.!?]["”]?\s*$/.test(before);
+  const lead = !before || /\s$/.test(before) ? "" : apart ? " " : ", ";
+  const said = apart ? bare.charAt(0).toUpperCase() + bare.slice(1) : bare;
+  const goesOn = next && !apart && /^\s*[,;\p{Ll}]/u.test(next);
+  out.splice(after, 0, [part, `${lead}${said}${goesOn || /[.!?]["”]?$/.test(bare) ? "" : "."}`]);
+  if (next && !/^[\s,.;:!?]/.test(next)) out[after + 1][1] = ` ${next}`;
+  return out;
+}
+
+/** The same words everywhere: `find` replaced by `put` in these files' captions
+ *  for these models, the shorter ones too -> `[file id, model]` of each changed.
+ *  Whole words, in either case; one that began with a capital keeps it. */
+export function replaceWords(doc, fileIds, models, find, put) {
+  const wanted = new RegExp(`(?<![\\p{L}\\p{N}_])${literal(find)}(?![\\p{L}\\p{N}_])`, "giu");
+  const capital = (text) => /^\p{Lu}/u.test(text);
+  const swap = (parts) => parts.map(([part, text]) => [part, text.replace(wanted, (met) =>
+    (capital(met) && !capital(find) ? put.charAt(0).toUpperCase() + put.slice(1) : put))]).filter(([, text]) => text);
+  const done = [];
+  for (const file of doc.files) {
+    if (!fileIds.includes(file.id)) continue;
+    for (const model of models) {
+      const held = file.captions[model];
+      if (!held) continue;
+      const next = { ...held, parts: swap(held.parts), ...(held.shorter ? { shorter: held.shorter.map(swap) } : {}) };
+      if (JSON.stringify([next.parts, next.shorter]) === JSON.stringify([held.parts, held.shorter])) continue;
+      landCaption(doc, file.id, model, next);
+      done.push([file.id, model]);
+    }
+  }
+  return done;
 }
 
 /** The shorter captions a set wants beside the long one, by name. */
@@ -270,6 +411,11 @@ export function setWho(doc, fileIds, subjectId, on) {
   for (const [frame, files] of groups) settle(doc, files, frame);
 }
 
+/** Put files into a frame there is, by its id, or outside all of them. */
+export function moveFiles(doc, fileIds, frameId) {
+  settle(doc, doc.files.filter((file) => fileIds.includes(file.id) && file.frame !== frameId), frameId);
+}
+
 // ---- files -------------------------------------------------------------------
 
 /** Put picked files in the set -> their ids. The same file may come twice: two
@@ -381,14 +527,15 @@ export class History {
    *
    *  With `join` the step belongs to `run` wherever that is in the stack: what
    *  Stagehand lands over some minutes is one step, whatever was typed in
-   *  between. That holds only because the two never touch the same thing: a
-   *  caption changed by hand meanwhile is not landed on (`datasetrun.js`). */
+   *  between. That holds only where the two never touch the same thing, so a
+   *  change to something another step has touched since is a step of its own. */
   step(doc, change, run = null, { join = false } = {}) {
     const before = things(doc);
     change(doc);
     const patch = difference(before, things(doc));
     if (!patch.size) return false;
-    const into = join ? this.back.findLast((step) => step.run === run)
+    const mine = join ? this.back.findLastIndex((step) => step.run === run) : -1;
+    const into = join ? (this.back.slice(mine + 1).some((step) => [...patch.keys()].some((key) => step.patch.has(key))) ? null : this.back[mine])
       : run !== null && run === this.run ? this.back.at(-1) : null;
     if (into) {
       for (const [key, text] of patch) if (!into.patch.has(key)) into.patch.set(key, text);

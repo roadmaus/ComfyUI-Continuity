@@ -69,6 +69,15 @@ def _persona(body):
     return persona if isinstance(persona, str) and persona else None
 
 
+def _room(body):
+    """What a turn from the Dataset bench adds, or nothing: the name of the room,
+    and the model whose captions it shows."""
+    if body.get("room") != "dataset":
+        return {}
+    shown = body.get("shown")
+    return {"room": "dataset", "shown": shown if isinstance(shown, str) else None}
+
+
 def _local(body):
     """One exchange on the model in ComfyUI. -> the reply, as a server gives one.
 
@@ -79,7 +88,7 @@ def _local(body):
     write = _writer(body, stagehand.FENCED_TEMPERATURE, heard)
     return stagehand.turn(body["session"], body["model"], body["messages"], body["tools"], int(body["seen"]),
                           backend="local", write=write, heard=heard, family=_family(body), film=_film(body),
-                          rewound=body.get("rewound") is True, persona=_persona(body))
+                          rewound=body.get("rewound") is True, persona=_persona(body), **_room(body))
 
 
 def _job(body):
@@ -140,12 +149,13 @@ async def review(request):
 @PromptServer.instance.routes.post("/continuity/stagehand")
 @same_origin
 async def take_turn(request):
-    """`{session, backend, model, device, eject, messages, tools, seen, family, film, persona, rewound, client_id}`
+    """`{session, backend, model, device, eject, messages, tools, seen, family, film, persona, rewound, room, shown, client_id}`
     -> an id, and the reply on the socket. `family` is the family on the
     person's screen, whose light card goes in front (`stagehand_skills`);
     `film` the film's video family, whose card goes in beside it on the
     pre-stage; `persona` the id of the persona attached
-    (`stagehand_personas`).
+    (`stagehand_personas`). `room` is "dataset" from the Dataset bench, which
+    has a prompt of its own, and `shown` the model whose captions it shows.
 
     As a chat turn is answered, and for its reasons (`jobs.py`). A server is off
     the queue: `{"answer_id": id}`, and the reply as `mmc_answer`, since a model
@@ -177,7 +187,7 @@ async def take_turn(request):
     answer_id = jobs.answer_later(
         lambda: stagehand.turn(session, model, messages, tools, seen, backend=backend,
                                eject=body.get("eject") is True, heard=heard, family=_family(body), film=_film(body),
-                               rewound=body.get("rewound") is True, persona=_persona(body)),
+                               rewound=body.get("rewound") is True, persona=_persona(body), **_room(body)),
         body.get("client_id"), (refine.RefineError, ValueError))
     return web.json_response({"answer_id": answer_id})
 

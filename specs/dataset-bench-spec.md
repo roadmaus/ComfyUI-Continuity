@@ -1,6 +1,6 @@
 # Continuity: the Dataset bench
 
-Status: phases 1 to 3 of §15 are built; phases 2 and 3 still need their checks by hand (§14). The rest is
+Status: phases 1 to 4 of §15 are built; phases 2 to 4 still need their checks by hand (§14). The rest is
 not started. Written 2026-12-24 on
 `claude/fervent-einstein-xlf5nr`, on `main` at `2f10267`.
 Mockup: https://claude.ai/artifact/JbdvDZMVBtseEwPKQ34S7A (private to its owner; this
@@ -552,6 +552,27 @@ One stack for the bench: files, frames, notes, rules, subjects, captions. A step
 entity (this file's caption was that), not a copy of the document, so undoing a run does not take back
 what the person typed meanwhile. One message, one step. Selecting and panning are not steps.
 
+### 10.5 Settled while building it
+
+- **`dataset.txt` replaces `stagehand.txt`** here instead of following it. The node's prompt speaks of screens, a
+  library and films, and none of its tools are on this bench. Persona and memory follow as they do elsewhere.
+- **The room object holds more than §10.1 lists**: also the index, the names of the groups, the window's few sentences
+  that name the document, and what to do when no bench is open. `PIECE` in `stagehand.js` says what each is for.
+- **Tools land their own changes** and wait for the save, because what became stale is the server's to say.
+- **Conversations are listed by kind.** A film's are not in the list on this bench, nor the other way round: their
+  messages are full of calls to tools that are not there.
+- **Retry does not put the set back.** That would take away what the person typed since. Undo takes back the message.
+- **A message is one step, with one exception**: where the person has changed the same thing since, what Stagehand does
+  to it afterwards is a step of its own.
+- **`write_captions` leaves captions written by hand alone** and names them, unless it is called with `by_hand`. It also
+  takes "missing", "changed" and "all" in place of ids.
+- **A caption put back is the person's** (`by: "hand"`), so that no run brings the change in again.
+- **`was` is the caption the person last agreed to**, not the one before the last change. Every run sets it, also one
+  started from the bench's own buttons.
+- **A run keeps what was typed since it began**, not only since the request for that caption went out.
+- `move_files` takes a frame, or who is in the files; the frame is made where there is none. `pick_still` marks the still
+  as chosen by hand, so that looking again leaves it.
+
 ## 11. Checks
 
 Pure functions in `dataset_checks.py`, run on the server when a set is opened and after every save, shown in the set panel and on the files, and
@@ -748,7 +769,8 @@ Follow the suites that are there; `pytest` runs all of them in under a minute, s
 | `test_hear.py` | the three answers into one record, times shifted by the trim, missing files listed |
 | the routes, in `test_dataset.py` | refusals, both ways of answering, stopping |
 | `browser/test-dataset-captions.cjs` | a run over 10 files, stopping, typing during a run, stale captions, stills, shorter captions; a scripted model |
-| `browser/test-dataset-bench.cjs` | the three views on one set, notes, undo during a run, *Keep* and *Put back*, export's sheet, with a scripted model as in `test-stagehand-window.cjs` |
+| `browser/test-dataset-stagehand.cjs` | the tools over the real store: a rule as one step back, *Keep* and *Put back*, typing while it writes, a refused group, Stop, the set's conversation; a scripted Stagehand |
+| `browser/test-dataset-bench.cjs` | the three views on one set, notes, undo during a run, export's sheet, with a scripted model as in `test-stagehand-window.cjs` |
 
 Also keep green: `test_js_links`, `test_css_owners`, `test_locales`, and the group check in
 `test-stagehand-tools.cjs`.

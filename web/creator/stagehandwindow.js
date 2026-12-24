@@ -342,6 +342,10 @@ export class Talk {
     if (this.working) return;
     await this.save();
     const saved = await loadTalk(session);
+    // Its messages are full of tools that are not here.
+    if (saved.piece && !this.room.owns(saved.piece)) {
+      throw new Error(this.room.owns("") ? t("That conversation is about a training set. Open it on the Dataset bench.") : t("That conversation is about a film. Open it there."));
+    }
     const hand = this.fresh();
     Object.assign(hand, { session: saved.session, messages: saved.messages ?? [], made: saved.made ?? [],
       setId: saved.set ?? null, logged: (saved.messages ?? []).length,
@@ -368,7 +372,7 @@ export class Talk {
     this.undo = null;
     this.preUndo = null;
     if (saved.piece && saved.piece !== this.pieceKey) {
-      this.items.push({ kind: "note", text: t("This conversation was about another piece. From here it works on this one.") });
+      this.items.push({ kind: "note", text: this.room.says.other() });
     }
     this.changed();
   }
@@ -388,6 +392,7 @@ export class Talk {
   fresh() {
     return new Stagehand({
       room: this.room,
+      bench: () => this.bench,
       timeline: () => this.timeline,
       apply: (next) => this.land(next),
       windowState: () => [this.news, this.refusedLine()].filter(Boolean).join(" "),
@@ -598,7 +603,7 @@ export class Talk {
    *  was sent in this sitting and the piece or the pre-stage changed since. */
   canRestore(item) {
     const back = this.before.get(item);
-    if (!back) return false;
+    if (!back || !this.room.restores) return false;
     return back.text !== this.room.text(this.timeline) || Boolean(back.pre && back.pre.painter.snapshot() !== back.pre.text);
   }
 
@@ -913,7 +918,7 @@ export class Talk {
       return;
     }
     if (event.kind === "call") {
-      this.status = statusOf(event.name, event.args);
+      this.status = this.room.status?.(event.name, event.args) ?? statusOf(event.name, event.args);
       this.bench?.paintAgent();
       return;
     }
@@ -932,7 +937,7 @@ export class Talk {
       const set = (this.timeline.sets ?? []).find((item) => item.id === this.hand.setId)?.name ?? "";
       this.items.push({
         kind: "call", id: event.id, refused: event.refused, answer: text,
-        line: lineOf(event.name, event.args, text, set),
+        line: this.room.line?.(event.name, event.args, text) ?? lineOf(event.name, event.args, text, set),
         looks: event.name.startsWith("look_") && !event.refused,
         pictures: shownIn(content),
       });
@@ -983,7 +988,8 @@ const cardEntry = ({ id, title, prompt, category = "", label = "", origin = "bui
 const MEMORY_WRITES = new Set(["remember", "change_memory", "forget_memory"]);
 
 /** The chips' names and what each covers. */
-const ALLOW_NAMES = { film: "Film", frame: "Frame", model: "Model", pictures: "Pictures", loras: "LoRAs", library: "Library", render: "Render", memory: "Memory" };
+const ALLOW_NAMES = { film: "Film", frame: "Frame", model: "Model", pictures: "Pictures", loras: "LoRAs", library: "Library", render: "Render", memory: "Memory",
+  captions: "Captions", set: "The set" };
 
 /** Whether what Stagehand makes is checked by a second viewer without being
  *  asked: every picture, and a render started from its card. Off unless the
@@ -996,6 +1002,8 @@ function setChecking(on) {
   try { localStorage.setItem(CHECKING_KEY, on ? "on" : "off"); } catch { /* not kept, and that is all */ }
 }
 const ALLOW_TITLES = {
+  captions: "Writing captions and changing them. Reading them is always allowed.",
+  set: "The rules, who is in the set and in each file, what it teaches, and the stills.",
   film: "The film's text, cast, shots and sets.",
   frame: "The frame's shape and size.",
   model: "The video model and its checkpoint route.",
@@ -1071,7 +1079,7 @@ const SHAPE_ICONS = {
   float: "M5 4.5h8v9H5z",
   side: "M11 2.5h4.5v13H11z",
 };
-const SCREEN_NAMES = { blockout: "Blockout", timeline: "Timeline", shot: "Shot", prestage: "Pre-stage" };
+const SCREEN_NAMES = { blockout: "Blockout", timeline: "Timeline", shot: "Shot", prestage: "Pre-stage", dataset: "Dataset" };
 const SHAPE_NAMES = { float: "Float", side: "Dock to the side" };
 
 export class StagehandWindow {
@@ -1083,7 +1091,7 @@ export class StagehandWindow {
     this.minimised = false;
     this.geometry = storedGeometry();
     this.host = null;
-    this.restartButton = el("button", { class: "mmc-sh-btn", text: t("New"), title: t("Start a new conversation. The piece is not changed."),
+    this.restartButton = el("button", { class: "mmc-sh-btn", text: t("New"), title: talk.room.says.fresh(),
       onclick: () => this.talk.restart() });
     this.log = el("div", { class: "mmc-sh-log", role: "log", "aria-label": t("The conversation") });
     // A card's picture or clip gets its height when it loads, after the log was
@@ -1116,7 +1124,7 @@ export class StagehandWindow {
     // piece's cast and offers the cast library, and somebody picked from there
     // is cast onto the piece, so the scene the model is told names them.
     this.box = new PromptBox({
-      placeholder: t("Say what to build or change"),
+      placeholder: talk.room.says.write(),
       getState: () => ({ assets: [] }),
       onInput: (text) => { this.talk.draft = text; this.renderSend(); },
       onSubmit: () => this.send(),
@@ -1299,11 +1307,11 @@ export class StagehandWindow {
     this.search ??= el("input", { class: "mmc-sh-search", type: "search", placeholder: t("Search"), "aria-label": t("Search conversations"),
       oninput: () => this.renderHistory() });
     this.onlyHere ??= false;
-    const here = el("button", { class: "mmc-sh-chipbtn", "aria-pressed": String(this.onlyHere), text: t("This piece"),
+    const here = el("button", { class: "mmc-sh-chipbtn", "aria-pressed": String(this.onlyHere), text: this.talk.room.says.here(),
       onclick: () => { this.onlyHere = !this.onlyHere; this.renderHistory(); } });
     const query = this.search.value.trim().toLowerCase();
     const current = this.talk.hand.session;
-    const all = this.talks ?? [];
+    const all = (this.talks ?? []).filter((item) => this.talk.room.owns(item.piece));
     const shown = all.filter((item) => (!query || item.title.toLowerCase().includes(query))
       && (!this.onlyHere || item.piece === this.talk.pieceKey));
     // Pinned first, then today, then earlier.
@@ -1567,7 +1575,7 @@ export class StagehandWindow {
     this.box.root.contentEditable = writable ? "true" : "false";
     this.box.root.classList.toggle("off", !writable);
     this.box.root.dataset.placeholder = this.talk.pending ? t("Choose above, or type your own answer")
-      : working ? t("Stagehand is working") : t("Say what to build or change");
+      : working ? t("Stagehand is working") : this.talk.room.says.write();
     if (this.box.getValue() !== this.talk.draft && document.activeElement !== this.box.root) this.box.setValue(this.talk.draft);
     this.addButton.disabled = working || !model;
     this.renderSend();
@@ -1652,7 +1660,7 @@ export class StagehandWindow {
     if (bar) rows.push(bar);
     if (!rows.length) {
       this.empty ??= el("div", { class: "mmc-sh-empty" });
-      this.empty.textContent = t("Say what the film is, who is in it and what the shots are. Stagehand builds it while you watch, and never shoots it on its own. Attach a picture or a clip with +, ask for a picture and it makes one, or ask what is wrong with a render and it watches it.");
+      this.empty.textContent = this.talk.room.says.empty();
       rows.push(this.empty);
     }
     // The newest line stays in view.

@@ -1,4 +1,4 @@
-// What the Dataset bench's two scripts share: dataset.js from this checkout in
+// What the Dataset bench's scripts share: dataset.js from this checkout in
 // headless pages, ComfyUI's api and app stubbed, over the real store, checks and
 // caption writer (creator/dataset*.py) in a python3 process on a temporary
 // folder, which outlives a page's reload. Only the model is scripted.
@@ -30,9 +30,10 @@ def seen(file):
            "of": {"trim": file["trim"], "crop": file["crop"], "stamp": [1, 1], "seconds": 4.0, "rate": 24.0}, "by": "scripted"}
     if file["kind"] == "video": out["still"] = {"at": (file["still"] or {}).get("at", 2.0), "shows": "Waiting.", "best": 9, "blurred": False, "choices": [0.5, 2.0, 3.5]}
     return out
-def scripted(held, file):
+def scripted(held, file, asked):
     who = " ".join("{%s}" % one for one in dataset.who_in(held, file)) or "A stranger"
-    one = [{"part": "who", "text": who + " with red hair"}, {"part": "does", "text": " waits."}]
+    hair = " with dark red hair" if "who" in held["rules"] and "colour" in held["rules"]["who"] else " with red hair"
+    one = [{"part": "who", "text": who + hair}, {"part": "does", "text": " waits" + (" " + asked if asked else "") + "."}]
     return lambda system, content, schema, tokens: json.dumps({"parts": one, "shorter": [one] * 2})
 root = tempfile.mkdtemp(prefix="dataset-bench-")
 for line in sys.stdin:
@@ -47,7 +48,7 @@ for line in sys.stdin:
             held = dataset.load(root, given["id"])
             file = next(one for one in held["files"] if one["id"] == given["file"])
             if door == "look": result = {"facts": dataset.keep_facts(root, given["id"], file["id"], seen(file))}
-            else: result = {"caption": pkg.dataset_write.write(held, file, given["for"], dataset.facts(root, given["id"])[file["id"]], scripted(held, file))}
+            else: result = {"caption": pkg.dataset_write.write(held, file, given["for"], dataset.facts(root, given["id"])[file["id"]], scripted(held, file, given.get("asked") or ""), given.get("asked") or "")}
             answer = [200, {"result": result}]
         elif door == "plan":
             held = dataset.load(root, given["id"])
@@ -71,7 +72,7 @@ const ok = (body) => new Response(typeof body === 'string' ? body : JSON.stringi
 export const api = {
   async fetchApi(url, options) {
     if (url.startsWith('/continuity/families')) return ok(${JSON.stringify(families)});
-    if (url.startsWith('/continuity/dataset/')) return fetch(url, options);
+    if (url.startsWith('/continuity/dataset/') || url.startsWith('/continuity/stagehand')) return fetch(url, options);
     if (url === '/upload/image') { const file = options.body.get('image'); return ok({ name: file.name, subfolder: options.body.get('subfolder') }); }
     if (url.startsWith('/continuity/assets')) return ok({ assets: globalThis.shelf ?? [], folders: [] });
     if (url.startsWith('/continuity/probe')) return ok({ has_audio: true, duration: 8, width: 64, height: 48 });
@@ -91,7 +92,7 @@ async function open(work) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   // What a script turns: `broken` fails every save, `slow` runs before an answer.
-  const turn = { broken: false, slow: null, asked: [] };
+  const turn = { broken: false, slow: null, asked: [], talk: null };
   async function tab() {
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
@@ -108,6 +109,11 @@ async function open(work) {
         if (door === 'look' || door === 'write') { const given = route.request().postDataJSON(); turn.asked.push([door, given.file, given.for]); if (turn.slow) await turn.slow(door, given); }
         const [status, body] = await ask(door, route.request().postDataJSON() ?? Object.fromEntries(url.searchParams));
         return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+      }
+      // Stagehand's own doors are the script's, where it has any.
+      if (url.pathname.startsWith('/continuity/stagehand')) {
+        const body = await turn.talk?.(url.pathname.slice('/continuity/stagehand'.length), route.request().postDataJSON() ?? Object.fromEntries(url.searchParams));
+        return route.fulfill({ status: body ? 200 : 404, contentType: 'application/json', body: JSON.stringify(body ?? {}) });
       }
       if (url.pathname === '/continuity/thumb' || url.pathname === '/view') {
         const name = url.searchParams.get('filename') || '';

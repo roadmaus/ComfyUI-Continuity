@@ -138,6 +138,44 @@ out.style = [pair.subjects.map((one) => [one.name, one.class]), D.captionText(pa
 out.states.push(copy(pair), copy(set));
 turned.undo(pair);
 out.unstyled = JSON.stringify(pair) === JSON.stringify(back);
+
+// ---- what Stagehand changed, until somebody has judged it
+const told = made("Told", "people");
+const [c1, c2] = D.addFiles(told, ["a", "b"].map((name) => ({ path: `${name}.png`, kind: "image" })));
+const said = (id) => D.byId(told.files, id).captions.h3;
+const say = (id, text) => D.landCaption(told, id, "h3", { parts: [["who", text]], by: "stagehand", from: "x" });
+say(c1, "one"); out.first = "was" in said(c1);
+say(c1, "two"); say(c1, "three"); say(c2, "b"); say(c2, "c");
+out.was = said(c1).was;
+out.states.push(copy(told));
+out.unjudged = D.unjudged(told, "h3").length;
+D.judge(told, [c1], "h3", false); D.judge(told, [c2], "h3", true);
+out.judged = [said(c1), said(c2)];
+say(c2, "d"); D.typeCaption(told, c2, "h3", "d, mine");
+out.typedOver = "was" in said(c2);
+const caption = [["who", "{s1} with a bob"], ["does", " strides past"], ["wears", ", in a grey suit."], ["cam", " The camera is static."]];
+out.part = [["wears", "in a red coat."], ["wears", ""], ["cam", ""], ["who", ""], ["where", "on a wet street"], ["light", "low evening sun"], ["look", "Grainy film"]]
+  .map(([part, words]) => D.rawText(D.withPart(caption, part, words)));
+told.files[0].captions = { h3: { parts: caption, by: "hand" }, moss: { parts: [["who", "Grey suits, ungreyed."]], shorter: [[["who", "a grey suit"]]], by: "stagehand" } };
+out.replaced = D.replaceWords(told, [c1, c2], ["h3", "moss"], "grey", "$& dark").map(([, model]) => model);
+out.words2 = ["h3", "moss"].map((model) => D.rawText(told.files[0].captions[model].parts)).concat(D.rawText(told.files[0].captions.moss.shorter[0]));
+const sides = (kind, was, now) => D.compared(was, now).filter((one) => one.kind !== kind).map((one) => one.text).join("");
+out.compared = Array.from({ length: 400 }, () => {
+  const line = () => Array.from({ length: roll(12) }, () => ["a", " ", "bob", "{s1}", ", ", "."][roll(6)]).join("");
+  const was = line(), now = line();
+  return sides("new", was, now) === was && sides("gone", was, now) === now;
+}).every(Boolean);
+
+// ---- a message's step does not take back what was typed over it
+const both = made("Both", "people"), order = new D.History();
+const [b1] = D.addFiles(both, [{ path: "a.png", kind: "image" }]);
+const hand = (text) => order.step(both, (d) => D.landCaption(d, b1, "h3", { parts: [["who", text]], by: "stagehand" }), "hand/1", { join: true });
+hand("one"); hand("two");
+out.joined = order.back.length;
+order.step(both, (d) => D.typeCaption(d, b1, "h3", "mine"));
+hand("three");
+const reads = () => D.rawText(D.partsOf(both.files[0], "h3"));
+out.taken = [order.back.length, order.undo(both) && reads(), order.undo(both) && reads(), order.undo(both) && reads()];
 console.log(JSON.stringify(out));
 """
 
@@ -183,6 +221,25 @@ check("a shorter caption is typed beside the long one", out["lengths"],
       {"parts": [["who", "one"]], "by": "hand", "shorter": [[], [["who", "short one"]]]})
 check("a style keeps the first subject, and captions name the other", out["style"], [[["Eve", ""]], "zwxem and Bob", True, 1])
 check("which is one step back", out["unstyled"], True)
+
+check("a first caption replaces nothing", out["first"], False)
+check("two changes on, what the person last agreed to is remembered", out["was"], [["who", "one"]])
+check("both wait to be judged", out["unjudged"], 2)
+check("put back is the person's own; kept is as it was written", out["judged"],
+      [{"parts": [["who", "one"]], "by": "hand", "from": "x"}, {"parts": [["who", "c"]], "by": "stagehand", "from": "x"}])
+check("typed over, there is nothing left to judge", out["typedOver"], False)
+check("a part said otherwise leaves one caption", out["part"], [
+    "{s1} with a bob strides past, in a red coat. The camera is static.",
+    "{s1} with a bob strides past. The camera is static.",
+    "{s1} with a bob strides past, in a grey suit.",
+    "strides past, in a grey suit. The camera is static.",
+    "{s1} with a bob strides past, in a grey suit, on a wet street. The camera is static.",
+    "{s1} with a bob strides past, in a grey suit. The camera is static. Low evening sun.",
+    "Grainy film. {s1} with a bob strides past, in a grey suit. The camera is static."])
+check("the same words everywhere, whole ones, the shorter captions too", (out["replaced"], out["words2"]),
+      (["h3", "moss"], ["{s1} with a bob strides past, in a $& dark suit. The camera is static.", "$& dark suits, ungreyed.", "a $& dark suit"]))
+check("a comparison holds all of both", out["compared"], True)
+check("a message is one step, until somebody typed over it", (out["joined"], out["taken"]), (1, [3, "mine", "two", ""]))
 
 for at, made in enumerate([*out["states"], out["everything"]]):
     kept = dataset.clean(made)

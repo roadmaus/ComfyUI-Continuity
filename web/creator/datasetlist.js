@@ -16,7 +16,7 @@ import { el, icon } from "./dom.js";
 import { viewUrl } from "./api.js";
 import { formatTime } from "./trim.js";
 import { says } from "./datasetchecks.js";
-import { byId, partsOf, pieces, rawText, whoIn } from "./datasetdoc.js";
+import { byId, compared, partsOf, pieces, rawText, whoIn } from "./datasetdoc.js";
 import { t } from "./i18n.js";
 
 // Keeps a caret possible behind a chip that ends the line. Never read back.
@@ -169,6 +169,8 @@ export function captionEditor(bench, fileId, which = 0) {
     // The graph under the bench has keys of its own, Ctrl+Enter among them.
     if (event.key !== "Escape") event.stopPropagation();
     if (event.isComposing) return;
+    // Kept, and on to the next.
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) bench.judge([fileId], true);
     const by = event.key === "Enter" ? 1 : event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (!by || (event.key !== "Enter" && (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || !onEdge(by)))) return;
     event.preventDefault();
@@ -214,6 +216,7 @@ export class ListView {
     const out = leftOut(file, bench.model());
     const editor = out ? null : captionEditor(bench, file.id);
     const flag = el("p", { class: "mmc-ds-flag" });
+    const change = el("div", { class: "mmc-ds-change", hidden: true });
     const people = doc.teaches === "people"
       ? whoIn(doc, file).map((id) => byId(doc.subjects, id)?.name).filter(Boolean).join(", ") || t("Nobody named") : null;
     const root = el("div", {
@@ -234,11 +237,12 @@ export class ListView {
           file.trim ? el("span", { text: `${formatTime(file.trim.start)}–${formatTime(file.trim.end)}` }) : null,
           gone ? el("span", { class: "bad", text: t("The file is gone") }) : null,
         ]),
-        editor ? editor.root : el("p", { class: "mmc-ds-out", text: out }), flag,
+        editor ? editor.root : el("p", { class: "mmc-ds-out", text: out }), change, flag,
       ]),
     ]);
-    this.rows.set(file.id, { root, editor, flag });
+    this.rows.set(file.id, { root, editor, flag, change });
     this.flag(file.id);
+    this.change(file.id);
     return root;
   }
 
@@ -257,6 +261,25 @@ export class ListView {
     row.root.classList.toggle("odd", !busy && said !== "");
   }
 
+  /** What Stagehand changed in a caption, until the person says whether it stays:
+   *  the words that went and the ones that came, in the sentence they are in. */
+  change(fileId) {
+    const row = this.rows.get(fileId);
+    if (!row) return;
+    const { bench } = this, { doc } = bench;
+    const caption = byId(doc.files, fileId)?.captions[doc.shown];
+    row.change.hidden = !caption?.was || !row.editor;
+    if (row.change.hidden) { row.change.replaceChildren(); return; }
+    const named = (text) => pieces(text, doc.subjects).map((piece) => piece.subject?.name ?? piece.text).join("");
+    const act = (label, title, keep) => el("button", {
+      class: "mmc-ds-small", text: label, title, onpointerdown: (event) => event.stopPropagation(), onclick: () => bench.judge([fileId], keep),
+    });
+    row.change.replaceChildren(
+      el("p", { "aria-label": t("What Stagehand changed") }, compared(rawText(caption.was), rawText(caption.parts)).map(({ kind, text }) => (
+        kind === "same" ? document.createTextNode(named(text)) : el(kind === "gone" ? "del" : "ins", { text: named(text) })))),
+      act(t("Keep"), t("Keep the change (Ctrl+Enter in the caption)"), true), act(t("Put back"), t("Put the caption back as it was"), false));
+  }
+
   flags() { for (const id of this.rows.keys()) this.flag(id); }
 
   select() {
@@ -264,7 +287,7 @@ export class ListView {
   }
 
   /** The caption of one file was changed somewhere else. */
-  refresh(fileId) { this.rows.get(fileId)?.editor?.refresh(); }
+  refresh(fileId) { this.rows.get(fileId)?.editor?.refresh(); this.change(fileId); }
 
   /** Put the caret in a file's caption, scrolled to where it can be read. */
   focus(fileId) {

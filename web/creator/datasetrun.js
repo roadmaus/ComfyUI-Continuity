@@ -15,7 +15,7 @@
 // theirs, and the answer is dropped.
 
 import { datasetCall } from "./api.js";
-import { byId, captioned } from "./datasetdoc.js";
+import { byId, captioned, landCaption } from "./datasetdoc.js";
 import { filesWith } from "./datasetchecks.js";
 import { run as runJob, stopPrompt } from "./queue.js";
 import { refineRequest } from "./refine.js";
@@ -82,13 +82,19 @@ export class Run {
    * @param {object} bench
    * @param {Array<[string, string]>} writes  the captions to write
    * @param {string[]} [look]  files to look at again whatever is known of them
+   * @param {string} [asked]  what to change in the captions as they stand
+   * @param {string} [step]  the step back these belong to, where a message of
+   *   Stagehand's asked for them; one of their own otherwise
+   * @param {Function} [told]  `(what, n, model)`, once per stretch of work:
+   *   "looked" at n files, "wrote" n captions for a model
    */
-  constructor(bench, writes, { look = [] } = {}) {
+  constructor(bench, writes, { look = [], asked = "", step = null, told = null } = {}) {
     this.bench = bench;
     this.doc = bench.doc;
     this.writes = writes;
     this.again = new Set(look);
     this.id = `run/${Math.random().toString(36).slice(2)}`;
+    Object.assign(this, { asked, told, step: step ?? this.id });
     this.stopped = false;
     this.failed = 0;     // one after another
     this.wrote = 0;
@@ -141,14 +147,20 @@ export class Run {
     for (const id of files) bench.trouble.delete(id);
     const looks = files.filter((id) => this.again.has(id) || needsLook(bench, byId(doc.files, id)));
     this.left = looks.length + this.writes.length;
+    this.stood = new Map(this.writes.map(([id, model]) => [`${id}/${model}`, this.caption(id, model)]));
     const bad = new Set();
+    let looked = 0;
     for (const [at, id] of looks.entries()) {
       if (!this.live) break;
       this.say(t("Looking at {n} of {of}", { n: at + 1, of: looks.length }), id);
-      if (!(await this.look(id, this.again.has(id)))) bad.add(id);
+      if (await this.look(id, this.again.has(id))) looked += 1; else bad.add(id);
     }
+    if (looked) this.told?.("looked", looked);
+    let now = null, before = 0;
+    const tell = () => { if (this.wrote > before) this.told?.("wrote", this.wrote - before, now); before = this.wrote; };
     for (const [at, [id, model]] of this.writes.entries()) {
       if (!this.live) break;
+      if (model !== now) { tell(); now = model; }
       this.left = this.writes.length - at;
       const file = byId(doc.files, id);
       if (!file || bad.has(id)) continue;
@@ -157,6 +169,7 @@ export class Run {
       if (needsLook(bench, file) && !(await this.look(id))) { bad.add(id); continue; }
       if (this.live) await this.write(id, model);
     }
+    tell();
     this.at = null;
     return this;
   }
@@ -172,7 +185,9 @@ export class Run {
     this.prompt = null;
     try {
       const answer = await runJob(`/continuity/dataset/${door}`, {
-        ...model, max_tokens: refineRequest().max_tokens, eject: eject && this.left <= 0, run: this.id, id: this.doc.id, file: id, ...more,
+        ...model, max_tokens: refineRequest().max_tokens,
+        // Not where Stagehand asked for it: it goes on talking on the same model.
+        eject: eject && this.left <= 0 && !this.told, run: this.id, id: this.doc.id, file: id, ...more,
       }, { onQueued: (prompt) => { this.prompt = prompt; if (this.stopped) stopPrompt(prompt); } });
       if (answer.stopped) { this.stopped = true; return null; }
       this.failed = 0;
@@ -211,21 +226,30 @@ export class Run {
 
   async write(id, model) {
     const { bench, doc } = this;
-    const now = () => JSON.stringify(byId(doc.files, id)?.captions[model] ?? null);
-    const before = now();
-    const answer = await this.ask("write", id, { for: model });
+    // As the run found it, not as this request did: what was typed into a caption
+    // whose turn had not come yet is as much the person's.
+    const mine = () => this.caption(id, model) !== this.stood.get(`${id}/${model}`);
+    if (mine()) { this.keep(id); return; }
+    const answer = await this.ask("write", id, { for: model, ...(this.asked ? { asked: this.asked } : {}) });
     if (!answer || !byId(doc.files, id)) return;
-    if (now() !== before) {
-      this.kept += 1;
-      bench.trouble.set(id, t("Kept yours: you changed this caption while it was being written."));
-    } else {
-      this.land((held) => { byId(held.files, id).captions[model] = answer.caption; });
+    if (mine()) this.keep(id);
+    else {
+      this.land((held) => landCaption(held, id, model, answer.caption));
       this.wrote += 1;
+      bench.landed(id);
     }
-    bench.landed(id);
+  }
+
+  caption(id, model) { return JSON.stringify(byId(this.doc.files, id)?.captions[model] ?? null); }
+
+  /** The person changed this caption since the run began: theirs stays. */
+  keep(id) {
+    this.kept += 1;
+    this.bench.trouble.set(id, t("Kept yours: you changed this caption while it was being written."));
+    this.bench.landed(id);
   }
 
   land(change) {
-    if (this.bench.history.step(this.doc, change, this.id, { join: true })) this.bench.dirty();
+    if (this.bench.history.step(this.doc, change, this.step, { join: true })) this.bench.dirty();
   }
 }

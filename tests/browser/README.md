@@ -31,6 +31,7 @@ node tests/browser/test-library-pills.cjs
 node tests/browser/test-library-window.cjs
 node tests/browser/test-dataset-bench.cjs
 node tests/browser/test-dataset-captions.cjs
+node tests/browser/test-dataset-stagehand.cjs
 ```
 
 On other operating systems, the same scripts work with the equivalent environment
@@ -65,7 +66,11 @@ scripts do not launch ComfyUI, touch a user browser profile, or modify project d
 - **Dataset captions:** the same bench and store with a scripted model behind the
   real caption writer and checks. Ten files captioned for three models in one
   press, stale captions, typing during a run, stopping and going on, stills, and
-  shorter captions. Both share `dataset-pages.cjs`.
+  shorter captions.
+- **Dataset Stagehand:** Stagehand's window and tools on the same bench, with
+  its replies scripted. A rule and the captions it makes stale as one step back,
+  keeping and putting back, typing while it writes, a refused group, Stop, and
+  the conversation coming back with the set. All three share `dataset-pages.cjs`.
 - **Style strip:** actual category methods, DOM helpers, atlas categories and CSS;
   wheel directions/units/modifiers, scroll limits, keyboard navigation, focus,
   filtering, listener stability, RTL and grid-scroll isolation. Catalogue loading

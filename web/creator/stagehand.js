@@ -249,7 +249,7 @@ export function setText(timeline, setId) {
 // shows: the pre-stage says nothing about the film.
 
 /** The words of a screen's name, for "The person moved to …". */
-export const SCREEN_WORDS = { prestage: "the pre-stage", shot: "the Shot step", timeline: "the timeline", blockout: "the blockout bench" };
+export const SCREEN_WORDS = { prestage: "the pre-stage", shot: "the Shot step", timeline: "the timeline", blockout: "the blockout bench", dataset: "the Dataset bench" };
 
 /** One shot as `see_shot` reads it. */
 export const shotText = (timeline, index) => shotLines(timeline, timeline.segments[index], index, true).join("\n");
@@ -2320,17 +2320,15 @@ Returns:
   ready: async (hand, args) => {
     const questions = readQuestions(args);
     // An option's picture is a name; the card draws the file behind it.
-    const timeline = hand.timeline();
     for (const option of questions.flatMap((one) => one.options)) {
       if (!option.picture) continue;
       try {
-        const [item] = seenTarget(hand, timeline, { what: option.picture }).items;
-        Object.assign(option, { file: item.file, clip: Boolean(item.clip) });
+        Object.assign(option, hand.room.seen(hand, option.picture));
       } catch { /* a name that stands for nothing is a choice without a picture */ }
     }
-    const before = hand.timeline() && S.serializeTimeline(hand.timeline());
+    const before = hand.room.text(hand.timeline());
     const answers = await hand.askPerson(questions);
-    const changed = S.serializeTimeline(hand.timeline()) !== before;
+    const changed = hand.room.text(hand.timeline()) !== before;
     const screen = changed ? hand.screenText() : "";
     if (screen) hand.known = screen;
     return { said: answeredText(questions, answers) + (changed ? `\n\nThe person changed things while you waited.${screen ? ` Their screen now:\n${screen}` : ""}` : "") };
@@ -3059,6 +3057,11 @@ ALL_TOOLS.load_tools = {
   },
 };
 
+/** The tools that are about the person and not about a film: every room has
+ *  them, as they are. */
+export const SHARED_TOOLS = { load_tools: ALL_TOOLS.load_tools, ask_person, ...MEMORY_TOOLS, read_personas: PERSONA_TOOLS.read_personas };
+export { text as textArg, attachedPicture, clipPart };
+
 /** What calling a tool loads beside it: a search of the library is nearly
  *  always followed by one of these, and its answer names them. */
 const BRINGS = { find_in_library: ["use_from_library", "save_to_library"] };
@@ -3110,6 +3113,14 @@ export const toolNames = (room = PIECE) => Object.keys(room.tools);
  * - `tools`, `core`, `index`, `groups`, `words`: the tool table, the tools a
  *   conversation starts with, the index `load_tools` shows, the groups the
  *   chips allow or refuse, and each group as a refusal names it.
+ * - `owns(key)`: whether a saved conversation with that key is of this kind.
+ * - `restores`: whether asking a message again first puts the document back as
+ *   that message found it.
+ * - `status(name, args)`, `line(name, args, content)`: what a call is and was
+ *   called, for tools the window has no words of its own for. Optional.
+ * - `more(doc)`: what goes to the server beside the room's name. Optional.
+ * - `says`: the window's few sentences that name the document.
+ * - `seen(hand, name)`: the file a name stands for.
  * - `cast(doc)`: who `@` in the message box offers.
  * - `land(doc, next)`: a changed document in place of this one, where no bench
  *   is open to do it.
@@ -3119,6 +3130,15 @@ export const toolNames = (room = PIECE) => Object.keys(room.tools);
  */
 export const PIECE = {
   room: "piece",
+  /** A film's conversations, and those from before rooms had names. */
+  owns: (key) => !String(key ?? "").startsWith("dataset:"),
+  says: {
+    fresh: () => t("Start a new conversation. The piece is not changed."), here: () => t("This piece"),
+    empty: () => t("Say what the film is, who is in it and what the shots are. Stagehand builds it while you watch, and never shoots it on its own. Attach a picture or a clip with +, ask for a picture and it makes one, or ask what is wrong with a render and it watches it."),
+    write: () => t("Say what to build or change"), other: () => t("This conversation was about another piece. From here it works on this one."),
+  },
+  /** The file behind a name, for the picture on a choice put to the person. */
+  seen: (hand, name) => { const [item] = seenTarget(hand, hand.timeline(), { what: name }).items; return { file: item.file, clip: Boolean(item.clip) }; },
   place: "the node",
   text: S.serializeTimeline,
   parse: S.parseTimeline,
@@ -3128,6 +3148,7 @@ export const PIECE = {
   family: (doc) => S.pieceFamily(doc) ?? null,
   cast: (doc) => doc.subjects ?? [],
   checks: true,
+  restores: true,
   /** The words follow the staging, and a kept take whose shot changed is released. */
   land: (doc, next) => {
     for (const key of Object.keys(doc)) delete doc[key];
@@ -3249,7 +3270,7 @@ export function streamed(was, change) {
 
 export class Stagehand {
   constructor({ timeline, apply, request = refinerRequest, windowState = () => "", screen = () => null, told = () => {}, library = LIBRARY, shelves = SHELVES,
-    painter = () => null, seed = () => null, allowed = () => ({}), presets = PRESETS, question = null, checking = () => false, persona = () => null, room = PIECE }) {
+    painter = () => null, seed = () => null, allowed = () => ({}), presets = PRESETS, question = null, checking = () => false, persona = () => null, room = PIECE, bench = () => null }) {
     // `question(questions)`: put them to the person and wait; null where there
     // is nobody to ask.
     // `allowed()`: the conversation's groups, `{group: false}` for one refused.
@@ -3259,7 +3280,9 @@ export class Stagehand {
     // `persona()`: the persona attached, `{id, name, judging}`, or null. Asked
     // again for every message, so one attached meanwhile answers the next.
     // `room`: what kind of document `timeline()` is (`PIECE`).
-    Object.assign(this, { room, timeline, apply, request, windowState, screen, told, library, shelves, painter, seed, allowed, presets, question, checking, persona });
+    // `bench()`: the surface the conversation works through, for a room whose
+    // tools need more of it than the document.
+    Object.assign(this, { room, bench, timeline, apply, request, windowState, screen, told, library, shelves, painter, seed, allowed, presets, question, checking, persona });
     this.attached = [];     // what the person attached to messages: {name, file, clip, trim, crop}
     this.film = "";         // the finished film of the last render started here
     this.lastWords = "";    // the person's last message, which a check holds a result to
@@ -3531,7 +3554,7 @@ export class Stagehand {
     try {
       const asked = runJob(ROUTE, { session: this.session, ...this.asking, messages: this.messages, tools: tools(this.allowed(), loadedIn(this.messages, this.room), this.room), seen: this.logged,
         family: this.family(), film: this.filmFamily(), persona: this.persona()?.id ?? null, rewound: this.rewound === true,
-        ...(this.room === PIECE ? {} : { room: this.room.room }) },
+        ...(this.room === PIECE ? {} : { room: this.room.room, ...this.room.more?.(this.timeline()) }) },
         { onQueued: (id) => { this.queued = id; } });
       // Left behind by a Stop, it still ends, and nobody is listening.
       asked.catch(() => {});

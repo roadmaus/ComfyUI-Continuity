@@ -22,6 +22,14 @@ only the captions it touches are offered for rewriting. Tick the best captions a
 like them. The bench also points out what would spoil a training, such as a missing caption, a clip that is too short, two
 people with one trigger word or a blurred still. Recordings are captioned by hand for now.
 
+**Talk to Stagehand about a training set.** **Stagehand** is on the Dataset bench too. Tell it "always say her hair colour"
+and it makes that a rule and writes again only the captions that have to change. It can read all captions side by side, look
+at a file again, change one phrase in one caption or the same words everywhere, say who is in which files, and correct what
+is heard. Every change is marked in the list with the words that went and the words that came, and you keep it or put it
+back, one at a time or all at once. One message is one step to undo. You can go on typing while it writes: a caption you
+change meanwhile stays yours. Each set has a conversation of its own, which is there again when you open the set. It
+cannot add or remove files, or export.
+
 **A training set becomes a folder your trainer can read.** **Export** on the Dataset bench writes it for Fizgig or
 ai-toolkit, one model at a time, to `output/continuity/datasets`. For MiniMax H3 every clip is converted to what training
 accepts: 24 frames a second, a length and a size it takes, the sound cut to match. For Krea 2 and MOSS-Image each clip

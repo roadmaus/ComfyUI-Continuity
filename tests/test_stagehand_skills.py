@@ -16,7 +16,7 @@ import tempfile
 import layout
 from harness import check, passed
 
-pkg = layout.load("prompting", "refine_remote", "stagehand_skills", "stagehand")
+pkg = layout.load("prompting", "refine_remote", "stagehand_skills", "stagehand", "crop", "dataset", "dataset_look")
 skills, stagehand = pkg.stagehand_skills, pkg.stagehand
 SHIPPED = skills.ROOT
 HEADINGS = ["## Form", "## Required", "## Pitfalls", "## Load heavy when"]
@@ -92,6 +92,12 @@ with tempfile.TemporaryDirectory() as root:
     check("an edit counts on the next read", "Tags now." in stagehand.prompt("alpha"), True)
     write(root, "gamma", "light", "# Gamma (light)\n## Form\nWritten.\n")
     check("a stub filled in starts to count", ("Written." in stagehand.prompt("gamma"), "gamma" in skills.families()), (True, True))
+
+    # The Dataset bench has a prompt of its own, and the card of the captions it shows.
+    here = stagehand.prompt(room="dataset", shown="moss")
+    check("the bench's prompt is in place of the node's", (here.startswith(stagehand.room_prompt()), base in here), (True, False))
+    check("with the card of the model shown", pkg.dataset_look.prompt("models/moss.md") in here, True)
+    check("and none for a model there is not", stagehand.prompt(room="dataset", shown="../h3"), stagehand.room_prompt())
 
     # Whole exchanges: what the server is sent as the system message.
     systems = []

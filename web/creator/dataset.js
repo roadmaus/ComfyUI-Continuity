@@ -9,6 +9,7 @@
 //   - `datasetrun.js`    looking and captioning, one request after another
 //   - `datasetexport.js` the folder for the trainer
 //   - `datasetchecks.js` what the server's checks say, in words
+//   - `datasethand.js`   Stagehand on the bench; its tools are `datasettools.js`
 //
 // It belongs to no piece. A set outlives any one film, so it is opened from the
 // tools and keeps itself in ComfyUI's `user/` folder.
@@ -22,11 +23,12 @@
 import { el, icon, mark, dragsFiles, mountOverlay } from "./dom.js";
 import { datasetCall, upload } from "./api.js";
 import { openPicker } from "./picker.js";
-import { addFiles, blank, byId, captioned, History, removeFiles, typeCaption, whoIn } from "./datasetdoc.js";
+import { addFiles, blank, byId, captioned, History, judge, removeFiles, typeCaption, unjudged, whoIn } from "./datasetdoc.js";
 import { about } from "./datasetchecks.js";
 import { leftOut, ListView, thumb } from "./datasetlist.js";
 import { FilePanel } from "./datasetpanel.js";
 import { ExportPanel } from "./datasetexport.js";
+import { SetHand } from "./datasethand.js";
 import { missing, outdated, Run } from "./datasetrun.js";
 import { SetPanel, TEACHES } from "./datasetsetup.js";
 import { t } from "./i18n.js";
@@ -107,10 +109,16 @@ class Dataset {
         if (this.doc) this.bringIn([...event.dataTransfer.files]);
       },
     }, [el("div", { class: "mmc-bn mmc-ds" }, [this.bar, this.say, this.room])]);
+    this.overlay.dataset.surface = "";   // Stagehand's window floats over this
     this.list = new ListView(this);
     this.panel = new FilePanel(this);
     this.setup = new SetPanel(this);
     this.exporter = new ExportPanel(this);
+    this.hand = new SetHand(this);
+    // Drawn again when the hand has left the field: see `redraw`.
+    this.room.addEventListener("focusout", (event) => {
+      if (this.owed && !this.typing(event.relatedTarget)) setTimeout(() => { if (this.owed && this.doc && !this.typing()) this.changed(); });
+    });
     this.pills = el("div", { class: "mmc-ds-filters" });
     this.main = el("div", { class: "mmc-ds-main" }, [this.pills, this.list.root]);
     this.unmount = mountOverlay(this.overlay, () => this.close());
@@ -133,6 +141,8 @@ class Dataset {
   key(event) {
     if (!this.doc || !this.onTop()) return;
     const at = event.target;
+    // Stagehand's window has keys of its own, and its box is a field to type in.
+    if (at !== document.body && !this.overlay.contains(at)) return;
     // A plain field undoes its own typing; a caption's is the set's.
     if (at.matches?.("input, textarea, select")) return;
     const undo = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "z";
@@ -152,7 +162,7 @@ class Dataset {
 
   paste(event) {
     const files = [...(event.clipboardData?.files ?? [])];
-    if (!files.length || !this.doc || !this.onTop() || event.clipboardData.types.includes("text/plain")) return;
+    if (!files.length || !this.doc || !this.onTop() || (event.target !== document.body && !this.overlay.contains(event.target)) || event.clipboardData.types.includes("text/plain")) return;
     event.preventDefault();
     event.stopPropagation();
     this.bringIn(files);
@@ -164,6 +174,7 @@ class Dataset {
     this.halt();
     if (!(await this.settled())) return false;
     if (open !== this) return true;
+    this.hand.leave();
     open = null;
     document.removeEventListener("keydown", this.keys, true);
     document.removeEventListener("paste", this.pasted, true);
@@ -185,6 +196,7 @@ class Dataset {
   // ---- the page of sets --------------------------------------------------------
 
   async openSets() {
+    this.hand.leave();
     this.doc = null;
     this.sets = null;
     this.stuck = null;
@@ -226,6 +238,7 @@ class Dataset {
   }
 
   take(answer) {
+    this.hand.leave();
     const doc = this.doc = answer.set;
     this.facts = answer.facts;
     this.checks = answer.checks;
@@ -310,13 +323,14 @@ class Dataset {
 
   /** Another tab got there first: what is on screen becomes a set of its own. */
   async keepAsCopy() {
-    const doc = this.doc;
+    const doc = this.doc, from = doc.id;
     const copy = { ...doc, id: null, rev: 0, name: t("{name} (copy)", { name: doc.name }) };
     // Before it is sent, so that what is typed meanwhile counts as unsaved.
     this.unsaved = this.warned = false;
     try {
       const kept = await datasetCall("save", { body: { set: copy } });
       Object.assign(doc, { id: kept.id, rev: kept.rev, name: copy.name });
+      this.hand.renamed(from);
       // What was seen stayed with the set this was copied from.
       this.facts = {};
       this.checked(kept);
@@ -361,10 +375,34 @@ class Dataset {
     this.changed();
   }
 
+  /** Whether the person is typing in the bench. */
+  typing(at = document.activeElement) {
+    return Boolean(at && this.room.contains(at) && (at.isContentEditable || at.matches("input:not([type=checkbox]), textarea, select")));
+  }
+
+  /** After a change that is not the person's own. While they type in a field it
+   *  stays: the captions around it are drawn, and the rest once they leave it. */
+  redraw() {
+    if (!this.typing()) { this.changed(); return; }
+    this.owed = true;
+    for (const id of this.list.rows.keys()) this.list.refresh(id);
+    this.list.flags();
+    if (this.side === "file") this.panel.refresh();
+    this.paintBar();
+    this.pills.replaceChildren(...this.filters());
+  }
+
+  /** Keep what Stagehand changed in these captions, or put them back. */
+  judge(ids, keep) {
+    this.history.rest();
+    this.edit((doc) => judge(doc, ids, doc.shown, keep));
+  }
+
   /** After any change to what is in the set: what is selected has to exist. */
   changed() {
+    this.owed = false;
     this.chosen = new Set([...this.chosen].filter((id) => byId(this.doc.files, id)));
-    if (!["all", "none", "look"].includes(this.filter) && !byId(this.doc.subjects, this.filter)) this.filter = "all";
+    if (!["all", "none", "look", "news"].includes(this.filter) && !byId(this.doc.subjects, this.filter)) this.filter = "all";
     this.render();
   }
 
@@ -522,6 +560,7 @@ class Dataset {
     if (filter === "all") return doc.files;
     if (filter === "none") return this.bare ?? [];
     if (filter === "look") return this.odd ?? [];
+    if (filter === "news") return this.news ?? [];
     return doc.files.filter((file) => whoIn(doc, file).includes(filter));
   }
 
@@ -530,12 +569,16 @@ class Dataset {
     return this.doc.files.filter((file) => !leftOut(file, this.model()) && !captioned(file, this.doc.shown));
   }
 
+  /** Files whose caption on screen Stagehand changed and nobody has judged. */
+  unjudged() { return unjudged(this.doc, this.doc.shown).map((id) => byId(this.doc.files, id)); }
+
   setFilter(filter) {
     this.filter = filter;
     // Held as it was when it was asked for: a file must not leave the list at
     // the first letter typed into it.
     this.bare = filter === "none" ? this.uncaptioned() : null;
     this.odd = filter === "look" ? this.toLookAt() : null;
+    this.news = filter === "news" ? this.unjudged() : null;
     this.list.root.scrollTop = 0;
     this.render();
   }
@@ -570,6 +613,7 @@ class Dataset {
     this.doc.shown = model;
     if (this.filter === "none") this.bare = this.uncaptioned();
     if (this.filter === "look") this.odd = this.toLookAt();
+    if (this.filter === "news") this.news = this.unjudged();
     this.dirty();
     this.render();
   }
@@ -583,6 +627,7 @@ class Dataset {
     const still = (files) => files?.map((file) => byId(this.doc.files, file.id)).filter(Boolean) ?? [];
     if (this.filter === "none") this.bare = still(this.bare);
     if (this.filter === "look") this.odd = still(this.odd);
+    if (this.filter === "news") this.news = still(this.news);
     const aside = { set: this.setup, export: this.exporter }[this.side] ?? this.panel;
     if (!this.doc.files.length && this.side === "file") {
       this.room.replaceChildren(el("div", { class: "mmc-ds-start" }, [
@@ -636,7 +681,28 @@ class Dataset {
         pill(subject.id, subject.name, doc.files.filter((file) => whoIn(doc, file).includes(subject.id)).length)) : []),
       pill("none", t("No caption yet"), this.uncaptioned().length),
       pill("look", t("To look at"), this.toLookAt().length),
+      ...this.changes(),
     ];
+  }
+
+  /** The pill for what Stagehand changed, with what can be done to all of it. */
+  changes() {
+    const ids = unjudged(this.doc, this.doc.shown);
+    if (!ids.length && this.filter !== "news") return [];
+    const act = (label, title, keep) => el("button", { class: "mmc-ds-small mmc-ds-all", text: label, title, disabled: !ids.length, onclick: () => this.judge(ids, keep) });
+    return [
+      el("button", { class: "mmc-ds-filter", "aria-pressed": this.filter === "news", onclick: () => this.setFilter("news") },
+        [el("span", { text: t("Just changed") }), el("b", { text: String(ids.length) })]),
+      act(t("Keep all"), t("Keep every changed caption for this model"), true),
+      act(t("Put all back"), t("Put every changed caption for this model back as it was"), false),
+    ];
+  }
+
+  /** Stagehand's button: whether its window is open, and a dot while it works. */
+  paintHand() {
+    if (!this.handButton) return;
+    this.handButton.setAttribute("aria-pressed", String(this.hand.shown));
+    this.handDot.hidden = !this.hand.working;
   }
 
   paintBar() {
@@ -675,6 +741,11 @@ class Dataset {
       disabled: !this.history.back.length, onclick: () => this.turn(false) }, [icon("turnLeft", 15)]);
     this.redoButton = el("button", { class: "mmc-ds-tool", title: t("Redo (Ctrl+Shift+Z)"), "aria-label": t("Redo"),
       disabled: !this.history.forth.length, onclick: () => this.turn(true) }, [icon("turnRight", 15)]);
+    this.handDot = el("i", { class: "mmc-st-handdot", hidden: true });
+    this.handButton = el("button", {
+      class: "mmc-ds-small mmc-ds-hand", title: t("Talk to Stagehand about the captions and the set"), onclick: () => this.hand.toggle(),
+    }, [icon("wand", 13), el("span", { text: t("Stagehand") }), this.handDot]);
+    this.paintHand();
     this.nameField = el("input", {
       class: "mmc-ds-name", type: "text", value: doc.name, maxlength: "80", "aria-label": t("The set's name"), spellcheck: "false",
       onkeydown: (event) => { if (event.key !== "Escape") event.stopPropagation(); if (event.key === "Enter") event.target.blur(); },
@@ -697,6 +768,7 @@ class Dataset {
         class: "mmc-ds-small", "aria-pressed": this.side === "set", title: t("What it teaches, who is in it, and what every caption says"),
         onclick: () => this.showSide(this.side === "set" ? "file" : "set"),
       }, [icon("sliders", 13), el("span", { text: t("The set") })]),
+      this.handButton,
       el("button", {
         class: "mmc-ds-small", "aria-pressed": this.side === "export", title: t("Write the folder a trainer reads"),
         onclick: () => this.showSide(this.side === "export" ? "file" : "export"),
