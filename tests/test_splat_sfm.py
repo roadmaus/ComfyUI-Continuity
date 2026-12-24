@@ -40,6 +40,19 @@ check("a picture with no corners breaks nothing",
 check("no pictures, no pairs", sfm.pairs(np.zeros((0, 8)), True), [])
 
 
+# ---- when it stops ----------------------------------------------------------------
+
+crash = """F20261224 14:54:00.1 99 thing.cc:12] Check failed: a == b
+*** Check failure stack trace: ***
+    @     0x71a0eb10cb82  colmap::Thread::RunFunc()
+    @     0x71a12f0ea0e6  execute_native_thread_routine
+    @     0x71a13289cb84  (/usr/lib/x86_64-linux-gnu/libc.so.6+0x9cb83)
+    @     0x71a132929ecc  (/usr/lib/x86_64-linux-gnu/libc.so.6+0x129ecb)
+"""
+check("the reason is shown, not the addresses under it", splat._reason(crash), crash.splitlines()[0])
+check("a trace with no reason is still something", splat._reason("    @ 0x12 main"), "@ 0x12 main")
+
+
 # ---- standing the answer up ------------------------------------------------------
 
 def look(eye, at):

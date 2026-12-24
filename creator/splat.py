@@ -509,6 +509,15 @@ def _tail(text, lines=12):
     return "\n".join(str(text or "").strip().splitlines()[-lines:])
 
 
+def _reason(text, lines=4):
+    """The end of what COLMAP printed, without the stack trace. When a check
+    fails in C++ the reason comes first and the frames after it, so a plain
+    tail is addresses and nothing anybody could act on."""
+    said = [line for line in str(text or "").splitlines()
+            if line.strip() and not re.match(r"\s*(@\s+0x|PC: @|\*\*\* Check failure stack trace)", line)]
+    return _tail("\n".join(said), lines) or _tail(text, lines)
+
+
 def install(notify=None):
     """Install gsplat (if it is not here) and build its kernels. -> `status()`.
 
@@ -1535,7 +1544,7 @@ def _photogrammetry(work, token, tell):
         with open(log_path, encoding="utf-8", errors="replace") as handle:
             text = handle.read()
         log.warning("[Continuity] COLMAP stopped:\n%s", _tail(text, 40))
-        raise SplatError(f"COLMAP stopped before it finished:\n{_tail(text, 4)}")
+        raise SplatError(f"COLMAP stopped before it finished:\n{_reason(text)}")
 
 
 def first_camera(w2c, positions):
