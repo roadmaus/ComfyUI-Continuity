@@ -583,6 +583,11 @@ button.mmc-gal-twist:hover { color: var(--mmc-strong); }
 .mmc-pl-cell { cursor: grab; }
 /* Paired: this grid cell is a panel of the connected sheet, and the number is
    where it sits — the numbering the sheet editor and the caption share. */
+.mmc-cell-held {
+  position: absolute; left: 50%; top: 8px; transform: translateX(-50%); padding: 2px 8px; pointer-events: none;
+  border-radius: calc(5px * var(--mmc-round)); background: var(--mmc-scrim-2); color: #fff;
+  font-size: calc(10.5px * var(--mmc-type)); white-space: nowrap;
+}
 .mmc-cell-sheet {
   position: absolute; top: 8px; left: 8px; padding: 0 5px; border-radius: calc(5px * var(--mmc-round));
   background: var(--mmc-blue); color: var(--mmc-strong);

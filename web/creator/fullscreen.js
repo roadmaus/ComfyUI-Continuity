@@ -64,6 +64,7 @@ import { openUpscale } from "./upscale.js";
 import { openLift } from "./lift.js";
 import { openSplat } from "./splat.js";
 import { openForge } from "./forge.js";
+import { openDataset } from "./dataset.js";
 import { openChat } from "./chat.js";
 import { openLoupe } from "./loupe.js";
 import { openPresetLibrary } from "./presetlib.js";
@@ -1030,6 +1031,12 @@ class Fullscreen {
           sub: t("Keep a game's assets in one project, check them against an engine, export them"),
           art: { kind: "forge" },
           go: () => openForge({ back: () => this.openDash() }) },
+        // Not attached to the piece either: a set is trained on, and what comes
+        // of that is a LoRA some later piece may use.
+        { label: t("Dataset"), glyph: "gallery",
+          sub: t("Pick pictures and clips, and write the captions to train on"),
+          art: { kind: "dataset" },
+          go: () => openDataset({ back: () => this.openDash() }) },
       ] },
     ];
   }

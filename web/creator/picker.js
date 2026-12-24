@@ -118,8 +118,13 @@ const meshFaces = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(
  *   counts what is selected instead of pricing it against a maximum. It used to
  *   be read unconditionally, so a caller that had no slots to report crashed the
  *   modal on mount rather than being told it had to invent some.
- * @param {boolean} options.bulk          the opener takes pictures by the folder:
- *   offer Select all beside the counter
+ * @param {boolean|"all"} options.bulk    the opener takes pictures by the folder:
+ *   offer Select all beside the counter. "all" takes the clips and recordings in
+ *   sight as well
+ * @param {Set<string>} options.held       paths the caller has already: marked in
+ *   the grid, and passed over by Select all. They can still be picked by hand
+ * @param {boolean} options.tracks         false leaves the picture/sound choice out
+ *   of the segment editor, for a caller that has no use for one
  * @param {boolean} options.single        pick exactly one (start/end frame)
  * @param {string} options.only           show only this kind, on every tab the
  *   renders one included — a swap has to be the kind whose handle it inherits
@@ -1645,6 +1650,9 @@ export class Picker {
       cell.appendChild(el("div", { class: "mmc-gal-play" }, [icon("play", 11)]));
     }
     cell.appendChild(el("div", { class: "mmc-check" }));
+    if (this.options.held?.has(asset.path)) {
+      cell.appendChild(el("div", { class: "mmc-cell-held", text: t("In this set") }));
+    }
     // Paired: this picture is a panel of the connected sheet, and the number is
     // where it sits — the same numbering the sheet editor and the card use.
     if (!this.organize && this.sheet.includes(asset.path)) {
@@ -1869,7 +1877,7 @@ export class Picker {
       // undefined until the editor has been opened once: the track switch shows
       // the default rather than a stale "picture".
       track: setting.track,
-      showTrack: asset.kind === "video",
+      showTrack: asset.kind === "video" && this.options.tracks !== false,
       // Passed straight through from whoever opened the picker: a file is
       // trimmed here before it is attached, and the card it is about to be
       // attached to is the one it will be read against.
@@ -2676,8 +2684,11 @@ export class Picker {
       this.addButton,
     ];
     // Every picture in sight, for an opener that wants a folder of them. Clips
-    // are left out: "all" holds both, and a set is one or the other.
-    const pictures = this.options.bulk ? this.visible().filter((asset) => asset.kind === "image") : [];
+    // are left out unless it takes "all": a reference set is one or the other.
+    const wanted = this.options.bulk === "all" ? (asset) => MEDIA.includes(asset.kind) && this.options.kinds.includes(asset.kind)
+      : (asset) => asset.kind === "image";
+    const pictures = this.options.bulk
+      ? this.visible().filter((asset) => wanted(asset) && !this.options.held?.has(asset.path)) : [];
     if (pictures.length) {
       const all = pictures.every((asset) => this.selected.some((a) => a.path === asset.path));
       row.splice(1, 0, el("button", {

@@ -29,6 +29,7 @@ node tests/browser/test-talk.cjs
 node tests/browser/test-stagehand-window.cjs
 node tests/browser/test-library-pills.cjs
 node tests/browser/test-library-window.cjs
+node tests/browser/test-dataset-bench.cjs
 ```
 
 On other operating systems, the same scripts work with the equivalent environment
@@ -55,6 +56,11 @@ scripts do not launch ComfyUI, touch a user browser profile, or modify project d
   an entry's page (saving, a refusal, tags, deleting, duplicating, a draft), the
   atlas's cards, the window opened with no node behind it, the other tabs, and
   narrow windows. Set `SHOTS` to a folder to keep screenshots.
+- **Dataset bench:** the real bench over the real store (`creator/dataset.py` in a
+  `python3` process on a temporary folder). Making a set, dropping and picking
+  files, naming people, typing captions with chips in them, undo and redo, fifty
+  files over a reload, two tabs on one set, a save that fails, and closing with a
+  change still unsaved. Set `SHOTS` to a folder to keep screenshots.
 - **Style strip:** actual category methods, DOM helpers, atlas categories and CSS;
   wheel directions/units/modifiers, scroll limits, keyboard navigation, focus,
   filtering, listener stability, RTL and grid-scroll isolation. Catalogue loading

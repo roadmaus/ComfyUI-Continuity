@@ -1,0 +1,247 @@
+// The Dataset bench's list: every caption at reading size, each one editable
+// where it stands. And the caption editor itself, which the file panel uses too.
+//
+// **What is edited is a string with subjects in it.** On screen `{s1}` is a
+// chip with a name; in the document it stays the token, so a new trigger word
+// changes every caption and rewrites none. The editor reads its own contents
+// back into that string (`read`) and the document works out which part of the
+// caption was typed in (`datasetdoc.retext`). The boxes are drawn from the
+// document and never the other way round, so whatever a browser does to the
+// inside of an editable element ends at the next drawing.
+//
+// **Typing redraws nothing under the hand.** A change is told to the bench,
+// which refreshes the other places the same caption is shown.
+
+import { el, icon } from "./dom.js";
+import { viewUrl } from "./api.js";
+import { formatTime } from "./trim.js";
+import { byId, captioned, pieces, rawText, whoIn } from "./datasetdoc.js";
+import { t } from "./i18n.js";
+
+// Keeps a caret possible behind a chip that ends the line. Never read back.
+const EDGE = "\u200b";
+
+/** The still a file is shown by, or null for a recording. A clip is shown from
+ *  where its trim begins. */
+export function pictureOf(file) {
+  if (file.kind === "audio") return null;
+  const at = file.kind === "video" && file.trim ? { fraction: 0, start: file.trim.start, end: file.trim.end } : null;
+  return viewUrl(file.file, { preview: true, crop: file.crop, at });
+}
+
+export const nameOf = (file) => file.file.replace(/ \[(input|output|temp)\]$/, "").split("/").pop();
+
+/** A file's picture, or its kind's glyph where there is nothing to see. */
+export function thumb(file, gone) {
+  const url = gone ? null : pictureOf(file);
+  const glyph = () => el("span", { class: "mmc-ds-noface" }, [icon(file.kind, 22)]);
+  if (!url) return glyph();
+  const image = el("img", { src: url, alt: "", loading: "lazy", draggable: "false" });
+  image.addEventListener("error", () => image.replaceWith(glyph()));
+  return image;
+}
+
+/** Why a file has no caption for a model (its row in the server's table), or
+ *  null when it takes one. */
+export function leftOut(file, model) {
+  return model.takes.includes(file.kind) ? null : t("A recording. This model trains on pictures only.");
+}
+
+/** The contents of an editor as the document keeps them. */
+function read(node) {
+  let out = "";
+  for (const child of node.childNodes) {
+    if (child.nodeType === 3) out += child.data;
+    else if (child.dataset?.subject) out += `{${child.dataset.subject}}`;
+    else if (child.nodeName === "BR") out += " ";
+    else out += read(child);
+  }
+  return out.replaceAll(EDGE, "").replace(/[\u00a0\r\n\t]/g, " ");
+}
+
+/**
+ * One caption, editable.
+ *
+ * @param {object} bench   the bench: `doc`, `typed(fileId, text)`, `step(by)`
+ * @param {string} fileId  the file it is on. The caption is the one for the
+ *   model the bench shows.
+ * @returns {{root: Element, refresh(): void, focus(): void, insert(id): void}}
+ */
+export function captionEditor(bench, fileId) {
+  const box = el("div", {
+    class: "mmc-ds-text", contenteditable: "true", role: "textbox", "aria-multiline": "true", spellcheck: "true",
+    "aria-label": t("Caption"), "data-hint": t("Write what training should read"),
+  });
+  const text = () => rawText(byId(bench.doc.files, fileId)?.captions[bench.doc.shown]?.parts);
+  const empty = () => box.classList.toggle("empty", read(box) === "");
+
+  function refresh() {
+    const wanted = text();
+    if (read(box) === wanted && box.dataset.names === names()) { empty(); return; }
+    const held = document.activeElement === box ? caret() : null;
+    box.replaceChildren(...pieces(wanted, bench.doc.subjects).map((piece) => (piece.subject
+      ? el("span", { class: "mmc-ds-chip", contenteditable: "false", "data-subject": piece.subject.id,
+          title: piece.subject.word ? t("Trained as {word}", { word: piece.subject.word }) : t("No trigger word yet"),
+          text: piece.subject.name })
+      : document.createTextNode(piece.text))));
+    if (box.lastChild?.dataset?.subject) box.append(EDGE);
+    box.dataset.names = names();
+    empty();
+    if (held !== null) place(Math.min(held, wanted.length));
+  }
+
+  /** What the chips say: a renamed subject is a reason to draw again. */
+  const names = () => bench.doc.subjects.map((subject) => `${subject.id}${subject.name}${subject.word}`).join();
+
+  /** How far into the caption the caret is, or null when it is not in here. */
+  function caret() {
+    const chosen = getSelection();
+    if (!chosen.rangeCount || !box.contains(chosen.focusNode)) return null;
+    const before = document.createRange();
+    before.setStart(box, 0);
+    before.setEnd(chosen.focusNode, chosen.focusOffset);
+    return read(before.cloneContents()).length;
+  }
+
+  function place(offset) {
+    let left = offset;
+    const range = document.createRange();
+    range.selectNodeContents(box);
+    range.collapse(false);
+    for (const child of box.childNodes) {
+      const length = child.nodeType === 3 ? child.data.replaceAll(EDGE, "").length : read({ childNodes: [child] }).length;
+      if (child.nodeType === 3 && left <= length) { range.setStart(child, left); range.collapse(true); break; }
+      if (left < length) { range.setStartBefore(child); range.collapse(true); break; }
+      left -= length;
+    }
+    const chosen = getSelection();
+    chosen.removeAllRanges();
+    chosen.addRange(range);
+  }
+
+  // Where the caret was when the editor was left: a chip pressed in the panel
+  // goes there, and pressing it is what took the focus away.
+  let last = null;
+
+  function insert(subjectId) {
+    const now = text();
+    const at = Math.min(caret() ?? last ?? now.length, now.length);
+    const before = now.slice(0, at), after = now.slice(at);
+    const put = `${before && !/\s$/.test(before) ? " " : ""}{${subjectId}}${/^[\s.,;:!?]/.test(after) ? "" : " "}`;
+    bench.typed(fileId, before + put + after);
+    refresh();
+    box.focus();
+    place(before.length + put.length);
+  }
+
+  /** Whether the caret is on the first line (`-1`) or the last (`1`). */
+  function onEdge(by) {
+    const chosen = getSelection();
+    if (!chosen.isCollapsed || !chosen.rangeCount) return false;
+    const lines = document.createRange();
+    lines.selectNodeContents(box);
+    const all = lines.getBoundingClientRect(), here = chosen.getRangeAt(0).getClientRects()[0];
+    if (!here || !all.height) return true;
+    return by < 0 ? here.top - all.top < here.height * 0.6 : all.bottom - here.bottom < here.height * 0.6;
+  }
+
+  box.addEventListener("input", () => { bench.typed(fileId, read(box)); empty(); });
+  box.addEventListener("blur", () => bench.history.rest());
+  for (const event of ["keyup", "pointerup", "input"]) box.addEventListener(event, () => { last = caret(); });
+  // A caption is one line of plain text: no bold, no pasted markup, no breaks.
+  box.addEventListener("beforeinput", (event) => { if (event.inputType.startsWith("format")) event.preventDefault(); });
+  box.addEventListener("drop", (event) => { if (!event.dataTransfer?.types.includes("Files")) event.preventDefault(); });
+  box.addEventListener("paste", (event) => {
+    if (event.clipboardData.files.length && !event.clipboardData.types.includes("text/plain")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    document.execCommand("insertText", false, event.clipboardData.getData("text/plain").replace(/\s+/g, " "));
+  });
+  box.addEventListener("keydown", (event) => {
+    // The graph under the bench has keys of its own, Ctrl+Enter among them.
+    if (event.key !== "Escape") event.stopPropagation();
+    if (event.isComposing) return;
+    const by = event.key === "Enter" ? 1 : event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (!by || (event.key !== "Enter" && (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || !onEdge(by)))) return;
+    event.preventDefault();
+    bench.step(fileId, by);
+  });
+  refresh();
+  return { root: box, refresh, insert, focus() { box.focus(); place(text().length); } };
+}
+
+export class ListView {
+  constructor(bench) {
+    this.bench = bench;
+    this.rows = new Map();   // file id -> {root, editor}
+    this.faces = new Map();  // file id -> {key, node}: a picture is asked for once
+    this.root = el("div", { class: "mmc-ds-list", role: "list" });
+  }
+
+  render() {
+    const top = this.root.scrollTop;
+    const files = this.bench.visible();
+    this.rows.clear();
+    this.root.replaceChildren(...(files.length ? files.map((file) => this.row(file)) : [this.nothing()]));
+    this.root.scrollTop = top;
+    this.select();
+  }
+
+  face(file, gone) {
+    const key = `${gone} ${pictureOf(file)}`;
+    if (this.faces.get(file.id)?.key !== key) this.faces.set(file.id, { key, node: el("div", { class: "mmc-ds-thumb" }, [thumb(file, gone),
+      file.kind === "video" ? el("span", { class: "mmc-ds-play" }, [icon("play", 10)]) : null]) });
+    return this.faces.get(file.id).node;
+  }
+
+  nothing() {
+    return el("p", { class: "mmc-ds-none", text: t("No files under this filter.") });
+  }
+
+  row(file) {
+    const { bench } = this;
+    const { doc } = bench;
+    const gone = bench.gone.has(file.id);
+    const out = leftOut(file, bench.model());
+    const editor = out ? null : captionEditor(bench, file.id);
+    const people = doc.teaches === "people"
+      ? whoIn(doc, file).map((id) => byId(doc.subjects, id)?.name).filter(Boolean).join(", ") || t("Nobody named") : null;
+    const root = el("div", {
+      class: "mmc-ds-row", role: "listitem", tabindex: "-1", "data-file": file.id,
+      onpointerdown: (event) => {
+        if (event.button !== 0) return;
+        const more = event.shiftKey || event.ctrlKey || event.metaKey;
+        if (more) event.preventDefault();
+        bench.pick(file.id, { run: event.shiftKey, more: event.ctrlKey || event.metaKey });
+      },
+      onfocusin: () => { if (!bench.chosen.has(file.id)) bench.pick(file.id); },
+    }, [
+      this.face(file, gone),
+      el("div", { class: "mmc-ds-words" }, [
+        el("div", { class: "mmc-ds-meta" }, [
+          el("span", { class: "mmc-ds-file", text: nameOf(file), title: file.file }),
+          people ? el("span", { text: people }) : null,
+          file.trim ? el("span", { text: `${formatTime(file.trim.start)}–${formatTime(file.trim.end)}` }) : null,
+          gone ? el("span", { class: "bad", text: t("The file is gone") }) : null,
+        ]),
+        editor ? editor.root : el("p", { class: "mmc-ds-out", text: out }),
+      ]),
+    ]);
+    this.rows.set(file.id, { root, editor });
+    return root;
+  }
+
+  select() {
+    for (const [id, { root }] of this.rows) root.classList.toggle("on", this.bench.chosen.has(id));
+  }
+
+  /** The caption of one file was changed somewhere else. */
+  refresh(fileId) { this.rows.get(fileId)?.editor?.refresh(); }
+
+  /** Put the caret in a file's caption, scrolled to where it can be read. */
+  focus(fileId) {
+    const row = this.rows.get(fileId);
+    row?.root.scrollIntoView({ block: "nearest" });
+    if (row?.editor) row.editor.focus(); else row?.root.focus();
+  }
+}

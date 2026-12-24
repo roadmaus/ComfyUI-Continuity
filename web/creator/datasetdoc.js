@@ -1,0 +1,366 @@
+// A training set as the Dataset bench holds it: the document, what may be done
+// to it, and how each change is taken back. No DOM and no server, so node can
+// run all of it (`tests/test_dataset_mirror.py`).
+//
+// The shape is `creator/dataset.py`'s and the server has the last word on it:
+// `clean` there rebuilds every document that is saved.
+//
+// **A step back is a patch, not a copy.** `History` records what each touched
+// thing was — this file's caption, that frame — and puts back those and
+// nothing else. A run that lands forty captions while the person types in
+// another one can then be undone without taking their typing with it.
+//
+// **Typing keeps the parts.** A caption is a list of `[part, text]`, and what
+// the editor hands back is one string. `retext` finds what changed and gives
+// it to the part it was typed in, so a correction in the middle of the clothes
+// is still clothes afterwards.
+
+export const PARTS = ["look", "who", "does", "wears", "where", "cam", "light", "sound", "words"];
+
+/** Trigger words known to train well: made up, no two with the same first
+ *  letter, none a beginning of another (spec, §3). */
+export const WORDS = ["zwxem", "gwelt", "jeskv", "dlor", "knurv", "vorlk", "thrisk"];
+
+const TOKEN = /\{(s[0-9a-z]{1,12})\}/g;
+
+/** Every id in the document is random. A counter would give a new file the id
+ *  of a removed one, and with it whatever the server had written down about it. */
+function freshId(prefix, rows) {
+  const taken = new Set(rows.map((row) => row.id));
+  for (;;) {
+    const id = prefix + Math.random().toString(36).slice(2, 9).padEnd(7, "0");
+    if (!taken.has(id)) return id;
+  }
+}
+
+/** A new set, not yet saved: the server gives it its id, and the models and
+ *  everything set per model, which only `dataset.py` knows. A style or an action has one trigger for everything, so it starts with the
+ *  subject and the frame every file goes in. */
+export function blank(name, teaches) {
+  const doc = { v: 1, name, teaches, subjects: [], frames: [], rules: {}, files: [], notes: [] };
+  if (teaches === "style" || teaches === "action") frameFor(doc, [addSubject(doc, { name, word: freeWord(doc) })]);
+  return doc;
+}
+
+export const byId = (rows, id) => rows.find((row) => row.id === id) ?? null;
+
+// ---- captions ----------------------------------------------------------------
+
+/** A caption as it is stored, subjects as tokens. */
+export const rawText = (parts) => (parts ?? []).map(([, text]) => text).join("");
+
+/** Whether a file has a caption for a model. */
+export const captioned = (file, model) => rawText(file.captions[model]?.parts).trim() !== "";
+
+const article = (noun) => (/^(?!uni|use|eu|one)[aeiou]/i.test(noun) ? "an" : "a");
+
+/** What training reads: `dataset.caption_text`, for the screen. */
+export function captionText(parts, subjects) {
+  const met = new Set();
+  return rawText(parts).replace(TOKEN, (token, id) => {
+    const subject = byId(subjects, id);
+    if (!subject) return token;
+    const word = subject.word || subject.name || "";
+    if (met.has(id) || !subject.class) return word;
+    met.add(id);
+    return `${word}, ${article(subject.class)} ${subject.class}`;
+  }).trim();
+}
+
+/** The caption cut where its subjects are: `[{text}|{subject}]`. A token of
+ *  nobody in the set stays text, so it can be seen and deleted. */
+export function pieces(text, subjects) {
+  const out = [];
+  let at = 0;
+  for (const match of text.matchAll(TOKEN)) {
+    const subject = byId(subjects, match[1]);
+    if (!subject) continue;
+    if (match.index > at) out.push({ text: text.slice(at, match.index) });
+    out.push({ subject });
+    at = match.index + match[0].length;
+  }
+  if (at < text.length) out.push({ text: text.slice(at) });
+  return out;
+}
+
+/** The part a caption written from nothing starts in: what leads the captions
+ *  of a set like this one (spec, §8). */
+export const leadPart = (doc) => ({ action: "does", everything: "look" }[doc.teaches] ?? "who");
+
+/** Where the token or the surrogate pair around `at` begins and ends, or null
+ *  when `at` is between two whole things. A cut there would leave half a
+ *  subject in each of two parts. */
+function within(text, at) {
+  for (const match of text.matchAll(TOKEN)) {
+    const end = match.index + match[0].length;
+    if (match.index < at && at < end) return [match.index, end];
+  }
+  const high = text.charCodeAt(at - 1), low = text.charCodeAt(at);
+  return high >= 0xd800 && high < 0xdc00 && low >= 0xdc00 && low < 0xe000 ? [at - 1, at + 1] : null;
+}
+
+/** The parts of a caption after its text was edited to `next`. */
+export function retext(parts, next, lead = "who") {
+  const old = rawText(parts);
+  if (next === old) return parts ?? [];
+  if (!old) return next ? [[lead, next]] : [];
+  const most = Math.min(old.length, next.length);
+  let head = 0;
+  while (head < most && old[head] === next[head]) head += 1;
+  for (let cut; (cut = within(old, head) ?? within(next, head));) head = cut[0];
+  let tail = 0;
+  while (tail < most - head && old[old.length - 1 - tail] === next[next.length - 1 - tail]) tail += 1;
+  for (let cut; tail > 0;) {
+    if ((cut = within(old, old.length - tail))) tail = old.length - cut[1];
+    else if ((cut = within(next, next.length - tail))) tail = next.length - cut[1];
+    else break;
+  }
+  const end = old.length - tail;
+  const typed = next.slice(head, next.length - tail);
+  const out = [];
+  let at = 0, given = false;
+  for (const [part, text] of parts) {
+    const stop = at + text.length;
+    let kept = text.slice(0, Math.max(0, head - at));
+    // Typed at the join of two parts it goes on with the one before; typed
+    // over something, it takes the place of what it replaced.
+    if (!given && (head < stop || (head === stop && (end === head || stop === old.length)))) {
+      kept += typed;
+      given = true;
+    }
+    kept += text.slice(Math.max(0, Math.min(text.length, end - at)));
+    if (kept) out.push([part, kept]);
+    at = stop;
+  }
+  // A part whose words were all deleted leaves the space it stood behind. That
+  // is the next one's to keep, or it would go on as a part of nothing.
+  for (let n = out.length - 2; n >= 0; n -= 1) {
+    if (!out[n][1].trim()) out.splice(n, 2, [out[n + 1][0], out[n][1] + out[n + 1][1]]);
+  }
+  return out;
+}
+
+/** Put a caption typed by hand on a file; an empty one is taken off. */
+export function typeCaption(doc, fileId, model, text) {
+  const file = byId(doc.files, fileId);
+  const held = file.captions[model];
+  const parts = retext(held?.parts, text, leadPart(doc));
+  if (parts.length) file.captions[model] = { ...held, parts, by: "hand" };
+  else delete file.captions[model];
+}
+
+// ---- who is in a file --------------------------------------------------------
+
+/** The next trigger word to propose, or "" when the known ones are used up. */
+export function freeWord(doc) {
+  const letters = new Set(doc.subjects.map((subject) => subject.word?.[0]?.toLowerCase()));
+  return WORDS.find((word) => !letters.has(word[0])) ?? "";
+}
+
+export function addSubject(doc, { name, word = "", class: kind = "" }) {
+  const id = freshId("s", doc.subjects);
+  doc.subjects.push({ id, name, word, class: kind, face: null });
+  return id;
+}
+
+/** Change a subject's name, word or class. The frame that is theirs alone goes
+ *  by their name, so it follows unless it has been given one of its own. */
+export function changeSubject(doc, id, given) {
+  const subject = byId(doc.subjects, id);
+  const was = subject.name;
+  Object.assign(subject, given);
+  for (const frame of doc.frames) {
+    if (frame.subjects.length === 1 && frame.subjects[0] === id && frame.name === was) frame.name = subject.name;
+  }
+}
+
+/** The subjects of the frame a file is in. */
+export const whoIn = (doc, file) => byId(doc.frames, file.frame)?.subjects ?? [];
+
+const GRID = 370, LEFT = 30, TOP = 70, ACROSS = 3, GAP = 60, FRAME_W = 1190, FRAME_H = 900;
+
+/** The frame with exactly these subjects, made when there is none -> its id,
+ *  or null for nobody. Frames stand in a row and grow downwards, and what is in
+ *  none of them goes to their left, so nothing ever lands on anything. */
+export function frameFor(doc, subjects) {
+  const wanted = doc.subjects.map((subject) => subject.id).filter((id) => subjects.includes(id));
+  if (!wanted.length) return null;
+  const same = doc.frames.find((frame) => frame.subjects.length === wanted.length
+    && wanted.every((id) => frame.subjects.includes(id)));
+  if (same) return same.id;
+  const names = wanted.map((id) => byId(doc.subjects, id).name);
+  const id = freshId("g", doc.frames);
+  doc.frames.push({ id, name: names.join(" + "), subjects: wanted,
+    x: doc.frames.reduce((right, frame) => Math.max(right, frame.x + frame.w + GAP), 0), y: 0, w: FRAME_W, h: FRAME_H });
+  return id;
+}
+
+/** Give files the next free places of a frame, or of the board outside them. */
+function settle(doc, files, frameId) {
+  const moving = new Set(files.map((file) => file.id));
+  const left = frameId ? LEFT : LEFT - GAP - FRAME_W;
+  const full = new Set();
+  for (const file of doc.files) {
+    if (file.frame !== frameId || moving.has(file.id)) continue;
+    // A file's height is not known here; as tall as it is wide is the guess.
+    const span = (from) => [Math.floor((from + 1) / GRID), Math.floor((from + file.w - 1) / GRID)];
+    const [c0, c1] = span(file.x - left), [r0, r1] = span(file.y - TOP);
+    for (let row = r0; row <= r1; row += 1) for (let col = c0; col <= c1; col += 1) full.add(`${col},${row}`);
+  }
+  let place = 0;
+  for (const file of files) {
+    while (full.has(`${place % ACROSS},${Math.floor(place / ACROSS)}`)) place += 1;
+    Object.assign(file, { frame: frameId, x: left + (place % ACROSS) * GRID, y: TOP + Math.floor(place / ACROSS) * GRID });
+    place += 1;
+  }
+  const frame = byId(doc.frames, frameId);
+  if (frame) frame.h = Math.max(frame.h, ...files.map((file) => file.y + GRID + LEFT));
+}
+
+/** Say that a subject is, or is not, in these files. */
+export function setWho(doc, fileIds, subjectId, on) {
+  const groups = new Map();
+  for (const file of doc.files) {
+    if (!fileIds.includes(file.id)) continue;
+    const now = whoIn(doc, file);
+    if (now.includes(subjectId) === on) continue;
+    const frame = frameFor(doc, on ? [...now, subjectId] : now.filter((id) => id !== subjectId));
+    groups.set(frame, [...(groups.get(frame) ?? []), file]);
+  }
+  for (const [frame, files] of groups) settle(doc, files, frame);
+}
+
+// ---- files -------------------------------------------------------------------
+
+/** Put picked files in the set -> their ids. The same file may come twice: two
+ *  stretches of one clip are two things to train on. */
+export function addFiles(doc, rows) {
+  const frame = doc.teaches === "style" || doc.teaches === "action"
+    ? frameFor(doc, doc.subjects.map((subject) => subject.id)) : null;
+  const added = rows.map((row) => {
+    const file = { id: freshId("f", doc.files), file: row.path, kind: row.kind, trim: row.trim ?? null,
+      crop: row.crop ?? null, mute: false, frame, x: 0, y: 0, w: 340, still: null, heard: null,
+      approved: false, captions: {} };
+    doc.files.push(file);
+    return file;
+  });
+  if (added.length) settle(doc, added, frame);
+  return added.map((file) => file.id);
+}
+
+export function removeFiles(doc, fileIds) {
+  const gone = new Set(fileIds);
+  doc.files = doc.files.filter((file) => !gone.has(file.id));
+  for (const subject of doc.subjects) if (gone.has(subject.face)) subject.face = null;
+  doc.notes = doc.notes.filter((note) => !gone.has(note.on?.file));
+}
+
+// ---- undo --------------------------------------------------------------------
+
+const LISTS = ["subjects", "frames", "files", "notes"];
+/** What is not a step: which model is on screen, and the server's own marks. */
+const NOT_A_STEP = new Set(["id", "rev", "v", "shown"]);
+
+/** The document as its separate things, each as text: what a step compares. */
+function things(doc) {
+  const out = new Map();
+  for (const [key, value] of Object.entries(doc)) {
+    if (NOT_A_STEP.has(key)) continue;
+    if (key === "rules") for (const [part, rule] of Object.entries(value)) out.set(`rules/${part}`, JSON.stringify(rule));
+    if (key === "rules") continue;
+    if (!LISTS.includes(key)) { out.set(`doc/${key}`, JSON.stringify(value)); continue; }
+    out.set(`order/${key}`, JSON.stringify(value.map((row) => row.id)));
+    for (const row of value) {
+      const { captions, ...rest } = row;
+      out.set(`${key}/${row.id}`, JSON.stringify(rest));
+      for (const [model, caption] of Object.entries(captions ?? {})) {
+        out.set(`captions/${row.id}/${model}`, JSON.stringify(caption));
+      }
+    }
+  }
+  return out;
+}
+
+/** What has to be put back to get from `after` to `before`: `null` is "take
+ *  this away". */
+function difference(before, after) {
+  const patch = new Map();
+  for (const [key, text] of before) if (after.get(key) !== text) patch.set(key, text);
+  for (const key of after.keys()) if (!before.has(key)) patch.set(key, null);
+  return patch;
+}
+
+function putBack(doc, patch) {
+  const read = (text) => (text === null ? null : JSON.parse(text));
+  for (const [key, text] of patch) {
+    const [kind, id] = key.split("/");
+    if (kind === "doc") doc[id] = read(text);
+    else if (kind === "rules") { if (text === null) delete doc.rules[id]; else doc.rules[id] = read(text); }
+    else if (LISTS.includes(kind)) {
+      const at = doc[kind].findIndex((row) => row.id === id);
+      if (text === null) { if (at >= 0) doc[kind].splice(at, 1); continue; }
+      const captions = kind === "files" ? { captions: doc.files[at]?.captions ?? {} } : {};
+      const row = { ...read(text), ...captions };
+      if (at >= 0) doc[kind][at] = row; else doc[kind].push(row);
+    }
+  }
+  // Captions after the files they are on, and the order once everything is there.
+  for (const [key, text] of patch) {
+    const [kind, id, model] = key.split("/");
+    if (kind === "captions") {
+      const file = byId(doc.files, id);
+      if (!file) continue;
+      if (text === null) delete file.captions[model]; else file.captions[model] = read(text);
+    }
+    if (kind === "order" && text !== null) {
+      const place = new Map(read(text).map((one, at) => [one, at]));
+      doc[id].sort((a, b) => (place.get(a.id) ?? Infinity) - (place.get(b.id) ?? Infinity));
+    }
+  }
+}
+
+const MOST = 200;
+
+export class History {
+  constructor() {
+    this.back = [];
+    this.forth = [];
+    this.run = null;
+  }
+
+  /** Change the document as one step -> whether anything changed. Steps with
+   *  the same `run` after one another are one: a sentence typed is taken back
+   *  as a sentence. `rest()` ends a run. */
+  step(doc, change, run = null) {
+    const before = things(doc);
+    change(doc);
+    const patch = difference(before, things(doc));
+    if (!patch.size) return false;
+    if (run !== null && run === this.run && this.back.length) {
+      const held = this.back.at(-1);
+      for (const [key, text] of patch) if (!held.has(key)) held.set(key, text);
+    } else {
+      this.back.push(patch);
+      if (this.back.length > MOST) this.back.shift();
+    }
+    this.run = run;
+    this.forth = [];
+    return true;
+  }
+
+  rest() { this.run = null; }
+
+  undo(doc) { return this.turn(doc, this.back, this.forth); }
+
+  redo(doc) { return this.turn(doc, this.forth, this.back); }
+
+  turn(doc, from, to) {
+    this.run = null;
+    const patch = from.pop();
+    if (!patch) return false;
+    const before = things(doc);
+    putBack(doc, patch);
+    to.push(difference(before, things(doc)));
+    return true;
+  }
+}

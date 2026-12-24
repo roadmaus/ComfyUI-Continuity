@@ -1756,3 +1756,19 @@ export function forgeFileUrl(project, path, version = null) {
   if (version != null) query.set("v", String(version));
   return api.apiURL(`/continuity/forge/file?${query}`);
 }
+
+// ---- the Dataset bench ------------------------------------------------------
+
+/** Call `/continuity/dataset/<door>`: a GET with a query, or a POST with a
+ *  body. A refusal is an Error with the server's sentence and its `status`;
+ *  409 is a set another tab has saved since. */
+export async function datasetCall(door, { query = null, body = null } = {}) {
+  const url = `/continuity/dataset/${door}${query ? `?${new URLSearchParams(query)}` : ""}`;
+  const response = body
+    ? await api.fetchApi(url, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+    : await api.fetchApi(url, { cache: "no-store" });
+  const answer = await response.json().catch(() => null);
+  if (response.ok && answer) return answer;
+  throw Object.assign(new Error(answer?.error || t("the server refused ({status})", { status: response.status })),
+    { status: response.status });
+}

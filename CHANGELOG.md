@@ -6,6 +6,14 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**A bench for making training sets.** **Dataset**, a new card under Tools, keeps the pictures, clips and recordings you
+want to train a LoRA on, with a caption for each. Pick files from the picker, which marks what is already in the set, or
+drop them on the page. Say who is in each one, on one file or many at once, and write the captions in a list, separately
+for MiniMax H3, Krea 2 and MOSS-Image. People are named by a chip instead of their trigger word, so changing the word
+changes every caption at once, and the panel shows exactly what training will read. Everything can be undone and is saved
+as you go; the same set open in two tabs is never overwritten. This is the first step: Stagehand does not write the
+captions yet, and a set cannot be exported yet.
+
 **You can watch a splat being built.** The Splats stage used to show one small, still picture that changed every few
 hundred steps. Now it shows the splat itself, turning slowly and yours to drag at any time. In a scene, your photographs
 fly to where they were taken, scattered points fill out into soft shapes, and those sharpen into the place, with new

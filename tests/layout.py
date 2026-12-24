@@ -100,6 +100,7 @@ MODULES = {
     "screen_composite": "screens.composite",
     # Route modules. Importing one registers its handlers on `PromptServer`,
     # which `stub_server()` stands in for.
+    "dataset_route": "routes.dataset",
     "download_route": "routes.download",
     "neural_route": "routes.neural",
     "library_route": "routes.library",

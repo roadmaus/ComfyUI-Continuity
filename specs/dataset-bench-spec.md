@@ -1,6 +1,6 @@
 # Continuity: the Dataset bench
 
-Status: agreed in conversation, not started. Written 2026-12-24 on
+Status: phase 1 of §15 is built; the rest is not started. Written 2026-12-24 on
 `claude/fervent-einstein-xlf5nr`, on `main` at `2f10267`.
 Mockup: https://claude.ai/artifact/JbdvDZMVBtseEwPKQ34S7A (private to its owner; this
 spec stands without it. Where the two differ, this file wins).
@@ -181,8 +181,11 @@ the server writes facts as each look ends, so a closed tab never loses one.
   empty (a style). Changing a trigger word therefore changes every caption and rewrites none. In
   the editor it is a chip.
 - Parts: `look, who, does, wears, where, cam, light, sound, words`. Unknown parts are refused.
+- A file's `x` and `y` are measured from the corner of its frame, so dragging a frame changes only the frame.
+  Outside every frame they are the board's own. Ids are random, never counted, so that a new file cannot take
+  over the facts of a removed one.
 - The same clip can be in a set twice with different trims. The id is the file's, not the path's.
-- Names, sizes and counts are clamped on save, as `creator/library.py` does. A file it cannot
+- Names and sizes are clamped on save. Too many files, or a caption that is too long, is refused, never cut. A file it cannot
   read is moved to `set.json.bad`.
 - Paths go through `media.resolve`, so nothing outside ComfyUI's folders can be named.
 
@@ -210,7 +213,7 @@ Routes, all with `@same_origin` on writes, registered from `__init__.py` like th
 |---|---|---|
 | `GET /continuity/dataset/list` | every set: id, name, counts, a cover | now |
 | `GET /continuity/dataset/set?id=` | the document and its facts | now |
-| `POST …/save` | the document, with its `rev` | now; 409 on an old `rev` |
+| `POST …/save` | the document, with its `rev`; one without an `id` is a new set | now; 409 on an old `rev` |
 | `POST …/remove` | moves the set to `datasets/.removed/` | now |
 | `POST …/look` | one file → facts | job or later |
 | `POST …/hear` | one file → `facts.heard` | job |
@@ -573,7 +576,8 @@ Opened by a card in **Tools** on the dashboard (`fullscreen.js`, beside *Game Fo
 It opens on the last set, or on a page of sets with *New set*. The card needs a drawn plate in
 `navigate.js` (`DRAWN`).
 
-Files: `web/creator/dataset.js` (the shell, state, runs), `datasetboard.js`, `datasetlist.js` (grid and
+Files: `web/creator/dataset.js` (the shell, state, runs), `datasetdoc.js` (the document, every change to it, undo;
+no DOM), `datasetboard.js`, `datasetlist.js` (grid and
 list), `datasetpanel.js` (file and set panels, export), `datasettools.js`, `styles/dataset.js`. Classes
 start `mmc-ds-`; `test_css_owners.py` holds that. Colours are the `--mmc-*` tokens. Every string goes
 through `t()`, with ko, ja and zh.
