@@ -57,6 +57,7 @@ const results = [];
 // The prompt library: the store itself on a folder of its own, asked one call
 // at a time, so the tools meet the entries that ship and its real refusals.
 const shelf = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'continuity-library-'));
+const cast = { attached: 'vera', personas: [{ id: 'vera', name: 'Vera', role: 'photographer', card: 'You wait.', kit: ['35 mm'], judges: 'the light', judging: true }] };
 const library = (door, body) => JSON.parse(execFileSync('python3', ['-c', `
 import sys, json; sys.path.insert(0, "tests"); import layout, harness, atexit
 atexit.unregister(harness._report)
@@ -137,6 +138,14 @@ async function stopped(count) {
         if (body.text === 'full') return json({ error: 'memory is full (about 1500 tokens). Merge related entries' }, 400);
         const entry = { id: body.id ?? 'm-abc123', text: body.text ?? 'Frame is 16:9.', scope: body.scope === 'krea2' ? 'family:krea2' : 'general', session: body.session ?? '' };
         return json(url.pathname.endsWith('/change') ? { entry, was: 'Frame is 1:1.' } : { entry });
+      }
+      if (url.pathname === '/continuity/stagehand/personas') return json(cast);
+      if (url.pathname === '/continuity/stagehand/personas/save') {
+        const { persona, id } = JSON.parse(route.request().postData());
+        const was = cast.personas.find((one) => one.id === id);
+        const now = { id: id ?? 'my.ida', name: '', role: '', card: '', kit: [], judges: '', judging: true, ...was, ...persona };
+        cast.personas = [...cast.personas.filter((one) => one !== was), now];
+        return json({ persona: now });
       }
       if (url.pathname === '/continuity/stagehand/skill') {
         const family = url.searchParams.get('family'), level = url.searchParams.get('level');
@@ -589,7 +598,7 @@ async function stopped(count) {
     await page.evaluate((kept) => window.put(window.S.parseTimeline(kept)), kept);
   });
 
-  await check('the library tools keep what was missing, never twice, and not against the setting', async () => {
+  await check('the library tools keep what was missing, rewrite by id, and not against the setting', async () => {
     const entry = { category: 'clothing', title: 'Yellow oilskin', prompt: 'A heavy yellow oilskin raincoat to the shin, its storm flap buttoned, with a wide-brimmed sou\'wester.', tags: ['rain'] };
     // Told what belongs in a category before the first is kept there, and asked
     // once about words that belong to the person wearing it.
@@ -600,10 +609,11 @@ async function stopped(count) {
     assert.match((await one('save_to_library', entry)).text, /^Kept as my\.yellow-oilskin \[clothing\] Yellow oilskin: .*\(rain\)\. Its preview is being drawn\./);
     const saved = library('state').entries.find((item) => item.id === 'my.yellow-oilskin');
     assert.equal(saved.origin, 'stagehand');
-    refusedWith(await one('save_to_library', { ...entry, title: 'Oilskin coat' }), 'the library has nearly that already: my.yellow-oilskin');
+    // Much like one there is: kept all the same, as an entry of its own.
+    assert.match((await one('save_to_library', { ...entry, title: 'Oilskin coat' })).text, /^Kept as my\.oilskin-coat /);
     refusedWith(await one('save_to_library', { ...entry, id: 'clothing.wool-coat' }), 'clothing.wool-coat comes with Continuity and cannot be rewritten');
     assert.match((await one('save_to_library', { ...entry, id: 'my.yellow-oilskin', title: 'Fisher oilskin' })).text, /Fisher oilskin/);
-    assert.equal(library('state').entries.filter((item) => /oilskin/i.test(item.title)).length, 1);
+    assert.equal(library('state').entries.filter((item) => /oilskin/i.test(item.title)).length, 2);
     await one('draw_library_preview', { id: 'my.yellow-oilskin' });
     assert.deepEqual(drawn, ['my.yellow-oilskin']);
     refusedWith(await one('draw_library_preview', { id: 'style.000006' }), 'the styles that ship have pictures already');
@@ -696,7 +706,7 @@ async function stopped(count) {
     assert.equal(sent.length, 2);
     const { session, messages, tools, ...asked } = sent[0];
     assert.match(session, /^[a-z0-9-]{4,64}$/);
-    assert.deepEqual(asked, { backend: 'remote', model: 'big', device: '', eject: true, seen: 0, family: 'h3', client_id: 'tab-1' });
+    assert.deepEqual(asked, { backend: 'remote', model: 'big', device: '', eject: true, seen: 0, family: 'h3', film: 'h3', persona: null, rewound: false, client_id: 'tab-1' });
     assert.deepEqual(tools.map((tool) => tool.function.name), CORE);
     // No screen: nothing of the piece is pushed, however much is in it.
     assert.deepEqual(messages, [{ role: 'user', content: 'Build a street.\n\nOpen: nothing is selected.' }]);
@@ -1496,6 +1506,15 @@ async function stopped(count) {
     const index = sent.at(-1).tools.find((tool) => tool.function.name === 'load_tools').function.description;
     assert.deepEqual([names.filter((name) => /memory|remember/.test(name)), /remember|_memory/.test(index)], [[], false]);
     await page.evaluate(() => { window.allowed = {}; });
+  });
+
+  await check('the persona tools read them and make one, which is not attached', async () => {
+    assert.equal((await one('read_personas')).text, 'vera: Vera, photographer (attached)');
+    assert.match((await one('read_personas', { id: 'vera' })).text, /attached: you are working as them\)\nYou wait\.\nKit:\n- 35 mm/);
+    refusedWith(await one('read_personas', { id: 'nope' }), 'there is no persona "nope"');
+    refusedWith(await one('save_persona', { id: 'vera' }), 'nothing to save');
+    assert.match((await one('save_persona', { name: 'Ida', role: 'editor', card: 'You cut.' })).text, /^Made:\nmy\.ida: Ida, editor\nYou cut\./);
+    assert.equal(cast.attached, 'vera');
   });
 
   await check('every tool was called', async () => {
