@@ -1,0 +1,46 @@
+// What the Dataset bench says about each of the server's checks.
+//
+// `creator/dataset_checks.py` finds them and names them; the sentence is here,
+// because it is in the person's language. `tests/test_dataset_write.py` holds
+// that every check has one.
+
+import { t } from "./i18n.js";
+
+const SAYS = {
+  no_word: (w) => t("{name} has no trigger word.", w),
+  same_word: (w) => t("{one} and {other} have the same trigger word, {word}.", w),
+  gone: () => t("The file is no longer in ComfyUI's folders."),
+  too_short: () => t("Shorter than 5 frames. Fizgig refuses it."),
+  no_caption: () => t("No caption. A file without one does not train."),
+  word_qr: (w) => t("{word} starts with “qr”, which tends to make QR codes.", w),
+  word_real: (w) => t("{word} is a real word or name, so it means something already.", w),
+  word_shape: (w) => t("{word} is not the kind of word that trains well: made up, letters only, ending in a consonant.", w),
+  near_words: (w) => t("{one} and {other} start with the same letter and may be mixed up.", w),
+  look_again: () => t("The file, its trim or its crop changed since it was looked at."),
+  too_long: () => t("Longer than 5.17 s: only the first 124 frames of the trim are used."),
+  unsure: () => t("Something could not be told for certain."),
+  cut: () => t("There is a cut inside the clip."),
+  slow: () => t("Under 24 frames a second, which teaches a stuttering movement."),
+  blurred: () => t("The still is blurred. Pick another."),
+  isolation: () => t("LoRA Isolation trains photos only on H3: clips and recordings are left out."),
+  stranger: () => t("The caption names somebody who is not in the file."),
+  not_named: () => t("The caption does not name who is in the file."),
+  style_words: () => t("The caption names the style. The trigger word should stand for it alone."),
+  other_words: () => t("The action is not said in the words of its rule."),
+  moving_words: () => t("The caption tells of movement or sound, but one still stands for the clip."),
+  stale: () => t("Something this was written from has changed since."),
+};
+
+/** About the set, not about any one of its files. */
+const OF_THE_SET = new Set(["no_caption", "isolation"]);
+
+/** The sentence for a row of the server's. */
+export const says = (row) => SAYS[row.check]?.(row.with ?? {}) ?? row.check;
+
+/** What there is to say about one file, for the model on screen. */
+export const about = (checks, fileId, model) => checks.filter((row) =>
+  !OF_THE_SET.has(row.check) && row.files?.includes(fileId) && (!row.model || row.model === model));
+
+/** The files a check names, for the model on screen or for all of them. */
+export const filesWith = (checks, check, model = null) => new Set(checks
+  .filter((row) => row.check === check && (!model || !row.model || row.model === model)).flatMap((row) => row.files ?? []));

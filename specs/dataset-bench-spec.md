@@ -1,6 +1,7 @@
 # Continuity: the Dataset bench
 
-Status: phase 1 of §15 is built; the rest is not started. Written 2026-12-24 on
+Status: phases 1 and 2 of §15 are built; phase 2 still needs its check by hand (§14). The rest is not
+started. Written 2026-12-24 on
 `claude/fervent-einstein-xlf5nr`, on `main` at `2f10267`.
 Mockup: https://claude.ai/artifact/JbdvDZMVBtseEwPKQ34S7A (private to its owner; this
 spec stands without it. Where the two differ, this file wins).
@@ -195,13 +196,18 @@ New modules in `creator/`, each importable without ComfyUI where it can be (`tes
 
 | Module | What it is | Model for it |
 |---|---|---|
-| `dataset.py` | the document: load, save, clean, render a caption, checks (§11) | `library.py` |
+| `dataset.py` | the document: load, save, clean, render a caption, keep facts | `library.py` |
+| `dataset_checks.py` | the checks (§11) | |
 | `dataset_look.py` | one file looked at; the still candidates | `stagehand_review.py`, `castdescribe.py` |
 | `dataset_write.py` | one caption written for one model | `castdescribe.py` |
 | `dataset_export.py` | the folder, the clips, the config text | `bench.py`, `mux.py` |
 | `hear.py` | "what is heard in this file", whoever listens | `lift.py` (`needs`, `missing`) |
 | `mossaudio/` | the listener itself | `refine_local.py` |
 | `routes/dataset.py` | the doors | `routes/cast.py`, `routes/library.py` |
+
+In `web/creator/`: `dataset.js` (the window), `datasetdoc.js` (the document and undo), `datasetlist.js`,
+`datasetpanel.js` (the file panel), `datasetsetup.js` (the set panel), `datasetrun.js` (a run),
+`datasetchecks.js` (the words for a check).
 
 Prompts are files in `creator/prompts/dataset/`: `look.txt`, `listen.txt`, `write.txt`,
 `models/h3.md`, `models/krea2.md`, `models/moss.md`, `teaches/people.md`, `style.md`, `action.md`,
@@ -212,12 +218,13 @@ Routes, all with `@same_origin` on writes, registered from `__init__.py` like th
 | Route | Does | Answers |
 |---|---|---|
 | `GET /continuity/dataset/list` | every set: id, name, counts, a cover | now |
-| `GET /continuity/dataset/set?id=` | the document and its facts | now |
-| `POST …/save` | the document, with its `rev`; one without an `id` is a new set | now; 409 on an old `rev` |
+| `GET /continuity/dataset/set?id=` | the document, its facts, the files that are gone or changed, and the checks | now |
+| `POST …/save` | the document, with its `rev`; one without an `id` is a new set. Answers the checks again | now; 409 on an old `rev` |
 | `POST …/remove` | moves the set to `datasets/.removed/` | now |
 | `POST …/look` | one file → facts | job or later |
 | `POST …/hear` | one file → `facts.heard` | job |
 | `POST …/write` | one file, one model → parts | job or later |
+| `POST …/stop` | closes the connection of a run's request to a server | now |
 | `POST …/export` | the folder | job |
 | `GET …/listener` | whether the listener's files are there, and where to get them | now |
 
@@ -251,11 +258,13 @@ What is shown is what Stagehand is shown today. `stagehand_review._shown` alread
 result: a video part where the server plays video (`stagehand.sees_video`), timed frames where it
 does not, a picture otherwise. Move it somewhere both can import. Differences here:
 
+- A clip is shown from the start of its trim for 5.17 s at most, the 124 frames H3 trains on. The still
+  comes from the same stretch, unless the person picks another moment.
 - Pictures go at a long edge of 1536, so text and small faces can be read. Apply the crop.
 - After the clip come the **still candidates** (§6.3), numbered.
 - In a people set, each subject's `face` picture comes with its name, so a person in a *Together*
   frame can be told apart. A file in one subject's frame says who to expect.
-- Notes on the file go in. A note on an area also sends that area as a picture beside the words.
+- Notes on the file go in. From phase 5, a note on an area also sends that area as a picture beside the words.
 
 The reply follows a JSON schema (`response_format` on a server; asked for in words in ComfyUI and
 read as `castdescribe.read` reads it):
@@ -301,8 +310,8 @@ and Stagehand asks.
    and what is going on, and describes that one still in `still.shows`.
 4. If the pick scores below half of the clip's best frame, flag it as blurred.
 
-*Pick another still* shows the six, plus `mountTrim`'s scrubber for any other moment. A new still
-needs one more look at that picture only.
+*Pick another still* shows the six, plus a slider over the trim for any other moment. A new still
+needs one more look at that picture only. `still.at` counts from the start of the source file, not of the trim.
 
 The still's caption must not say what cannot be seen in it. "Strides past the windows, talking"
 becomes "mid-stride beside the windows, mouth open".
@@ -315,8 +324,10 @@ captions of the same model; this file's facts and what is heard (the person's co
 is one); its notes, its frame's and the set's; and, for a rewrite, the caption as it stands and what
 was asked.
 
-It answers `{"parts": [["who", "…"], …], "shorter": [[["who", "…"]]]}`, the shorter ones in
-the same form. Code then checks that every part is
+It answers `{"parts": [{"part": "who", "text": "…"}, …], "shorter": [[{"part": "who", "text": "…"}]]}`, the
+shorter ones in the same form. Objects, because servers hold a schema of pairs badly; they are stored as pairs.
+The prompt shows the shape of a reply without a worked example: a small model copies an example's clothes and
+places into captions. A subject's name that comes back is turned into its token. Code then checks that every part is
 known, that the tokens are subjects that are in the file, and that the text reads as one caption (no
 doubled spaces or stops). A reply that fails is asked again once with the reason, then said on the
 file.
@@ -540,7 +551,7 @@ what the person typed meanwhile. One message, one step. Selecting and panning ar
 
 ## 11. Checks
 
-Pure functions in `dataset.py`, run after every change, shown in the set panel and on the files, and
+Pure functions in `dataset_checks.py`, run on the server when a set is opened and after every save, shown in the set panel and on the files, and
 given to `see_set`. A **stop** blocks export; a **warning** does not.
 
 Stops:
@@ -713,7 +724,8 @@ Follow the suites that are there; `pytest` runs all of them in under a minute, s
 | `test_dataset_write.py` | the request for each model and kind of set, the retry, staleness: a rule or a note makes a caption stale; a trigger word, a class or a *Good example* does not |
 | `test_dataset_export.py` | made clips at 25, 30 and variable rates, portrait, 3 s and 9 s: probe the result for 24 fps, a legal frame count, multiples of 32 and sound length; `_mute`; group pictures; the config text |
 | `test_hear.py` | the three answers into one record, times shifted by the trim, missing files listed |
-| `test_dataset_route.py` | refusals, both ways of answering |
+| the routes, in `test_dataset.py` | refusals, both ways of answering, stopping |
+| `browser/test-dataset-captions.cjs` | a run over 10 files, stopping, typing during a run, stale captions, stills, shorter captions; a scripted model |
 | `browser/test-dataset-bench.cjs` | the three views on one set, notes, undo during a run, *Keep* and *Put back*, export's sheet, with a scripted model as in `test-stagehand-window.cjs` |
 
 Also keep green: `test_js_links`, `test_css_owners`, `test_locales`, and the group check in

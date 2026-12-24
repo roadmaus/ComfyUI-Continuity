@@ -78,10 +78,13 @@ def _sized(width, height, edge):
     return max(2, round(width * scale / 2) * 2), max(2, round(height * scale / 2) * 2)
 
 
-def _read(path, start, end):
-    """The pictures of `path` between `start` and `end`, `RATE` a second."""
+def pictures(path, start, end, rate, crop=None):
+    """The pictures of `path` between `start` and `end`, `rate` a second, as its
+    player shows them -> `(seconds from start, seconds in all, PIL image)`.
+    `crop` is the file's framing (`crop.Crop`)."""
     import av
 
+    from . import crop as framing
     from . import media
 
     with av.open(path) as container:
@@ -96,37 +99,44 @@ def _read(path, start, end):
         end = min(end, start + SECONDS)
         if start:
             container.seek(int((start + origin) / stream.time_base), stream=stream)
-        edge = EDGE if end - start <= SHORT else LONG_EDGE
-        due, size = start, None
+        due = start
         for frame in container.decode(stream):
             at = float(frame.pts * stream.time_base) - origin
             if at >= end:
                 break
             if at + 1e-4 < due:
                 continue
-            picture = Image.fromarray(media.turned(frame.to_ndarray(format="rgb24"), rotation))
-            size = size or _sized(picture.width, picture.height, edge)
-            picture = picture.resize(size, Image.LANCZOS)
-            # A source slower than `RATE` holds its frame; a faster one is thinned.
+            picture = framing.pil(Image.fromarray(media.turned(frame.to_ndarray(format="rgb24"), rotation)), crop)
+            # A source slower than `rate` holds its frame; a faster one is thinned.
             while due <= at + 1e-4 and due < end:
-                yield _counter(picture, due - start)
-                due += 1.0 / RATE
+                yield due - start, end - start, picture
+                due += 1.0 / rate
 
 
-def encoded(filename, start=None, end=None):
+def _read(path, start, end, crop=None):
+    """What a clip is encoded from: `pictures`, small, with the time under them."""
+    size = held = small = None
+    for at, length, picture in pictures(path, start, end, RATE, crop):
+        if picture is not held:
+            size = size or _sized(picture.width, picture.height, EDGE if length <= SHORT else LONG_EDGE)
+            held, small = picture, picture.resize(size, Image.LANCZOS)
+        yield _counter(small, at)
+
+
+def encoded(filename, start=None, end=None, crop=None):
     """The picker's file, as the model is sent it. -> `(data:video URL, seconds)`."""
     from . import media
 
     path = media.resolve(filename)
     begin = max(0.0, float(start or 0.0))
     stop = float(end) if end and float(end) > begin else None
-    key = (path, os.stat(path).st_mtime_ns, begin, stop)
+    key = (path, os.stat(path).st_mtime_ns, begin, stop, crop.key() if crop else None)
     if key not in _made:
         count = 0
 
         def counted():
             nonlocal count
-            for picture in _read(path, begin, stop):
+            for picture in _read(path, begin, stop, crop):
                 count += 1
                 yield picture
 
@@ -156,6 +166,17 @@ def frames(url, count=FRAMES):
         picture.save(held, "JPEG", quality=88)
         out.append((round(at / RATE, 1),
                     "data:image/jpeg;base64," + base64.b64encode(held.getvalue()).decode("ascii")))
+    return out
+
+
+def parts(url, video):
+    """An encoded clip as a request's content parts: the video where the model
+    sees one, else frames of it, each after its time."""
+    if video:
+        return [{"type": "video_url", "video_url": {"url": url}}]
+    out = []
+    for at, picture in frames(url):
+        out += [{"type": "text", "text": f"t = {at:g} s"}, {"type": "image_url", "image_url": {"url": picture}}]
     return out
 
 

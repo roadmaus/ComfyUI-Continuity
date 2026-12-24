@@ -283,6 +283,22 @@ def clean(given):
             "files": list(files.values()), "notes": notes}
 
 
+# ---- who is in a file --------------------------------------------------------
+
+
+def who_in(doc, file):
+    """The subjects of the frame a file is in. A set that teaches everything
+    has no trigger words, and so nobody to name."""
+    if doc["teaches"] == "everything":
+        return []
+    return next((frame["subjects"] for frame in doc["frames"] if frame["id"] == file["frame"]), [])
+
+
+def tokens(text):
+    """The subjects a caption names, in order."""
+    return _TOKEN.findall(text)
+
+
 # ---- what training reads -----------------------------------------------------
 
 
@@ -451,3 +467,17 @@ def facts(root, ident):
         except (ValueError, OSError):
             continue
     return out
+
+
+def keep_facts(root, ident, file_id, record):
+    """Write what was seen in one file. The set has to be there still: a look
+    that ends after its set was removed must not make the folder again."""
+    if not isinstance(file_id, str) or not _KEY.fullmatch(file_id):
+        raise ValueError("that is not a file of a set")
+    with _LOCK:
+        folder = _folder(root, ident)
+        if not os.path.isfile(os.path.join(folder, FILE)):
+            raise Missing("there is no such set any more")
+        os.makedirs(os.path.join(folder, FACTS), exist_ok=True)
+        _write(os.path.join(folder, FACTS, f"{file_id}.json"), record)
+    return record

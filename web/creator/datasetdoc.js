@@ -140,14 +140,27 @@ export function retext(parts, next, lead = "who") {
   return out;
 }
 
-/** Put a caption typed by hand on a file; an empty one is taken off. */
-export function typeCaption(doc, fileId, model, text) {
+/** The parts of a file's caption: the long one, or from 1 on a shorter one. */
+export const partsOf = (file, model, at = 0) => (at ? file?.captions[model]?.shorter?.[at - 1] : file?.captions[model]?.parts) ?? [];
+
+/** Put a caption typed by hand on a file; an empty one is taken off. `at` is
+ *  which of its lengths, the long one first. */
+export function typeCaption(doc, fileId, model, text, at = 0) {
   const file = byId(doc.files, fileId);
   const held = file.captions[model];
-  const parts = retext(held?.parts, text, leadPart(doc));
-  if (parts.length) file.captions[model] = { ...held, parts, by: "hand" };
-  else delete file.captions[model];
+  const parts = retext(partsOf(file, model, at), text, leadPart(doc));
+  const next = { ...held, parts: at ? held?.parts ?? [] : parts, by: "hand" };
+  if (at) {
+    next.shorter = [...(held?.shorter ?? [])];
+    while (next.shorter.length < at) next.shorter.push([]);
+    next.shorter[at - 1] = parts;
+  }
+  if (!next.shorter?.some((one) => one.length)) delete next.shorter;
+  if (next.parts.length || next.shorter) file.captions[model] = next; else delete file.captions[model];
 }
+
+/** The shorter captions a set wants beside the long one, by name. */
+export const shorterFor = (doc, model) => ({ two: ["short"], three: ["medium", "short"] }[doc.lengths?.[model]] ?? []);
 
 // ---- who is in a file --------------------------------------------------------
 
@@ -176,6 +189,33 @@ export function changeSubject(doc, id, given) {
 
 /** The subjects of the frame a file is in. */
 export const whoIn = (doc, file) => byId(doc.frames, file.frame)?.subjects ?? [];
+
+/** Take somebody out of the set. Captions that name them by their chip say
+ *  their name instead, so that no sentence loses its subject. */
+export function removeSubject(doc, id) {
+  const name = byId(doc.subjects, id)?.name ?? "";
+  const plain = (parts) => parts.map(([part, text]) => [part, text.replaceAll(`{${id}}`, name)]);
+  setWho(doc, doc.files.map((file) => file.id), id, false);
+  doc.frames = doc.frames.filter((frame) => !frame.subjects.includes(id));
+  doc.subjects = doc.subjects.filter((subject) => subject.id !== id);
+  for (const file of doc.files) {
+    for (const caption of Object.values(file.captions)) {
+      caption.parts = plain(caption.parts);
+      if (caption.shorter) caption.shorter = caption.shorter.map(plain);
+    }
+  }
+}
+
+/** Change what the set teaches. A style and an action have one trigger that
+ *  every file is under, so the first subject becomes it and the rest go. */
+export function setTeaches(doc, teaches) {
+  doc.teaches = teaches;
+  if (teaches !== "style" && teaches !== "action") return;
+  for (const subject of doc.subjects.slice(1)) removeSubject(doc, subject.id);
+  const id = doc.subjects[0]?.id ?? addSubject(doc, { name: doc.name, word: freeWord(doc) });
+  byId(doc.subjects, id).class = "";
+  setWho(doc, doc.files.map((file) => file.id), id, true);
+}
 
 const GRID = 370, LEFT = 30, TOP = 70, ACROSS = 3, GAP = 60, FRAME_W = 1190, FRAME_H = 900;
 
@@ -272,6 +312,12 @@ function things(doc) {
     out.set(`order/${key}`, JSON.stringify(value.map((row) => row.id)));
     for (const row of value) {
       const { captions, ...rest } = row;
+      // A run sets a clip's still while the person may be trimming the clip, so
+      // the still is a thing of its own, and only its place is kept in the row.
+      if (rest.still) {
+        out.set(`stills/${row.id}`, JSON.stringify(rest.still));
+        rest.still = null;
+      }
       out.set(`${key}/${row.id}`, JSON.stringify(rest));
       for (const [model, caption] of Object.entries(captions ?? {})) {
         out.set(`captions/${row.id}/${model}`, JSON.stringify(caption));
@@ -299,12 +345,12 @@ function putBack(doc, patch) {
     else if (LISTS.includes(kind)) {
       const at = doc[kind].findIndex((row) => row.id === id);
       if (text === null) { if (at >= 0) doc[kind].splice(at, 1); continue; }
-      const captions = kind === "files" ? { captions: doc.files[at]?.captions ?? {} } : {};
-      const row = { ...read(text), ...captions };
+      const own = kind === "files" ? { still: doc.files[at]?.still ?? null, captions: doc.files[at]?.captions ?? {} } : {};
+      const row = { ...read(text), ...own };
       if (at >= 0) doc[kind][at] = row; else doc[kind].push(row);
     }
   }
-  // Captions after the files they are on, and the order once everything is there.
+  // Captions and stills after the files they are on, and the order once everything is there.
   for (const [key, text] of patch) {
     const [kind, id, model] = key.split("/");
     if (kind === "captions") {
@@ -312,6 +358,7 @@ function putBack(doc, patch) {
       if (!file) continue;
       if (text === null) delete file.captions[model]; else file.captions[model] = read(text);
     }
+    if (kind === "stills" && byId(doc.files, id)) byId(doc.files, id).still = read(text);
     if (kind === "order" && text !== null) {
       const place = new Map(read(text).map((one, at) => [one, at]));
       doc[id].sort((a, b) => (place.get(a.id) ?? Infinity) - (place.get(b.id) ?? Infinity));
@@ -330,20 +377,26 @@ export class History {
 
   /** Change the document as one step -> whether anything changed. Steps with
    *  the same `run` after one another are one: a sentence typed is taken back
-   *  as a sentence. `rest()` ends a run. */
-  step(doc, change, run = null) {
+   *  as a sentence. `rest()` ends a run.
+   *
+   *  With `join` the step belongs to `run` wherever that is in the stack: what
+   *  Stagehand lands over some minutes is one step, whatever was typed in
+   *  between. That holds only because the two never touch the same thing: a
+   *  caption changed by hand meanwhile is not landed on (`datasetrun.js`). */
+  step(doc, change, run = null, { join = false } = {}) {
     const before = things(doc);
     change(doc);
     const patch = difference(before, things(doc));
     if (!patch.size) return false;
-    if (run !== null && run === this.run && this.back.length) {
-      const held = this.back.at(-1);
-      for (const [key, text] of patch) if (!held.has(key)) held.set(key, text);
+    const into = join ? this.back.findLast((step) => step.run === run)
+      : run !== null && run === this.run ? this.back.at(-1) : null;
+    if (into) {
+      for (const [key, text] of patch) if (!into.patch.has(key)) into.patch.set(key, text);
     } else {
-      this.back.push(patch);
+      this.back.push({ run, patch });
       if (this.back.length > MOST) this.back.shift();
     }
-    this.run = run;
+    if (!into || !join) this.run = run;
     this.forth = [];
     return true;
   }
@@ -356,11 +409,13 @@ export class History {
 
   turn(doc, from, to) {
     this.run = null;
-    const patch = from.pop();
-    if (!patch) return false;
+    const step = from.pop();
+    if (!step) return false;
     const before = things(doc);
-    putBack(doc, patch);
-    to.push(difference(before, things(doc)));
+    putBack(doc, step.patch);
+    // Under no run: what a run lands after its first half was undone is a step
+    // of its own.
+    to.push({ run: null, patch: difference(before, things(doc)) });
     return true;
   }
 }

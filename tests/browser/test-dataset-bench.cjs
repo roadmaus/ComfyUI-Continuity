@@ -1,126 +1,9 @@
 // Browser checks for the Dataset bench: making a set, adding files, saying who
-// is in them, typing captions, undoing, and two tabs on one set. dataset.js is
-// loaded from this checkout into headless pages with ComfyUI's api and app
-// stubbed. The store behind them is the real one: creator/dataset.py, in a
-// python3 process on a temporary folder, which outlives a page's reload.
+// is in them, typing captions, undoing, and two tabs on one set. Captioning is
+// `test-dataset-captions.cjs`; what both stand on is `dataset-pages.cjs`.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const readline = require('node:readline');
-const { execFileSync, spawn } = require('node:child_process');
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
-const root = path.resolve(__dirname, '../..');
-const ORIGIN = 'http://localhost:5997';
-const families = execFileSync('python3', ['-c',
-  'import sys; sys.path.insert(0, "tests"); import layout; sys.stdout.write(layout.catalog_json())'],
-  { cwd: root, encoding: 'utf8' }).replace(/\}[^}]*$/, '}');
-const STORE = `
-import json, sys, tempfile
-sys.path.insert(0, "tests")
-import layout
-dataset = layout.load("crop", "dataset").dataset
-root = tempfile.mkdtemp(prefix="dataset-bench-")
-for line in sys.stdin:
-    door, given = json.loads(line)
-    try:
-        if door == "list": answer = [200, {"sets": dataset.listing(root), "models": dataset.models()}]
-        elif door == "set": answer = [200, {"set": dataset.load(root, given["id"]), "facts": {}, "gone": [], "models": dataset.models()}]
-        elif door == "save": answer = [200, dataset.save(root, given["set"])]
-        else: answer = [200, dataset.remove(root, given["id"])]
-    except dataset.Conflict as problem: answer = [409, {"error": str(problem)}]
-    except dataset.Missing as problem: answer = [404, {"error": str(problem)}]
-    except ValueError as problem: answer = [400, {"error": str(problem)}]
-    print("@@" + json.dumps(answer), flush=True)
-`;
-const store = spawn('python3', ['-u', '-c', STORE], { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] });
-const waiting = [];
-readline.createInterface({ input: store.stdout }).on('line', (line) => { if (line.startsWith('@@')) waiting.shift()(JSON.parse(line.slice(2))); });
-const ask = (door, given = {}) => new Promise((done) => { waiting.push(done); store.stdin.write(`${JSON.stringify([door, given])}\n`); });
-
-const apiStub = `
-const ok = (body) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: 200 });
-export const api = {
-  async fetchApi(url, options) {
-    if (url.startsWith('/continuity/families')) return ok(${JSON.stringify(families)});
-    if (url.startsWith('/continuity/dataset/')) return fetch(url, options);
-    if (url === '/upload/image') { const file = options.body.get('image'); return ok({ name: file.name, subfolder: options.body.get('subfolder') }); }
-    if (url.startsWith('/continuity/assets')) return ok({ assets: globalThis.shelf ?? [], folders: [] });
-    if (url.startsWith('/continuity/probe')) return ok({ has_audio: true, duration: 8, width: 64, height: 48 });
-    return ok('{}');
-  },
-  apiURL: (u) => u, getUserData: async () => new Response('{}', { status: 404 }), storeUserData: async () => new Response('{}'),
-  addEventListener() {}, removeEventListener() {},
-};`;
-const appStub = 'export const app = globalThis.comfy = { graph: { _nodes: [] }, extensionManager: { setting: { get() {} } }, ui: { settings: { getSettingValue() {} } } };';
-const atlas = path.join(root, 'web/creator/presets/atlas');
-const pictures = fs.readdirSync(atlas).filter((name) => name.endsWith('.webp')).slice(0, 5);
-const results = [];
-async function check(name, fn) { await fn(); results.push(name); }
-
-(async () => {
-  const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined, headless: true });
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  const errors = [];
-  let broken = false;
-  async function tab() {
-    const page = await context.newPage();
-    page.setDefaultTimeout(6000);
-    page.on('pageerror', (error) => errors.push(error.message));
-    await page.route('**/*', async (route) => {
-      const url = new URL(route.request().url());
-      const js = (body) => route.fulfill({ contentType: 'text/javascript', body });
-      if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' });
-      if (url.pathname === '/scripts/api.js') return js(apiStub);
-      if (url.pathname === '/scripts/app.js') return js(appStub);
-      if (url.pathname.startsWith('/continuity/dataset/')) {
-        const door = url.pathname.split('/').pop();
-        if (broken && door === 'save') return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"the disk is full"}' });
-        const [status, body] = await ask(door, route.request().postDataJSON() ?? Object.fromEntries(url.searchParams));
-        return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
-      }
-      if (url.pathname === '/continuity/thumb' || url.pathname === '/view') {
-        const name = url.searchParams.get('filename') || '';
-        return route.fulfill({ contentType: 'image/webp', body: fs.readFileSync(path.join(atlas, pictures[(name.match(/\d+/)?.[0] ?? 0) % pictures.length])) });
-      }
-      const file = path.join(root, url.pathname.replace('/ext/', ''));
-      if (url.pathname.startsWith('/ext/web/') && fs.existsSync(file)) {
-        return route.fulfill({ contentType: file.endsWith('.js') ? 'text/javascript' : 'image/webp', body: fs.readFileSync(file) });
-      }
-      return route.fulfill({ status: 404, body: '' });
-    });
-    await start(page);
-    return page;
-  }
-  async function start(page) {
-    await page.goto(ORIGIN);
-    await page.evaluate(async () => {
-      const { openDataset } = await import('/ext/web/creator/dataset.js');
-      const { installStyles } = await import('/ext/web/creator/styles.js');
-      installStyles();
-      document.documentElement.classList.add('mmc-force-dark');
-      document.body.style.background = '#111';
-      globalThis.graphKeys = [];
-      window.addEventListener('keydown', (event) => graphKeys.push(event.key));
-      globalThis.wentBack = 0;
-      globalThis.openBench = () => { globalThis.shut = false; openDataset({ back: () => { globalThis.wentBack += 1; } }).then(() => { globalThis.shut = true; }); };
-      openBench();
-    });
-    await page.waitForFunction(() => document.querySelector('.mmc-ds-list, .mmc-ds-start, .mmc-ds-shelf'));
-  }
-  const drop = (page, names) => page.evaluate((names) => {
-    const data = new DataTransfer();
-    for (const [name, type] of names) data.items.add(new File(['x'], name, { type }));
-    document.querySelector('.mmc-bn-over').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
-  }, names);
-  const shot = async (page, name) => { if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `dataset-${name}.png`) }); };
-  const row = (page, at) => page.locator('.mmc-ds-row').nth(at);
-  const text = (page, at) => row(page, at).locator('.mmc-ds-text');
-  const count = (page) => page.locator('.mmc-ds-done').textContent();
-  const saved = async (id) => (await ask('set', { id }))[1].set;
-  const settle = (page) => page.waitForTimeout(900);
-  const undo = (page) => page.keyboard.press('Control+z');
-
+require('./dataset-pages.cjs')(async ({ tab, start, drop, shot, row, text, count, saved, settle, undo, turn, ask, check }) => {
   let page = await tab();
   await check('an empty shelf offers a new set', async () => {
     assert.match(await page.locator('.mmc-ds-shelf').textContent(), /No sets yet/);
@@ -297,13 +180,13 @@ async function check(name, fn) { await fn(); results.push(name); }
     await shot(page, 'sets');
     await page.locator('.mmc-ds-cardopen', { hasNotText: '(copy)' }).click();
     await page.waitForSelector('.mmc-ds-row');
-    broken = true;
+    turn.broken = true;
     await text(page, 4).click();
     await page.keyboard.type('On a full disk.');
     await page.locator('.mmc-close').click();
     await page.waitForFunction(() => document.querySelector('.mmc-ds-say').textContent.includes('Close again'));
     assert.match(await page.locator('.mmc-ds-say').textContent(), /Not saved: the disk is full/);
-    broken = false;
+    turn.broken = false;
     await page.locator('.mmc-ds-say button', { hasText: 'Try again' }).click();
     await page.waitForFunction(() => !document.querySelector('.mmc-ds-say').textContent);
     assert.equal((await saved('mara-and-teo')).files[4].captions.h3.parts[0][1], 'On a full disk.');
@@ -333,9 +216,4 @@ async function check(name, fn) { await fn(); results.push(name); }
     const wide = await page.evaluate(() => document.querySelector('.mmc-ds').scrollWidth <= innerWidth);
     assert.equal(wide, true);
   });
-  assert.deepEqual(errors, []);
-  console.log(results.map((name) => `ok  ${name}`).join('\n'));
-  console.log(`${results.length} checks passed`);
-  await browser.close();
-  store.stdin.end();
-})().catch((error) => { console.error(results.map((name) => `ok  ${name}`).join('\n')); console.error(error); store.kill(); process.exit(1); });
+});

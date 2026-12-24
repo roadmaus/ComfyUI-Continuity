@@ -615,12 +615,8 @@ def _clip_parts(clip, video):
         url, seconds = stagehand_clip.encoded(clip.get("file"), clip.get("start"), clip.get("end"))
         if video:
             return [{"type": "text", "text": f"{name}, {seconds:g} s, as video without sound:"},
-                    {"type": "video_url", "video_url": {"url": url}}]
-        out = [{"type": "text", "text": f"{name}, {seconds:g} s, as frames:"}]
-        for at, picture in stagehand_clip.frames(url):
-            out.extend([{"type": "text", "text": f"t = {at:g} s"},
-                        {"type": "image_url", "image_url": {"url": picture}}])
-        return out
+                    *stagehand_clip.parts(url, True)]
+        return [{"type": "text", "text": f"{name}, {seconds:g} s, as frames:"}, *stagehand_clip.parts(url, False)]
     except Exception as exc:  # noqa: BLE001 — a file gone is said, not an exchange lost
         return [{"type": "text", "text": f"({name} could not be read: {exc})"}]
 

@@ -15,25 +15,32 @@
 import { el, icon } from "./dom.js";
 import { viewUrl } from "./api.js";
 import { formatTime } from "./trim.js";
-import { byId, captioned, pieces, rawText, whoIn } from "./datasetdoc.js";
+import { says } from "./datasetchecks.js";
+import { byId, partsOf, pieces, rawText, whoIn } from "./datasetdoc.js";
 import { t } from "./i18n.js";
 
 // Keeps a caret possible behind a chip that ends the line. Never read back.
 const EDGE = "\u200b";
 
-/** The still a file is shown by, or null for a recording. A clip is shown from
- *  where its trim begins. */
-export function pictureOf(file) {
+/** The still a file is shown by, or null for a recording. A clip is shown at
+ *  `moment`, or from where its trim begins. */
+export function pictureOf(file, moment = null) {
   if (file.kind === "audio") return null;
-  const at = file.kind === "video" && file.trim ? { fraction: 0, start: file.trim.start, end: file.trim.end } : null;
+  const at = file.kind !== "video" ? null
+    : moment !== null ? { fraction: 0, start: moment, end: moment + 1 }
+    : file.trim ? { fraction: 0, start: file.trim.start, end: file.trim.end } : null;
   return viewUrl(file.file, { preview: true, crop: file.crop, at });
 }
+
+/** The moment a clip is shown at for a model: a picture model's is the still
+ *  that stands for it there. */
+export const momentFor = (file, model) => (file.kind === "video" && !model.takes.includes("audio") ? file.still?.at ?? null : null);
 
 export const nameOf = (file) => file.file.replace(/ \[(input|output|temp)\]$/, "").split("/").pop();
 
 /** A file's picture, or its kind's glyph where there is nothing to see. */
-export function thumb(file, gone) {
-  const url = gone ? null : pictureOf(file);
+export function thumb(file, gone, moment = null) {
+  const url = gone ? null : pictureOf(file, moment);
   const glyph = () => el("span", { class: "mmc-ds-noface" }, [icon(file.kind, 22)]);
   if (!url) return glyph();
   const image = el("img", { src: url, alt: "", loading: "lazy", draggable: "false" });
@@ -65,14 +72,15 @@ function read(node) {
  * @param {object} bench   the bench: `doc`, `typed(fileId, text)`, `step(by)`
  * @param {string} fileId  the file it is on. The caption is the one for the
  *   model the bench shows.
+ * @param {number} [which]  which of the caption's lengths, the long one first
  * @returns {{root: Element, refresh(): void, focus(): void, insert(id): void}}
  */
-export function captionEditor(bench, fileId) {
+export function captionEditor(bench, fileId, which = 0) {
   const box = el("div", {
     class: "mmc-ds-text", contenteditable: "true", role: "textbox", "aria-multiline": "true", spellcheck: "true",
     "aria-label": t("Caption"), "data-hint": t("Write what training should read"),
   });
-  const text = () => rawText(byId(bench.doc.files, fileId)?.captions[bench.doc.shown]?.parts);
+  const text = () => rawText(partsOf(byId(bench.doc.files, fileId), bench.doc.shown, which));
   const empty = () => box.classList.toggle("empty", read(box) === "");
 
   function refresh() {
@@ -128,7 +136,7 @@ export function captionEditor(bench, fileId) {
     const at = Math.min(caret() ?? last ?? now.length, now.length);
     const before = now.slice(0, at), after = now.slice(at);
     const put = `${before && !/\s$/.test(before) ? " " : ""}{${subjectId}}${/^[\s.,;:!?]/.test(after) ? "" : " "}`;
-    bench.typed(fileId, before + put + after);
+    bench.typed(fileId, before + put + after, which);
     refresh();
     box.focus();
     place(before.length + put.length);
@@ -145,7 +153,7 @@ export function captionEditor(bench, fileId) {
     return by < 0 ? here.top - all.top < here.height * 0.6 : all.bottom - here.bottom < here.height * 0.6;
   }
 
-  box.addEventListener("input", () => { bench.typed(fileId, read(box)); empty(); });
+  box.addEventListener("input", () => { bench.typed(fileId, read(box), which); empty(); });
   box.addEventListener("blur", () => bench.history.rest());
   for (const event of ["keyup", "pointerup", "input"]) box.addEventListener(event, () => { last = caret(); });
   // A caption is one line of plain text: no bold, no pasted markup, no breaks.
@@ -188,8 +196,9 @@ export class ListView {
   }
 
   face(file, gone) {
-    const key = `${gone} ${pictureOf(file)}`;
-    if (this.faces.get(file.id)?.key !== key) this.faces.set(file.id, { key, node: el("div", { class: "mmc-ds-thumb" }, [thumb(file, gone),
+    const moment = momentFor(file, this.bench.model());
+    const key = `${gone} ${pictureOf(file, moment)}`;
+    if (this.faces.get(file.id)?.key !== key) this.faces.set(file.id, { key, node: el("div", { class: "mmc-ds-thumb" }, [thumb(file, gone, moment),
       file.kind === "video" ? el("span", { class: "mmc-ds-play" }, [icon("play", 10)]) : null]) });
     return this.faces.get(file.id).node;
   }
@@ -204,6 +213,7 @@ export class ListView {
     const gone = bench.gone.has(file.id);
     const out = leftOut(file, bench.model());
     const editor = out ? null : captionEditor(bench, file.id);
+    const flag = el("p", { class: "mmc-ds-flag" });
     const people = doc.teaches === "people"
       ? whoIn(doc, file).map((id) => byId(doc.subjects, id)?.name).filter(Boolean).join(", ") || t("Nobody named") : null;
     const root = el("div", {
@@ -224,12 +234,30 @@ export class ListView {
           file.trim ? el("span", { text: `${formatTime(file.trim.start)}–${formatTime(file.trim.end)}` }) : null,
           gone ? el("span", { class: "bad", text: t("The file is gone") }) : null,
         ]),
-        editor ? editor.root : el("p", { class: "mmc-ds-out", text: out }),
+        editor ? editor.root : el("p", { class: "mmc-ds-out", text: out }), flag,
       ]),
     ]);
-    this.rows.set(file.id, { root, editor });
+    this.rows.set(file.id, { root, editor, flag });
+    this.flag(file.id);
     return root;
   }
+
+  /** What there is to say about a file: what the run is doing with it, what
+   *  went wrong, or the first of what the checks found. */
+  flag(fileId) {
+    const row = this.rows.get(fileId);
+    if (!row) return;
+    const { bench } = this;
+    const found = bench.problems(fileId);
+    const busy = bench.run?.at === fileId;
+    const said = busy ? bench.run.says : bench.trouble.get(fileId) ?? (found.length ? says(found[0]) : "");
+    const more = !busy && !bench.trouble.has(fileId) && found.length > 1 ? ` ${t("And {n} more.", { n: found.length - 1 })}` : "";
+    row.flag.textContent = said + more;
+    row.flag.classList.toggle("busy", busy);
+    row.root.classList.toggle("odd", !busy && said !== "");
+  }
+
+  flags() { for (const id of this.rows.keys()) this.flag(id); }
 
   select() {
     for (const [id, { root }] of this.rows) root.classList.toggle("on", this.bench.chosen.has(id));

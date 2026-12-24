@@ -11,8 +11,16 @@ want to train a LoRA on, with a caption for each. Pick files from the picker, wh
 drop them on the page. Say who is in each one, on one file or many at once, and write the captions in a list, separately
 for MiniMax H3, Krea 2 and MOSS-Image. People are named by a chip instead of their trigger word, so changing the word
 changes every caption at once, and the panel shows exactly what training will read. Everything can be undone and is saved
-as you go; the same set open in two tabs is never overwritten. This is the first step: Stagehand does not write the
-captions yet, and a set cannot be exported yet.
+as you go; the same set open in two tabs is never overwritten.
+
+**Stagehand writes the captions of a training set.** One press looks at every picture and clip and writes a caption for
+each model the set is for, with the model you have chosen for the Refiner, on a server or in ComfyUI. You can stop at any
+time and carry on later, and nothing you typed is replaced unless you ask for that file. For Krea 2 and MOSS-Image, which
+train on pictures, a clip is stood for by its best still, and you can pick another. A set panel holds what the set
+teaches, who is in it, a rule for each part of the caption, and how it will be trained. When a rule or a file changes,
+only the captions it touches are offered for rewriting. Tick the best captions as good examples and the rest are written
+like them. The bench also points out what would spoil a training, such as a missing caption, a clip that is too short, two
+people with one trigger word or a blurred still. Recordings are captioned by hand for now, and a set cannot be exported yet.
 
 **You can watch a splat being built.** The Splats stage used to show one small, still picture that changed every few
 hundred steps. Now it shows the splat itself, turning slowly and yours to drag at any time. In a scene, your photographs

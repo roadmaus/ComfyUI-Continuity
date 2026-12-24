@@ -5,6 +5,9 @@
 //   - `datasetdoc.js`    the document and everything that may be done to it
 //   - `datasetlist.js`   the list, and the caption editor
 //   - `datasetpanel.js`  the selected file
+//   - `datasetsetup.js`  the set: what it teaches, who is in it, its rules
+//   - `datasetrun.js`    looking and captioning, one request after another
+//   - `datasetchecks.js` what the server's checks say, in words
 //
 // It belongs to no piece. A set outlives any one film, so it is opened from the
 // tools and keeps itself in ComfyUI's `user/` folder.
@@ -19,8 +22,11 @@ import { el, icon, mark, dragsFiles, mountOverlay } from "./dom.js";
 import { datasetCall, upload } from "./api.js";
 import { openPicker } from "./picker.js";
 import { addFiles, blank, byId, captioned, History, removeFiles, typeCaption, whoIn } from "./datasetdoc.js";
+import { about } from "./datasetchecks.js";
 import { leftOut, ListView, thumb } from "./datasetlist.js";
 import { FilePanel } from "./datasetpanel.js";
+import { missing, outdated, Run } from "./datasetrun.js";
+import { SetPanel, TEACHES } from "./datasetsetup.js";
 import { t } from "./i18n.js";
 
 /** Where a file brought in from this computer lands: the other benches' shelf. */
@@ -29,13 +35,6 @@ const SUBFOLDER = "continuity/footage";
 const LAST = "mmc.dataset.last";
 /** How long after a change it is saved, in milliseconds. */
 const SAVE_AFTER = 600;
-
-const TEACHES = {
-  people: { name: () => t("People"), says: () => t("One or several, each with a word of their own") },
-  style: { name: () => t("A style"), says: () => t("How things are drawn or shot") },
-  action: { name: () => t("An action"), says: () => t("Something that is done, in the same words every time") },
-  everything: { name: () => t("Everything"), says: () => t("A full fine-tune, with no trigger word") },
-};
 
 /** The bench, or null. One at a time: it is the room. */
 let open = null;
@@ -65,6 +64,14 @@ class Dataset {
     this.sets = null;          // the page of sets, or null while it is read
     this.doc = null;           // the open set
     this.gone = new Set();     // files whose source is no longer there
+    this.replaced = new Set(); // files whose source is another one than was looked at
+    this.facts = {};           // what was seen in each file: the server's, by id
+    this.checks = [];          // what the server's checks found, as of the last save
+    this.trouble = new Map();  // file id -> what went wrong with it in the last run
+    this.run = null;
+    this.offer = [];           // files just added, to be captioned if asked
+    this.notice = null;
+    this.side = "file";        // which panel is beside the list: "file" or "set"
     this.chosen = new Set();
     this.anchor = null;        // where a shift-click's run starts
     this.filter = "all";
@@ -100,6 +107,7 @@ class Dataset {
     }, [el("div", { class: "mmc-bn mmc-ds" }, [this.bar, this.say, this.room])]);
     this.list = new ListView(this);
     this.panel = new FilePanel(this);
+    this.setup = new SetPanel(this);
     this.pills = el("div", { class: "mmc-ds-filters" });
     this.main = el("div", { class: "mmc-ds-main" }, [this.pills, this.list.root]);
     this.unmount = mountOverlay(this.overlay, () => this.close());
@@ -150,6 +158,7 @@ class Dataset {
   /** Close, once what was typed is kept. Where it cannot be, the first press
    *  says so and the second closes all the same. */
   async close() {
+    this.halt();
     if (!(await this.settled())) return false;
     if (open !== this) return true;
     open = null;
@@ -190,7 +199,7 @@ class Dataset {
     if (open === this && !this.doc) this.render();
   }
 
-  async leaveSet() { if (await this.settled()) { this.error = null; this.openSets(); } }
+  async leaveSet() { this.halt(); if (await this.settled()) { this.error = null; this.openSets(); } }
 
   async openSet(id, { quiet = false } = {}) {
     this.error = null;
@@ -200,7 +209,7 @@ class Dataset {
       const answer = await datasetCall("set", { query: { id } });
       if (open !== this) return;
       this.models = answer.models;
-      this.take(answer.set, answer.gone);
+      this.take(answer);
     } catch (error) {
       // The set open last may have been removed since: then the page of sets
       // is simply where the bench opens. Any other reason is said.
@@ -213,9 +222,15 @@ class Dataset {
     this.render();
   }
 
-  take(doc, gone = []) {
-    this.doc = doc;
-    this.gone = new Set(gone);
+  take(answer) {
+    const doc = this.doc = answer.set;
+    this.facts = answer.facts;
+    this.checks = answer.checks;
+    this.gone = new Set(answer.gone);
+    this.replaced = new Set(answer.changed);
+    this.trouble = new Map();
+    this.offer = [];
+    this.notice = null;
     this.history = new History();
     this.chosen = new Set(doc.files.length ? [doc.files[0].id] : []);
     this.anchor = doc.files[0]?.id ?? null;
@@ -275,8 +290,10 @@ class Dataset {
     while (this.unsaved && !this.stuck && this.doc === doc) {
       this.unsaved = false;
       try {
-        doc.rev = (await datasetCall("save", { body: { set: doc } })).rev;
+        const kept = await datasetCall("save", { body: { set: doc } });
+        doc.rev = kept.rev;
         this.error = null;
+        if (this.doc === doc) this.checked(kept);
       } catch (error) {
         if (this.doc !== doc) return;
         this.unsaved = true;
@@ -295,7 +312,10 @@ class Dataset {
     this.unsaved = this.warned = false;
     try {
       const kept = await datasetCall("save", { body: { set: copy } });
-      Object.assign(doc, kept, { name: copy.name });
+      Object.assign(doc, { id: kept.id, rev: kept.rev, name: copy.name });
+      // What was seen stayed with the set this was copied from.
+      this.facts = {};
+      this.checked(kept);
       this.stuck = null;
       this.error = null;
       keepLast(doc.id);
@@ -316,10 +336,12 @@ class Dataset {
     this.changed();
   }
 
-  /** A caption was typed in. Nothing under the hand is drawn again. */
-  typed(fileId, text) {
+  /** A caption was typed in: the long one, or a shorter one of the model's
+   *  (`at`). Nothing under the hand is drawn again. */
+  typed(fileId, text, at = 0) {
     const model = this.doc.shown;
-    if (!this.history.step(this.doc, (doc) => typeCaption(doc, fileId, model, text), `caption/${fileId}/${model}`)) return;
+    if (!this.history.step(this.doc, (doc) => typeCaption(doc, fileId, model, text, at), `caption/${fileId}/${model}/${at}`)) return;
+    this.trouble.delete(fileId);
     this.dirty();
     this.list.refresh(fileId);
     if (this.chosen.has(fileId)) this.panel.refresh();
@@ -338,7 +360,7 @@ class Dataset {
   /** After any change to what is in the set: what is selected has to exist. */
   changed() {
     this.chosen = new Set([...this.chosen].filter((id) => byId(this.doc.files, id)));
-    if (this.filter !== "all" && this.filter !== "none" && !byId(this.doc.subjects, this.filter)) this.filter = "all";
+    if (!["all", "none", "look"].includes(this.filter) && !byId(this.doc.subjects, this.filter)) this.filter = "all";
     this.render();
   }
 
@@ -350,6 +372,87 @@ class Dataset {
     const ids = [...this.chosen];
     this.chosen = new Set(after ? [after.id] : []);
     this.edit((doc) => removeFiles(doc, ids));
+  }
+
+  /** The server has kept the set and looked it over. Only what says so is
+   *  drawn: the person may be typing. */
+  checked({ gone, changed, checks }) {
+    this.gone = new Set(gone);
+    this.replaced = new Set(changed);
+    this.checks = checks;
+    this.list.flags();
+    this.panel.paintFlags();
+    this.setup.paintChecks();
+    this.paintBar();
+    this.pills.replaceChildren(...this.filters());
+  }
+
+  // ---- captioning -----------------------------------------------------------------
+
+  /** Whether there is something the person should look at in a file. */
+  problems(fileId) { return about(this.checks, fileId, this.doc.shown); }
+
+  toLookAt() {
+    return this.doc.files.filter((file) => this.trouble.has(file.id) || this.problems(file.id).length);
+  }
+
+  async begin(make) {
+    if (this.run || !this.doc) return;
+    // Made first: which files it is for may be the offer that is cleared here.
+    const run = this.run = make();
+    this.offer = [];
+    this.notice = this.error = null;
+    this.paintBar();
+    this.paintSay();
+    this.panel.paintDoing();
+    try {
+      await run.go();
+    } finally {
+      const here = this.run === run;
+      if (here) this.run = null;
+      if (here && this.doc === run.doc) {
+        this.history.rest();
+        await this.save();
+        this.notice = this.outcome(run);
+        this.list.flags();
+        this.panel.paintDoing();
+        this.paintBar();
+        this.paintSay();
+      }
+    }
+  }
+
+  outcome(run) {
+    const said = [t("Captions written: {n}.", { n: run.wrote })];
+    if (this.trouble.size) said.push(t("Files that need a look: {n}.", { n: this.trouble.size }));
+    if (run.first && !run.stopped) {
+      said.push(t("This was a first batch. Look it through and tick “Good example” on the best ones: the rest are written like them."));
+    }
+    return said.join(" ");
+  }
+
+  /** Stop a run because the set is being left. */
+  halt() {
+    const { run } = this;
+    this.run = null;
+    if (run && !run.stopped) run.stop();
+  }
+
+  /** The run has moved on from one file to another. */
+  running(before, now) {
+    for (const id of [before, now]) if (id) this.list.flag(id);
+    this.paintSay();
+  }
+
+  /** Something was found out about a file, or written for it. */
+  landed(fileId) {
+    this.list.refresh(fileId);
+    this.list.flag(fileId);
+    if (this.chosen.size === 1 && this.chosen.has(fileId)) {
+      if (this.panel.root.contains(document.activeElement)) this.panel.refresh(); else this.panel.render();
+    }
+    this.paintBar();
+    this.pills.replaceChildren(...this.filters());
   }
 
   // ---- files -----------------------------------------------------------------------
@@ -371,6 +474,8 @@ class Dataset {
     this.history.step(this.doc, (doc) => { ids = addFiles(doc, rows); });
     this.chosen = new Set(ids);
     this.anchor = ids[0];
+    this.offer = ids.filter((id) => byId(this.doc.files, id).kind !== "audio");
+    this.notice = null;
     this.dirty();
     this.changed();
     this.list.rows.get(ids[0])?.root.scrollIntoView({ block: "nearest" });
@@ -410,6 +515,7 @@ class Dataset {
     const { doc, filter } = this;
     if (filter === "all") return doc.files;
     if (filter === "none") return this.bare ?? [];
+    if (filter === "look") return this.odd ?? [];
     return doc.files.filter((file) => whoIn(doc, file).includes(filter));
   }
 
@@ -423,6 +529,7 @@ class Dataset {
     // Held as it was when it was asked for: a file must not leave the list at
     // the first letter typed into it.
     this.bare = filter === "none" ? this.uncaptioned() : null;
+    this.odd = filter === "look" ? this.toLookAt() : null;
     this.list.root.scrollTop = 0;
     this.render();
   }
@@ -441,6 +548,7 @@ class Dataset {
       this.chosen = new Set([id]);
     }
     this.list.select();
+    if (this.side === "set") this.setup.paintFaces();
     this.panel.render();
   }
 
@@ -455,6 +563,7 @@ class Dataset {
   show(model) {
     this.doc.shown = model;
     if (this.filter === "none") this.bare = this.uncaptioned();
+    if (this.filter === "look") this.odd = this.toLookAt();
     this.dirty();
     this.render();
   }
@@ -465,8 +574,11 @@ class Dataset {
     this.paintBar();
     this.paintSay();
     if (!this.doc) { this.room.replaceChildren(this.setsPage()); return; }
-    if (this.filter === "none") this.bare = this.bare?.map((file) => byId(this.doc.files, file.id)).filter(Boolean) ?? [];
-    if (!this.doc.files.length) {
+    const still = (files) => files?.map((file) => byId(this.doc.files, file.id)).filter(Boolean) ?? [];
+    if (this.filter === "none") this.bare = still(this.bare);
+    if (this.filter === "look") this.odd = still(this.odd);
+    const aside = this.side === "set" ? this.setup : this.panel;
+    if (!this.doc.files.length && this.side !== "set") {
       this.room.replaceChildren(el("div", { class: "mmc-ds-start" }, [
         el("p", { text: this.hears()
           ? t("Add the pictures, clips and recordings to train on. Each gets a caption here.")
@@ -477,11 +589,30 @@ class Dataset {
       return;
     }
     this.list.render();
-    this.panel.render();
+    aside.render();
     this.pills.replaceChildren(...this.filters());
     // The list stays mounted from one drawing to the next: taken out and put
     // back it would lose its place.
-    if (this.main.parentNode !== this.room) this.room.replaceChildren(this.main, this.panel.root);
+    if (this.main.parentNode !== this.room || aside.root.parentNode !== this.room) this.room.replaceChildren(this.main, aside.root);
+  }
+
+  /** Show the files a check is about, and select them. */
+  gather(ids, model = null) {
+    if (model && model !== this.doc.shown) this.show(model);
+    this.filter = "all";
+    this.chosen = new Set(ids.filter((id) => byId(this.doc.files, id)));
+    this.anchor = [...this.chosen][0] ?? null;
+    this.side = "file";
+    this.barOf = null;
+    this.render();
+    this.list.rows.get(this.anchor)?.root.scrollIntoView({ block: "center" });
+  }
+
+  /** The panel beside the list: the selected file, or the set. */
+  showSide(side) {
+    this.side = side;
+    this.barOf = null;
+    this.render();
   }
 
   addButton() {
@@ -498,6 +629,7 @@ class Dataset {
       ...(doc.teaches === "people" ? doc.subjects.map((subject) =>
         pill(subject.id, subject.name, doc.files.filter((file) => whoIn(doc, file).includes(subject.id)).length)) : []),
       pill("none", t("No caption yet"), this.uncaptioned().length),
+      pill("look", t("To look at"), this.toLookAt().length),
     ];
   }
 
@@ -522,14 +654,16 @@ class Dataset {
     const done = t("{n} of {of} captioned", { n: takes.filter((file) => captioned(file, doc.shown)).length, of: takes.length });
     // Typing repaints this and nothing else, so the name field is only built
     // when it is not the thing being typed in.
-    if (this.count?.isConnected && this.barOf === doc && this.barModel === doc.shown) {
+    if (this.count?.isConnected && this.barOf === doc && this.barModel === doc.shown && this.barModels === doc.models.join()) {
       this.count.textContent = done;
+      this.jobs.replaceChildren(...this.work());
       this.undoButton.disabled = !this.history.back.length;
       this.redoButton.disabled = !this.history.forth.length;
       if (document.activeElement !== this.nameField) this.nameField.value = doc.name;
       return;
     }
-    Object.assign(this, { barOf: doc, barModel: doc.shown });
+    Object.assign(this, { barOf: doc, barModel: doc.shown, barModels: doc.models.join() });
+    this.jobs = el("div", { class: "mmc-ds-jobs" }, this.work());
     this.count = el("span", { class: "mmc-ds-done", text: done });
     this.undoButton = el("button", { class: "mmc-ds-tool", title: t("Undo (Ctrl+Z)"), "aria-label": t("Undo"),
       disabled: !this.history.back.length, onclick: () => this.turn(false) }, [icon("turnLeft", 15)]);
@@ -553,13 +687,37 @@ class Dataset {
       }))),
       this.count,
       el("button", { class: "mmc-ds-small", onclick: () => this.addFromPicker() }, [icon("plus", 13), el("span", { text: t("Add files") })]),
-      shut);
+      el("button", {
+        class: "mmc-ds-small", "aria-pressed": this.side === "set", title: t("What it teaches, who is in it, and what every caption says"),
+        onclick: () => this.showSide(this.side === "set" ? "file" : "set"),
+      }, [icon("sliders", 13), el("span", { text: t("The set") })]),
+      this.jobs, shut);
+  }
+
+  /** The captioning buttons: what is missing, and what has gone stale. */
+  work() {
+    if (this.run) return [];
+    const files = (writes) => new Set(writes.map(([id]) => id)).size;
+    const rest = files(missing(this)), old = outdated(this);
+    return [
+      old.length ? el("button", {
+        class: "mmc-ds-small", title: t("Only captions Stagehand wrote. Yours stay as they are."),
+        onclick: () => this.begin(() => new Run(this, outdated(this))),
+      }, [icon("rewind", 13), el("span", { text: t("Rewrite what changed ({n})", { n: files(old) }) })]) : null,
+      rest ? el("button", {
+        class: "mmc-add mmc-ds-go", title: t("Look at the files without a caption and write one for each model"),
+        text: files(missing(this)) === this.doc.files.length ? t("Caption all") : t("Caption the rest ({n})", { n: rest }),
+        onclick: () => this.begin(() => Run.rest(this)),
+      }) : null,
+    ].filter(Boolean);
   }
 
   /** The one line for what the bench is doing and what went wrong. */
   paintSay() {
     const act = (label, onclick) => el("button", { class: "mmc-ds-small", text: label, onclick });
     let row = [];
+    const going = this.run && !this.stuck ? [el("span", { class: "mmc-ds-busy", text: this.run.says }),
+      this.run.stopped ? null : act(t("Stop"), () => this.run?.stop())] : [];
     if (this.stuck) {
       row = [el("span", { class: "bad", text: this.stuck.status === 409
         ? t("This set was changed in another tab, so nothing more is saved from this one.")
@@ -572,7 +730,14 @@ class Dataset {
         this.unsaved ? act(t("Try again"), () => this.save()) : act(t("Dismiss"), () => { this.error = null; this.paintSay(); }),
         this.warned ? el("span", { text: t("Close again to lose what is not saved.") }) : null];
     } else if (this.working) row = [el("span", { text: this.working })];
-    this.say.replaceChildren(...row.filter(Boolean));
+    else if (!this.run && this.offer.length) {
+      row = [el("span", { text: t("{n} files added.", { n: this.offer.length }) }),
+        act(t("Caption the new files"), () => this.begin(() => Run.named(this, this.offer))),
+        act(t("Later"), () => { this.offer = []; this.paintSay(); })];
+    } else if (!this.run && this.notice) {
+      row = [el("span", { text: this.notice }), act(t("Dismiss"), () => { this.notice = null; this.paintSay(); })];
+    }
+    this.say.replaceChildren(...[...going, ...row].filter(Boolean));
   }
 
   setsPage() {

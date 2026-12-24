@@ -105,6 +105,39 @@ keys.undo(typing);
 out.twice = typing.files[0].captions;
 out.styled = [typing.subjects.length, typing.frames.length, typing.files[0].frame === typing.frames[0].id];
 out.everything = made("All", "everything");
+
+// ---- a run is one step, whatever is typed in between
+const set = made("Run", "people");
+const ids = D.addFiles(set, ["a", "b", "c"].map((name) => ({ path: `${name}.mp4`, kind: "video", trim: { start: 0, end: 4 } })));
+const steps = new D.History();
+const land = (id, text) => steps.step(set, (d) => { D.byId(d.files, id).captions.moss = { parts: [["who", text]], by: "stagehand" };
+  D.byId(d.files, id).still = { at: 1, by: "stagehand" }; }, "run/1", { join: true });
+land(ids[0], "one");
+steps.step(set, (d) => { D.typeCaption(d, ids[1], "moss", "mine"); D.byId(d.files, ids[0]).trim = { start: 1, end: 3 }; });
+land(ids[2], "three");
+out.runs = steps.back.length;
+const caps = () => set.files.map((file) => [D.rawText(D.partsOf(file, "moss")), file.still?.at ?? null, file.trim.end]);
+out.landed = caps();
+steps.undo(set); steps.undo(set);
+out.unrun = caps();
+steps.redo(set); steps.redo(set);
+out.rerun = caps();
+D.typeCaption(set, ids[0], "moss", "short one", 2);
+out.lengths = D.byId(set.files, ids[0]).captions.moss;
+
+// ---- somebody taken out, and a set that teaches something else
+const pair = made("Pair", "people");
+const [p1, p2] = D.addFiles(pair, ["a", "b"].map((name) => ({ path: `${name}.png`, kind: "image" })));
+const eve = D.addSubject(pair, { name: "Eve", word: "zwxem", class: "woman" }), bob = D.addSubject(pair, { name: "Bob", word: "gwelt", class: "man" });
+D.setWho(pair, [p1, p2], eve, true); D.setWho(pair, [p2], bob, true);
+D.typeCaption(pair, p2, "h3", `{${eve}} and {${bob}}`);
+const back = copy(pair), turned = new D.History();
+turned.step(pair, (d) => D.setTeaches(d, "style"));
+out.style = [pair.subjects.map((one) => [one.name, one.class]), D.captionText(pair.files[1].captions.h3.parts, pair.subjects),
+  pair.files.every((file) => D.whoIn(pair, file).join() === eve), pair.frames.length];
+out.states.push(copy(pair), copy(set));
+turned.undo(pair);
+out.unstyled = JSON.stringify(pair) === JSON.stringify(back);
 console.log(JSON.stringify(out));
 """
 
@@ -142,6 +175,14 @@ check("and each done again", out["forth"], [True] * len(out["forth"]))
 check("an action's caption starts with what is done", out["lead"], [["does", "jumps"]])
 check("a run of typing is one step, the model shown none", (out["steps"], out["once"], out["twice"]), (2, "jump", {}))
 check("an action's files are all in its one frame", out["styled"], [1, 1, True])
+
+check("a run is one step beside what was typed", out["runs"], 2)
+check("and lands beside it", out["landed"], [["one", 1, 3], ["mine", None, 4], ["three", 1, 4]])
+check("undone and done again without the typing", (out["unrun"], out["rerun"]), ([["", None, 4]] * 3, out["landed"]))
+check("a shorter caption is typed beside the long one", out["lengths"],
+      {"parts": [["who", "one"]], "by": "hand", "shorter": [[], [["who", "short one"]]]})
+check("a style keeps the first subject, and captions name the other", out["style"], [[["Eve", ""]], "zwxem and Bob", True, 1])
+check("which is one step back", out["unstyled"], True)
 
 for at, made in enumerate([*out["states"], out["everything"]]):
     kept = dataset.clean(made)

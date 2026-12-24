@@ -161,16 +161,12 @@ def _shown(task, ask=None, write=None, model="", held=None, video=None):
     Raises what `check` and `opinion` say as "not checked"."""
     result = task.get("result") or {}
     clip = result.get("clip")
-    seconds, media = 0.0, []
+    seconds = 0.0
     if clip:
         url, seconds = stagehand_clip.encoded(clip.get("file"), clip.get("start"), clip.get("end"))
         if video is None:
             video = write is None and stagehand.sees_video(ask or refine_remote.converse, model, held)
-        if video:
-            media = [{"type": "video_url", "video_url": {"url": url}}]
-        else:
-            for at, picture in stagehand_clip.frames(url):
-                media.extend([{"type": "text", "text": f"t = {at:g} s"}, _picture(picture)])
+        media = stagehand_clip.parts(url, video)
     else:
         media = [_picture(result["url"])]
     return media, bool(clip), seconds, bool(video)

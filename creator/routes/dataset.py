@@ -3,18 +3,37 @@
 The store is `creator/dataset.py`. The status is part of the answer: 404 for a
 set that is not there, 409 for a save from a tab that is behind, 400 for a
 document that cannot be kept, each with a sentence in `error`.
+
+**Looking and writing read the set off the disk.** The browser saves before it
+asks and sends ids, so there is one document and a request a render held up for
+ten minutes is still about the set as it is by then. What they answer is not
+put into the document here: that has one writer, the browser. Facts are the
+server's own, and are on the disk before they are answered.
+
+A server's model answers on the socket and one in ComfyUI is a job on its
+queue, as everywhere (`jobs.py`). `stop` closes a server's connection; a job is
+cancelled the way ComfyUI cancels any prompt.
 """
 
 import asyncio
+import base64
 import functools
+import io
 import os
 
 from aiohttp import web
 
 from server import PromptServer
 
-from .. import dataset
+from .. import dataset, dataset_checks, dataset_look, dataset_write, jobs, media, refine_local, refine_remote, stagehand
+from ..families import refine
 from ..guard import same_origin
+
+# Cooler than a rewrite: a set wants the same words for the same things.
+TEMPERATURE = 0.2
+
+# run id -> the connection its request waits on.
+_running = {}
 
 
 def dataset_root():
@@ -28,6 +47,33 @@ def _gone(held):
     import folder_paths
 
     return [file["id"] for file in held["files"] if not folder_paths.exists_annotated_filepath(file["file"])]
+
+
+def _stamp(filename):
+    """What a source file is known by. Not its path: a moved install is no
+    reason to look at everything again."""
+    return list(media.stamp(filename)[1:])
+
+
+def _changed(held, facts):
+    """The ids of the files that are not the ones that were looked at."""
+    out = []
+    for file in held["files"]:
+        of = (facts.get(file["id"]) or {}).get("of")
+        try:
+            if of and of.get("stamp") != _stamp(file["file"]):
+                out.append(file["id"])
+        except media.MediaError:
+            continue  # gone, and said as that
+    return out
+
+
+def _state(held):
+    """What is only known on this side of a document."""
+    root = dataset_root()
+    facts, gone = dataset.facts(root, held["id"]), _gone(held)
+    changed = _changed(held, facts)
+    return {"facts": facts, "gone": gone, "changed": changed, "checks": dataset_checks.run(held, facts, gone, changed)}
 
 
 async def _answer(work, *args):
@@ -60,11 +106,10 @@ async def every(request):
 
 @PromptServer.instance.routes.get("/continuity/dataset/set")
 async def one(request):
-    """`?id=` -> `{set, facts, gone, models}`."""
+    """`?id=` -> `{set, facts, gone, changed, checks, models}`."""
     def read(ident):
         held = dataset.load(dataset_root(), ident)
-        return {"set": held, "facts": dataset.facts(dataset_root(), ident), "gone": _gone(held),
-                "models": dataset.models()}
+        return {"set": held, **_state(held), "models": dataset.models()}
 
     return await _answer(read, request.query.get("id", ""))
 
@@ -72,9 +117,17 @@ async def one(request):
 @PromptServer.instance.routes.post("/continuity/dataset/save")
 @same_origin
 async def save(request):
-    """`{set}` -> `{id, rev}`. A set without an id is a new one."""
+    """`{set}` -> `{id, rev, gone, changed, checks}`. A set without an id is a
+    new one."""
     body = await _body(request)
-    return await _answer(lambda: dataset.save(dataset_root(), body.get("set")))
+
+    def keep():
+        kept = dataset.save(dataset_root(), body.get("set"))
+        state = _state(dataset.load(dataset_root(), kept["id"]))
+        del state["facts"]
+        return {**kept, **state}
+
+    return await _answer(keep)
 
 
 @PromptServer.instance.routes.post("/continuity/dataset/remove")
@@ -83,3 +136,186 @@ async def remove(request):
     """`{id}` -> `{id}`. The set moves to `.removed/`; nothing is deleted."""
     body = await _body(request)
     return await _answer(lambda: dataset.remove(dataset_root(), body.get("id")))
+
+
+# ---- the model ---------------------------------------------------------------
+
+
+def _tensor(url):
+    from PIL import Image
+
+    # At the size it was made for the request, not the refiner's.
+    return refine_local.to_tensor(Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))), dataset_look.PICTURE_EDGE)
+
+
+def _asker(body, held):
+    """`ask(system, content, schema, tokens)` for the backend a request names."""
+    def budget(tokens):
+        # Ours, or the refiner's where that is more: an answer that is cut off
+        # tells the person to raise that setting, and raising it has to help.
+        return max(tokens, int(body.get("max_tokens") or 0))
+
+    if body.get("backend") == "remote":
+        def ask(system, content, schema, tokens):
+            return refine_remote.chat(body["model"], system, content, temperature=TEMPERATURE, max_tokens=budget(tokens),
+                                      prefill="", schema=schema, eject=body.get("eject") is True, held=held)
+        return ask
+
+    device = str(body.get("device") or "").strip()
+
+    def ask(system, content, schema, tokens):
+        words, images = dataset_look.as_turn(content)
+        return refine_local.chat(body["model"], system, words, [_tensor(url) for url in images], temperature=TEMPERATURE,
+                                 max_tokens=budget(tokens), prefill="", **({"device": device} if device else {}))
+    return ask
+
+
+def _find(body):
+    """The set and the file a request names, as they are on the disk now."""
+    held = dataset.load(dataset_root(), body.get("id"))
+    file = next((file for file in held["files"] if file["id"] == body.get("file")), None)
+    if file is None:
+        raise dataset.Missing("the file is no longer in the set")
+    return held, file
+
+
+def _faces(held, subjects, besides):
+    """The picture that says who each subject is, where the set names one. One
+    that cannot be opened is left out: the checks say its file is gone."""
+    from PIL import Image, ImageOps
+
+    def picture(file):
+        crop = dataset_look.framing.parse(file["crop"], "the face")
+        path = media.resolve(file["file"])
+        if file["kind"] == "video":
+            at = dataset_write.still_time(file, dataset.facts(dataset_root(), held["id"]).get(file["id"]))
+            return dataset_look.frame_at(path, at if at is not None else dataset_look.window(file)[0], crop)
+        with Image.open(path) as opened:
+            return dataset_look.framing.pil(ImageOps.exif_transpose(opened), crop).convert("RGB")
+
+    out = {}
+    for subject in subjects:
+        file = next((file for file in held["files"] if file["id"] == subject["face"] and file["id"] != besides), None)
+        try:
+            if file is not None:
+                out[subject["id"]] = picture(file)
+        except (media.MediaError, ValueError, OSError):
+            continue
+    return out
+
+
+def _look(body, held_open=None):
+    """One file looked at, or only its still where the rest of what was seen
+    still holds -> `{facts}`, kept already."""
+    root = dataset_root()
+    held, file = _find(body)
+    if file["kind"] == "audio":
+        raise ValueError("a recording has nothing to look at")
+    ask = _asker(body, held_open)
+    who = dataset.who_in(held, file) if held["teaches"] == "people" else []
+    subjects = [one for one in held["subjects"] if one["id"] in who]
+    path, stamp = media.resolve(file["file"]), _stamp(file["file"])
+    before = dataset.facts(root, held["id"]).get(file["id"])
+    at = (file["still"] or {}).get("at")
+    if body.get("again") is not True and file["kind"] == "video" and at is not None and dataset_look.fresh(before, file, stamp):
+        found = dataset_look.look_at_still(file, path, before, at, ask, subjects)
+    else:
+        video = body.get("backend") == "remote" and file["kind"] == "video" and stagehand.sees_video(
+            refine_remote.converse, body["model"], held_open)
+        notes = [note["text"].strip() for note in held["notes"] if (note["on"] or {}).get("file") == file["id"] and note["text"].strip()]
+        found = dataset_look.look(file, path, stamp, ask, subjects, _faces(held, subjects, file["id"]), notes, video, body["model"])
+        # A still chosen by hand stands, and the model's choice was another one.
+        chosen = file["still"] and file["still"]["by"] == "hand" and file["still"]["at"]
+        start, end = dataset_look.window(file, (found["of"].get("seconds")))
+        if chosen and start <= chosen < max(end, (file["trim"] or {}).get("end") or end) and chosen != found["still"]["at"]:
+            found = dataset_look.look_at_still(file, path, found, chosen, ask, subjects)
+        if before and before.get("heard"):
+            found["heard"] = before["heard"]
+    return {"facts": dataset.keep_facts(root, held["id"], file["id"], found)}
+
+
+def _write(body, held_open=None):
+    """One caption -> `{caption}`, for the browser to put in the document."""
+    held, file = _find(body)
+    model = body.get("for")
+    if model not in held["models"] or file["kind"] not in dataset.MODEL_TABLE[model]["takes"]:
+        raise ValueError("this file has no caption for that model")
+    facts = dataset.facts(dataset_root(), held["id"]).get(file["id"])
+    if not dataset_look.fresh(facts, file, _stamp(file["file"])):
+        raise ValueError("the file has to be looked at first")
+    if file["kind"] == "video" and not dataset_write.takes_sound(model) \
+            and dataset_write.still_time(file, facts) != (facts.get("still") or {}).get("at"):
+        raise ValueError("the still has to be looked at first")
+    asked = " ".join(str(body.get("asked") or "").split())[:2000]
+    return {"caption": dataset_write.write(held, file, model, facts, _asker(body, held_open), asked)}
+
+
+_WORK = {"look": _look, "write": _write}
+
+
+def _job(work):
+    def run(body):
+        try:
+            return work(body)
+        except (refine.RefineError, ValueError, OSError) as problem:
+            raise jobs.JobError(str(problem)) from problem
+    return run
+
+
+for _kind, _run in _WORK.items():
+    jobs.register(f"dataset_{_kind}", _job(_run))
+
+
+async def _begin(kind, request):
+    """Start one request of a run -> its id; the answer follows on the socket."""
+    body = await _body(request)
+    remote = body.get("backend") == "remote"
+    refused = stagehand.refusal("remote" if remote else "local", body.get("model"))
+    if refused or not body.get("id") or not body.get("file"):
+        return web.json_response({"error": refused or "expected a set and a file"}, status=400)
+    if not remote:
+        try:
+            return web.json_response({"prompt_id": await jobs.submit(f"dataset_{kind}", body, body.get("client_id"))})
+        except jobs.JobError as problem:
+            return web.json_response({"error": str(problem)}, status=500)
+    run, held = str(body.get("run") or ""), refine_remote.Held()
+    _running[run] = held
+
+    def work():
+        try:
+            return _WORK[kind](body, held)
+        except refine.RefineError:
+            if held.closed:
+                return {"stopped": True}
+            raise
+        finally:
+            if _running.get(run) is held:
+                del _running[run]
+
+    return web.json_response({"answer_id": jobs.answer_later(work, body.get("client_id"), (refine.RefineError, ValueError, OSError))})
+
+
+@PromptServer.instance.routes.post("/continuity/dataset/look")
+@same_origin
+async def look(request):
+    """`{id, file, again, run, backend, model, …}` -> an id, then `{facts}`.
+    With `again` the whole file is looked at, else only what is not known."""
+    return await _begin("look", request)
+
+
+@PromptServer.instance.routes.post("/continuity/dataset/write")
+@same_origin
+async def write(request):
+    """`{id, file, for, asked, run, backend, model, …}` -> an id, then
+    `{caption}`. `for` is the model it is for, `model` the one that writes."""
+    return await _begin("write", request)
+
+
+@PromptServer.instance.routes.post("/continuity/dataset/stop")
+@same_origin
+async def stop(request):
+    """`{run}` -> `{stopped}`: whether a request of that run was out."""
+    held = _running.get(str((await _body(request)).get("run") or ""))
+    if held is not None:
+        await asyncio.get_running_loop().run_in_executor(None, held.close)
+    return web.json_response({"stopped": held is not None})

@@ -30,6 +30,7 @@ node tests/browser/test-stagehand-window.cjs
 node tests/browser/test-library-pills.cjs
 node tests/browser/test-library-window.cjs
 node tests/browser/test-dataset-bench.cjs
+node tests/browser/test-dataset-captions.cjs
 ```
 
 On other operating systems, the same scripts work with the equivalent environment
@@ -61,6 +62,10 @@ scripts do not launch ComfyUI, touch a user browser profile, or modify project d
   files, naming people, typing captions with chips in them, undo and redo, fifty
   files over a reload, two tabs on one set, a save that fails, and closing with a
   change still unsaved. Set `SHOTS` to a folder to keep screenshots.
+- **Dataset captions:** the same bench and store with a scripted model behind the
+  real caption writer and checks. Ten files captioned for three models in one
+  press, stale captions, typing during a run, stopping and going on, stills, and
+  shorter captions. Both share `dataset-pages.cjs`.
 - **Style strip:** actual category methods, DOM helpers, atlas categories and CSS;
   wheel directions/units/modifiers, scroll limits, keyboard navigation, focus,
   filtering, listener stability, RTL and grid-scroll isolation. Catalogue loading

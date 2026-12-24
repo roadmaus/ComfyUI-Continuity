@@ -1,0 +1,231 @@
+// Captioning: which files are looked at, which captions are written, and one
+// request after another until it is done or stopped.
+//
+// **The browser drives.** It asks for one file at a time and lands each answer
+// before it asks for the next. Stopping is then not asking again, a render can
+// slip in between two files, and "the rest" is the same run once more over what
+// is missing.
+//
+// **Looks first, then the writing.** Looking is the slow half and the writing
+// of every model waits for it, so a run stopped half way has the facts, which
+// are never asked for twice.
+//
+// **Everything stays editable.** What a request was sent about is compared with
+// what is there when it comes back: a caption somebody typed in meanwhile is
+// theirs, and the answer is dropped.
+
+import { datasetCall } from "./api.js";
+import { byId, captioned } from "./datasetdoc.js";
+import { filesWith } from "./datasetchecks.js";
+import { run as runJob, stopPrompt } from "./queue.js";
+import { refineRequest } from "./refine.js";
+import { refinerRequest } from "./stagehand.js";
+import { t } from "./i18n.js";
+
+/** A set larger than `LARGE` is begun with `FIRST`, for the person to look
+ *  through before the rest are written like them. */
+const LARGE = 30, FIRST = 20;
+/** This many failures one after another are not about the files. */
+const GIVE_UP = 3;
+
+const same = (a, b) => JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b ?? {}).sort());
+/** A picture model trains on one still of a clip. */
+const onStills = (model) => !model.takes.includes("audio");
+
+/** What has to be looked at before a file can be captioned: "file", "still",
+ *  or null. The server's `dataset_look.fresh`, for what changed since a save. */
+export function needsLook(bench, file) {
+  if (file.kind === "audio") return null;
+  const facts = bench.facts[file.id];
+  if (!facts?.seen || bench.replaced.has(file.id) || !same(facts.of.trim, file.trim) || !same(facts.of.crop, file.crop)) return "file";
+  const stills = bench.doc.models.some((id) => onStills(bench.model(id)));
+  return file.kind === "video" && stills && file.still && file.still.at !== facts.still?.at ? "still" : null;
+}
+
+/** Files that can be captioned: a recording waits for a model that hears, and
+ *  a file that is gone for its return. */
+const possible = (bench) => bench.doc.files.filter((file) => file.kind !== "audio" && !bench.gone.has(file.id));
+const takenBy = (bench, file) => bench.doc.models.filter((id) => bench.model(id).takes.includes(file.kind));
+
+/** The captions that are missing, as `[file id, model]`. */
+export const missing = (bench) => possible(bench).flatMap((file) =>
+  takenBy(bench, file).filter((model) => !captioned(file, model)).map((model) => [file.id, model]));
+
+/** The captions Stagehand wrote from something that has changed since. */
+export function outdated(bench) {
+  return possible(bench).flatMap((file) => takenBy(bench, file).filter((model) =>
+    file.captions[model]?.by === "stagehand"
+    && (needsLook(bench, file) === "file" || filesWith(bench.checks, "stale", model).has(file.id))).map((model) => [file.id, model]));
+}
+
+/** Some of every frame and kind, so that the first batch shows the whole set. */
+function varied(files, most) {
+  const heaps = new Map();
+  for (const file of files) {
+    const key = `${file.frame} ${file.kind}`;
+    heaps.set(key, [...(heaps.get(key) ?? []), file]);
+  }
+  const out = [];
+  for (let at = 0; out.length < most && out.length < files.length; at += 1) {
+    for (const heap of heaps.values()) {
+      // Spread over the heap: files added together look alike.
+      const next = heap[Math.floor((at * heap.length) / most)];
+      if (next && !out.includes(next) && out.length < most) out.push(next);
+    }
+    if (at >= most) { out.push(...files.filter((file) => !out.includes(file)).slice(0, most - out.length)); }
+  }
+  return out;
+}
+
+export class Run {
+  /**
+   * @param {object} bench
+   * @param {Array<[string, string]>} writes  the captions to write
+   * @param {string[]} [look]  files to look at again whatever is known of them
+   */
+  constructor(bench, writes, { look = [] } = {}) {
+    this.bench = bench;
+    this.doc = bench.doc;
+    this.writes = writes;
+    this.again = new Set(look);
+    this.id = `run/${Math.random().toString(36).slice(2)}`;
+    this.stopped = false;
+    this.failed = 0;     // one after another
+    this.wrote = 0;
+    this.kept = 0;
+    this.first = false;  // only the first batch of a large set
+    this.says = "";
+    this.at = null;      // the file it is on
+  }
+
+  /** The run for everything that is missing, a first batch where that is much. */
+  static rest(bench) {
+    let writes = missing(bench);
+    const ids = new Set(writes.map(([id]) => id));
+    const begun = bench.doc.files.some((file) => file.approved || Object.values(file.captions).some((caption) => caption.by === "stagehand"));
+    const first = ids.size > LARGE && !begun;
+    if (first) {
+      const some = new Set(varied(bench.doc.files.filter((file) => ids.has(file.id)), FIRST).map((file) => file.id));
+      writes = writes.filter(([id]) => some.has(id));
+    }
+    return Object.assign(new Run(bench, writes), { first });
+  }
+
+  /** The run for files named by the person: their captions are written again,
+   *  by hand or not. */
+  static named(bench, ids, { look = false } = {}) {
+    const files = possible(bench).filter((file) => ids.includes(file.id));
+    return new Run(bench, files.flatMap((file) => takenBy(bench, file).map((model) => [file.id, model])),
+      { look: look ? files.map((file) => file.id) : [] });
+  }
+
+  get live() { return !this.stopped && this.bench.doc === this.doc && this.bench.run === this; }
+
+  async stop() {
+    this.stopped = true;
+    this.say(t("Stopping"));
+    if (this.prompt) await stopPrompt(this.prompt);
+    else await datasetCall("stop", { body: { run: this.id } }).catch(() => {});
+  }
+
+  say(text, file = null) {
+    const before = this.at;
+    this.says = text;
+    this.at = file;
+    this.bench.running(before, file);
+  }
+
+  async go() {
+    const { bench, doc } = this;
+    const files = [...new Set([...this.again, ...this.writes.map(([id]) => id)])];
+    for (const id of files) bench.trouble.delete(id);
+    const looks = files.filter((id) => this.again.has(id) || needsLook(bench, byId(doc.files, id)));
+    this.left = looks.length + this.writes.length;
+    const bad = new Set();
+    for (const [at, id] of looks.entries()) {
+      if (!this.live) break;
+      this.say(t("Looking at {n} of {of}", { n: at + 1, of: looks.length }), id);
+      if (!(await this.look(id, this.again.has(id)))) bad.add(id);
+    }
+    for (const [at, [id, model]] of this.writes.entries()) {
+      if (!this.live) break;
+      this.left = this.writes.length - at;
+      const file = byId(doc.files, id);
+      if (!file || bad.has(id)) continue;
+      this.say(t("Writing {n} of {of}, for {model}", { n: at + 1, of: this.writes.length, model: bench.model(model).label }), id);
+      // The trim or the still may have been changed since the looks.
+      if (needsLook(bench, file) && !(await this.look(id))) { bad.add(id); continue; }
+      if (this.live) await this.write(id, model);
+    }
+    this.at = null;
+    return this;
+  }
+
+  async ask(door, id, more) {
+    const { bench } = this;
+    await bench.save();
+    // The server reads the set off the disk, so what is not on it cannot be
+    // asked about. Why is on the line already.
+    if (bench.unsaved) { this.stopped = true; return null; }
+    this.left -= 1;
+    const { eject, ...model } = refinerRequest();
+    this.prompt = null;
+    try {
+      const answer = await runJob(`/continuity/dataset/${door}`, {
+        ...model, max_tokens: refineRequest().max_tokens, eject: eject && this.left <= 0, run: this.id, id: this.doc.id, file: id, ...more,
+      }, { onQueued: (prompt) => { this.prompt = prompt; if (this.stopped) stopPrompt(prompt); } });
+      if (answer.stopped) { this.stopped = true; return null; }
+      this.failed = 0;
+      return bench.doc === this.doc ? answer : null;
+    } catch (error) {
+      if (error.cancelled) this.stopped = true;
+      if (this.stopped || bench.doc !== this.doc) return null;
+      this.failed += 1;
+      bench.trouble.set(id, error.message);
+      if (this.failed >= GIVE_UP) {
+        this.stopped = true;
+        bench.error = t("Stopped after {n} failures one after another: {why}", { n: this.failed, why: error.message });
+      }
+      bench.landed(id);
+      return null;
+    } finally {
+      this.prompt = null;
+    }
+  }
+
+  async look(id, again = false) {
+    const { bench, doc } = this;
+    const still = JSON.stringify(byId(doc.files, id)?.still ?? null);
+    const answer = await this.ask("look", id, { again });
+    if (!answer) return false;
+    bench.facts[id] = answer.facts;
+    bench.replaced.delete(id);
+    const file = byId(doc.files, id);
+    const chosen = answer.facts.still?.at;
+    if (file && chosen !== undefined && file.still?.at !== chosen && JSON.stringify(file.still ?? null) === still) {
+      this.land((held) => { byId(held.files, id).still = { at: chosen, by: "stagehand" }; });
+    }
+    bench.landed(id);
+    return true;
+  }
+
+  async write(id, model) {
+    const { bench, doc } = this;
+    const now = () => JSON.stringify(byId(doc.files, id)?.captions[model] ?? null);
+    const before = now();
+    const answer = await this.ask("write", id, { for: model });
+    if (!answer || !byId(doc.files, id)) return;
+    if (now() !== before) {
+      this.kept += 1;
+      bench.trouble.set(id, t("Kept yours: you changed this caption while it was being written."));
+    } else {
+      this.land((held) => { byId(held.files, id).captions[model] = answer.caption; });
+      this.wrote += 1;
+    }
+    bench.landed(id);
+  }
+
+  land(change) {
+    if (this.bench.history.step(this.doc, change, this.id, { join: true })) this.bench.dirty();
+  }
+}
