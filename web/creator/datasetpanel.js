@@ -7,12 +7,13 @@
 // is where, so the board, when it comes, shows what was said here.
 
 import { el, icon, placeNear, dismissable } from "./dom.js";
-import { viewUrl } from "./api.js";
+import { datasetCall, viewUrl } from "./api.js";
 import { openLoupe } from "./loupe.js";
 import { formatTime, openTrim, trimLabel } from "./trim.js";
 import { addSubject, byId, captioned, captionText, changeSubject, freeWord, partsOf, setWho, shorterFor, whoIn } from "./datasetdoc.js";
 import { says } from "./datasetchecks.js";
 import { captionEditor, leftOut, momentFor, nameOf, thumb } from "./datasetlist.js";
+import { comesTo } from "./datasetexport.js";
 import { Run } from "./datasetrun.js";
 import { t } from "./i18n.js";
 
@@ -29,6 +30,8 @@ export class FilePanel {
     this.editors = [];
     this.flags = el("div", { class: "mmc-ds-found" });
     this.doing = el("div", { class: "mmc-ds-doing" });
+    this.comes = el("p", { class: "mmc-ds-help" });
+    this.asked = 0;
   }
 
   render() {
@@ -43,6 +46,25 @@ export class FilePanel {
       ? [el("p", { class: "mmc-ds-none", text: t("Pick a file to see what is known about it.") })]
       : files.length === 1 ? this.one(files[0]) : this.several(files)).filter(Boolean));
     this.root.scrollTop = top;
+    this.measure();
+  }
+
+  /** What an export will make of the selected file: the server's to say, off
+   *  the set as it is saved. A save that is still due asks for it when done. */
+  async measure() {
+    const { bench } = this;
+    const { doc } = bench;
+    const files = this.chosen();
+    const turn = this.asked += 1;
+    if (files.length !== 1 || bench.side !== "file" || leftOut(files[0], bench.model()) || bench.gone.has(files[0].id)) { this.comes.textContent = ""; return; }
+    // The line of another file or model must not stand while this one is read.
+    const about = `${files[0].id}/${doc.shown}`;
+    if (this.comesOf !== about) this.comes.textContent = "";
+    this.comesOf = about;
+    if (bench.unsaved) return;
+    const answer = await datasetCall("plan", { body: { id: doc.id, for: doc.shown, file: files[0].id } }).catch(() => null);
+    if (turn !== this.asked) return;
+    this.comes.textContent = answer?.rows[0] ? t("In the export: {what}", { what: comesTo(answer.rows[0]) }) : "";
   }
 
   /** The caption changed under another hand, or this one: say what it now reads. */
@@ -151,7 +173,7 @@ export class FilePanel {
         }),
         el("span", { text: t("Good example") }),
       ]),
-      out ? null : this.section(t("What training reads"), this.reads),
+      out ? null : this.section(t("What training reads"), [this.reads, this.comes]),
       this.remove([file]),
     ];
   }

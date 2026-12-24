@@ -7,6 +7,7 @@
 //   - `datasetpanel.js`  the selected file
 //   - `datasetsetup.js`  the set: what it teaches, who is in it, its rules
 //   - `datasetrun.js`    looking and captioning, one request after another
+//   - `datasetexport.js` the folder for the trainer
 //   - `datasetchecks.js` what the server's checks say, in words
 //
 // It belongs to no piece. A set outlives any one film, so it is opened from the
@@ -25,6 +26,7 @@ import { addFiles, blank, byId, captioned, History, removeFiles, typeCaption, wh
 import { about } from "./datasetchecks.js";
 import { leftOut, ListView, thumb } from "./datasetlist.js";
 import { FilePanel } from "./datasetpanel.js";
+import { ExportPanel } from "./datasetexport.js";
 import { missing, outdated, Run } from "./datasetrun.js";
 import { SetPanel, TEACHES } from "./datasetsetup.js";
 import { t } from "./i18n.js";
@@ -71,7 +73,7 @@ class Dataset {
     this.run = null;
     this.offer = [];           // files just added, to be captioned if asked
     this.notice = null;
-    this.side = "file";        // which panel is beside the list: "file" or "set"
+    this.side = "file";        // which panel is beside the list: "file", "set" or "export"
     this.chosen = new Set();
     this.anchor = null;        // where a shift-click's run starts
     this.filter = "all";
@@ -108,6 +110,7 @@ class Dataset {
     this.list = new ListView(this);
     this.panel = new FilePanel(this);
     this.setup = new SetPanel(this);
+    this.exporter = new ExportPanel(this);
     this.pills = el("div", { class: "mmc-ds-filters" });
     this.main = el("div", { class: "mmc-ds-main" }, [this.pills, this.list.root]);
     this.unmount = mountOverlay(this.overlay, () => this.close());
@@ -231,6 +234,7 @@ class Dataset {
     this.trouble = new Map();
     this.offer = [];
     this.notice = null;
+    this.exporter.forget();
     this.history = new History();
     this.chosen = new Set(doc.files.length ? [doc.files[0].id] : []);
     this.anchor = doc.files[0]?.id ?? null;
@@ -383,6 +387,8 @@ class Dataset {
     this.list.flags();
     this.panel.paintFlags();
     this.setup.paintChecks();
+    this.panel.measure();
+    if (this.side === "export") { this.exporter.paint(); this.exporter.refresh(); }
     this.paintBar();
     this.pills.replaceChildren(...this.filters());
   }
@@ -577,8 +583,8 @@ class Dataset {
     const still = (files) => files?.map((file) => byId(this.doc.files, file.id)).filter(Boolean) ?? [];
     if (this.filter === "none") this.bare = still(this.bare);
     if (this.filter === "look") this.odd = still(this.odd);
-    const aside = this.side === "set" ? this.setup : this.panel;
-    if (!this.doc.files.length && this.side !== "set") {
+    const aside = { set: this.setup, export: this.exporter }[this.side] ?? this.panel;
+    if (!this.doc.files.length && this.side === "file") {
       this.room.replaceChildren(el("div", { class: "mmc-ds-start" }, [
         el("p", { text: this.hears()
           ? t("Add the pictures, clips and recordings to train on. Each gets a caption here.")
@@ -691,6 +697,10 @@ class Dataset {
         class: "mmc-ds-small", "aria-pressed": this.side === "set", title: t("What it teaches, who is in it, and what every caption says"),
         onclick: () => this.showSide(this.side === "set" ? "file" : "set"),
       }, [icon("sliders", 13), el("span", { text: t("The set") })]),
+      el("button", {
+        class: "mmc-ds-small", "aria-pressed": this.side === "export", title: t("Write the folder a trainer reads"),
+        onclick: () => this.showSide(this.side === "export" ? "file" : "export"),
+      }, [icon("download", 13), el("span", { text: t("Export") })]),
       this.jobs, shut);
   }
 

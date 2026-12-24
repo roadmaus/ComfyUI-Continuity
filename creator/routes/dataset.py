@@ -20,12 +20,13 @@ import base64
 import functools
 import io
 import os
+import time
 
 from aiohttp import web
 
 from server import PromptServer
 
-from .. import dataset, dataset_checks, dataset_look, dataset_write, jobs, media, refine_local, refine_remote, stagehand
+from .. import dataset, dataset_checks, dataset_export, dataset_look, dataset_write, jobs, media, outputs, refine_local, refine_remote, stagehand
 from ..families import refine
 from ..guard import same_origin
 
@@ -253,6 +254,45 @@ def _write(body, held_open=None):
 _WORK = {"look": _look, "write": _write}
 
 
+# ---- the export --------------------------------------------------------------
+
+
+# (stamp, kind) -> what a source was measured as. The plan is asked for after
+# every change to a set, and opening three hundred clips each time would be felt.
+_measured = {}
+
+
+def _measure(file):
+    key = (*media.stamp(file["file"]), file["kind"])
+    if key not in _measured:
+        if len(_measured) > 5000:
+            _measured.clear()
+        _measured[key] = dataset_export.measure(media.resolve(file["file"]), file["kind"])
+    return _measured[key]
+
+
+def _plan(body):
+    held = dataset.load(dataset_root(), body.get("id"))
+    facts = dataset.facts(dataset_root(), held["id"])
+    return {"rev": held["rev"], "rows": dataset_export.plan(held, facts, body.get("for"), _measure, body.get("file"))}
+
+
+def _export(body):
+    """The folder -> `{path, folder, files, counts}`. What the checks call a stop
+    is refused here too: a tab may be older than the set."""
+    import folder_paths
+
+    held = dataset.load(dataset_root(), body.get("id"))
+    model, state = body.get("for"), _state(held)
+    stops = sorted({row["check"].replace("_", " ") for row in state["checks"] if row["stop"] and row.get("model") in (None, model)})
+    if stops:
+        raise ValueError(f"the set cannot be exported yet: {', '.join(stops)}")
+    root = os.path.join(folder_paths.get_output_directory(), *outputs.DATASETS.split("/"))
+    done = dataset_export.write(held, state["facts"], model, root, _measure, lambda name: media.resolve(name), jobs.progress(),
+                                time.strftime("%Y-%m-%d %H:%M"))
+    return {**done, "folder": f"{outputs.DATASETS}/{done['folder']}"}
+
+
 def _job(work):
     def run(body):
         try:
@@ -262,6 +302,7 @@ def _job(work):
     return run
 
 
+jobs.register("dataset_export", _job(_export))
 for _kind, _run in _WORK.items():
     jobs.register(f"dataset_{_kind}", _job(_run))
 
@@ -319,3 +360,25 @@ async def stop(request):
     if held is not None:
         await asyncio.get_running_loop().run_in_executor(None, held.close)
     return web.json_response({"stopped": held is not None})
+
+
+@PromptServer.instance.routes.post("/continuity/dataset/plan")
+@same_origin
+async def plan(request):
+    """`{id, for, file?}` -> `{rev, rows}`: what an export for a model would
+    write, for the whole set or for one file."""
+    body = await _body(request)
+    return await _answer(_plan, body)
+
+
+@PromptServer.instance.routes.post("/continuity/dataset/export")
+@same_origin
+async def export(request):
+    """`{id, for}` -> a prompt id, then `{path, folder, files, counts}`."""
+    body = await _body(request)
+    if not body.get("id") or body.get("for") not in dataset.MODELS:
+        return web.json_response({"error": "expected a set and a model"}, status=400)
+    try:
+        return web.json_response({"prompt_id": await jobs.submit("dataset_export", body, body.get("client_id"))})
+    except jobs.JobError as problem:
+        return web.json_response({"error": str(problem)}, status=500)

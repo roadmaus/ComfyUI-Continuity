@@ -49,6 +49,8 @@ TEACHES = ("people", "style", "action", "everything")
 TRAININGS = ("lora", "full")
 TRAINERS = ("fizgig", "ai-toolkit")
 LENGTHS = ("one", "two", "three")
+# How large clips are exported, in megapixels.
+SIZES = ("0.25", "0.5", "full")
 KINDS = ("image", "video", "audio")
 # The models a set can be captioned for, and which kinds of file each trains on.
 # Served to the bench with every answer, which knows none of them by name: a new
@@ -272,6 +274,7 @@ def clean(given):
             "teaches": _one_of(given.get("teaches"), TEACHES, "people"),
             "training": _one_of(given.get("training"), TRAININGS, "lora"),
             "trainer": _one_of(given.get("trainer"), TRAINERS, "fizgig"),
+            "size": _one_of(given.get("size"), SIZES, "0.25"),
             "models": models, "shown": _one_of(given.get("shown"), models, models[0]),
             # On for the picture models and off for H3, where it would leave
             # every clip out of the training (spec, §12.5).

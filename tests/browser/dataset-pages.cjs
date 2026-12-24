@@ -18,7 +18,7 @@ const STORE = `
 import json, sys, tempfile
 sys.path.insert(0, "tests")
 import layout
-pkg = layout.load("prompting", "crop", "dataset", "dataset_look", "dataset_write", "dataset_checks")
+pkg = layout.load("prompting", "crop", "dataset", "dataset_look", "dataset_write", "dataset_checks", "dataset_export")
 dataset, look = pkg.dataset, pkg.dataset_look
 def state(ident):
     facts = dataset.facts(root, ident)
@@ -49,8 +49,13 @@ for line in sys.stdin:
             if door == "look": result = {"facts": dataset.keep_facts(root, given["id"], file["id"], seen(file))}
             else: result = {"caption": pkg.dataset_write.write(held, file, given["for"], dataset.facts(root, given["id"])[file["id"]], scripted(held, file))}
             answer = [200, {"result": result}]
+        elif door == "plan":
+            held = dataset.load(root, given["id"])
+            measured = {"seconds": 8.0, "width": 1280, "height": 720, "plain": ".png", "sound": True, "channels": 2, "rate": 48000}
+            answer = [200, {"rev": held["rev"], "rows": pkg.dataset_export.plan(held, dataset.facts(root, given["id"]), given["for"], lambda file: measured, given.get("file"))}]
         elif door == "stop": answer = [200, {"stopped": True}]
-        else: answer = [200, dataset.remove(root, given["id"])]
+        elif door == "remove": answer = [200, dataset.remove(root, given["id"])]
+        else: answer = [404, {"error": "no such door: " + door}]
     except dataset.Conflict as problem: answer = [409, {"error": str(problem)}]
     except dataset.Missing as problem: answer = [404, {"error": str(problem)}]
     except ValueError as problem: answer = [400, {"error": str(problem)}]

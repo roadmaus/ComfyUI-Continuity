@@ -16,9 +16,10 @@ from . import dataset, dataset_look, dataset_write
 
 # Fizgig refuses a clip under five frames.
 SHORTEST = 5 / 24
+SHORTEST_VOICE = 22 / 24
 SLOWEST = 23.5
 # These are only so for the model that trains on the clip itself.
-_OF_CLIPS = ("too_short", "too_long", "cut", "slow")
+_OF_CLIPS = ("too_short", "too_long", "cut", "slow", "short_voice")
 
 STYLE_WORDS = re.compile(
     r"\b(in the style of|watercolou?rs?|oil painting|gouache|acrylic|ink drawing|line art|pencil sketch|illustrations?|illustrated|"
@@ -90,6 +91,9 @@ def _captions(doc, facts, gone):
             # Typed as the word itself, a trigger would not follow a new one.
             typed = {one["id"] for one in doc["subjects"]
                      if one["word"] and re.search(rf"(?<!\w){re.escape(one['word'])}(?!\w)", text, re.I)}
+            if file["kind"] == "video" and not dataset_write.takes_sound(model) \
+                    and dataset_write.still_time(file, facts.get(file["id"])) is None:
+                flag("no_still", file)
             if (used | typed) - who:
                 flag("stranger", file)
             if who - used - typed:
@@ -103,7 +107,7 @@ def _captions(doc, facts, gone):
             if file["id"] not in gone and dataset_write.stale(doc, file, model, facts.get(file["id"])):
                 flag("stale", file)
         for check, files in found.items():
-            yield _row(check, check == "no_caption", files, model)
+            yield _row(check, check in ("no_caption", "no_still"), files, model)
 
 
 def _files(doc, facts, gone, changed):
@@ -132,6 +136,8 @@ def _files(doc, facts, gone, changed):
                         flag("too_short", file)
                 elif length > dataset_look.LONGEST + 0.05:
                     flag("too_long", file)
+        if file["kind"] == "audio" and trained and file["trim"] and file["trim"]["end"] - file["trim"]["start"] < SHORTEST_VOICE - 0.01:
+            flag("short_voice", file)
         if not held:
             continue
         # Called good, or written by hand: somebody has looked.
@@ -147,7 +153,7 @@ def _files(doc, facts, gone, changed):
             if pictures and still.get("blurred") and (file["still"] or {}).get("by") != "hand" and dataset_write.still_time(file, held) == still.get("at"):
                 flag("blurred", file)
     for check, files in found.items():
-        yield _row(check, check in ("gone", "too_short"), files, "h3" if check in _OF_CLIPS else None)
+        yield _row(check, check in ("gone", "too_short", "short_voice"), files, "h3" if check in _OF_CLIPS else None)
     if trained and doc["trainer"] == "fizgig" and doc["training"] == "lora" and doc["isolation"]["h3"]:
         left = [file["id"] for file in doc["files"] if file["kind"] != "image"]
         if left:
@@ -160,6 +166,6 @@ def run(doc, facts, gone=(), changed=()):
     return sorted(rows, key=lambda row: not row["stop"])
 
 
-CHECKS = ("no_word", "same_word", "gone", "too_short", "no_caption", "word_qr", "word_real", "word_shape", "near_words",
+CHECKS = ("no_word", "same_word", "gone", "too_short", "short_voice", "no_caption", "no_still", "word_qr", "word_real", "word_shape", "near_words",
           "look_again", "too_long", "unsure", "cut", "slow", "blurred", "isolation", "stranger", "not_named", "style_words",
           "other_words", "moving_words", "stale")

@@ -20,7 +20,15 @@ train on pictures, a clip is stood for by its best still, and you can pick anoth
 teaches, who is in it, a rule for each part of the caption, and how it will be trained. When a rule or a file changes,
 only the captions it touches are offered for rewriting. Tick the best captions as good examples and the rest are written
 like them. The bench also points out what would spoil a training, such as a missing caption, a clip that is too short, two
-people with one trigger word or a blurred still. Recordings are captioned by hand for now, and a set cannot be exported yet.
+people with one trigger word or a blurred still. Recordings are captioned by hand for now.
+
+**A training set becomes a folder your trainer can read.** **Export** on the Dataset bench writes it for Fizgig or
+ai-toolkit, one model at a time, to `output/continuity/datasets`. For MiniMax H3 every clip is converted to what training
+accepts: 24 frames a second, a length and a size it takes, the sound cut to match. For Krea 2 and MOSS-Image each clip
+becomes its still. People get a folder each, every file has its caption beside it, and a READ ME.txt lists the steps for the
+trainer. Before anything is written the panel shows what will be in the folder and what still stands in the way, and the
+file panel says what a file will come to. Your own files are only copied, an earlier export is kept, and exports do not show
+up in the gallery.
 
 **You can watch a splat being built.** The Splats stage used to show one small, still picture that changed every few
 hundred steps. Now it shows the splat itself, turning slowly and yours to drag at any time. In a scene, your photographs

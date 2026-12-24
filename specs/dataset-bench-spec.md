@@ -1,7 +1,7 @@
 # Continuity: the Dataset bench
 
-Status: phases 1 and 2 of §15 are built; phase 2 still needs its check by hand (§14). The rest is not
-started. Written 2026-12-24 on
+Status: phases 1 to 3 of §15 are built; phases 2 and 3 still need their checks by hand (§14). The rest is
+not started. Written 2026-12-24 on
 `claude/fervent-einstein-xlf5nr`, on `main` at `2f10267`.
 Mockup: https://claude.ai/artifact/JbdvDZMVBtseEwPKQ34S7A (private to its owner; this
 spec stands without it. Where the two differ, this file wins).
@@ -139,6 +139,7 @@ the server writes facts as each look ends, so a closed tab never loses one.
   "teaches": "people",             // people | style | action | everything
   "training": "lora",              // lora | full
   "trainer": "fizgig",             // fizgig | ai-toolkit
+  "size": "0.25",                  // how large clips are exported: 0.25 | 0.5 (megapixels) | full
   "models": ["h3", "krea2", "moss"],  // which get captions; at least one
   "shown": "h3",                   // the model the views show
   "isolation": {"krea2": true, "moss": true, "h3": false},
@@ -207,6 +208,7 @@ New modules in `creator/`, each importable without ComfyUI where it can be (`tes
 
 In `web/creator/`: `dataset.js` (the window), `datasetdoc.js` (the document and undo), `datasetlist.js`,
 `datasetpanel.js` (the file panel), `datasetsetup.js` (the set panel), `datasetrun.js` (a run),
+`datasetexport.js` (the export panel),
 `datasetchecks.js` (the words for a check).
 
 Prompts are files in `creator/prompts/dataset/`: `look.txt`, `listen.txt`, `write.txt`,
@@ -225,7 +227,8 @@ Routes, all with `@same_origin` on writes, registered from `__init__.py` like th
 | `POST …/hear` | one file → `facts.heard` | job |
 | `POST …/write` | one file, one model → parts | job or later |
 | `POST …/stop` | closes the connection of a run's request to a server | now |
-| `POST …/export` | the folder | job |
+| `POST …/plan` | what an export for one model would write, for the set or one file: name, folder, size, frames, and what stands in the way | now |
+| `POST …/export` | the folder; refused while a check is a stop | job |
 | `GET …/listener` | whether the listener's files are there, and where to get them | now |
 
 "Job or later" is `routes/cast.py`'s bargain: a model in ComfyUI is `jobs.submit`, a server's is
@@ -558,7 +561,11 @@ Stops:
 - a file that would be exported has no caption
 - a source file is gone
 - two subjects share a trigger word, or one is empty in a people set
-- H3 and Fizgig: a clip shorter than 5 frames, or a voice shorter than 0.917 s
+- H3 and Fizgig: a clip shorter than 5 frames
+- H3: a voice shorter than 0.917 s
+- Krea 2 or MOSS: a captioned clip with no still chosen
+- found when the files are measured, and shown with the checks in the export panel: a source that cannot be read, or
+  is under 32 pixels on one side
 
 Warnings:
 - a trigger in a caption of a file that person is not in, or missing where they are
@@ -663,7 +670,8 @@ known good list.
 
 ## 13. Export
 
-*Export* opens a sheet: model, trainer, what will be written, the checks, *Write the folder*.
+*Export* opens a panel beside the list, like *The set*: model, trainer, size of the clips, what stands in the way, what
+will be written, *Write the folder*. What it lists comes from the same code that writes the files (`plan`).
 
 To `output/continuity/datasets/<set>/<model>/`, with `DATASETS = "continuity/datasets"` in
 `outputs.py`, and that folder left out of `assets.scan` so the gallery does not fill with copies. (The
@@ -713,6 +721,19 @@ and `name_or_path` is left out.
 subject*, the *Several captions per picture* tick when it was used, *Check a trigger word* for MOSS and H3,
 and the word to prompt the finished LoRA with (`zwxemwoman`).
 
+Settled while building it:
+
+- **Two files in a folder never share a stem**, whatever their extensions: `a.mp4` and `a.png` would both be captioned
+  by `a.txt`. The second is `a-2`.
+- **A source whose own name ends in `_mute`** gets another ending for Fizgig, which would train it without its sound.
+- **A clip is counted after it is written**, and written again at the next shorter legal length when the source held
+  fewer frames than its header said.
+- **H3's three fields have one `[Shot 1]`.** A caption's prose cannot be divided at a cut by code, so there is no
+  `[Shot 2]`; a cut inside a clip stays a warning (§11). The language of a line is the one in what is heard, and
+  English where nothing says.
+- **A voice that is digital silence** is only found when it is written. The export stops and names the file.
+- An export that is cancelled or fails leaves the earlier one as it was.
+
 ## 14. Tests
 
 Follow the suites that are there; `pytest` runs all of them in under a minute, so no model runs in one.
@@ -723,6 +744,7 @@ Follow the suites that are there; `pytest` runs all of them in under a minute, s
 | `test_dataset_look.py` | the request that is built, replies read, bad JSON, still candidates on a made clip with one sharp frame |
 | `test_dataset_write.py` | the request for each model and kind of set, the retry, staleness: a rule or a note makes a caption stale; a trigger word, a class or a *Good example* does not |
 | `test_dataset_export.py` | made clips at 25, 30 and variable rates, portrait, 3 s and 9 s: probe the result for 24 fps, a legal frame count, multiples of 32 and sound length; `_mute`; group pictures; the config text |
+| `test_dataset_export_panel.py` | the panel mounted in node: what shuts the button, late answers, Stop |
 | `test_hear.py` | the three answers into one record, times shifted by the trim, missing files listed |
 | the routes, in `test_dataset.py` | refusals, both ways of answering, stopping |
 | `browser/test-dataset-captions.cjs` | a run over 10 files, stopping, typing during a run, stale captions, stills, shorter captions; a scripted model |

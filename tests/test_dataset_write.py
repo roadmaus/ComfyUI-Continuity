@@ -152,6 +152,8 @@ CASES = {
     "gone": (doc, {"gone": ["f1"]}),
     "look_again": (doc, {"facts": {"f1": FACTS}, "changed": ["f1"]}),
     "too_short": (document(files=[file("f1", trim={"start": 1, "end": 1.1})]), {}),
+    "short_voice": (document(files=[file("f1", kind="audio", trim={"start": 1, "end": 1.5})]), {}),
+    "no_still": (document(files=[written("{s1} waves")]), {}),
     "too_long": (document(files=[file("f1", trim={"start": 1, "end": 9})]), {}),
     "unsure": (doc, {"facts": {"f1": {**FACTS, "seen": {**SEEN, "unsure": ["which is Mara"]}}}}),
     "cut": (doc, {"facts": {"f1": {**FACTS, "seen": {**SEEN, "cuts": [2.0]}}}}),

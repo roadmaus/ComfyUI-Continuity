@@ -55,6 +55,11 @@ SPLATS = "continuity/splats"
 # itself, so this too is a directory and not a prefix.
 FORGE = "continuity/forge"
 
+# And the Dataset bench's exports (`dataset_export.py`): a folder for each set,
+# made of copies for a trainer to read. The gallery's walk leaves this one out,
+# or every picture of a set would be in it twice.
+DATASETS = "continuity/datasets"
+
 # What the two shelves held before there was a second family: one folder each,
 # with H3's name on the files in both. Kept because `settings.py` has to be able
 # to recognise them — a machine that never typed a folder is on these, and

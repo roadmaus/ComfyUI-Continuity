@@ -194,6 +194,9 @@ export const css = `
 .mmc-ds-check { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; font-size: calc(12.5px * var(--mmc-type)); line-height: 1.5; color: var(--mmc-text); }
 .mmc-ds-check.stop { color: var(--mmc-bad); }
 .mmc-ds-check button { padding: 0; border: 0; background: none; cursor: pointer; font: inherit; color: var(--mmc-dim); text-decoration: underline; }
+.mmc-ds-folder { display: flex; justify-content: space-between; gap: 10px; font-size: calc(12.5px * var(--mmc-type)); color: var(--mmc-dim); }
+.mmc-ds-bar { width: 100%; height: 6px; accent-color: var(--mmc-accent); }
+.mmc-ds-part > .mmc-add { align-self: flex-start; }
 .mmc-ds-jobs { display: flex; gap: 8px; }
 .mmc-ds-jobs:empty { display: none; }
 .mmc-ds-go { white-space: nowrap; }

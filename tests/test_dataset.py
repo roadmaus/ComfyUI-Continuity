@@ -195,7 +195,7 @@ else:
     check("a set that cannot be kept is a 400", ask("save", {"set": caption([["mood", "sad"]])})[0], 400)
     check("no body is a 400", ask("save")[0], 400)
     check("the list is served", [row["id"] for row in ask("list")[1]["sets"]], ["mara-and-teo"])
-    for door in ("save", "remove", "look", "write", "stop"):
+    for door in ("save", "remove", "look", "write", "stop", "plan", "export"):
         check(f"{door} from another site is refused",
               ask(door, {"id": "mara-and-teo"}, headers={"Content-Type": "text/plain", "Host": "x"})[0], 415)
 
@@ -244,6 +244,32 @@ else:
     route.dataset_look.look = lambda *args: (_ for _ in ()).throw(pkg.prompting.RefineError("closed"))
     check("which is no failure", later.pop()(), {"stopped": True})
     check("and nothing is left to stop", ask("stop", {"run": "r1"})[1], {"stopped": False})
+
+    # ---- the export
+    target = tempfile.mkdtemp(prefix="dataset-out-")
+    folders.get_output_directory = lambda: target
+    jobs.progress = lambda: (lambda share: None)
+    measured, written = [], []
+    route.dataset_export.measure = lambda path, kind: (measured.append(path), {"seconds": 8.0, "width": 640, "height": 360, "sound": True, "channels": 2})[1]
+    route.dataset_export._write_one = lambda path, where, row, file: (written.append(path), open(where, "wb").close())
+    status, answer = ask("plan", {"id": "mara-and-teo", "for": "h3", "file": "f1"})
+    check("one file's line is planned", (status, [(row["file"], row["frames"], row["width"]) for row in answer["rows"]]), (200, [("f1", 107, 640)]))
+    ask("plan", {"id": "mara-and-teo", "for": "h3", "file": "f1"})
+    check("and measured once", len(measured), 1)
+    check("a model the set is not for is a 400", ask("plan", {"id": "mara-and-teo", "for": "flux"})[0], 400)
+    check("an export is a job", (ask("export", {"id": "mara-and-teo", "for": "h3", "file": ""})[1], queued[-1][0]), ({"prompt_id": "prompt-1"}, "dataset_export"))
+    check("one for no model is a 400", ask("export", {"id": "mara-and-teo"})[0], 400)
+    try:
+        route._export({"id": "mara-and-teo", "for": "h3"})
+        FAILURES.append("a set with a stop was exported")
+    except ValueError as problem:
+        check("what stops it is said, and nothing is written", ("gone" in str(problem), written, os.listdir(target)), (True, [], []))
+    now = dataset.load(route.dataset_root(), "mara-and-teo")
+    now["files"] = [{**one, "captions": {"h3": {"parts": [["who", "{s1} waits."]], "by": "hand"}}} for one in now["files"][4:7]]
+    ask("save", {"set": now})
+    done = route._export({"id": "mara-and-teo", "for": "h3"})
+    check("a set in order is written", (done["files"], done["folder"], len(written)), (3, "continuity/datasets/mara-and-teo/h3", 3))
+    check("under the output folder", os.path.isfile(os.path.join(target, done["folder"], "READ ME.txt")), True)
 
     check("a set is removed", ask("remove", {"id": "mara-and-teo"}), (200, {"id": "mara-and-teo"}))
     check("and gone from the list", ask("list")[1]["sets"], [])
