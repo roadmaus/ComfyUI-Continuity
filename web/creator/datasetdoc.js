@@ -337,7 +337,7 @@ export function removeSubject(doc, id) {
   const name = byId(doc.subjects, id)?.name ?? "";
   const plain = (parts) => parts.map(([part, text]) => [part, text.replaceAll(`{${id}}`, name)]);
   setWho(doc, doc.files.map((file) => file.id), id, false);
-  doc.frames = doc.frames.filter((frame) => !frame.subjects.includes(id));
+  dropFrames(doc, (frame) => frame.subjects.includes(id));
   doc.subjects = doc.subjects.filter((subject) => subject.id !== id);
   for (const file of doc.files) {
     for (const caption of Object.values(file.captions)) {
@@ -376,8 +376,29 @@ export function frameFor(doc, subjects) {
   return id;
 }
 
+/** Where a file is on the board: its own place is measured from its frame. */
+export function placeOf(doc, file) {
+  const frame = byId(doc.frames, file.frame);
+  return { x: file.x + (frame?.x ?? 0), y: file.y + (frame?.y ?? 0) };
+}
+
+/** Change where things are, and take the notes on them along. */
+function carrying(doc, change) {
+  const where = () => new Map([...doc.frames.map((frame) => [frame.id, { x: frame.x, y: frame.y }]), ...doc.files.map((file) => [file.id, placeOf(doc, file)])]);
+  const before = where();
+  change();
+  if (!doc.notes.length) return;
+  const after = where();
+  for (const note of doc.notes) {
+    const id = note.on?.file ?? note.on?.frame, from = before.get(id), to = after.get(id);
+    if (from && to) { note.x += to.x - from.x; note.y += to.y - from.y; }
+  }
+}
+
 /** Give files the next free places of a frame, or of the board outside them. */
-function settle(doc, files, frameId) {
+function settle(doc, files, frameId) { carrying(doc, () => pack(doc, files, frameId)); }
+
+function pack(doc, files, frameId) {
   const moving = new Set(files.map((file) => file.id));
   const left = frameId ? LEFT : LEFT - GAP - FRAME_W;
   const full = new Set();
@@ -415,6 +436,100 @@ export function setWho(doc, fileIds, subjectId, on) {
 export function moveFiles(doc, fileIds, frameId) {
   settle(doc, doc.files.filter((file) => fileIds.includes(file.id) && file.frame !== frameId), frameId);
 }
+
+// ---- the board ---------------------------------------------------------------
+
+/** Take frames away, and what was noted on them: a note on nothing would be
+ *  one on the whole set. */
+function dropFrames(doc, which) {
+  const gone = new Set(doc.frames.filter(which).map((frame) => frame.id));
+  doc.frames = doc.frames.filter((frame) => !gone.has(frame.id));
+  doc.notes = doc.notes.filter((note) => !gone.has(note.on?.frame));
+}
+
+/** Take one frame away. Its files stay, outside every frame. */
+export function removeFrame(doc, id) {
+  settle(doc, doc.files.filter((file) => file.frame === id), null);
+  dropFrames(doc, (frame) => frame.id === id);
+}
+
+/** The frame at a place on the board, the one on top first. */
+export const frameAt = (doc, x, y) => doc.frames.findLast((frame) => x >= frame.x && y >= frame.y && x < frame.x + frame.w && y < frame.y + frame.h) ?? null;
+
+/** Files dragged by so much. In a set of people the frame a file's middle is
+ *  dropped in says who is in it; in the others there is one frame, which every
+ *  file stays in. `size(file)` is how large it is drawn. */
+export function dragFiles(doc, fileIds, dx, dy, size = (file) => ({ w: file.w, h: file.w })) {
+  carrying(doc, () => {
+    for (const file of doc.files) {
+      if (!fileIds.includes(file.id)) continue;
+      const at = placeOf(doc, file), { w, h } = size(file);
+      const x = at.x + dx, y = at.y + dy;
+      const frame = doc.teaches === "people" ? frameAt(doc, x + w / 2, y + h / 2) : byId(doc.frames, file.frame);
+      file.frame = frame?.id ?? null;
+      file.x = frame ? Math.max(0, x - frame.x) : x;
+      file.y = frame ? Math.max(0, y - frame.y) : y;
+      if (!frame) continue;
+      frame.w = Math.max(frame.w, file.x + w + LEFT);
+      frame.h = Math.max(frame.h, file.y + h + LEFT);
+    }
+  });
+}
+
+export function dragFrame(doc, id, dx, dy) {
+  carrying(doc, () => { const frame = byId(doc.frames, id); frame.x += dx; frame.y += dy; });
+}
+
+/** A frame is never smaller than what is in it. */
+export function sizeFrame(doc, id, w, h) {
+  const held = doc.files.filter((file) => file.frame === id);
+  Object.assign(byId(doc.frames, id), {
+    w: Math.max(GRID, w, ...held.map((file) => file.x + file.w)), h: Math.max(GRID, h, ...held.map((file) => file.y + file.w)),
+  });
+}
+
+export function sizeFile(doc, id, w) { byId(doc.files, id).w = Math.min(4000, Math.max(80, w)); }
+
+/** Put everything in rows: the files of each frame, the frames beside one
+ *  another, and what is in none of them to their left. */
+export function tidy(doc) {
+  carrying(doc, () => {
+    let right = 0;
+    const rows = (files, left, across) => files.forEach((file, at) =>
+      Object.assign(file, { w: 340, x: left + (at % across) * GRID, y: TOP + Math.floor(at / across) * GRID }));
+    const wide = (n) => Math.max(ACROSS, Math.ceil(Math.sqrt(n * 1.4)));
+    for (const frame of doc.frames) {
+      const files = doc.files.filter((file) => file.frame === frame.id), across = wide(files.length);
+      Object.assign(frame, { x: right, y: 0, w: LEFT + across * GRID + LEFT + 20, h: Math.max(FRAME_H, TOP + Math.ceil(files.length / across) * GRID + LEFT) });
+      rows(files, LEFT, across);
+      right += frame.w + GAP;
+    }
+    const outside = doc.files.filter((file) => !file.frame), across = wide(outside.length);
+    rows(outside, -GAP - across * GRID, across);
+  });
+}
+
+// ---- notes -------------------------------------------------------------------
+
+/** `on` is `{file, area?, at?}`, `{frame}` or null for the whole set. */
+export function addNote(doc, { x, y, text, on = null }) {
+  const id = freshId("n", doc.notes);
+  doc.notes.push({ id, x, y, text, on, state: "waiting", answer: "" });
+  return id;
+}
+
+/** A note that says something else waits again. */
+export function changeNote(doc, id, text) {
+  const note = byId(doc.notes, id);
+  if (note.text !== text) Object.assign(note, { text, state: "waiting", answer: "" });
+}
+
+export function answerNote(doc, id, answer) { Object.assign(byId(doc.notes, id), { state: "done", answer }); }
+
+export function removeNote(doc, id) { doc.notes = doc.notes.filter((note) => note.id !== id); }
+
+/** The notes Stagehand has not answered. */
+export const waiting = (doc) => doc.notes.filter((note) => note.state === "waiting" && note.text.trim());
 
 // ---- files -------------------------------------------------------------------
 

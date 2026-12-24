@@ -223,7 +223,7 @@ def _look(body, held_open=None):
     else:
         video = body.get("backend") == "remote" and file["kind"] == "video" and stagehand.sees_video(
             refine_remote.converse, body["model"], held_open)
-        notes = [note["text"].strip() for note in held["notes"] if (note["on"] or {}).get("file") == file["id"] and note["text"].strip()]
+        notes = [note for note in held["notes"] if (note["on"] or {}).get("file") == file["id"] and note["text"].strip()]
         found = dataset_look.look(file, path, stamp, ask, subjects, _faces(held, subjects, file["id"]), notes, video, body["model"])
         # A still chosen by hand stands, and the model's choice was another one.
         chosen = file["still"] and file["still"]["by"] == "hand" and file["still"]["at"]

@@ -69,12 +69,12 @@ def words(content):
 
 clip = {"file": source, "kind": "video", "trim": {"start": 1.0, "end": 7.5}, "crop": None}
 face = Image.new("RGB", (900, 900))
-facts = look.look(clip, source, (5, 6), ask, PEOPLE, {"s1": face}, ["Not Teo."], video=True, model="qwen")
+facts = look.look(clip, source, (5, 6), ask, PEOPLE, {"s1": face}, [{"text": "Not Teo.", "on": {"file": "f1", "area": [0, 0.7, 0.2, 0.3], "at": 2.0}}], video=True, model="qwen")
 system, content, schema = asked.pop()
 kinds = [part["type"] for part in content]
-check("a server that sees video gets the clip, a face and six stills", (kinds.count("video_url"), kinds.count("image_url")), (1, 7))
+check("a server that sees video gets the clip, a face, six stills and the marked part", (kinds.count("video_url"), kinds.count("image_url")), (1, 8))
 check("who to expect is said by id", "s1 is Mara, a woman; s2 is Teo, a man" in words(content), True)
-check("and so is what the person noted", "Not Teo." in words(content), True)
+check("and so is what the person noted, and where", "About the lower left part of the picture: Not Teo." in words(content), True)
 check("no further than training goes", "The clip, 5.2 s" in words(content), True)
 choices = facts["still"]["choices"]
 check("the stills are in order, one from each sixth", (len(choices), choices == sorted(choices)), (6, True))

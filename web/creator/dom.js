@@ -159,6 +159,8 @@ export const ICONS = {
   // means "back to the graph" in the same window, and one mark cannot be both a
   // way out and a handle.
   grip: `<path d="M5 11l8 8"/><path d="M11 5l8 8"/>`,
+  /** The board's plain pointer. */
+  pointer: `<path d="M5 3.5l14 7-6 2.2-2.4 6.3z"/>`,
   expand: `<path d="M14 4h6v6"/><path d="M20 4l-7 7"/><path d="M10 20H4v-6"/><path d="M4 20l7-7"/>`,
   // The pack writes "remove" as a ✕ in text, and in a row of text that is the
   // right ✕: it sits on the same baseline as the name it takes away. Drawn on a

@@ -180,6 +180,42 @@ export function captionEditor(bench, fileId, which = 0) {
   return { root: box, refresh, insert, focus() { box.focus(); place(text().length); } };
 }
 
+/** What the list can be read for, and the parts of a caption that hold it. */
+export const READS = {
+  who: [["who"], () => t("Who")], does: [["does"], () => t("Doing")], wears: [["wears"], () => t("Wearing")], where: [["where"], () => t("Where")],
+  cam: [["cam"], () => t("Camera")], light: [["light"], () => t("Light")], sound: [["sound", "words"], () => t("Sound")], look: [["look"], () => t("Look")],
+};
+
+// The lit part is painted and not wrapped: a caption being edited stays plain
+// text. A browser that cannot (no Highlight API) is not offered it.
+const LIT = typeof Highlight === "function" && globalThis.CSS?.highlights ? new Highlight() : null;
+if (LIT) CSS.highlights.set("mmc-ds-part", LIT);
+export const canRead = Boolean(LIT);
+
+/** The stretches of a drawn caption that these parts are, as ranges. */
+function stretches(box, parts, wanted) {
+  const out = [];
+  let from = 0;
+  for (const [part, text] of parts) {
+    const to = from + text.length;
+    if (wanted.includes(part) && text) {
+      let at = 0;
+      for (const child of box.childNodes) {
+        const length = child.nodeType === 3 ? child.data.replaceAll(EDGE, "").length : read({ childNodes: [child] }).length;
+        const a = Math.max(from - at, 0), b = Math.min(to - at, length);
+        if (a < b) {
+          const range = document.createRange();
+          if (child.nodeType === 3) { range.setStart(child, a); range.setEnd(child, b); } else { range.selectNodeContents(child); child.classList.add("lit"); }
+          out.push(range);
+        }
+        at += length;
+      }
+    }
+    from = to;
+  }
+  return out;
+}
+
 export class ListView {
   constructor(bench) {
     this.bench = bench;
@@ -195,6 +231,21 @@ export class ListView {
     this.root.replaceChildren(...(files.length ? files.map((file) => this.row(file)) : [this.nothing()]));
     this.root.scrollTop = top;
     this.select();
+    this.light();
+  }
+
+  /** Light up the part the bench is read for, in every caption. */
+  light() {
+    if (!LIT) return;
+    const wanted = READS[this.bench.reading]?.[0];
+    this.root.classList.toggle("reading", Boolean(wanted));
+    LIT.clear();
+    for (const chip of this.root.querySelectorAll(".lit")) chip.classList.remove("lit");
+    if (!wanted) return;
+    const { doc } = this.bench;
+    for (const [id, { said }] of this.rows) {
+      if (said) for (const range of stretches(said, partsOf(byId(doc.files, id), doc.shown), wanted)) LIT.add(range);
+    }
   }
 
   face(file, gone) {
@@ -240,7 +291,7 @@ export class ListView {
         editor ? editor.root : el("p", { class: "mmc-ds-out", text: out }), change, flag,
       ]),
     ]);
-    this.rows.set(file.id, { root, editor, flag, change });
+    this.rows.set(file.id, { root, editor, flag, change, said: editor?.root });
     this.flag(file.id);
     this.change(file.id);
     return root;
@@ -287,12 +338,73 @@ export class ListView {
   }
 
   /** The caption of one file was changed somewhere else. */
-  refresh(fileId) { this.rows.get(fileId)?.editor?.refresh(); this.change(fileId); }
+  refresh(fileId) {
+    this.rows.get(fileId)?.editor?.refresh();
+    this.change(fileId);
+    if (this.bench.reading) this.light();
+  }
+
+  /** Bring files on the screen: the first of them, here. */
+  reveal([id], block = "nearest") { this.rows.get(id)?.root.scrollIntoView({ block }); }
 
   /** Put the caret in a file's caption, scrolled to where it can be read. */
   focus(fileId) {
     const row = this.rows.get(fileId);
     row?.root.scrollIntoView({ block: "nearest" });
     if (row?.editor) row.editor.focus(); else row?.root.focus();
+  }
+}
+
+/** The grid: every file the same width with the first lines of its caption, for
+ *  going through the pictures. The caption is edited in the panel beside it. */
+export class GridView extends ListView {
+  constructor(bench) {
+    super(bench);
+    this.root.classList.add("mmc-ds-grid");
+  }
+
+  row(file) {
+    const { bench } = this;
+    const out = leftOut(file, bench.model());
+    const said = el("p", { class: out ? "mmc-ds-out" : "mmc-ds-said", text: out });
+    const flag = el("p", { class: "mmc-ds-flag" });
+    const root = el("div", {
+      class: "mmc-ds-cell", role: "listitem", tabindex: "-1", "data-file": file.id, title: nameOf(file),
+      onclick: (event) => bench.pick(file.id, { run: event.shiftKey, more: event.ctrlKey || event.metaKey }),
+    }, [this.face(file, bench.gone.has(file.id)), said, flag]);
+    this.rows.set(file.id, { root, flag, said: out ? null : said });
+    this.flag(file.id);
+    this.words(file.id);
+    return root;
+  }
+
+  words(fileId) {
+    const row = this.rows.get(fileId);
+    if (!row?.said) return;
+    const { doc } = this.bench, file = byId(doc.files, fileId);
+    const text = rawText(partsOf(file, doc.shown));
+    row.said.replaceChildren(...(text ? pieces(text, doc.subjects).map((piece) => (piece.subject
+      ? el("span", { class: "mmc-ds-chip", "data-subject": piece.subject.id, text: piece.subject.name }) : document.createTextNode(piece.text)))
+      : [el("span", { class: "mmc-ds-help", text: t("No caption yet") })]));
+    row.root.classList.toggle("news", Boolean(file.captions[doc.shown]?.was));
+  }
+
+  refresh(fileId) {
+    this.words(fileId);
+    if (this.bench.reading) this.light();
+  }
+
+  /** Select a file and go on in its caption, which is in the panel. */
+  focus(fileId) {
+    this.bench.pick(fileId);
+    this.reveal([fileId]);
+    this.bench.panel.editor?.focus();
+  }
+
+  /** The arrow keys: how many files on, for the way they point. */
+  stride(key) {
+    const tops = [...this.rows.values()].map(({ root }) => root.offsetTop);
+    const across = Math.max(1, tops.filter((top) => top === tops[0]).length);
+    return { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -across, ArrowDown: across }[key] ?? 0;
   }
 }

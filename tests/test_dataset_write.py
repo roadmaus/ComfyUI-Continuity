@@ -121,6 +121,8 @@ check("a good example", writer.stale({**doc, "files": good["files"]}, {**f1, "ap
 check("a rule", stale(rules={"who": "Hair every time."}), True)
 check("a rule about sound, for a picture model", (stale(rules={"sound": "Rain."}), stale("krea2", rules={"sound": "Rain."})), (True, False))
 check("a note", stale(notes=[{"on": None, "text": "At night."}]), True)
+check("a note on a part of the file says which", pkg.dataset_write._notes({"notes": [{"on": {"file": "f1", "area": [0, 0, 0.3, 0.3]}, "text": "Not Mara."}]}, {"id": "f1", "frame": None}),
+      ["About the upper left part of the picture: Not Mara."])
 check("who is in it", stale(frames=[{"id": "g1", "subjects": ["s1", "s2"]}]), True)
 check("other facts", stale(facts={**FACTS, "seen": {**SEEN, "light": "blue"}}), True)
 moved = {**f1, "still": {"at": 4.0, "by": "hand"}}

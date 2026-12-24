@@ -258,7 +258,7 @@ const shownIn = (content) => (typeof content === "string" ? [] : content.map((pa
   part.type === "clip" ? viewUrl(part.clip.file, { preview: true }) : part.image_url?.url)).filter(Boolean));
 
 /** A file a message carries, as the transcript draws it. */
-const attachmentUrl = (item) => viewUrl(item.file, { preview: true, ...(item.crop ? { crop: item.crop } : {}) });
+const attachmentUrl = (item) => viewUrl(item.file, { preview: true, ...(item.crop ? { crop: item.crop } : {}), at: item.at ?? null });
 
 /** Whether a dropped or pasted file can go with a message. */
 const isMedia = (file) => /^(image|video)\//.test(file?.type ?? "");

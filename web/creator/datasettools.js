@@ -17,10 +17,10 @@
 // Adding and removing files, the models and the export are not here: they are
 // the person's, and the model is told to say so.
 
-import { attachedPicture, clipPart, SHARED_TOOLS, textArg as text } from "./stagehand.js";
+import { attachedPicture, clipPart, MOST_PICTURES, SHARED_TOOLS, textArg as text } from "./stagehand.js";
 import {
-  addSubject, byId, captioned, captionText, changeSubject, frameFor, freeWord, landCaption, moveFiles, PARTS, partsOf,
-  rawText, replaceWords, setTeaches, shorterFor, tokened, unjudged, whoIn, withPart,
+  addSubject, answerNote, byId, captioned, captionText, changeSubject, frameFor, freeWord, landCaption, moveFiles, PARTS, partsOf,
+  rawText, replaceWords, setTeaches, shorterFor, tokened, waiting, whoIn, withPart,
 } from "./datasetdoc.js";
 import { filesWith, says } from "./datasetchecks.js";
 import { missing, outdated } from "./datasetrun.js";
@@ -117,6 +117,30 @@ function checkLine(bench, row) {
   return `${row.stop ? "Stops an export: " : ""}${row.model ? `${bench.model(row.model).label}: ` : ""}${says(row)}${files.length ? ` (${plural(files.length, "file")}: ${files.slice(0, 12).map((file) => file.id).join(", ")}${files.length > 12 ? " …" : ""})` : ""}`;
 }
 
+/** What a note is on, in words. */
+function noteOn(doc, note) {
+  const file = byId(doc.files, note.on?.file), frame = byId(doc.frames, note.on?.frame);
+  return file ? `on ${note.on.area ? "a marked part of " : ""}${file.id} ${nameOf(file)}` : frame ? `on everything in "${frame.name}"` : "on the whole set";
+}
+
+/** The waiting notes as a message, and the marked parts as its pictures. */
+export function notesMessage(doc) {
+  const files = [], lines = [];
+  for (const note of waiting(doc)) {
+    const file = byId(doc.files, note.on?.file);
+    let where = noteOn(doc, note);
+    if (note.on?.area && file && files.length < MOST_PICTURES) {
+      const [x, y, w, h] = note.on.area, held = file.crop ?? { x: 0, y: 0, w: 1, h: 1 };
+      // The area is of the framed picture, and a framing of a framing is one too.
+      const crop = { ...held, x: held.x + x * held.w, y: held.y + y * held.h, w: Math.max(0.01, w * held.w), h: Math.max(0.01, h * held.h) };
+      files.push({ file: file.file, kind: "image", crop, ...(file.kind === "video" ? { at: { fraction: 0, start: note.on.at ?? 0, end: (note.on.at ?? 0) + 1 } } : {}) });
+      where += `, picture ${files.length}`;
+    }
+    lines.push(`- ${note.id}, ${where}: ${note.text.trim()}`);
+  }
+  return { words: `${t("My notes on the set:")}\n${lines.join("\n")}`, files };
+}
+
 const TEACHES_WORDS = { people: "people", style: "a style", action: "an action", everything: "everything, with no trigger word" };
 
 function countLine(bench) {
@@ -140,6 +164,7 @@ function setText(bench) {
     doc.teaches === "people" ? `Frames (who is in a file):\n${[...doc.frames.map((frame) => `- ${frame.id} "${frame.name}" (${frame.subjects.map((id) => `{${id}}`).join(" ")}): ${plural(doc.files.filter((file) => file.frame === frame.id).length, "file")}`),
       ...(outside.length ? [`- none (nobody named): ${plural(outside.length, "file")}`] : [])].join("\n")}` : "",
     `Files:\n${doc.files.slice(0, MOST_FILES).map((file) => `- ${fileLine(bench, file)}`).join("\n")}${doc.files.length > MOST_FILES ? `\n${doc.files.length - MOST_FILES} more: read_captions and find_files reach them.` : ""}`,
+    doc.notes.length ? `Notes:\n${doc.notes.map((note) => `- ${note.id} ${noteOn(doc, note)}: ${note.text}${note.state === "done" ? ` (answered: ${note.answer})` : " (waiting)"}`).join("\n")}` : "",
     bench.checks.length ? `What the checks found:\n${bench.checks.map((row) => `- ${checkLine(bench, row)}`).join("\n")}` : "The checks found nothing.",
   ].filter(Boolean).join("\n\n");
 }
@@ -157,6 +182,7 @@ export function setScreen(bench) {
       doc.subjects.length ? `Subjects: ${doc.subjects.map(subjectWords).join(", ")}.` : "",
       countLine(bench),
       chosen.length ? `Selected: ${chosen.length === 1 ? fileLine(bench, chosen[0]) : `${plural(chosen.length, "file")}, ${listed(chosen)}`}.` : "Nothing is selected.",
+      waiting(doc).length ? `${plural(waiting(doc).length, "note")} waiting. The person sends them when they want them done.` : "",
     ].filter(Boolean).join("\n"),
   };
 }
@@ -591,6 +617,31 @@ Returns:
   },
 };
 
+SET_TOOLS.answer_note = {
+  doc: `Answer a note the person put on the board, once what it asks is done. The note turns grey and keeps the answer. A note that cannot be done is answered with why.
+
+Args:
+    note (str): The note's id.
+    answer (str): One short line: what changed, or why nothing did.
+
+Returns:
+    str: The notes that still wait.`,
+  properties: { note: str, answer: str },
+  required: ["note", "answer"],
+  ready: async (hand, args) => {
+    const host = hand.bench(), { doc } = host.desk;
+    const note = byId(doc.notes, String(args.note ?? "").trim());
+    if (!note) throw new Error(`there is no note "${args.note}"${doc.notes.length ? `: they are ${doc.notes.map(({ id }) => id).join(", ")}` : ""}`);
+    const answer = text(args, "answer", undefined, 400).replace(/\s+/g, " ").trim();
+    if (!answer) throw new Error("answer is empty: say in a line what changed");
+    host.edit((draft) => answerNote(draft, note.id, answer));
+    await host.save();
+    const rest = waiting(host.desk.doc);
+    return rest.length ? `Answered. Still waiting: ${rest.map(({ id }) => id).join(", ")}.` : "Answered. No note is waiting.";
+  },
+  run: (hand, draft, args, said) => said,
+};
+
 const ASK_DOC = `Ask the person a question with choices and wait for the answer. For what only they know or decide: who somebody is, whose voice it is, what a word should be, what the set should teach. Not to confirm what they just asked for. Almost always one question. Put this call last in your reply: nothing after it runs until they answer. They can always type an answer of their own, so add no option for that.
 
 Args:
@@ -625,6 +676,7 @@ const STATUS = {
   move_files: () => t("sorting files"),
   pick_still: () => t("choosing a still"),
   set_heard: () => t("correcting what is heard"),
+  answer_note: () => t("answering a note"),
 };
 
 const LINES = {
@@ -641,6 +693,7 @@ const LINES = {
   move_files: (args) => [t("Said who is in the files"), filesWords(args.files)].filter(Boolean).join(": "),
   pick_still: (args) => t("Chose another still for {file}", { file: args.file ?? "" }),
   set_heard: (args) => t("Corrected what is heard in {file}", { file: args.file ?? "" }),
+  answer_note: (args) => t("Answered a note: {text}", { text: args.answer ?? "" }),
 };
 
 // ---- the room ------------------------------------------------------------------------
@@ -677,7 +730,7 @@ export const SET = {
   line: (name, args, said) => LINES[name]?.(args ?? {}, said ?? ""),
   tools: { load_tools, ...SET_TOOLS, ask_person: { ...ask_person, doc: ASK_DOC }, read_personas, ...MEMORY },
   core: ["load_tools", "see_set", "read_captions", "look_at_file", "find_files", "write_captions", "change_caption", "replace_words", "set_rule",
-    "ask_person", ...Object.keys(MEMORY)],
+    "answer_note", "ask_person", ...Object.keys(MEMORY)],
   index: [
     ["The set", {
       see_set: "read the set: what it teaches, its subjects, rules, files and what the checks found",
@@ -699,6 +752,7 @@ export const SET = {
       replace_words: "put the same words in place of others in every caption",
     }],
     ["Other", {
+      answer_note: "answer a note the person put on the board",
       ask_person: "ask the person a question with choices and wait",
       read_personas: "read the personas you can be asked to work as, or one in full",
       remember: "save something to remember about the person for later conversations",

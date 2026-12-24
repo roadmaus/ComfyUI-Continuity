@@ -70,7 +70,7 @@ require('./dataset-pages.cjs')(async ({ tab, start, drop, shot, row, text, saved
       const names = Object.keys(SET.tools), grouped = Object.values(SET.groups).flat(), index = SET.index.flatMap(([, rows]) => Object.keys(rows));
       return [names.filter((name) => !grouped.includes(name)).sort(), names.filter((name) => !index.includes(name)).concat(index.filter((name) => !names.includes(name)))];
     });
-    assert.deepEqual([loose, unlisted], [['ask_person', 'find_files', 'load_tools', 'look_at_file', 'read_captions', 'read_personas', 'see_set'], []]);
+    assert.deepEqual([loose, unlisted], [['answer_note', 'ask_person', 'find_files', 'load_tools', 'look_at_file', 'read_captions', 'read_personas', 'see_set'], []]);
   });
 
   await check('"always say her hair colour" is a rule, rewrites only what it must, and is one step back', async () => {

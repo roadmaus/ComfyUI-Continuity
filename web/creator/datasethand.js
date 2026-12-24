@@ -18,7 +18,8 @@
 import { Talk } from "./stagehandwindow.js";
 import { listTalks } from "./stagehandstore.js";
 import { Run } from "./datasetrun.js";
-import { SET, SET_KEY, setScreen } from "./datasettools.js";
+import { notesMessage, SET, SET_KEY, setScreen } from "./datasettools.js";
+import { waiting } from "./datasetdoc.js";
 import { t } from "./i18n.js";
 
 const TALKS = new Map();
@@ -110,7 +111,17 @@ export class SetHand {
     this.heard ??= () => this.desk.paintHand();
     talk.listeners.add(this.heard);
     talk.window.toggle(true);
-    if (fresh) this.goOn(talk);
+    return fresh ? this.goOn(talk) : null;
+  }
+
+  /** Say the waiting notes to Stagehand, in its window. */
+  async sendNotes() {
+    const { doc } = this.desk;
+    if (this.working || !waiting(doc).length) return;
+    if (!this.shown) await this.toggle();
+    if (this.desk.doc !== doc || !this.talk || this.talk.working) return;
+    const { words, files } = notesMessage(doc);
+    this.talk.send(words, files);
   }
 
   /** The set's newest conversation, where nothing was said on this page yet. */

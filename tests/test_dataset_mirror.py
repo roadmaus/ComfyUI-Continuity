@@ -176,6 +176,36 @@ order.step(both, (d) => D.typeCaption(d, b1, "h3", "mine"));
 hand("three");
 const reads = () => D.rawText(D.partsOf(both.files[0], "h3"));
 out.taken = [order.back.length, order.undo(both) && reads(), order.undo(both) && reads(), order.undo(both) && reads()];
+
+// ---- the board: what is dragged where, and the notes on it
+const table = made("Table", "people"), past = new D.History();
+const [t1, t2, t3] = D.addFiles(table, ["a", "b", "c"].map((name) => ({ path: `${name}.png`, kind: "image" })));
+const ann = D.addSubject(table, { name: "Ann" }), home = D.frameFor(table, [ann]);
+D.dragFiles(table, [t1], 1200, 0);
+const on = D.addNote(table, { x: 500, y: 500, text: "Not Ann.", on: { file: t1, area: [0.5, 0, 0.5, 1] } });
+const all = D.addNote(table, { x: 0, y: -90, text: "", on: null });
+const spot = (id) => { const { x, y } = D.byId(table.notes, id); return [x, y]; };
+out.board = { frame: D.byId(table.files, t1).frame === home, others: [t2, t3].map((id) => D.byId(table.files, id).frame) };
+out.states.push(copy(table));
+const was = copy(table);
+past.step(table, (d) => D.dragFrame(d, home, 40, 7));
+out.board.carried = [spot(on), spot(all), D.byId(table.files, t1).x === was.files[0].x];
+past.step(table, (d) => D.dragFiles(d, [t1], -3000, 0));
+out.board.outside = [D.byId(table.files, t1).frame, spot(on)];
+past.undo(table); past.undo(table);
+out.board.undone = JSON.stringify(table) === JSON.stringify(was);
+out.board.waiting = D.waiting(table).length;
+D.answerNote(table, on, "Done.");
+out.board.answered = [D.waiting(table).length, (D.changeNote(table, on, "Not Ann."), D.waiting(table).length), (D.changeNote(table, on, "Still not Ann."), D.waiting(table).length), D.byId(table.notes, on).answer];
+D.addFiles(table, Array.from({ length: 23 }, (_, at) => ({ path: `m${at}.png`, kind: "image" })));
+D.tidy(table);
+const boxes = table.files.map((file) => ({ ...D.placeOf(table, file), w: file.w }));
+out.board.tidy = boxes.every((a, i) => boxes.every((b, j) => i === j || a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.w <= b.y || b.y + b.w <= a.y));
+out.board.apart = table.files.every((file) => file.frame === home || D.placeOf(table, file).x + file.w < D.byId(table.frames, home).x);
+D.addNote(table, { x: 0, y: 0, text: "Every one of these.", on: { frame: home } });
+out.states.push(copy(table));
+D.removeFrame(table, home);
+out.board.removed = [table.frames.length, table.files.some((file) => file.frame), table.notes.map((note) => note.id === on || note.id === all)];
 console.log(JSON.stringify(out));
 """
 
@@ -240,6 +270,15 @@ check("the same words everywhere, whole ones, the shorter captions too", (out["r
       (["h3", "moss"], ["{s1} with a bob strides past, in a $& dark suit. The camera is static.", "$& dark suits, ungreyed.", "a $& dark suit"]))
 check("a comparison holds all of both", out["compared"], True)
 check("a message is one step, until somebody typed over it", (out["joined"], out["taken"]), (1, [3, "mine", "two", ""]))
+
+check("a file dropped in a frame is in it, and nothing else is", (out["board"]["frame"], out["board"]["others"]), (True, [None, None]))
+check("a frame takes its files and their notes along, and no other note", out["board"]["carried"], [[540, 507], [0, -90], True])
+check("a file dragged out is nobody's, its note with it", out["board"]["outside"], [None, [-2460, 507]])
+check("all of it undone to the letter", out["board"]["undone"], True)
+check("a note without words waits for nothing", out["board"]["waiting"], 1)
+check("answered it is done, and waits again once it says something else", out["board"]["answered"], [0, 0, 1, ""])
+check("tidied, nothing lies on anything", (out["board"]["tidy"], out["board"]["apart"]), (True, True))
+check("a frame taken away leaves its files, and takes its own notes", out["board"]["removed"], [0, False, [True, True]])
 
 for at, made in enumerate([*out["states"], out["everything"]]):
     kept = dataset.clean(made)

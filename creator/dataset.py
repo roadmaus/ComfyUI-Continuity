@@ -235,7 +235,9 @@ def _pinned(value, files, frames):
     if value.get("file") in files:
         area = value.get("area")
         if isinstance(area, list) and len(area) == 4:
-            return {"file": value["file"], "area": [_number(side, 0, 1, 0.0) for side in area]}
+            # `at` is the moment of the clip the area was drawn on.
+            at = {"at": _number(value["at"], 0, 1e6, 0.0)} if isinstance(value.get("at"), (int, float)) else {}
+            return {"file": value["file"], "area": [_number(side, 0, 1, 0.0) for side in area], **at}
         return {"file": value["file"]}
     return {"frame": value["frame"]} if value.get("frame") in frames else None
 

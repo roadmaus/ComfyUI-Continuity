@@ -3,7 +3,8 @@
 // the saving. The design is `specs/dataset-bench-spec.md`.
 //
 //   - `datasetdoc.js`    the document and everything that may be done to it
-//   - `datasetlist.js`   the list, and the caption editor
+//   - `datasetlist.js`   the list and the grid, and the caption editor
+//   - `datasetboard.js`  the board: the same files as pictures, and the notes
 //   - `datasetpanel.js`  the selected file
 //   - `datasetsetup.js`  the set: what it teaches, who is in it, its rules
 //   - `datasetrun.js`    looking and captioning, one request after another
@@ -23,9 +24,10 @@
 import { el, icon, mark, dragsFiles, mountOverlay } from "./dom.js";
 import { datasetCall, upload } from "./api.js";
 import { openPicker } from "./picker.js";
-import { addFiles, blank, byId, captioned, History, judge, removeFiles, typeCaption, unjudged, whoIn } from "./datasetdoc.js";
+import { addFiles, blank, byId, captioned, History, judge, removeFiles, typeCaption, unjudged, waiting, whoIn } from "./datasetdoc.js";
 import { about } from "./datasetchecks.js";
-import { leftOut, ListView, thumb } from "./datasetlist.js";
+import { canRead, GridView, leftOut, ListView, READS, thumb } from "./datasetlist.js";
+import { BoardView } from "./datasetboard.js";
 import { FilePanel } from "./datasetpanel.js";
 import { ExportPanel } from "./datasetexport.js";
 import { SetHand } from "./datasethand.js";
@@ -37,6 +39,9 @@ import { t } from "./i18n.js";
 const SUBFOLDER = "continuity/footage";
 /** Which set was open last, on this browser. */
 const LAST = "mmc.dataset.last";
+/** How the set was looked at last, on this browser: a key of `LOOKS`. */
+const LOOKED = "mmc.dataset.look";
+const LOOKS = { board: () => t("Board"), grid: () => t("Grid"), list: () => t("List") };
 /** How long after a change it is saved, in milliseconds. */
 const SAVE_AFTER = 600;
 
@@ -58,6 +63,7 @@ export function openDataset(options = {}) {
 }
 
 const lastSet = () => { try { return localStorage.getItem(LAST); } catch { return null; } };
+const lookLast = () => { try { const held = localStorage.getItem(LOOKED); return held in LOOKS ? held : "list"; } catch { return "list"; } };
 const keepLast = (id) => { try { if (id) localStorage.setItem(LAST, id); else localStorage.removeItem(LAST); } catch { /* private window */ } };
 
 class Dataset {
@@ -110,7 +116,10 @@ class Dataset {
       },
     }, [el("div", { class: "mmc-bn mmc-ds" }, [this.bar, this.say, this.room])]);
     this.overlay.dataset.surface = "";   // Stagehand's window floats over this
-    this.list = new ListView(this);
+    // Three views of one set. `list` is the one that is shown.
+    this.views = { list: new ListView(this), grid: new GridView(this), board: new BoardView(this) };
+    this.looks = lookLast();
+    this.reading = null;       // which part the captions are read for: a key of `READS`
     this.panel = new FilePanel(this);
     this.setup = new SetPanel(this);
     this.exporter = new ExportPanel(this);
@@ -120,7 +129,14 @@ class Dataset {
       if (this.owed && !this.typing(event.relatedTarget)) setTimeout(() => { if (this.owed && this.doc && !this.typing()) this.changed(); });
     });
     this.pills = el("div", { class: "mmc-ds-filters" });
-    this.main = el("div", { class: "mmc-ds-main" }, [this.pills, this.list.root]);
+    this.readFor = el("select", {
+      "aria-label": t("Read for"), title: t("Light one thing up in every caption, to see where it is missing or said otherwise"),
+      onchange: (event) => { this.reading = event.target.value || null; event.target.blur(); this.list.light(); },
+    }, [el("option", { value: "", text: t("Read for…") }), ...Object.entries(READS).map(([id, [, name]]) => el("option", { value: id, text: name() }))]);
+    this.lookers = el("div", { class: "mmc-ds-models mmc-ds-looks", role: "group", "aria-label": t("Look at the set as") },
+      Object.entries(LOOKS).map(([id, name]) => el("button", { class: "mmc-ds-model", "data-look": id, text: name(), onclick: () => this.lookAs(id) })));
+    this.top = el("div", { class: "mmc-ds-top" }, [this.pills, this.readFor, this.lookers]);
+    this.main = el("div", { class: "mmc-ds-main" }, [this.top, this.list.root]);
     this.unmount = mountOverlay(this.overlay, () => this.close());
     this.keys = (event) => this.key(event);
     this.pasted = (event) => this.paste(event);
@@ -131,6 +147,17 @@ class Dataset {
     this.render();
     const last = lastSet();
     if (last) this.openSet(last, { quiet: true }); else this.openSets();
+  }
+
+  get list() { return this.views[this.looks]; }
+
+  /** Look at the set another way. What is selected stays, and is shown. */
+  lookAs(looks) {
+    if (looks === this.looks) return;
+    this.looks = looks;
+    try { localStorage.setItem(LOOKED, looks); } catch { /* private window */ }
+    this.render();
+    if (looks !== "board" && this.anchor && this.chosen.has(this.anchor)) this.list.reveal([this.anchor], "center");
   }
 
   /** Whether the bench is what the person is looking at: nothing over it. */
@@ -157,7 +184,19 @@ class Dataset {
       event.preventDefault();
       event.stopPropagation();
       this.removeChosen();
+      return;
     }
+    if (at.isContentEditable || !this.doc.files.length) return;
+    let mine = this.looks === "board" && this.list.key(event);
+    if (this.looks === "grid" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const by = this.list.stride(event.key), rows = this.visible();
+      const next = by && rows[rows.findIndex((file) => file.id === this.anchor) + by];
+      if (next) { this.pick(next.id, { run: event.shiftKey }); this.list.reveal([next.id]); }
+      mine = by !== 0;
+    }
+    if (!mine) return;
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   paste(event) {
@@ -175,6 +214,7 @@ class Dataset {
     if (!(await this.settled())) return false;
     if (open !== this) return true;
     this.hand.leave();
+    this.views.board.leave();
     open = null;
     document.removeEventListener("keydown", this.keys, true);
     document.removeEventListener("paste", this.pasted, true);
@@ -522,7 +562,7 @@ class Dataset {
     this.notice = null;
     this.dirty();
     this.changed();
-    this.list.rows.get(ids[0])?.root.scrollIntoView({ block: "nearest" });
+    this.list.reveal(ids);
   }
 
   async bringIn(files) {
@@ -581,6 +621,15 @@ class Dataset {
     this.news = filter === "news" ? this.unjudged() : null;
     this.list.root.scrollTop = 0;
     this.render();
+  }
+
+  /** Select these and nothing else. */
+  choose(ids) {
+    this.chosen = new Set(ids);
+    this.anchor = ids[0] ?? null;
+    this.list.select();
+    if (this.side === "set") this.setup.paintFaces();
+    this.panel.render();
   }
 
   pick(id, { run = false, more = false } = {}) {
@@ -644,6 +693,10 @@ class Dataset {
     this.pills.replaceChildren(...this.filters());
     // The list stays mounted from one drawing to the next: taken out and put
     // back it would lose its place.
+    if (this.list.root.parentNode !== this.main) this.main.replaceChildren(this.top, this.list.root);
+    this.readFor.hidden = !canRead || this.looks === "board";
+    this.readFor.value = this.reading ?? "";
+    for (const button of this.lookers.children) button.setAttribute("aria-pressed", String(button.dataset.look === this.looks));
     if (this.main.parentNode !== this.room || aside.root.parentNode !== this.room) this.room.replaceChildren(this.main, aside.root);
   }
 
@@ -656,7 +709,7 @@ class Dataset {
     this.side = "file";
     this.barOf = null;
     this.render();
-    this.list.rows.get(this.anchor)?.root.scrollIntoView({ block: "center" });
+    this.list.reveal([...this.chosen], "center");
   }
 
   /** The panel beside the list: the selected file, or the set. */
@@ -682,7 +735,17 @@ class Dataset {
       pill("none", t("No caption yet"), this.uncaptioned().length),
       pill("look", t("To look at"), this.toLookAt().length),
       ...this.changes(),
+      ...this.noted(),
     ];
+  }
+
+  /** The notes nobody has answered yet, and the button that sends them. */
+  noted() {
+    const n = waiting(this.doc).length;
+    if (!n) return [];
+    return [el("span", { class: "mmc-ds-noted" }, [el("span", { text: n === 1 ? t("1 note for Stagehand") : t("{n} notes for Stagehand", { n }) }),
+      el("button", { class: "mmc-ds-small mmc-ds-all", text: t("Send"), disabled: this.hand.working, title: t("Stagehand changes the captions and answers each note"),
+        onclick: () => this.hand.sendNotes() })])];
   }
 
   /** The pill for what Stagehand changed, with what can be done to all of it. */
@@ -703,6 +766,7 @@ class Dataset {
     if (!this.handButton) return;
     this.handButton.setAttribute("aria-pressed", String(this.hand.shown));
     this.handDot.hidden = !this.hand.working;
+    if (this.doc && this.sending !== this.hand.working) { this.sending = this.hand.working; this.pills.replaceChildren(...this.filters()); }
   }
 
   paintBar() {

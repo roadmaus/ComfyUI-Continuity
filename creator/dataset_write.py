@@ -27,7 +27,7 @@ import json
 import re
 
 from . import dataset
-from .dataset_look import prompt
+from .dataset_look import noted, prompt
 from .families import refine
 
 TOKENS = 2500
@@ -58,7 +58,7 @@ def _notes(doc, file):
     for note in doc["notes"]:
         on = note["on"]
         if note["text"].strip() and (on is None or on.get("file") == file["id"] or (on.get("frame") and on["frame"] == file["frame"])):
-            here.append(note["text"].strip())
+            here.append(noted(note))
     return here
 
 

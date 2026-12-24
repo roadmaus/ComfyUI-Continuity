@@ -10,7 +10,7 @@ import { el, icon, placeNear, dismissable } from "./dom.js";
 import { datasetCall, viewUrl } from "./api.js";
 import { openLoupe } from "./loupe.js";
 import { formatTime, openTrim, trimLabel } from "./trim.js";
-import { addSubject, byId, captioned, captionText, changeSubject, freeWord, partsOf, setWho, shorterFor, whoIn } from "./datasetdoc.js";
+import { addSubject, byId, captioned, captionText, changeSubject, frameFor, freeWord, partsOf, setWho, shorterFor, whoIn } from "./datasetdoc.js";
 import { says } from "./datasetchecks.js";
 import { captionEditor, leftOut, momentFor, nameOf, thumb } from "./datasetlist.js";
 import { comesTo } from "./datasetexport.js";
@@ -318,6 +318,8 @@ export function subjectForm(bench, anchor, subject, ids = []) {
     bench.edit((doc) => {
       if (subject) { changeSubject(doc, subject.id, given); return; }
       const id = addSubject(doc, given);
+      // A place on the board from the start, also while they are in no file.
+      if (person) frameFor(doc, [id]);
       setWho(doc, ids, id, true);
     });
     close();

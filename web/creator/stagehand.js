@@ -703,7 +703,7 @@ function sheet(pictures, columns) {
 /** An attachment as a picture: a still as it is framed, a clip as frames
  *  across its trim, left to right. `close` is `look_at`'s, larger. */
 async function attachedPicture(item, close = false) {
-  if (!item.clip) return sheet([await fetched(viewUrl(item.file, { preview: !close, crop: item.crop }), close ? CLOSE_EDGE : Infinity)], 1);
+  if (!item.clip) return sheet([await fetched(viewUrl(item.file, { preview: !close, crop: item.crop, at: item.at ?? null }), close ? CLOSE_EDGE : Infinity)], 1);
   const span = item.trim && item.trim.end > item.trim.start ? { start: item.trim.start, end: item.trim.end } : {};
   const frames = await Promise.all((close ? CLIP_GRID : CLIP_STRIP).map((fraction) =>
     fetched(viewUrl(item.file, { preview: !close, crop: item.crop, at: { fraction, ...span } }), close ? CLOSE_FRAME : Infinity)));
@@ -3403,15 +3403,16 @@ export class Stagehand {
   }
 
   /** A file the person attached, kept under the next name. */
-  hold({ file, kind, trim = null, crop = null }) {
-    const held = { name: `a${this.attached.length + 1}`, file, clip: kind === "video", trim, crop };
+  hold({ file, kind, trim = null, crop = null, at = null }) {
+    const held = { name: `a${this.attached.length + 1}`, file, clip: kind === "video", trim, crop, ...(at ? { at } : {}) };
     this.attached.push(held);
     return held;
   }
 
   /** Say something, with up to `MOST_PICTURES` attachments, and let the model
    *  work until it has nothing left to call. -> its last words. An attachment
-   *  is `{file, kind: "image" | "video", trim?, crop?}`, or a `data:` URL.
+   *  is `{file, kind: "image" | "video", trim?, crop?, at?}`, or a `data:` URL;
+   *  `at` makes a picture of one moment of a clip (`api.thumbUrl`).
    *  `own` is false for words the app wrote, which no check holds a result to. */
   async send(words, attachments = [], { own = true } = {}) {
     if (this.abort) throw new Error("it is still working");

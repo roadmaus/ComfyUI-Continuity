@@ -22,6 +22,14 @@ only the captions it touches are offered for rewriting. Tick the best captions a
 like them. The bench also points out what would spoil a training, such as a missing caption, a clip that is too short, two
 people with one trigger word or a blurred still. Recordings are captioned by hand for now.
 
+**The training set on a board.** The Dataset bench has three views now: **Board**, **Grid** and **List**. On the board the
+files lie as pictures on a table without edges: the wheel zooms, space or the middle button pans, clips play under the
+pointer. Each person has a frame, and dropping a file in one says who it is. Put a note on a file, on a frame, on the whole
+set or on a marked part of a picture ("Not Mara. Keep her a stranger."), and **Send** hands the waiting ones to Stagehand,
+which changes the captions and answers each. The grid is for going through pictures quickly with the arrow keys. In the
+grid and the list, **Read for** lights one thing up in every caption, such as the clothes, so that a missing or different
+wording stands out.
+
 **Talk to Stagehand about a training set.** **Stagehand** is on the Dataset bench too. Tell it "always say her hair colour"
 and it makes that a rule and writes again only the captions that have to change. It can read all captions side by side, look
 at a file again, change one phrase in one caption or the same words everywhere, say who is in which files, and correct what

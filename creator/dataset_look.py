@@ -35,6 +35,7 @@ STILLS, SAMPLE_RATE, SHARP_EDGE = 6, 4, 320
 # A pick below this share of the clip's sharpest frame is said to be blurred.
 BLURRED = 0.5
 MOST_FACES = 4
+MOST_AREAS = 6
 TOKENS, STILL_TOKENS = 3000, 700
 TEXT_MAX, LIST_MAX = 1200, 24
 
@@ -189,15 +190,39 @@ def _people(subjects, faces):
     return out
 
 
-def _notes(notes):
-    return [_says("The person who made the set says: " + " ".join(f'"{note}"' for note in notes))] if notes else []
+def noted(note):
+    """A note in words, with where in the picture it is about."""
+    area = (note["on"] or {}).get("area")
+    text = " ".join(note["text"].split())
+    if not area:
+        return text
+    x, y, w, h = area
+    across, down = x + w / 2, y + h / 2
+    side = "left" if across < 0.38 else "right" if across > 0.62 else ""
+    level = "upper" if down < 0.38 else "lower" if down > 0.62 else ""
+    return f"About the {' '.join(filter(None, [level, side])) or 'middle'} part of the picture: {text}"
+
+
+def _notes(notes, picture):
+    """`picture(at)` is what the person marked an area on, framed."""
+    if not notes:
+        return []
+    out = [_says("The person who made the set says: " + " ".join(f'"{noted(note)}"' for note in notes))]
+    for note in [one for one in notes if (one["on"] or {}).get("area")][:MOST_AREAS]:
+        x, y, w, h = note["on"]["area"]
+        whole = picture(note["on"].get("at"))
+        left, top = int(x * whole.width), int(y * whole.height)
+        cut = whole.crop((left, top, max(left + 8, round((x + w) * whole.width)), max(top + 8, round((y + h) * whole.height))))
+        out += [_says(f'This is the part they mean with "{" ".join(note["text"].split())}", cut out of the file:'), _part(cut, FACE_EDGE)]
+    return out
 
 
 def look(file, path, stamp, ask, subjects=(), faces=None, notes=(), video=False, model=""):
     """One file looked at -> its facts, as they are stored.
 
     `file` is the document's row, `path` its source. `subjects` are the ones it
-    is said to show, `faces` their pictures by id. Raises `refine.RefineError`
+    is said to show, `faces` their pictures by id, `notes` the document's notes
+    on it. Raises `refine.RefineError`
     for a reply that cannot be used and `ValueError` for a file that cannot.
     """
     crop = framing.parse(file.get("crop"), "the file")
@@ -219,7 +244,7 @@ def look(file, path, stamp, ask, subjects=(), faces=None, notes=(), video=False,
             content += [_says(f"Still {at}, taken from the clip at {moment - start:.1f} s:"), _part(picture, STILL_EDGE)]
     else:
         content += [_says("The picture:"), _part(_open(path, crop), PICTURE_EDGE)]
-    content += _notes(notes)
+    content += _notes(notes, lambda at: frame_at(path, at if at is not None else start, crop) if clip else _open(path, crop))
     content.append(_says(f"Fill in the object for this {'clip' if clip else 'picture'}."))
     seen = read(ask(prompt("look.txt"), content, schema(clip, len(stills), subjects), TOKENS), clip, subjects)
     facts = {"v": VERSION, "of": of, "by": model, "as": ("video" if video else "frames") if clip else "picture"}

@@ -1,6 +1,6 @@
 # Continuity: the Dataset bench
 
-Status: phases 1 to 4 of §15 are built; phases 2 to 4 still need their checks by hand (§14). The rest is
+Status: phases 1 to 5 of §15 are built; phases 2 to 5 still need their checks by hand (§14). The rest is
 not started. Written 2026-12-24 on
 `claude/fervent-einstein-xlf5nr`, on `main` at `2f10267`.
 Mockup: https://claude.ai/artifact/JbdvDZMVBtseEwPKQ34S7A (private to its owner; this
@@ -684,7 +684,26 @@ a whole (Select all is there already). `audio` is offered only when H3 is among 
 Dropped and pasted files upload as they do on the other benches. New files land beside the frames, the
 view moves to them, and a bar offers *Caption the new files*. Nothing is looked at until asked.
 
-### 12.7 First run
+### 12.7 Settled while building it
+
+- **Board, Grid and List are in the filter row**, not in the header, which has no room for them. The bench opens on the
+  one used last; the list is the first.
+- **A file is drawn inside a square** as wide as its `w`. The document does not know how tall a picture is, and this way
+  nothing it lays out overlaps.
+- **A drag changes the document when the button is released.** Escape during a drag leaves everything as it was.
+- **Notes go along** with the file or frame they are on, also when it is moved from the list or by *Tidy up*. A frame that
+  is removed takes the notes on it with it: without the frame they would be about the whole set.
+- **A note on an area keeps the moment** of the clip it was drawn on (`on.at`). A caption request gets the note with where it
+  is in words ("About the upper left part of the picture"); a look also gets the area as a picture.
+- **At most four marked areas go with one *Send***, which is what a message carries. The others are named by file.
+- **A set of people gets a frame for each person when they are added.** *Together* is made when a file has both, or with
+  *Add a frame*. In the other sets there is one frame, and a file dragged stays in it.
+- **A framed clip does not play on hover**: the player would show the whole picture.
+- **Read for** uses the browser's Highlight API, so the caption being edited stays plain text. Without it the control is not shown.
+- The questions of §12.8 after the first files are not built. The new set's page asks what it teaches, and *Who is this* asks
+  the rest.
+
+### 12.8 First run
 An empty board says what to do in one line, with *Add files*. After the first files Stagehand asks, with
 `ask_person`: what the set should teach, and for people, who is who. It proposes trigger words from the
 known good list.
@@ -770,7 +789,8 @@ Follow the suites that are there; `pytest` runs all of them in under a minute, s
 | the routes, in `test_dataset.py` | refusals, both ways of answering, stopping |
 | `browser/test-dataset-captions.cjs` | a run over 10 files, stopping, typing during a run, stale captions, stills, shorter captions; a scripted model |
 | `browser/test-dataset-stagehand.cjs` | the tools over the real store: a rule as one step back, *Keep* and *Put back*, typing while it writes, a refused group, Stop, the set's conversation; a scripted Stagehand |
-| `browser/test-dataset-bench.cjs` | the three views on one set, notes, undo during a run, export's sheet, with a scripted model as in `test-stagehand-window.cjs` |
+| `browser/test-dataset-board.cjs` | who is in a file by where it lies, a marked area as a note, *Send* and its answer, the grid's keys, *Read for*, 300 files panned with the time per frame |
+| `browser/test-dataset-bench.cjs` | the list and the panel, undo during a run, export's sheet, with a scripted model as in `test-stagehand-window.cjs` |
 
 Also keep green: `test_js_links`, `test_css_owners`, `test_locales`, and the group check in
 `test-stagehand-tools.cjs`.
