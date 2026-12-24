@@ -767,8 +767,9 @@ def as_messages(system_text, turns_):
 
 
 def _closed(text):
-    """An object the model forgot to close -> the object, or None. Only the
-    missing brackets are put back, outside strings, in the order they are owed."""
+    """An object the model forgot to close, or wrote real line breaks into the
+    words of -> the object, or None. Only the missing brackets are put back,
+    outside strings, in the order they are owed."""
     start = text.find("{")
     if start < 0:
         return None
@@ -787,10 +788,10 @@ def _closed(text):
         elif char in "}]":
             if not stack or stack.pop() != char:
                 return None
-    if quoted or not stack:
+    if quoted:
         return None
     try:
-        data = json.loads(text + "".join(reversed(stack)))
+        data = json.loads(text + "".join(reversed(stack)), strict=False)
     except ValueError:
         return None
     return data if isinstance(data, dict) else None

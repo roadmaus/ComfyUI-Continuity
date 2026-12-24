@@ -6,6 +6,11 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Stagehand talks things over with you.** It used to do what was asked and report it in a sentence. Bring it half an idea
+or ask what it thinks, and it now offers a few different directions, says which it would take and why, and changes nothing
+until you pick one. Told to make something, it still makes only that, but it is bolder with what you left open and
+tells you which choices were its own.
+
 **The LoRA manager can show what you use and delete what you don't.** The new **Organize** button lists every file in a
 folder with how often it was rendered with, when last, and its size, least used first. Mark as many as you like and
 delete them together with their previews and metadata files; it says how many files and gigabytes go before anything
