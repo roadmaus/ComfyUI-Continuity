@@ -60,11 +60,12 @@ system = {"role": "system", "content": stagehand.system()}
 # A node assistant, not a film-maker: pictures are worth as much as films, and
 # the model is told only the screen the person is on.
 assert system["content"].startswith("You are Stagehand, an assistant inside a ComfyUI node.")
-for said_in_it in ("None of\nthese matters more than the others", "You are told nothing else about the node", "load_tools", "ask_person"):
+for said_in_it in ("None of\nthese matters more than the others", "You are told nothing else about the node", "load_tools", "ask_person", "somebody to think with",
+                   "wait until they pick something"):
     assert said_in_it in system["content"], said_in_it
 for not_in_it in ("You build and change a film", "make_image", "make_still", "see_scene"):
     assert not_in_it not in system["content"], not_in_it
-assert len(system["content"].split()) < 500, "the rules live in the tools' descriptions, not here"
+assert len(system["content"].split()) < 600, "the rules live in the tools' descriptions, not here"
 
 # One prompt, wherever the person is talking from. The tools are written down
 # once, and again only when the list changes (the render chip takes one out).
@@ -252,6 +253,9 @@ assert pkg.prompting.chatml_turns("sys", [("user", "go", 0)], think=True).endswi
 # Replies, as models write them.
 said = stagehand.read('```json\n{"say": "The kitchen is built."}\n```')
 assert said == {"role": "assistant", "content": "The kitchen is built."}
+ideas = {"role": "assistant", "content": "Two ways:\n\n- a slow push in\n- a {hard} cut"}
+for wrote_as in ("Two ways:\n\n- a slow push in\n- a {hard} cut", "Two ways:\\n\\n- a slow push in\\n- a {hard} cut"):
+    assert stagehand.read('```json\n{"say": "' + wrote_as + '"}\n```') == ideas, "several paragraphs, escaped or not"
 several = stagehand.read('I will add a table and look.\n```json\n{"calls": [{"tool": "add_objects", "args": {"objects": [{"what": "table", "x": 0, "z": 2}]}},'
                          ' {"tool": "look_overview", "args": {}}, {"tool": "fly", "args": "up"}, {"name": "see_scene"}]}\n```', at=7)
 assert several["content"] == "I will add a table and look."
