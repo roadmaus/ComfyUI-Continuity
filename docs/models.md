@@ -386,6 +386,22 @@ under `models/`.
 All of them are on Comfy-Org's Hugging Face pages (Pixal3D, TRELLIS.2, MoGe
 and BiRefNet). See [tools.md](tools.md#image-to-3d).
 
+## The Dataset bench
+
+Writing captions uses the model chosen for [the Refine button](#the-refine-button). To write down what is heard in clips
+and recordings, for MiniMax H3 only, the bench needs MOSS-Audio 4B from
+[OpenMOSS-Team/MOSS-Audio-4B-Instruct](https://huggingface.co/OpenMOSS-Team/MOSS-Audio-4B-Instruct) (Apache 2.0,
+10.4 GB). Make the folder `moss-audio-4b` yourself; the other files on that page are not needed.
+
+| File | Folder |
+|---|---|
+| `model-00001-of-00003.safetensors` | `audio_encoders/moss-audio-4b` |
+| `model-00002-of-00003.safetensors` | `audio_encoders/moss-audio-4b` |
+| `model-00003-of-00003.safetensors` | `audio_encoders/moss-audio-4b` |
+
+It needs a recent ComfyUI. Without it everything else works, and you can type in what is heard. See
+[tools.md](tools.md#dataset-bench).
+
 ## Splats
 
 The tool says which of these are missing and links each one. The folder is

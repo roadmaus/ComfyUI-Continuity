@@ -560,6 +560,54 @@ the stage.
 
 Files: [models.md](models.md#splats).
 
+## Dataset bench
+
+Makes the set of captioned files a LoRA or a full fine-tune is trained on, for
+MiniMax H3, Krea 2 and MOSS-Image, and writes it as the folder Fizgig or
+ai-toolkit reads. It does not train.
+
+1. **Make a set and add files**: pictures, clips and, for H3, recordings, from
+   the picker or dropped on the page.
+2. **Say who is in them.** Select files, tick a name or press **Somebody new**.
+   Each person gets a made-up trigger word. Captions hold the person and not the
+   word, so you can change it at any time.
+3. **Press Caption all.** Every file is looked at once and gets a caption for
+   each model, by the model you chose for [Refine](the-node.md#refine). You can
+   stop and go on later. More than 30 files begin with a first batch of 20: tick
+   **Good example** on the best and the rest are written like them.
+4. **Go through them.** Type in any caption, or press **Stagehand** and say what
+   should be different. What Stagehand changed is marked until you keep it or
+   put it back.
+5. **Export.** The panel shows what will be written and what still stands in the
+   way. The folder goes to `output/continuity/datasets`, with the steps for the
+   trainer in `READ ME.txt`.
+
+**The set** holds what is taught (people, a style, an action or everything), the
+trainer, and a rule for each part of a caption, such as "hair colour every
+time". A changed rule offers only the captions it touches for rewriting; one you
+wrote by hand is never rewritten unless you ask for that file.
+
+**Clips.** H3 trains on the clip itself, up to its first 124 frames. Krea 2 and
+MOSS-Image train on pictures, so one sharp still stands for the clip, and
+**Pick another still** changes it.
+
+**What is heard**, for H3: the words, who says them, the voice, the sounds and
+the music. Type it in, or let ComfyUI listen with
+[MOSS-Audio 4B](models.md#the-dataset-bench). Compare the words with the sound
+before you train on them, above all where the bench says it is not sure. A
+recording can be captioned once something is known to be heard in it. **Train
+without its sound** leaves a clip's sound out.
+
+**Board, Grid and List** are three views of the same set. On the board a person
+is a frame, and dropping a file in it says who it is. Press N to put a note on a
+file, a frame or the set, or A to mark a part of a picture, and **Send** to hand
+the notes to Stagehand. **Read for** in the grid and the list lights up one part
+of every caption, so that a missing or different wording stands out.
+
+Everything can be undone and is saved as you go, in `user/continuity/datasets`.
+A set you remove is moved to `.removed` there, and your own files are never
+changed.
+
 ## Game Forge
 
 Keeps a game's art in one **project**: its look, the engines it exports to,
