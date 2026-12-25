@@ -28,7 +28,8 @@ is for. Dropped on their own, caption files go on the files already in the set t
 yours: only files that came without one are offered for captioning.
 
 **The training set on a board.** The Dataset bench has three views now: **Board**, **Grid** and **List**. On the board the
-files lie as pictures on a table without edges: the wheel zooms, space or the middle button pans, clips play under the
+files lie as pictures on a table without edges: two fingers move the board and a pinch zooms, a mouse wheel
+zooms and space, the middle button or the Hand pans, clips play under the
 pointer. Each person has a frame, and dropping a file in one says who it is. Put a note on a file, on a frame, on the whole
 set or on a marked part of a picture ("Not Mara. Keep her a stranger."), and **Send** hands the waiting ones to Stagehand,
 which changes the captions and answers each. The grid is for going through pictures quickly with the arrow keys. In the

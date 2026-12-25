@@ -655,7 +655,8 @@ through `t()`, with ko, ja and zh.
 2 to look at"; *Add files*; *The set*; *Stagehand*; *Export*.
 
 ### 12.1 Board
-A free canvas in the manner of PureRef: the wheel zooms at the pointer, space or middle drag pans, files are
+A free canvas in the manner of PureRef: two fingers on a trackpad pan and a pinch zooms, a mouse
+wheel zooms at the pointer, space, middle drag or the **Hand (H)** pans, files are
 dragged and resized. One transformed layer of DOM elements; thumbnails from `/continuity/thumb` by the
 size on screen; clips play on hover. It must stay smooth with 300 files: do not mount those off screen.
 

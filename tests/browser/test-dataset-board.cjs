@@ -123,6 +123,43 @@ require('./dataset-pages.cjs')(async ({ tab, make, drop, shot, saved, settle, un
     assert.equal(await page.evaluate(() => CSS.highlights.get('mmc-ds-part').size), 3);
     await page.locator('.mmc-ds-top > select').selectOption('');
   });
+  await check('two fingers move the board, a pinch and a mouse wheel zoom it at the pointer, and the Hand drags it', async () => {
+    await look('Board');
+    const where = () => page.evaluate(() => { const at = new DOMMatrix(getComputedStyle(document.querySelector('.mmc-ds-layer')).transform); return [at.e, at.f, at.a]; });
+    // What Chromium sends: a trackpad's wheelDelta is three to one, a notch's is 120.
+    const scroll = (given, on = '.mmc-ds-board') => page.evaluate(([given, on]) => {
+      const box = document.querySelector('.mmc-ds-board').getBoundingClientRect();
+      const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: box.x + 100, clientY: box.y + 100, ...given });
+      document.querySelector(on).dispatchEvent(event);
+      return event.defaultPrevented;
+    }, [given, on]);
+    const rest = () => page.waitForTimeout(250);
+    const near = (got, want) => assert.equal(got.every((one, at) => Math.abs(one - want[at]) < 0.01), true, `${got} is not ${want}`);
+    const [x, y, z] = await where();
+    await scroll({ deltaX: 30, deltaY: 12, wheelDeltaX: -90, wheelDeltaY: -36 });
+    await scroll({ deltaX: 0, deltaY: 40, wheelDeltaY: -120 });
+    // A step in the middle of a swipe that could be a notch is still the swipe.
+    await scroll({ deltaX: 0, deltaY: 36, wheelDeltaY: -120 });
+    near(await where(), [x - 30, y - 88, z]);
+    await rest();
+    assert.equal(await scroll({ deltaY: -10, wheelDeltaY: 30, ctrlKey: true }, '.mmc-ds-tools button'), true);
+    const pinched = await where();
+    near([pinched[2] / z, (100 - pinched[0]) / pinched[2]], [Math.exp(0.1), (100 - x + 30) / z]);
+    await rest();
+    await scroll({ deltaY: -4.000244140625, wheelDeltaY: 120 });
+    near([(await where())[2] / pinched[2]], [1.2]);
+    await page.locator('.mmc-ds-board').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('h');
+    const before = await where(), from = await middle(tile(0));
+    await dragged(from, [from[0] + 50, from[1] - 20]);
+    near(await where(), [before[0] + 50, before[1] - 20, before[2]]);
+    await shot(page, 'board-hand');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.mmc-ds-tools .on').first().textContent(), 'Select');
+    await page.keyboard.press('f');
+    await shot(page, 'board-fit');
+    await look('List');
+  });
   await check('300 files pan smoothly, and only those near the window are in the page', async () => {
     await page.locator('.mmc-ds-crumb').click();
     await make(page, 'Many');

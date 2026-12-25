@@ -163,6 +163,8 @@ async function open(work) {
   }
   /** Fill in the page for a new set and make it, for every model. */
   const make = async (page, name, teaches = null) => {
+    // The page is drawn again once the sets are read, and a tick set before that is lost.
+    await page.waitForFunction(() => { const shelf = document.querySelector('.mmc-ds-shelf'); return shelf && !shelf.textContent.includes('Reading the sets'); });
     await page.locator('.mmc-ds-new input[type=text]').fill(name);
     if (teaches) await page.locator('.mmc-ds-teach', { hasText: teaches }).click();
     for (const tick of await page.locator('.mmc-ds-for input').all()) await tick.check();

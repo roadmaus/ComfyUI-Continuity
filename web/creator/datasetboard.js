@@ -13,6 +13,13 @@
 // **A drag moves what is drawn, and the document at the end of it.** Until the
 // button is up nothing is changed, so Escape has nothing to take back.
 //
+// **Two fingers move the board, a wheel zooms it.** Both arrive as the same
+// event, so `isNotch` tells them apart. A trackpad has no middle button, and
+// when every scroll zoomed there was no way across the board on one.
+//
+// **It is the Blockout's table**: inset, on the pack's dots, and its tools are the
+// same dark groups of words over the corners (`mmc-bo-switch`, `mmc-bo-seg`).
+//
 // **A file is drawn inside a square** as wide as the document says it is: a
 // portrait is as tall as a landscape is wide. The document does not know how
 // tall a picture is, and this way nothing it lays out can overlap.
@@ -46,6 +53,18 @@ const WORDS = "mmc.dataset.words";
 /** The moment of a clip the board shows. */
 const momentOf = (file) => (file.kind === "video" ? file.still?.at ?? file.trim?.start ?? EARLY : null);
 
+/** How far apart the table's dots are on the screen, at the least: they spread
+ *  with the zoom up to twice that, and then there are twice as many. */
+const DOTS = 18;
+/** Scrolls closer together than this are one gesture, in milliseconds. */
+const GESTURE = 180;
+
+/** Whether a scroll is a mouse wheel's notch. Browsers do not say, but a notch
+ *  is told in lines, or in whole steps of 120 that do not match the pixels the
+ *  way a trackpad's always do (three to one). */
+const isNotch = (event) => event.deltaMode === 1
+  || (!event.deltaX && Boolean(event.wheelDeltaY) && event.wheelDeltaY % 120 === 0 && Math.abs(event.wheelDeltaY + 3 * event.deltaY) > 1);
+
 const faceUrl = (file, sharp) => {
   const at = momentOf(file);
   return viewUrl(file.file, { preview: !sharp, crop: file.crop, at: at === null ? null : { fraction: 0, start: at, end: at + 1 } });
@@ -69,19 +88,21 @@ export class BoardView {
     this.over = el("div");
     this.layer = el("div", { class: "mmc-ds-layer" }, [this.under, this.tiles, this.lines, this.over]);
     this.box = el("div", { class: "mmc-ds-marquee", hidden: true });
-    this.tools = el("div", { class: "mmc-ds-tools", role: "toolbar", "aria-label": t("Board"),
+    this.tools = el("div", { class: "mmc-bo-hud bottom mmc-ds-tools", role: "toolbar", "aria-label": t("Board"),
       // The space bar is for panning, not for the button pressed last.
       onmousedown: (event) => event.preventDefault() });
-    this.root = el("div", { class: "mmc-ds-board", tabindex: "-1" }, [this.layer, this.box, this.tools]);
-    this.root.addEventListener("pointerdown", (event) => this.down(event));
-    this.root.addEventListener("pointermove", (event) => this.move(event));
-    this.root.addEventListener("pointerup", (event) => this.up(event));
-    this.root.addEventListener("pointercancel", () => this.cancel());
-    this.root.addEventListener("wheel", (event) => this.wheel(event), { passive: false });
-    this.root.addEventListener("pointerover", (event) => this.hover(event));
-    this.root.addEventListener("pointerleave", () => this.quiet());
+    this.table = el("div", { class: "mmc-ds-board", tabindex: "-1" }, [this.layer, this.box, this.tools]);
+    this.hint = el("p", { class: "mmc-ds-hint" });
+    this.root = el("div", { class: "mmc-ds-boardroom" }, [this.table, this.hint]);
+    this.table.addEventListener("pointerdown", (event) => this.down(event));
+    this.table.addEventListener("pointermove", (event) => this.move(event));
+    this.table.addEventListener("pointerup", (event) => this.up(event));
+    this.table.addEventListener("pointercancel", () => this.cancel());
+    this.table.addEventListener("wheel", (event) => this.wheel(event), { passive: false });
+    this.table.addEventListener("pointerover", (event) => this.hover(event));
+    this.table.addEventListener("pointerleave", () => this.quiet());
     // The middle button scrolls a page on some systems.
-    this.root.addEventListener("mousedown", (event) => { if (event.button === 1) event.preventDefault(); });
+    this.table.addEventListener("mousedown", (event) => { if (event.button === 1) event.preventDefault(); });
     this.wide = this.tall = 0;
     new ResizeObserver(([{ contentRect }]) => {
       this.wide = contentRect.width;
@@ -89,10 +110,10 @@ export class BoardView {
       if (!this.wide) { this.quiet(); return; }
       if (!this.view) this.fit();
       this.apply();
-    }).observe(this.root);
+    }).observe(this.table);
     // Ahead of the overlay's own Escape, which closes the bench.
     window.addEventListener("keydown", this.escape = (event) => {
-      if (event.key !== "Escape" || !this.root.isConnected || !this.bench.onTop()) return;
+      if (event.key !== "Escape" || !this.table.isConnected || !this.bench.onTop()) return;
       const typing = this.over.contains(document.activeElement) && document.activeElement.matches("textarea");
       if (!typing && !this.drag && this.tool === "select") return;
       event.stopPropagation();
@@ -126,7 +147,7 @@ export class BoardView {
 
   /** A place in the window -> on the board. */
   at(event) {
-    const box = this.root.getBoundingClientRect(), { x, y, z } = this.view;
+    const box = this.table.getBoundingClientRect(), { x, y, z } = this.view;
     return { x: (event.clientX - box.left - x) / z, y: (event.clientY - box.top - y) / z };
   }
 
@@ -137,12 +158,26 @@ export class BoardView {
   }
 
   wheel(event) {
-    // A note that is longer than its card scrolls by itself.
-    if (!this.view || event.target.closest(".mmc-ds-tools")) return;
+    if (!this.view) return;
+    // Also over the tools and during a drag: a pinch that is let through zooms
+    // the whole page, and a sideways swipe goes back in the browser's history.
     event.preventDefault();
-    const box = this.root.getBoundingClientRect();
-    const by = event.deltaY * (event.deltaMode === 1 ? 16 : 1);
-    this.zoom(Math.exp(-Math.max(-120, Math.min(120, by)) * (event.ctrlKey ? 0.01 : 0.002)), event.clientX - box.left, event.clientY - box.top);
+    if (this.drag) return;
+    const box = this.table.getBoundingClientRect(), px = event.clientX - box.left, py = event.clientY - box.top;
+    // One swipe may hold a step that looks like a notch: it stays a swipe.
+    const same = event.timeStamp - (this.scrolled?.at ?? -Infinity) < GESTURE;
+    const notch = isNotch(event) && !(same && !this.scrolled.notch);
+    this.scrolled = { at: event.timeStamp, notch };
+    if (notch) {
+      const steps = event.deltaMode === 1 ? event.deltaY / 3 : -event.wheelDeltaY / 120;
+      this.zoom(1.2 ** -Math.max(-3, Math.min(3, steps)), px, py);
+    } else if (event.ctrlKey || event.metaKey) {
+      // A pinch comes as a scroll with Ctrl held.
+      this.zoom(Math.exp(-Math.max(-60, Math.min(60, event.deltaY)) * 0.01), px, py);
+    } else {
+      const { x, y, z } = this.view;
+      this.look(x - event.deltaX, y - event.deltaY, z);
+    }
   }
 
   /** Bring all of it, or some files, into the window. */
@@ -164,9 +199,13 @@ export class BoardView {
     if (!view) return;
     this.layer.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
     // The frames' names and the handles keep their size on the screen.
-    this.root.style.setProperty("--mmc-ds-unit", String(1 / view.z));
-    this.root.style.setProperty("--mmc-ds-card", String(this.noteScale));
-    this.root.classList.toggle("far", view.z < 0.28);
+    this.table.style.setProperty("--mmc-ds-unit", String(1 / view.z));
+    this.table.style.setProperty("--mmc-ds-card", String(this.noteScale));
+    this.table.classList.toggle("far", view.z < 0.28);
+    // The dots lie on the board and move with it.
+    const step = DOTS * 2 ** ((((Math.log2(view.z) % 1) + 1) % 1));
+    this.table.style.backgroundSize = `${step}px ${step}px`;
+    this.table.style.backgroundPosition = `${view.x % step}px ${view.y % step}px`;
     if (this.percent) this.percent.textContent = `${Math.round(view.z * 100)}%`;
     this.due ??= requestAnimationFrame(() => { this.due = null; this.cull(); });
   }
@@ -396,7 +435,7 @@ export class BoardView {
 
   select() {
     for (const [id, { root }] of this.rows) root.classList.toggle("on", this.bench.chosen.has(id));
-    if (this.fitButton) this.fitButton.title = this.bench.chosen.size ? t("Fit what is selected (F)") : t("Fit everything (F)");
+    if (this.fitButton) this.fitButton.title = this.fitButton.ariaLabel = this.bench.chosen.size ? t("Fit what is selected (F)") : t("Fit everything (F)");
   }
 
   light() {}
@@ -437,30 +476,38 @@ export class BoardView {
 
   take(tool) {
     this.tool = tool;
-    this.root.dataset.tool = tool;
+    this.table.dataset.tool = tool;
     this.paintTools();
   }
 
   paintTools() {
     const { doc } = this;
-    const tool = (id, glyph, title) => el("button", { class: "mmc-ds-tool", "aria-pressed": this.tool === id, title, "aria-label": title, onclick: () => this.take(id) }, [icon(glyph, 16)]);
-    const act = (glyph, title, onclick, extra = {}) => el("button", { class: "mmc-ds-tool", title, "aria-label": title, onclick, ...extra }, [icon(glyph, 16)]);
+    const seg = (face, title, onclick, on = null) => el("button", {
+      class: `mmc-bo-seg${on ? " on" : ""}`, title, "aria-label": title, onclick, ...(on === null ? {} : { "aria-pressed": String(on) }),
+    }, [face]);
+    const tool = (id, word, title) => seg(word, title, () => this.take(id), this.tool === id);
+    const group = (...all) => el("div", { class: "mmc-bo-switch" }, all.filter(Boolean));
     this.percent = el("span", { class: "mmc-ds-percent", text: this.view ? `${Math.round(this.view.z * 100)}%` : "" });
-    this.tools.replaceChildren(...[
-      tool("select", "pointer", t("Select and move (V)")), tool("note", "speech", t("Put a note for Stagehand (N)")),
-      tool("area", "crop", t("Mark a part of a picture and say something about it (A)")),
-      el("i"),
-      doc.teaches === "people" ? act("plus", t("Add a frame for somebody, or for several together"), (event) => this.addFrame(event.currentTarget)) : null,
-      act("gallery", t("Tidy up: put everything in rows"), () => { this.bench.edit((held) => tidy(held)); this.fit(); }),
-      act("placard", t("Show the captions under the pictures"), () => {
-        this.words = !this.words;
-        try { localStorage.setItem(WORDS, this.words ? "1" : "0"); } catch { /* private window */ }
-        this.render();
-      }, { "aria-pressed": this.words }),
-      el("i"),
-      act("zoomOut", t("Smaller"), () => this.zoom(1 / 1.3)), this.percent, act("zoomIn", t("Larger"), () => this.zoom(1.3)),
-      this.fitButton = act("expand", "", () => this.fit([...this.bench.chosen].length && this.bench.chosen.size < doc.files.length ? [...this.bench.chosen] : null)),
-    ].filter(Boolean));
+    this.tools.replaceChildren(
+      group(tool("select", t("Select"), t("Select and move (V)")), tool("hand", t("Hand"), t("Move the board (H, or hold Space)")),
+        tool("note", t("Note"), t("Put a note for Stagehand (N)")),
+        tool("area", t("Mark"), t("Mark a part of a picture and say something about it (A)"))),
+      el("span", { class: "mmc-bn-gap" }),
+      group(
+        doc.teaches === "people" ? seg(t("+ Person"), t("Add a frame for somebody, or for several together"), (event) => this.addFrame(event.currentTarget)) : null,
+        seg(t("Tidy up"), t("Tidy up: put everything in rows"), () => { this.bench.edit((held) => tidy(held)); this.fit(); }),
+        seg(t("Captions"), t("Show the captions under the pictures"), () => {
+          this.words = !this.words;
+          try { localStorage.setItem(WORDS, this.words ? "1" : "0"); } catch { /* private window */ }
+          this.render();
+        }, this.words)),
+      group(seg(icon("zoomOut", 14), t("Smaller"), () => this.zoom(1 / 1.3)), this.percent, seg(icon("zoomIn", 14), t("Larger"), () => this.zoom(1.3)),
+        this.fitButton = seg(t("Fit"), "", () => this.fit([...this.bench.chosen].length && this.bench.chosen.size < doc.files.length ? [...this.bench.chosen] : null))));
+    this.hint.textContent = {
+      hand: t("Hand: drag anywhere to move the board. Esc when done."),
+      note: t("Note: click a file, a frame or the table, and write what Stagehand should do."),
+      area: t("Mark: drag over a part of a picture, and write what Stagehand should know about it."),
+    }[this.tool] ?? t("Scroll with two fingers to move the board, pinch to zoom. With a mouse, the wheel zooms and Space with a drag moves.");
     this.select();
   }
 
@@ -468,23 +515,24 @@ export class BoardView {
   key(event) {
     if (event.ctrlKey || event.metaKey || event.altKey) return false;
     if (event.key === " ") { if (event.target.matches?.("button")) return false; this.hold(true); return true; }
-    const tool = { v: "select", n: "note", a: "area" }[event.key.toLowerCase()];
+    const tool = { v: "select", h: "hand", n: "note", a: "area" }[event.key.toLowerCase()];
     if (tool) { this.take(tool); return true; }
     if (event.key.toLowerCase() === "f") { this.fitButton.click(); return true; }
     return false;
   }
 
   /** The space bar turns the pointer into a hand while it is down. */
-  hold(on) { this.space = on; this.root.classList.toggle("hand", on); }
+  hold(on) { this.space = on; this.table.classList.toggle("hand", on); }
 
   // ---- the pointer ------------------------------------------------------------------------------------
 
   down(event) {
     if (!this.view || this.drag || event.target.closest(".mmc-ds-tools")) return;
-    const pan = event.button === 1 || (event.button === 0 && this.space);
-    if (!pan && (event.button !== 0 || event.target.closest("textarea, button"))) return;
+    const pan = event.button === 1 || (event.button === 0 && (this.space || this.tool === "hand"));
+    if ((!pan || this.tool === "hand") && event.target.closest("textarea, button")) return;
+    if (!pan && event.button !== 0) return;
     // Taking the focus out of what is typed in is what keeps it.
-    this.root.focus({ preventScroll: true });
+    this.table.focus({ preventScroll: true });
     this.quiet();
     const at = this.at(event), start = { x: event.clientX, y: event.clientY };
     const find = (name) => event.target.closest(`[data-${name}]`)?.dataset[name];
@@ -492,10 +540,10 @@ export class BoardView {
     const more = event.shiftKey || event.ctrlKey || event.metaKey;
     const begin = (drag) => {
       this.drag = { ...drag, start, at, moved: false };
-      this.root.setPointerCapture(event.pointerId);
+      this.table.setPointerCapture(event.pointerId);
       event.preventDefault();
     };
-    if (pan) { begin({ kind: "pan", from: { ...this.view } }); this.root.classList.add("held"); return; }
+    if (pan) { begin({ kind: "pan", from: { ...this.view } }); this.table.classList.add("held"); return; }
     if (this.tool === "note") {
       event.preventDefault();
       this.take("select");
@@ -551,7 +599,7 @@ export class BoardView {
       drag.shape?.remove();
       tile.areas.append(drag.shape = this.area(this.marked(drag), "waiting"));
     } else if (drag.kind === "marquee") {
-      const box = this.root.getBoundingClientRect();
+      const box = this.table.getBoundingClientRect();
       const [left, top] = [Math.min(drag.start.x, event.clientX) - box.left, Math.min(drag.start.y, event.clientY) - box.top];
       Object.assign(this.box.style, { left: `${left}px`, top: `${top}px`, width: `${Math.abs(px)}px`, height: `${Math.abs(py)}px` });
       this.box.hidden = false;
@@ -605,7 +653,7 @@ export class BoardView {
   clear() {
     this.drag = null;
     this.box.hidden = true;
-    this.root.classList.remove("held");
+    this.table.classList.remove("held");
     for (const { root } of this.frames.values()) { root.classList.remove("into"); root.style.translate = ""; }
     for (const { root } of this.rows.values()) root.classList.remove("moving");
   }

@@ -1,6 +1,7 @@
 // The Dataset bench's room.
 //
-// It borrows the benches' bar and overlay (styles/bench.js) and nothing else.
+// It borrows the benches' bar and overlay (styles/bench.js) and, for the board's
+// tools, the groups that float over the Blockout's stage (styles/blockout.js).
 // The bench is a page of writing with pictures beside it, so the captions are
 // the largest text in the room and everything around them is quiet. The amber
 // marks the file that is selected and the subjects' chips, which are the one
@@ -20,7 +21,7 @@ export const css = `
 }
 .mmc-ds-crumb:hover { background: var(--mmc-surface); color: var(--mmc-text); }
 .mmc-ds-name {
-  width: 22ch; field-sizing: content; min-width: 8ch; max-width: 34ch; padding: 4px 8px; margin-left: -4px; box-sizing: border-box; font-family: inherit;
+  field-sizing: content; min-width: 8ch; max-width: 34ch; padding: 4px 8px; margin-left: -4px; box-sizing: border-box; font-family: inherit;
   border: 1px solid transparent; border-radius: calc(8px * var(--mmc-round)); background: none;
   font-size: calc(13px * var(--mmc-type)); font-weight: 600; color: var(--mmc-strong);
 }
@@ -161,18 +162,23 @@ export const css = `
 /* --- the board ------------------------------------------------------------------- */
 .mmc-ds-looks { margin: 11px 24px 0 0; }
 .mmc-ds-looks .mmc-ds-model { padding: 4px 11px; font-size: calc(12px * var(--mmc-type)); }
+.mmc-ds-boardroom { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 4px 24px 14px; }
+/* Inset and round like the Blockout's stage, on the ground and the dots of the
+   Simple view's desk (styles/fullscreen.js). The board spaces and moves the dots. */
 .mmc-ds-board {
   flex: 1; min-height: 0; position: relative; overflow: hidden; outline: none; touch-action: none; user-select: none;
-  border-top: 1px solid var(--mmc-line); background: var(--mmc-wash); --mmc-ds-unit: 1;
+  border-radius: calc(14px * var(--mmc-round)); background-color: color-mix(in oklab, var(--mmc-bg) 88%, black); --mmc-ds-unit: 1;
+  background-image: radial-gradient(circle, var(--mmc-line-2) 1px, transparent 1.4px);
 }
+.mmc-ds-hint { flex: none; margin: 0; text-align: right; font-size: calc(12px * var(--mmc-type)); color: var(--mmc-faint); }
 .mmc-ds-board[data-tool="note"], .mmc-ds-board[data-tool="area"], .mmc-ds-board[data-tool] .mmc-ds-tile { cursor: default; }
 .mmc-ds-board[data-tool="note"] *, .mmc-ds-board[data-tool="area"] .mmc-ds-tile { cursor: crosshair; }
-.mmc-ds-board.hand, .mmc-ds-board.hand * { cursor: grab; }
-.mmc-ds-board.held, .mmc-ds-board.held * { cursor: grabbing; }
+.mmc-ds-board.hand, .mmc-ds-board.hand *, .mmc-ds-board[data-tool="hand"], .mmc-ds-board[data-tool="hand"] :not(button, button *) { cursor: grab; }
+.mmc-ds-board.held, .mmc-ds-board.held *, .mmc-ds-board[data-tool="hand"].held :not(button, button *) { cursor: grabbing; }
 .mmc-ds-layer { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 .mmc-ds-frame {
   position: absolute; box-sizing: border-box; background: var(--mmc-wash); border: calc(1px * var(--mmc-ds-unit)) solid var(--mmc-line-2);
-  border-radius: 14px;
+  border-radius: min(calc(12px * var(--mmc-round) * var(--mmc-ds-unit)), 48px);
 }
 .mmc-ds-frame.into { border-color: var(--mmc-accent); background: var(--mmc-tint); }
 .mmc-ds-frame > header {
@@ -183,7 +189,7 @@ export const css = `
 .mmc-ds-frame small { font-weight: 400; font-size: calc(12px * var(--mmc-type)); color: var(--mmc-dim); }
 .mmc-ds-size {
   position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; transform: scale(var(--mmc-ds-unit)); transform-origin: 100% 100%;
-  cursor: nwse-resize; border-right: 2px solid var(--mmc-line-3); border-bottom: 2px solid var(--mmc-line-3); border-radius: 0 0 4px 0;
+  cursor: nwse-resize; border-right: 2px solid var(--mmc-line-3); border-bottom: 2px solid var(--mmc-line-3); border-radius: 0 0 calc(12px * var(--mmc-round)) 0;
 }
 .mmc-ds-tile { position: absolute; }
 .mmc-ds-tile .mmc-ds-size { display: none; border-color: var(--mmc-accent); }
@@ -191,7 +197,7 @@ export const css = `
 .mmc-ds-board.far .mmc-ds-tile .mmc-ds-size, .mmc-ds-board.far .mmc-ds-loose { display: none; }
 .mmc-ds-tile.dim { opacity: .22; }
 .mmc-ds-tile.moving { z-index: 2; opacity: .85; }
-.mmc-ds-pic { position: absolute; inset: 0; overflow: hidden; border-radius: 6px; background: var(--mmc-media-bg); }
+.mmc-ds-pic { position: absolute; inset: 0; overflow: hidden; border-radius: min(calc(8px * var(--mmc-round) * var(--mmc-ds-unit)), 24px); background: var(--mmc-media-bg); }
 .mmc-ds-pic img, .mmc-ds-pic video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 .mmc-ds-pic video { opacity: 0; }
 .mmc-ds-pic video.on { opacity: 1; }
@@ -221,7 +227,7 @@ export const css = `
 .mmc-ds-lines line { stroke: var(--mmc-accent); stroke-width: calc(1.5px * var(--mmc-ds-unit)); }
 .mmc-ds-lines line.done { stroke: var(--mmc-off); }
 .mmc-ds-note {
-  position: absolute; width: 230px; box-sizing: border-box; padding: 0 10px 10px; cursor: move; border-radius: 8px; scale: var(--mmc-ds-card, 1); transform-origin: 0 0;
+  position: absolute; width: 230px; box-sizing: border-box; padding: 0 10px 10px; cursor: move; border-radius: calc(10px * var(--mmc-round)); scale: var(--mmc-ds-card, 1); transform-origin: 0 0;
   background: var(--mmc-surface-3); border: 1px solid var(--mmc-accent); border-top-width: 4px; box-shadow: 0 4px 14px var(--mmc-scrim);
 }
 .mmc-ds-note.done { border-color: var(--mmc-off); }
@@ -234,13 +240,11 @@ export const css = `
 .mmc-ds-note.done textarea { color: var(--mmc-dim); }
 .mmc-ds-note p { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--mmc-line-2); font-size: calc(12.5px * var(--mmc-type)); line-height: 1.45; color: var(--mmc-text); }
 .mmc-ds-marquee { position: absolute; border: 1px solid var(--mmc-accent); background: var(--mmc-tint); pointer-events: none; }
-.mmc-ds-tools {
-  position: absolute; left: 50%; bottom: 16px; translate: -50% 0; display: flex; align-items: center; gap: 2px; padding: 5px; cursor: default;
-  border: 1px solid var(--mmc-line-2); border-radius: calc(12px * var(--mmc-round)); background: var(--mmc-surface-3); box-shadow: 0 6px 20px var(--mmc-scrim);
-}
-.mmc-ds-tools > i { width: 1px; height: 18px; margin: 0 5px; background: var(--mmc-line-2); }
-.mmc-ds-tools .mmc-ds-tool[aria-pressed="true"] { background: var(--mmc-tint); color: var(--mmc-accent); }
-.mmc-ds-percent { min-width: 4.5ch; text-align: center; font-size: calc(12px * var(--mmc-type)); color: var(--mmc-dim); font-variant-numeric: tabular-nums; }
+.mmc-ds-tools .mmc-bo-switch { align-items: center; cursor: default; }
+.mmc-ds-tools .mmc-bo-seg { display: inline-flex; align-items: center; }
+.mmc-ds-tools .mmc-bo-seg svg { stroke: currentColor; fill: none; stroke-width: 1.6; }
+/* On the groups' own dark, which does not follow the palette. */
+.mmc-ds-percent { min-width: 4.5ch; text-align: center; font-size: calc(11.5px * var(--mmc-type)); color: #f0ede7; font-variant-numeric: tabular-nums; }
 
 /* --- the selected file --------------------------------------------------------- */
 .mmc-ds-panel {
@@ -382,10 +386,12 @@ export const css = `
 .mmc-ds-card:hover .mmc-ds-carddrop, .mmc-ds-carddrop:focus-visible, .mmc-ds-carddrop[data-sure] { opacity: 1; }
 
 @media (hover: none) { .mmc-ds-carddrop { opacity: 1; } }
-@media (max-width: 1180px) { .mmc-ds > .mmc-bn-bar { flex-wrap: wrap; height: auto; row-gap: 6px; } }
+/* The bar is full once there is something to rewrite. How many are captioned is
+   in the filters too, so it goes first; then the bar takes a second line. */
+@media (max-width: 1500px) { .mmc-ds-done { display: none; } }
+@media (max-width: 1400px) { .mmc-ds > .mmc-bn-bar { flex-wrap: wrap; height: auto; row-gap: 6px; } }
 @media (max-width: 900px) {
   .mmc-ds-sets { flex-direction: column; align-items: stretch; }
   .mmc-ds-thumb { width: 96px; height: 72px; }
-  .mmc-ds-done { display: none; }
 }
 `;

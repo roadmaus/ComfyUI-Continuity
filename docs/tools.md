@@ -610,7 +610,10 @@ recording can be captioned once something is known to be heard in it. **Train
 without its sound** leaves a clip's sound out.
 
 **Board, Grid and List** are three views of the same set. On the board a person
-is a frame, and dropping a file in it says who it is. Press N to put a note on a
+is a frame, and dropping a file in it says who it is. Scroll with two fingers
+to move the board and pinch (or Cmd/Ctrl + scroll) to zoom. With a mouse, the
+wheel zooms, and Space or the middle button with a drag moves the board, as does
+the **Hand** (H). Press N to put a note on a
 file, a frame or the set, or A to mark a part of a picture, and **Send** to hand
 the notes to Stagehand. **Read for** in the grid and the list lights up one part
 of every caption, so that a missing or different wording stands out.
