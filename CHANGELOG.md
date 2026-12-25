@@ -40,7 +40,8 @@ wording stands out.
 the music. Type it in, or put MOSS-Audio 4B in `models/audio_encoders/moss-audio-4b` (10.4 GB, the bench links the files) and
 ComfyUI listens before it looks. The words are asked for twice, and where the two do not agree the bench asks you to
 compare. With several people in a clip, a voice goes to the one whose mouth moves. Recordings are captioned from what is
-heard in them. How well it understands English has not been measured yet, so read the words before you train on them. If
+heard in them. Clear English speech is written down well, with the
+right times, but a wrong word can slip through, and the sounds are often a guess. Read them before you train on them. If
 `faster-whisper` or `openai-whisper` is installed with a model already downloaded, **Check with Whisper** shows what it hears
 beside them, and you choose whose words to keep.
 

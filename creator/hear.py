@@ -3,9 +3,16 @@
 Spec: `specs/dataset-bench-spec.md`, §6.2 and §7. `listen` is the interface; the
 model behind it is MOSS-Audio 4B (`mossaudio.py`) and could be another one.
 
-**One small question at a time.** A model of this size answers "what is said"
-better than it fills in an object, so it is asked in plain words, answers in
-lines, and the record is built here.
+**One small question at a time**, in plain words and without a form to fill in.
+Told how to write a line, MOSS-Audio invents the times and copies the
+instruction into its answer; asked only for "the start and end time", it writes
+its own `[1.22]words[2.3]`, close to the real ones (measured on a film's
+dialogue against its subtitles, 2026-12-25).
+
+**A voice is asked about on its own.** Over a whole conversation the model loses
+count of who speaks. Given one sentence cut out, it tells a man from a woman, so
+sentences of the same kind of voice in a row are one voice, described together.
+"Or a child" is not offered: it then calls women children.
 
 **Whether the words are right.** They are asked for twice, once with times and
 once without. A sentence that is not in both is not `sure`, and the bench asks
@@ -18,6 +25,7 @@ the times over when each mouth moves, which the look wrote down.
 Times are in seconds of the source file, like a still's.
 """
 
+import math
 import os
 import re
 
@@ -33,9 +41,18 @@ LONGEST = 30.0
 # one who speaks as well.
 ALIKE = 0.7
 MOST, TEXT_MAX = 60, 600
-_NOTHING = re.compile(r"\W*(?:none|nothing|n/?a|no (?:music|speech|sounds?|one speaks|other sounds?)|there (?:is|are) no\b.*)\W*", re.I)
-_TIME = r"(\d+(?::\d\d)*(?:\.\d+)?)\s*(?:s(?:ec(?:onds?)?)?)?"
-_LINE = re.compile(rf"\W*{_TIME}(?:\s*(?:-|–|—|~|,|to)\s*{_TIME})?\s*[\])]?\s*(?:[\[(]\s*([^\W\d][\w ]*?)\s*[\])])?\s*(?::|-|–|—|(?<=[\])]))\s*(\S.*)", re.I)
+_NOTHING = re.compile(r"\W*(?:none|nothing|n/?a|no|no (?:music|speech|sounds?|one speaks|other sounds?)|there (?:is|are) no\b.*|no, there\b.*|.*\b(?:with )?no other sounds\b.*)\W*", re.I | re.S)
+# A sentence as the model times it. What stands in brackets itself, `[Music]`, is not said.
+_SENTENCE = re.compile(r"\[(\d+(?:\.\d+)?)\]([^\[\]]+)\[(\d+(?:\.\d+)?)\]")
+# Shorter than anything that can be said: the model spelling out noise.
+BRIEFEST = 0.08
+# Said this often in a row it is the model that is stuck, not the speaker.
+STUCK = 5
+_AGAIN = re.compile(rf"(\b\w.{{1,100}}?)(?:[\s,.!?…]*\1){{{STUCK - 1},}}[\s,.!?…]*", re.I | re.S)
+# Sentences further apart are not one stretch of a voice, whoever speaks.
+PAUSE = 2.0
+# How much is listened to for music at a time, in seconds.
+PIECE = 8.0
 
 
 # ---- the files ---------------------------------------------------------------
@@ -69,53 +86,110 @@ def questions():
     return out
 
 
-def _seconds(text):
-    total = 0.0
-    for part in text.split(":"):
-        total = total * 60 + float(part)
-    return total
-
-
-def _lines(answer, start, length):
-    """`[(start, end or None, in brackets, text)]`. A line without a time is
-    kept, about the whole of the file: the words matter more."""
+def sentences(answer, length):
+    """`[(start, end, text, stuck)]` in seconds of the sound. An answer without
+    times is one sentence about the whole of it: the words matter more."""
+    found = [(float(first), float(last), text) for first, text, last in _SENTENCE.findall(answer)]
+    if not found:
+        # Only here is "none" the model's word and not somebody's.
+        bare = re.sub(r"\[[^\]]*\]", " ", answer)
+        found = [] if _NOTHING.fullmatch(bare) else [(0.0, length, bare)]
     out = []
-    for line in answer.splitlines():
-        line = line.strip().strip("`").strip()
-        if not line or _NOTHING.fullmatch(line):
+    for first, last, text in found:
+        text = " ".join(text.split()).strip('"“” ')
+        whole = _AGAIN.sub(lambda met: met.group(1) + " ", text).strip()
+        first, last = min(first, length), min(last, length)
+        if not _bare(whole) or last - first < BRIEFEST:
             continue
-        found = _LINE.fullmatch(line)
-        if not found:
-            out.append((start, round(start + length, 2), "", line[:TEXT_MAX]))
-            continue
-        first, last, inside, text = found.groups()
-        first = min(_seconds(first), length)
-        last = None if last is None else min(max(_seconds(last), first), length)
-        out.append((round(start + first, 2), None if last is None else round(start + last, 2), inside or "", text.strip()[:TEXT_MAX]))
-    return out[:MOST]
+        out.append((first, last, whole[:TEXT_MAX], whole != text))
+    kept = []
+    for at, row in enumerate(out):
+        same = _bare(row[2])
+        first = last = at
+        while first and _bare(out[first - 1][2]) == same:
+            first -= 1
+        while last + 1 < len(out) and _bare(out[last + 1][2]) == same:
+            last += 1
+        if last - first + 1 < STUCK:
+            kept.append(row)
+        elif at == first:
+            kept.append((*row[:3], True))
+    return kept[:MOST]
 
 
 def _bare(text):
     return "".join(re.findall(r"\w+", text.casefold()))
 
 
-def record(said, start, length):
+def _sentence(answer):
+    """The first sentence of an answer, as a part of another."""
+    first = re.split(r"(?<=[.!?])\s", " ".join(answer.split()), maxsplit=1)[0].rstrip(" .")
+    return first[:TEXT_MAX]
+
+
+def _sounds(answer):
+    """The sounds an answer names, without the sentence around them."""
+    if _NOTHING.fullmatch(answer.strip()):
+        return ""
+    said = _sentence(answer)
+    said = re.sub(r"^In this audio,\s*(?:besides speech and music,\s*)?(?:there (?:is|are)\s*(?:also\s*)?)?", "", said, flags=re.I)
+    return re.sub(r"\s+(?:is|are|can be|could be)\s+(?:also\s+)?(?:present|heard|audible)\b.*$", "", said, flags=re.I)
+
+
+def _music(answer):
+    """"Yes, there is music in the form of a slow waltz." is the waltz."""
+    if _NOTHING.fullmatch(answer.strip()):
+        return ""
+    return _sentence(re.sub(r"^\s*yes\b[\s,.]*(?:there is music\b(?: in this audio)?(?: in the form of|[\s,.]*it is)?[\s,.:]*)?", "", answer, flags=re.I))
+
+
+def record(said, start, length, voices=()):
     """The answers, by the name of their question -> what is heard, as it is
-    stored. `start` is where the trim begins, `length` how much was listened to."""
+    stored. `start` is where the trim begins, `length` how much was listened to,
+    `voices` what `voiced` found. A sound has no time: the model gives none that
+    holds."""
     again = _bare(said.get("check", ""))
-    ended = round(start + length, 2)
-    words, voices = [], []
-    for first, last, language, text in _lines(said.get("words", ""), start, length):
-        text = text.strip('"“” ')
-        if _bare(text):
-            words.append({"start": first, "end": ended if last is None else last, "text": text,
-                          "language": language.strip().capitalize(), "sure": _bare(text) in again})
-    for first, last, _, text in _lines(said.get("voices", ""), start, length):
-        voices.append({"start": first, "end": ended if last is None else last, "voice": text.rstrip(" .")})
-    music = " ".join(said.get("music", "").split())
-    return {"words": words, "voices": voices if words else [],
-            "sounds": [{"start": first, "what": text.rstrip(" .")} for first, _, _, text in _lines(said.get("sounds", ""), start, length)],
-            "music": "" if _NOTHING.fullmatch(music) else music[:TEXT_MAX], "by": NAME}
+    language = _bare(said.get("language", "")).capitalize()
+    words = [{"start": round(start + first, 2), "end": round(start + last, 2), "text": text,
+              # An answer in more than a word is not the name of a language.
+              "language": language if len(language) <= 20 and not _NOTHING.fullmatch(language) else "",
+              "sure": not stuck and _bare(text) in again} for first, last, text, stuck in sentences(said.get("words", ""), length)]
+    sounds = _sounds(said.get("sounds", ""))
+    return {"words": words, "voices": [{"start": round(start + first, 2), "end": round(start + last, 2), "voice": voice} for first, last, voice in voices],
+            "sounds": [{"what": sounds}] if sounds else [], "music": _music(said.get("music", "")), "by": NAME}
+
+
+def scored(sound, rate, answers, asked):
+    """The music of a sound, described, or "". Asked about half a minute the
+    model overlooks music that comes in late, so it is asked piece by piece, and
+    then about the stretch that has some. Asked only to describe it, it finds
+    music in a hum."""
+    count = max(1, math.ceil(len(sound) / (PIECE * rate)))
+    edges = [len(sound) * n // count for n in range(count + 1)]
+    heard = [n for n in range(count) if _bare(answers(sound[edges[n]:edges[n + 1]], [asked["any music"]])[0]).startswith("yes")]
+    return answers(sound[edges[heard[0]]:edges[heard[-1] + 1]], [asked["music"]])[0] if heard else ""
+
+
+def voiced(sound, spoken, rate, answers, asked):
+    """The voices of the sentences in `spoken`, `[(start, end)]`, each heard on
+    its own -> `[(start, end, voice)]`."""
+    def piece(first, last):
+        return sound[int(first * rate):max(int(last * rate), int(first * rate) + rate // 2)]
+
+    out = []
+    for first, last in spoken:
+        [said] = answers(piece(first, last), [asked["who"]])
+        who = "a woman" if re.search(r"\b(?:woman|female|girl)\b", said, re.I) else "a man" if re.search(r"\b(?:man|male|boy)\b", said, re.I) else ""
+        if out and out[-1][2] == who and first - out[-1][1] <= PAUSE:
+            out[-1][1] = last
+        else:
+            out.append([first, last, who])
+    rows = []
+    for first, last, who in out:
+        [said] = answers(piece(first, last), [asked["voice"]])
+        how = re.sub(r"^(?:the|this|his|her|a) (?:speaker'?s? )?(?:voice )?(?:is|has|sounds)\s+", "", _sentence(said), flags=re.I)
+        rows.append((first, last, ", ".join(part for part in (who, how[:1].lower() + how[1:]) if part)))
+    return rows
 
 
 # ---- whose voice -------------------------------------------------------------
@@ -185,7 +259,7 @@ def listen(path, start=0.0, end=None, answers=None):
     """What is heard in a stretch of a file, or None where it has no sound.
 
     `answers(sound, questions)` is the model, MOSS-Audio unless a test says
-    otherwise. Raises `ValueError` where it cannot run."""
+    otherwise, and is asked again about each voice. Raises `ValueError` where it cannot run."""
     end = start + LONGEST if end is None else min(end, start + LONGEST)
     if answers is None:
         rows = files()
@@ -205,8 +279,16 @@ def listen(path, start=0.0, end=None, answers=None):
     sound, length = found
     if float(sound.abs().max()) < 1e-4:
         return record({}, start, length)
+    from .mossaudio import RATE
+
     asked = questions()
-    return record(dict(zip(asked, answers(sound, list(asked.values())))), start, length)
+    whole = ("words", "check", "language", "sounds")
+    said = dict(zip(whole, answers(sound, [asked[name] for name in whole])))
+    said["music"] = scored(sound, RATE, answers, asked)
+    # Words the second pass knows nothing of may be nobody's: no voice is made up for them.
+    sure = any(row["sure"] for row in record(said, start, length)["words"])
+    spoken = [row[:2] for row in sentences(said["words"], length)] if sure else []
+    return record(said, start, length, voiced(sound, spoken, RATE, answers, asked))
 
 
 def second(path, start=0.0, end=None, ask=None):

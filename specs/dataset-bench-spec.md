@@ -404,10 +404,17 @@ the file panel has empty fields to type the words into. Everything else must wor
   (`lm_head: True` in core's `Qwen3_4BConfig`). `test_mossaudio.py` holds that the model built here has exactly the
   checkpoint's 5,222,820,736 weights. It was ported from the makers' code, not from ai-toolkit's.
 - **Not compared with the makers' code by running both.** The structure was read against theirs and tested at toy widths.
-  Whether the port gives the same words takes the weights.
+  With the weights it transcribes well (below); a run beside theirs has still not been made.
 - **One file, `mossaudio.py`**, not a package: most of the model is core's.
-- **Five questions, not three**: the words with times, the words again without, the voices, the sounds, the music. The
-  second is the "second pass" of `sure`.
+- **Short questions without a form** (2026-12-25, first run with the weights). Asked to write a line for each sentence, the
+  model put all of them on one line, made the times up and copied the instruction into its answers. Asked only for the start
+  and end time it writes `[1.22]words[2.3]`. The words again without times are the "second pass" of `sure`.
+- **Measured on one clean clip**, the first scene of *Tears of Steel*, 24 s, against its subtitles: every line there, one phrase
+  of about 70 words wrong ("robotic lobster" for "robotic claws of death"), which the second pass did not catch.
+- **A voice is asked about on its own stretch**, a man or a woman for each sentence, then a description for each run of them. Over
+  the whole clip the model loses count. A child is not offered: women were then called children.
+- **Music is looked for in pieces of 8 s**; over the whole clip a score that comes in late was missed.
+- **Sounds have no times and are the weakest answer.** The bench says so under them.
 - **Times are in seconds of the source file**, like a still's.
 - **What was listened to is kept as `listened`** (stamp, trim, whether there was sound). After a new trim the old words are
   no longer used and the clip is listened to again.

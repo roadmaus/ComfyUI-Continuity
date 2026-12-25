@@ -21,21 +21,51 @@ hear, moss = pkg.hear, pkg.mossaudio
 # ---- the answers -------------------------------------------------------------
 
 asked = hear.questions()
-check("the questions", list(asked), ["words", "check", "voices", "sounds", "music"])
-said = {"words": '0.4 - 1.9 [English]: We land at six.\n[2.0s - 2.6s] (french): "Bien sûr."\n- 0:03 to 0:04: Nobody move', "check": "We land at six! Bien sur. Nobody move.",
-        "voices": "0.4 - 1.9: a woman, low and calm.\n2.0-2.6: a man", "sounds": "0.0: heels on a hard floor.\n1.2 - 1.5: a door", "music": "None."}
-found = hear.record(said, 10.0, 5.0)
-check("words with times, shifted by the trim", [(row["start"], row["end"], row["text"], row["language"]) for row in found["words"]],
-      [(10.4, 11.9, "We land at six.", "English"), (12.0, 12.6, "Bien sûr.", "French"), (13.0, 14.0, "Nobody move", "")])
+check("the questions", list(asked), ["words", "check", "language", "sounds", "music", "any music", "who", "voice"])
+said = {"words": "[0.4]We land at six.[1.9][2]Bien sûr.[2.6] [3.0]Nobody move[99]", "check": "We land at six! Bien sur. Nobody move.", "language": "English.",
+        "sounds": "A low rumble, and a door are present in the background.", "music": "Yes, there is music in the form of a slow waltz. It swells."}
+found = hear.record(said, 10.0, 5.0, [(0.4, 1.9, "a woman, low and calm"), (2.0, 2.6, "a man")])
+check("words with times, shifted by the trim, none past the end", [(row["start"], row["end"], row["text"], row["language"]) for row in found["words"]],
+      [(10.4, 11.9, "We land at six.", "English"), (12.0, 12.6, "Bien sûr.", "English"), (13.0, 15.0, "Nobody move", "English")])
 check("a sentence the second pass did not hear is not sure", [row["sure"] for row in found["words"]], [True, False, True])
 check("voices", [(row["start"], row["voice"]) for row in found["voices"]], [(10.4, "a woman, low and calm"), (12.0, "a man")])
-check("sounds and music", (found["sounds"], found["music"]), ([{"start": 10.0, "what": "heels on a hard floor"}, {"start": 11.2, "what": "a door"}], ""))
-bare = hear.record({"words": "We land at six.", "check": "we land at six", "voices": "none", "sounds": "None", "music": "A slow waltz."}, 2.0, 3.0)
-check("a line without a time is about the whole of it", bare["words"], [{"start": 2.0, "end": 5.0, "text": "We land at six.", "language": "", "sure": True}])
-check("a time past the end is the end", hear.record({"words": "1 - 99: Go", "check": "go"}, 0.0, 3.0)["words"][0]["end"], 3.0)
-check("3 men is not a time", hear.record({"words": "3 men walk in", "check": ""}, 0.0, 3.0)["words"][0]["text"], "3 men walk in")
-none = hear.record({"words": "None", "voices": "0 - 1: a woman", "sounds": "none", "music": "There is no music in this audio."}, 0.0, 1.0)
-check("nothing heard", (none["words"], none["voices"], none["sounds"], none["music"]), ([], [], [], ""))
+check("sounds and music, without the sentence around them", (found["sounds"], found["music"]), ([{"what": "A low rumble, and a door"}], "a slow waltz"))
+check("music said another way", hear.record({"music": "Yes, there is music in this audio. It is a slow piece. Sad."}, 0.0, 1.0)["music"], "a slow piece")
+check("an answer without times is about the whole of it", hear.record({"words": "We land at six.", "check": "we land at six"}, 2.0, 3.0)["words"],
+      [{"start": 2.0, "end": 5.0, "text": "We land at six.", "language": "", "sure": True}])
+none = {"words": "[0.00-1.00] [Music]", "sounds": "The audio contains only speech and music, with no other sounds present.", "music": "No, there is no music in this audio.", "language": "None"}
+check("nothing heard", hear.record(none, 0.0, 9.0), {"words": [], "voices": [], "sounds": [], "music": "", "by": hear.NAME})
+check("somebody who says no has said it", [hear.sentences(said, 9.0) for said in ("[1]No.[1.4]", "None.")], [[(1.0, 1.4, "No.", False)], []])
+check("noise spelled out is not words", hear.sentences("[1.00]A[1.01][1.02]b[1.03]", 9.0), [])
+stuck = "[0]He was in my day, in my day, in my day, in my day, in my day, in my day[4]" + "".join(f"[{n}]Sorry.[{n}.5]" for n in range(5, 12)) + "[12]Go! Go! Go![13]"
+check("a model that is stuck is cut short and not sure, three times is a person", [(row["text"], row["sure"]) for row in hear.record({"words": stuck, "check": stuck}, 0.0, 20.0)["words"]],
+      [("He was in my day", False), ("Sorry.", False), ("Go! Go! Go!", True)])
+
+# Cut out one by one: whoever speaks on goes on, a long pause or another ends it.
+kinds = iter(["The speaker is a young adult female.", "The speaker is a man, as said.", "A male.", "The speaker is a man."])
+pieces = []
+
+
+def one(sound, questions):
+    pieces.append(len(sound))
+    return [next(kinds)] if questions == [asked["who"]] else ["The voice is Low and calm. It is close."]
+
+
+check("one voice after another", hear.voiced([0] * 200, [(0, 1), (1.2, 3), (3.1, 3.2), (9, 10)], 10, one, asked),
+      [(0, 1, "a woman, low and calm"), (1.2, 3.2, "a man, low and calm"), (9, 10, "a man, low and calm")])
+check("each is given its own stretch, and half a second at the least", pieces, [10, 18, 5, 10, 10, 20, 10])
+described = []
+
+
+def late(sound, questions):
+    if questions == [asked["any music"]]:
+        return ["Yes." if sound[-1] >= 160 else "no"]
+    described.append((sound[0], len(sound)))
+    return ["Yes, a waltz."]
+
+
+check("music that comes in late is found, and described where it is", (hear.scored(list(range(240)), 10, late, asked), described), ("Yes, a waltz.", [(160, 80)]))
+check("and none is not described", (hear.scored(list(range(80)), 10, late, asked), len(described)), ("", 1))
 
 # ---- whose voice -------------------------------------------------------------
 
@@ -80,13 +110,16 @@ else:
 
     def answers(sound, questions):
         heard.append(sound)
-        return ["0.5 - 1: Go", "Go", "0.5 - 1: a man", "none", "none"]
+        said = {"words": "[0.5]Go[1]", "check": "Go", "language": "English", "who": "a man", "voice": "Low."}
+        return [said.get(next(name for name, text in asked.items() if text == question), "none") for question in questions]
 
     row = hear.listen(path, 1.5, 4.0, answers)
     loud = heard[0].abs() > 0.05
     check("the trim is what is listened to", (len(heard[0]), abs(int(loud.nonzero()[0]) - 8000) < 80), (40000, True))
     check("and times are the source's", (row["words"][0]["start"], row["words"][0]["sure"]), (2.0, True))
-    check("silence is asked nothing", (hear.listen(path, 0.0, 1.5, answers)["words"], len(heard)), ([], 1))
+    check("the voice is the source's stretch too", row["voices"], [{"start": 2.0, "end": 2.5, "voice": "a man, low"}])
+    before = len(heard)
+    check("silence is asked nothing", (hear.listen(path, 0.0, 1.5, answers)["words"], len(heard)), ([], before))
     whisper = pkg.whisper_check
     looked_up = whisper.found
     whisper.found = lambda: {"package": "whisper", "name": "small", "path": "/small.pt"}

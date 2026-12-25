@@ -3991,6 +3991,7 @@ export const ko = {
   "Nothing was heard in it.": "아무것도 들리지 않았습니다.",
   "Not listened to yet. That happens when its caption is written.": "아직 듣지 않았습니다. 캡션을 쓸 때 듣습니다.",
   "Type in what is said and heard, so that the caption can say it.": "캡션에 담을 수 있도록 들리는 말과 소리를 입력하세요.",
+  "The listener often guesses at sounds. Compare them with the file.": "듣기 모델은 소리를 추측해서 적는 경우가 많습니다. 파일과 비교해 보세요.",
   "Are these the right words?": "이 말이 맞나요?",
   "Yes": "예",
   "Music": "음악",

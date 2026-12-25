@@ -37,9 +37,9 @@ def scripted(held, file, asked):
     return lambda system, content, schema, tokens: json.dumps({"parts": one, "shorter": [one] * 2})
 def heard(file):
     start = (file["trim"] or {}).get("start") or 0.0
-    said = {"words": "0.4 - 1.9 [English]: We land at six.", "check": "We land at sea." if file["file"].endswith("b2.mp4") else "We land at six.",
-            "voices": "0.4 - 1.9: a woman, low and calm", "sounds": "0: heels on a hard floor", "music": "none"}
-    return {"listened": {"stamp": [1, 1], "trim": file["trim"], "sound": True}, "heard": pkg.hear.matched(pkg.hear.record(said, start, 4.0), None, start)}
+    said = {"words": "[0.4]We land at six.[1.9]", "language": "English", "check": "We land at sea." if file["file"].endswith("b2.mp4") else "We land at six.",
+            "sounds": "Heels on a hard floor are heard in the background.", "music": ""}
+    return {"listened": {"stamp": [1, 1], "trim": file["trim"], "sound": True}, "heard": pkg.hear.matched(pkg.hear.record(said, start, 4.0, [(0.4, 1.9, "a woman, low and calm")]), None, start)}
 root = tempfile.mkdtemp(prefix="dataset-bench-")
 for line in sys.stdin:
     door, given = json.loads(line)

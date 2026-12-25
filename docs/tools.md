@@ -600,7 +600,9 @@ MOSS-Image train on pictures, so one sharp still stands for the clip, and
 **What is heard**, for H3: the words, who says them, the voice, the sounds and
 the music. Type it in, or let ComfyUI listen with
 [MOSS-Audio 4B](models.md#the-dataset-bench). Compare the words with the sound
-before you train on them, above all where the bench says it is not sure. Where
+before you train on them, above all where the bench says it is not sure. Clear
+speech is written down well; the sounds are often a guess, and noise or hiss in
+a clip makes everything worse. Where
 `faster-whisper` or `openai-whisper` is installed in ComfyUI's Python and has
 already downloaded a model, **Check with Whisper** shows its words beside them,
 and **Use these words** takes them over. The bench downloads neither. A

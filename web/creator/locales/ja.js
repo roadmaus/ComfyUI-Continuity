@@ -3990,6 +3990,7 @@ export const ja = {
   "Nothing was heard in it.": "何も聞き取れませんでした。",
   "Not listened to yet. That happens when its caption is written.": "まだ聞いていません。キャプションを書くときに聞きます。",
   "Type in what is said and heard, so that the caption can say it.": "キャプションに書けるよう、聞こえる言葉や音を入力してください。",
+  "The listener often guesses at sounds. Compare them with the file.": "聞き取りモデルは物音を推測で書くことがよくあります。ファイルと聞き比べてください。",
   "Are these the right words?": "この言葉で合っていますか？",
   "Yes": "はい",
   "Music": "音楽",

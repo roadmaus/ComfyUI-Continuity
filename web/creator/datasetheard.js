@@ -104,6 +104,9 @@ export function heardPart(bench, file, again, state) {
     const rows = held[kind].map((row, at) => line(kind, row, at));
     if (state.adding === kind) rows.push(line(kind, {}, null));
     if (rows.length) parts.push(el("h4", { text: KINDS[kind].name() }), ...rows);
+    if (kind === "sounds" && held.sounds.length && held.by !== "hand") {
+      parts.push(el("p", { class: "mmc-ds-help", text: t("The listener often guesses at sounds. Compare them with the file.") }));
+    }
     if (kind === "words" && held.words.length && heardIn(bench, file)?.by !== "hand") {
       parts.push(el("div", { class: `mmc-ds-ask${doubt ? " unsure" : ""}` }, [
         el("span", { text: t("Are these the right words?") }),

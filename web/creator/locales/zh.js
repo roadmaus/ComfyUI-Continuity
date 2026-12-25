@@ -3991,6 +3991,7 @@ export const zh = {
   "Nothing was heard in it.": "什么也没听到。",
   "Not listened to yet. That happens when its caption is written.": "还没有听过。写描述时会听。",
   "Type in what is said and heard, so that the caption can say it.": "输入听到的话和声响，描述才能写进去。",
+  "The listener often guesses at sounds. Compare them with the file.": "聆听模型对声音常常只是猜测，请与文件对照。",
   "Are these the right words?": "这些话对吗？",
   "Yes": "是",
   "Music": "音乐",
