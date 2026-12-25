@@ -1798,7 +1798,7 @@ const pictureArgs = {
 };
 const PICTURE_ARGS_DOC = `    text (str): What the picture shows, written for an image model: who and what is in it, where, the light, the framing. A cast member is named as @handle, and their picture and description go with it, so the text does not describe them; somebody or something named in from is named, not described again.
     count (int, optional): How many to make, 1 to ${MOST_MADE}, each from a new seed. Default 1.
-    from (list[str], optional): Other pictures to make it from: "prestage" for the picture the pre-stage shows, "prestage/@img-1" for one loaded into it, a picture made before or attached to a message, as p2 or a1, or a file on the film by its @handle (as 3/@img-1 for the one on shot 3 where two shots have one). The model reads only so many, a cast member named with a picture among them; the answer says when it reads none.`;
+    from (list[str], optional): Leave it out unless the person asks for something in a particular picture to be carried over: the same room, that jacket, this layout. A new picture is drawn from its words alone, also when the pre-stage shows a picture, one was made before, or the person wants another or a different one. When something is to be carried over, name only the picture it is in: "prestage" for the picture the pre-stage shows, "prestage/@img-1" for one loaded into it, a picture made before or attached to a message, as p2 or a1, or a file on the film by its @handle (as 3/@img-1 for the one on shot 3 where two shots have one).`;
 
 /** Hang pictures made before on a cast member, where the cast shelf's "+" puts
  *  a picture: the lone shot's row, or the pool. */
@@ -2053,7 +2053,7 @@ Returns:
   },
 
   change_picture: {
-    doc: `Make a changed picture from one there is, with the pre-stage's image model: the same picture with what the words say changed. Only when the person asks for it. The new pictures are named like any other and are not on the film; put_picture puts one there.
+    doc: `Make a changed picture from one there is, with the pre-stage's image model: the same picture with what the words say changed. Only when the person wants that very picture kept and something in it changed. For another try, a new idea or a different scene, use make_picture without from. The new pictures are named like any other and are not on the film; put_picture puts one there.
 
 Args:
     picture (str): The picture to change: "prestage" for the one the pre-stage shows, a picture made before, as p2, or a file on the film by its @handle (as 3/@img-1 where two shots have one).
@@ -2963,7 +2963,7 @@ const INDEX = [
   }],
   ["Pictures and clips", {
     make_picture: "make pictures on the pre-stage; they go nowhere else",
-    change_picture: "make an edited version of a picture, on the pre-stage",
+    change_picture: "change something in a picture the person wants kept, on the pre-stage",
     put_picture: "put a picture on a shot (start frame, end frame, reference) or on the film",
     take_off: "take a picture or a clip off a shot or the film",
     look_at: "look at a picture or watch a clip",
