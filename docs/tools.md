@@ -1098,6 +1098,13 @@ family it was made on and won't push it onto another family's shot. **From a
 render** turns a finished MP4 or PNG back into a preset, from the workflow the
 file already carries.
 
+The list on the left narrows the cards: starred, yours, built-in, one row for
+each model you have presets for, and your own folders. To file a preset, drag its
+card onto a folder, or type a name beside the folder icon in the panel on the right.
+A new name makes the folder, `Ads/Spring` makes one inside the other, and
+dropping a card on **All** takes it out again. Each tab reopens on the shelf and
+the preset you left it on.
+
 The library ships a few starters, each with a picture of what it draws. **Character
 sheet — Qwen Image 2.1** and **Character sheet — Krea 2** put a costume
 designer's turnaround board on the pre-stage — three full-body views, six

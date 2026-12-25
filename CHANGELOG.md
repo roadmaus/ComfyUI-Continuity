@@ -6,6 +6,13 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**The preset library works like the gallery.** It has the gallery's larger window, with folders down the left that fold into
+a button: starred, yours, built-in, one for each model, and folders of your own. Drag a preset onto a folder, or type a name in the
+panel beside it, which also makes the folder. Pictures show whole, with the name under them, and the coloured chips are
+gone from the cards because the panel lists the same thing. The library reopens on the shelf, the preset and the place you left,
+for each tab separately. The Cast tab sorts by people, objects, places and looks. A built-in preset now shows its note, and
+no longer claims it was updated in 1970.
+
 **The PreStage gallery filters by type, as the shot's does.** It showed pictures only, so the row of types was missing
 under Renders. Stills, videos and everything are there now, and audio under Inputs. A picture is attached by clicking it,
 as before; a clip or recording cannot be attached to a still, so clicking one opens it.

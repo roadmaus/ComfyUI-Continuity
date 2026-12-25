@@ -42,7 +42,7 @@ function fixture(version) {
   const jsPath = path.join(sourceRoot, 'web/creator/presetlib.js');
   const source = read(jsPath);
   sourceHashes[`${sourceLabel}/web/creator/presetlib.js`] = hash(jsPath);
-  const names = ['mount', 'pool', 'folders', 'renderShelves', 'visible'];
+  const names = ['mount', 'pool', 'folders', 'onShelf', 'familyOfRow', 'renderShelves', 'visible'];
   const methods = [...names.map((name) => method(source, name)), ...['scrollShelves', 'keyShelves'].map((name) => method(source, name, true))].join('\n');
   const css = ['base', 'picker', 'presets'].map((name) => {
     const file = path.join(sourceRoot, `web/creator/styles/${name}.js`);
@@ -57,9 +57,16 @@ function fixture(version) {
     const t = (text) => text;
     const P = { SCOPES: ['style'], SCOPE_LABEL: { style: 'Style' } };
     const SHELF_ALL = 'all', SHELF_FAV = 'fav';
+    class FolderSide {
+      constructor() { this.side = el('nav', { hidden: true }); this.button = el('button', { hidden: true }); }
+      show() {} watch() {} dispose() {}
+    }
+    const SHELF_MINE = 'is:mine', SHELF_SHIPPED = 'is:shipped', SHELF_FAMILY = 'family:', SHELF_KIND = 'kind:';
+    const within = (folder, parent) => folder === parent;
+    const familyLabel = () => '';
     class Subject {
       ${methods}
-      renderBar() { this.bar.replaceChildren(this.search); }
+      renderBar() { this.bar.replaceChildren(this.search); this.head.insertBefore(this.bar, this.closeButton); }
       renderInspector() {}
       readAtlas() {}
       load() { this.renderShelves(); this.renderGrid(); }

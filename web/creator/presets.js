@@ -339,6 +339,32 @@ export function rememberSection(key, on) {
   } catch { /* private mode; the ticks still hold for this window */ }
 }
 
+// ---- where the library was left ---------------------------------------------
+//
+// The tab, and for each tab the shelf that was open, the preset that was picked
+// and the card at the top of each shelf. By name and not by position, because a
+// preset saved since goes in at the front. localStorage, like the ticks.
+
+const PLACE_KEY = "continuity-preset-place";
+const texts = (raw) => Object.fromEntries(Object.entries(raw && typeof raw === "object" ? raw : {})
+  .filter(([, value]) => typeof value === "string"));
+
+export function libraryPlace() {
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem(PLACE_KEY) ?? "null"); } catch { /* fresh */ }
+  return {
+    tab: SCOPES.includes(raw?.tab) ? raw.tab : null,
+    shelves: texts(raw?.shelves),
+    picked: texts(raw?.picked),
+    tops: texts(raw?.tops),
+    sidebar: raw?.sidebar !== false,
+  };
+}
+
+export function keepLibraryPlace(place) {
+  try { localStorage.setItem(PLACE_KEY, JSON.stringify(place)); } catch { /* private mode */ }
+}
+
 // ---- the sections -----------------------------------------------------------
 //
 // Each key is a set of fields that always move together and that the node

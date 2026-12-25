@@ -7,7 +7,6 @@
 export const css = `
 .mmc-lib-rail, .mmc-lib-page { display: none; }
 
-.mmc-modal.mmc-lib-open { width: min(1440px, 100%); height: min(900px, 100%); }
 .mmc-lib-open .mmc-preset-frame {
   display: grid; grid-template: auto auto auto minmax(0, 1fr) / 212px minmax(0, 1fr) 312px;
 }

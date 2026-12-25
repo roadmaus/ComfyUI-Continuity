@@ -118,7 +118,7 @@ const said = () => page.evaluate(() => globalThis.shot.prompt);
   await check('the rail lists every category with how many it holds', async () => {
     await open();
     const rail = await page.evaluate(() => [...document.querySelectorAll('.mmc-lib-cat')].map((row) => [row.querySelector('.mmc-lib-cat-name').textContent, Number(row.querySelector('.mmc-lib-count').textContent)]));
-    assert.deepEqual(rail.map(([name]) => name), ['Clothing', 'Pose', 'Expression', 'Camera', 'Lighting', 'Location', 'Style', 'Vehicles']);
+    assert.deepEqual(rail.map(([name]) => name), ['Clothing', 'Pose', 'Expression', 'Camera', 'Lighting', 'Location', 'Style', 'Vehicles', 'Personas']);
     assert.equal(rail[0][1], 6);
     assert.ok(rail[6][1] > 900, String(rail[6]));
     await shot('clothing');
@@ -278,12 +278,12 @@ const said = () => page.evaluate(() => globalThis.shot.prompt);
     await open();
     assert.equal((await picker()).shown, 'Ideogram 4.6 · the quickest here');
   });
-  await check('the other tabs are laid out as they were', async () => {
+  await check('the other tabs have their search in the head, and the cards under it', async () => {
     await page.locator('.mmc-tab', { hasText: 'Piece' }).click();
     assert.equal(await page.locator('.mmc-lib-rail').isVisible(), false);
     assert.equal(await page.locator('.mmc-lib-model').isVisible(), false);
     const [bar, split] = [await page.locator('.mmc-modal-bar').boundingBox(), await page.locator('.mmc-preset-split').boundingBox()];
-    assert.ok(bar.width > 1000 && split.y > bar.y);
+    assert.ok(bar.x > 300 && split.y >= bar.y + bar.height, JSON.stringify([bar, split]));
     await shot('piece');
   });
   await check("Stagehand's cards say what was done with an entry, and open it", async () => {
