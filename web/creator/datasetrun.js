@@ -11,12 +11,18 @@
 // of every model waits for it, so a run stopped half way has the facts, which
 // are never asked for twice.
 //
+// **What was seen is compared with the file** by a request that knows nothing
+// else, before anything is written from it. What does not fit is looked at once
+// more; what does not fit then either is for the person to look at. Then it is
+// settled what each person always looks like, so that every caption says it in
+// the same words.
+//
 // **Everything stays editable.** What a request was sent about is compared with
 // what is there when it comes back: a caption somebody typed in meanwhile is
 // theirs, and the answer is dropped.
 
 import { datasetCall } from "./api.js";
-import { byId, captioned, landCaption } from "./datasetdoc.js";
+import { byId, captioned, landCaption, whoIn } from "./datasetdoc.js";
 import { filesWith } from "./datasetchecks.js";
 import { run as runJob, stopPrompt } from "./queue.js";
 import { refineRequest } from "./refine.js";
@@ -28,6 +34,10 @@ import { t } from "./i18n.js";
 const LARGE = 30, FIRST = 20;
 /** This many failures one after another are not about the files. */
 const GIVE_UP = 3;
+
+/** In how many files somebody has to be seen before it can be settled what they
+ *  always look like (`dataset_write.FEWEST`). */
+const FEWEST = 3;
 
 const same = (a, b) => JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b ?? {}).sort());
 /** A picture model trains on one still of a clip. */
@@ -42,6 +52,15 @@ export function needsLook(bench, file) {
   const stills = bench.doc.models.some((id) => onStills(bench.model(id)));
   return file.kind === "video" && stills && file.still && file.still.at !== facts.still?.at ? "still" : null;
 }
+
+/** Whether what was seen in a file has still to be compared with it. */
+export const needsCheck = (bench, file) => file.kind !== "audio" && Boolean(bench.facts[file.id]?.seen)
+  && !bench.facts[file.id].checked && needsLook(bench, file) !== "file";
+
+/** Files whose captions were written from what nobody compared: those of a set
+ *  from before there was a check, or of one that failed. */
+export const unchecked = (bench) => possible(bench).filter((file) => needsCheck(bench, file)
+  && Object.values(file.captions).some((caption) => caption.by === "stagehand")).map((file) => file.id);
 
 /** What is heard in a file: the person's word for it, else the listener's where
  *  that is about this stretch. The server's `dataset_look.heard`. */
@@ -102,24 +121,30 @@ export class Run {
    * @param {Array<[string, string]>} writes  the captions to write
    * @param {string[]} [look]  files to look at again whatever is known of them
    * @param {string[]} [listen]  files to listen to again, the same
+   * @param {string[]} [check]  files to compare with what was seen in them. The
+   *   captions of one that does not fit are written again
    * @param {string} [asked]  what to change in the captions as they stand
    * @param {string} [step]  the step back these belong to, where a message of
    *   Stagehand's asked for them; one of their own otherwise
    * @param {Function} [told]  `(what, n, model)`, once per stretch of work:
-   *   "looked" at n files, "wrote" n captions for a model
+   *   "looked" at n files, "checked" n of which `redone` were looked at again, "wrote" n captions for a model
    */
-  constructor(bench, writes, { look = [], listen = [], asked = "", step = null, told = null } = {}) {
+  constructor(bench, writes, { look = [], listen = [], asked = "", step = null, told = null, check = [] } = {}) {
     this.bench = bench;
     this.doc = bench.doc;
     this.writes = writes;
     this.again = new Set(look);
     this.listen = new Set(listen);
+    this.checks = new Set(check);
+    this.checking = check.length > 0;
     this.id = `run/${Math.random().toString(36).slice(2)}`;
     Object.assign(this, { asked, told, step: step ?? this.id });
     this.stopped = false;
     this.failed = 0;     // one after another
     this.wrote = 0;
     this.kept = 0;
+    this.compared = 0;
+    this.redone = [];    // files that did not fit and were looked at again
     this.first = false;  // only the first batch of a large set
     this.says = "";
     this.at = null;      // the file it is on
@@ -146,6 +171,11 @@ export class Run {
       { look: look ? files.filter((file) => file.kind !== "audio").map((file) => file.id) : [] });
   }
 
+  /** The run that compares files with what was written down about them. */
+  static check(bench, ids, more = {}) {
+    return new Run(bench, [], { ...more, check: possible(bench).filter((file) => file.kind !== "audio" && ids.includes(file.id)).map((file) => file.id) });
+  }
+
   get live() { return !this.stopped && this.bench.doc === this.doc && this.bench.run === this; }
 
   async stop() {
@@ -164,14 +194,15 @@ export class Run {
 
   async go() {
     const { bench, doc } = this;
-    const files = [...new Set([...this.listen, ...this.again, ...this.writes.map(([id]) => id)])];
+    const files = [...new Set([...this.listen, ...this.again, ...this.checks, ...this.writes.map(([id]) => id)])];
     for (const id of files) bench.trouble.delete(id);
     const looks = files.filter((id) => this.again.has(id) || needsLook(bench, byId(doc.files, id)));
     // Only for a model that trains on the sound.
     const sounding = new Set(this.writes.filter(([, model]) => !onStills(bench.model(model))).map(([id]) => id));
     const hears = files.filter((id) => this.listen.has(id) || (sounding.has(id) && needsHearing(bench, byId(doc.files, id))));
-    this.left = looks.length + this.writes.length;
-    this.stood = new Map(this.writes.map(([id, model]) => [`${id}/${model}`, this.caption(id, model)]));
+    const views = files.filter((id) => looks.includes(id) || this.checks.has(id) || needsCheck(bench, byId(doc.files, id)));
+    this.left = looks.length + views.length + this.writes.length;
+    this.stood = new Map(doc.files.flatMap((file) => doc.models.map((model) => [`${file.id}/${model}`, this.caption(file.id, model)])));
     const bad = new Set();
     let looked = 0;
     for (const [at, id] of hears.entries()) {
@@ -180,12 +211,20 @@ export class Run {
       // A clip can be captioned without its sound. A recording cannot.
       if (!(await this.hear(id, at === hears.length - 1)) && byId(doc.files, id)?.kind === "audio") bad.add(id);
     }
-    for (const [at, id] of looks.entries()) {
+    for (const [at, id] of views.entries()) {
       if (!this.live) break;
-      this.say(t("Looking at {n} of {of}", { n: at + 1, of: looks.length }), id);
-      if (await this.look(id, this.again.has(id))) looked += 1; else bad.add(id);
+      if (looks.includes(id)) {
+        this.say(t("Looking at {n} of {of}", { n: at + 1, of: views.length }), id);
+        if (await this.look(id, this.again.has(id))) looked += 1; else { bad.add(id); continue; }
+      }
+      if (!this.live) break;
+      this.say(t("Comparing {n} of {of} with what was written down", { n: at + 1, of: views.length }), id);
+      await this.compare(id);
     }
     if (looked) this.told?.("looked", looked);
+    if (this.compared) this.told?.("checked", this.compared);
+    if (this.checking) this.rewrite();
+    await this.settle();
     let now = null, before = 0;
     const tell = () => { if (this.wrote > before) this.told?.("wrote", this.wrote - before, now); before = this.wrote; };
     for (const [at, [id, model]] of this.writes.entries()) {
@@ -210,7 +249,54 @@ export class Run {
     return this;
   }
 
-  async ask(door, id, more) {
+  /** Compare what was seen in a file with the file, and look once more where it
+   *  does not fit. A comparison that fails leaves the file as it is. */
+  async compare(id) {
+    const fits = async () => {
+      const answer = await this.ask("check", id);
+      if (!answer) return true;
+      this.bench.facts[id] = answer.facts;
+      this.bench.landed(id);
+      return !Object.keys(answer.facts.checked.wrong).length;
+    };
+    const fit = await fits();
+    if (this.bench.facts[id]?.checked) this.compared += 1;
+    if (fit || !this.live) return;
+    this.left += 2;
+    this.say(t("Looking again at {file}", { file: byId(this.doc.files, id)?.file.split("/").pop() ?? "" }), id);
+    if (!(await this.look(id, true))) return;
+    this.redone.push(id);
+    if (this.live) await fits();
+  }
+
+  /** The captions Stagehand wrote from what did not fit. */
+  rewrite() {
+    for (const id of this.redone) {
+      const file = byId(this.doc.files, id);
+      if (file) this.writes.push(...takenBy(this.bench, file).filter((model) => file.captions[model]?.by === "stagehand").map((model) => [id, model]));
+    }
+  }
+
+  /** Settle what each person always looks like, once: while no caption but this
+   *  run's own is about them, since it makes the others stale. */
+  async settle() {
+    const { bench, doc } = this;
+    if (doc.teaches !== "people") return;
+    const mine = new Set(this.writes.map(([id]) => id));
+    for (const { id, name } of doc.subjects.filter((one) => typeof one.traits !== "string")) {
+      const files = doc.files.filter((file) => whoIn(doc, file).includes(id));
+      const seen = files.filter((file) => bench.facts[file.id]?.seen?.people?.some((row) => row.subject === id && (row.looks || row.hair)));
+      const others = files.some((file) => !mine.has(file.id) && Object.values(file.captions).some((caption) => caption.by === "stagehand"));
+      if (!this.live || others || seen.length < FEWEST || !files.some((file) => mine.has(file.id))) continue;
+      this.left += 1;
+      this.say(t("Settling what {name} always looks like", { name }));
+      const answer = await this.ask("settle", null, { subject: id });
+      if (!answer || typeof byId(doc.subjects, id)?.traits === "string") continue;
+      this.land((held) => { byId(held.subjects, id).traits = answer.traits; });
+    }
+  }
+
+  async ask(door, id, more = {}) {
     const { bench } = this;
     await bench.save();
     // The server reads the set off the disk, so what is not on it cannot be
@@ -234,12 +320,12 @@ export class Run {
       if (error.cancelled) this.stopped = true;
       if (this.stopped || bench.doc !== this.doc) return null;
       this.failed += 1;
-      bench.trouble.set(id, error.message);
+      if (id) bench.trouble.set(id, error.message);
       if (this.failed >= GIVE_UP) {
         this.stopped = true;
         bench.error = t("Stopped after {n} failures one after another: {why}", { n: this.failed, why: error.message });
       }
-      bench.landed(id);
+      if (id) bench.landed(id);
       return null;
     } finally {
       this.prompt = null;

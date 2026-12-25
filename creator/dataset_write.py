@@ -91,6 +91,10 @@ def basis(doc, file, model, facts):
     out = {"for": model, "teaches": doc["teaches"], "kind": file["kind"], "who": dataset.who_in(doc, file),
            "rules": {part: rule for part, rule in doc["rules"].items() if moving or part not in _HEARD_PARTS},
            "notes": _notes(doc, file)}
+    looks = {one["id"]: one["traits"] for one in doc["subjects"] if one["id"] in out["who"] and one.get("traits")}
+    if looks and doc["teaches"] == "people":
+        # Left out where there are none, so that a set from before has the hash it had.
+        out["traits"] = looks
     if clip and not moving:
         # One still stands for the clip. What people look like holds for it;
         # what they do, and where they are by then, is the still's own.
@@ -171,6 +175,7 @@ def message(doc, file, held, shorter=(), now=None, asked=""):
             named = one["name"] and re.search(rf"(?<!\w){re.escape(one['name'])}(?!\w)", spoken)
             lines.append(f"In it: {{{one['id']}}}" + (f", a {one['class']}." if one["class"] else ".")
                          + (f" {one['name']} means {{{one['id']}}}." if named else ""))
+        lines += [f"What {{{ident}}} always looks like, as far as it can be seen here: {looks}." for ident, looks in held.get("traits", {}).items()]
         if not who:
             lines.append("Nobody in it has a token. Use none.")
     elif who:
@@ -327,6 +332,41 @@ def write(doc, file, model, facts, ask, asked=""):
         except ValueError as problem:
             wrong = str(problem)
     raise refine.RefineError(f"the model's caption could not be used: {wrong}")
+
+
+# ---- what somebody always looks like ------------------------------------------
+
+_TRAITS = ("age", "build", "skin", "hair", "facial_hair", "face")
+TRAIT_TOKENS = 600
+# Below this many files there is nothing to settle, and more than this many
+# say the same again.
+FEWEST, MOST = 3, 40
+
+
+def described(doc, facts, ident):
+    """How somebody was described in each file they were seen in, the files
+    spread over the set where there are many."""
+    rows = []
+    for file in doc["files"]:
+        if ident in dataset.who_in(doc, file):
+            for row in ((facts.get(file["id"]) or {}).get("seen") or {}).get("people", []):
+                said = "; ".join(filter(None, (row.get("looks"), row.get("hair")))) if row.get("subject") == ident else ""
+                if said:
+                    rows.append(said)
+    return rows if len(rows) <= MOST else [rows[at * len(rows) // MOST] for at in range(MOST)]
+
+
+def settle(doc, subject, facts, ask):
+    """One description of somebody for every caption, out of all that was seen
+    of them -> a line, "" where the files say nothing they agree on."""
+    rows = described(doc, facts, subject["id"])
+    if len(rows) < FEWEST:
+        raise ValueError(f"somebody has to be seen in {FEWEST} files before it can be said what they always look like")
+    words = (f"The {subject['class']}" if subject["class"] else "The person") + ", in " + f"{len(rows)} files:\n" + "\n".join(f"- {row}" for row in rows)
+    shape = {"type": "object", "properties": {name: {"type": "string"} for name in _TRAITS}, "required": list(_TRAITS)}
+    data = refine.json_object(ask(prompt("traits.txt"), [{"type": "text", "text": words}], shape, TRAIT_TOKENS))
+    said = [" ".join(data[name].split()).rstrip(".,;") for name in _TRAITS if isinstance(data.get(name), str)]
+    return ", ".join(one for one in said if one)[:dataset.RULE_MAX]
 
 
 # ---- what still holds --------------------------------------------------------

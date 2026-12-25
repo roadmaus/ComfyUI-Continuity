@@ -3,17 +3,23 @@
 // `test-dataset-captions.cjs`; what both stand on is `dataset-pages.cjs`.
 const assert = require('node:assert/strict');
 
-require('./dataset-pages.cjs')(async ({ tab, start, drop, shot, row, text, count, saved, settle, undo, turn, ask, check }) => {
+require('./dataset-pages.cjs')(async ({ tab, make, start, drop, shot, row, text, count, saved, settle, undo, turn, ask, check }) => {
   let page = await tab();
   await check('an empty shelf offers a new set', async () => {
     assert.match(await page.locator('.mmc-ds-shelf').textContent(), /No sets yet/);
     assert.equal(await page.locator('.mmc-ds-new .mmc-add').isDisabled(), true);
+    // Nor without a model: every one more is another caption for every file.
+    await page.locator('.mmc-ds-new input[type=text]').fill('Mara');
+    assert.deepEqual([await page.locator('.mmc-ds-for input').count(), await page.locator('.mmc-ds-for input:checked').count()], [3, 0]);
+    assert.equal(await page.locator('.mmc-ds-new .mmc-add').isDisabled(), true);
+    await page.locator('.mmc-ds-for input').first().check();
+    assert.equal(await page.locator('.mmc-ds-new .mmc-add').isDisabled(), false);
     await shot(page, 'new');
+    await page.locator('.mmc-ds-for input').first().uncheck();
+    await page.locator('.mmc-ds-new input[type=text]').fill('');
   });
   await check('a set is made and opens empty', async () => {
-    await page.locator('.mmc-ds-new input[type=text]').fill('Mara and Teo');
-    await page.keyboard.press('Enter');
-    await page.waitForSelector('.mmc-ds-start');
+    await make(page, 'Mara and Teo');
     assert.equal((await saved('mara-and-teo')).teaches, 'people');
     await shot(page, 'empty');
   });
@@ -201,10 +207,7 @@ require('./dataset-pages.cjs')(async ({ tab, start, drop, shot, row, text, count
     await page.waitForFunction(() => document.querySelectorAll('.mmc-ds-card').length === 1);
   });
   await check('a style has one trigger, and every file is under it', async () => {
-    await page.locator('.mmc-ds-new input[type=text]').fill('Riso');
-    await page.locator('.mmc-ds-teach', { hasText: 'A style' }).click();
-    await page.keyboard.press('Enter');
-    await page.waitForSelector('.mmc-ds-start');
+    await make(page, 'Riso', 'A style');
     await drop(page, [['r1.png', 'image/png']]);
     await page.waitForSelector('.mmc-ds-row');
     assert.match(await page.locator('.mmc-ds-person').textContent(), /zwxem/);

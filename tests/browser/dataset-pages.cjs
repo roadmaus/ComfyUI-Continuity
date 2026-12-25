@@ -23,8 +23,8 @@ dataset, look = pkg.dataset, pkg.dataset_look
 def state(ident):
     facts = dataset.facts(root, ident)
     return {"facts": facts, "gone": [], "changed": [], "checks": pkg.dataset_checks.run(dataset.load(root, ident), facts)}
-def seen(file):
-    person = {"subject": "", "looks": "", "hair": "red hair", "wears": "", "does": "waits", "where": "", "face": "full"}
+def seen(file, who):
+    person = {"subject": who[0] if who else "", "looks": "", "hair": "red hair", "wears": "", "does": "waits", "where": "", "face": "full"}
     out = {"seen": {"people": [person], "things": [], "happens": [], "cuts": [], "place": "a yard", "background": "", "text": [],
                     "camera": {}, "light": "", "look": "", "unsure": ["Is the hair red?"] if file["file"].endswith("d4.png") else []},
            "of": {"trim": file["trim"], "crop": file["crop"], "stamp": [1, 1], "seconds": 4.0, "rate": 24.0}, "by": "scripted"}
@@ -49,12 +49,14 @@ for line in sys.stdin:
         elif door == "save":
             kept = dataset.save(root, given["set"])
             answer = [200, {**state(kept["id"]), **kept}]
-        elif door in ("look", "write", "hear"):
+        elif door == "settle": answer = [200, {"result": {"traits": "red hair"}}]
+        elif door in ("look", "check", "write", "hear"):
             held = dataset.load(root, given["id"])
             file = next(one for one in held["files"] if one["id"] == given["file"])
             before = dataset.facts(root, given["id"]).get(file["id"]) or {}
             kept = {key: before[key] for key in ("listened", "heard") if key in before}
-            if door == "look": result = {"facts": dataset.keep_facts(root, given["id"], file["id"], {**seen(file), **kept})}
+            if door == "look": result = {"facts": dataset.keep_facts(root, given["id"], file["id"], {**seen(file, dataset.who_in(held, file)), **kept})}
+            elif door == "check": result = {"facts": dataset.keep_facts(root, given["id"], file["id"], {**before, "checked": {"wrong": given["wrong"]}})}
             elif door == "hear": result = {"facts": dataset.keep_facts(root, given["id"], file["id"], {**before, **heard(file)})}
             else: result = {"caption": pkg.dataset_write.write(held, file, given["for"], dataset.facts(root, given["id"]).get(file["id"]), scripted(held, file, given.get("asked") or ""), given.get("asked") or "")}
             answer = [200, {"result": result}]
@@ -100,8 +102,9 @@ async function open(work) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   // What a script turns: `broken` fails every save, `slow` runs before an answer,
+  // `wrong(file, times)` is what a comparison doubts, the nth time it is asked;
   // `listener` is whether something can listen, `whisper` the words Whisper hears.
-  const turn = { broken: false, slow: null, asked: [], talk: null, whisper: [], listener: { available: false, missing: [{ file: 'moss-audio-4b/model-00001-of-00003.safetensors', folder: 'audio_encoders', url: 'https://example.com/1' }] } };
+  const turn = { broken: false, slow: null, asked: [], compared: [], settled: [], wrong: () => ({}), talk: null, whisper: [], listener: { available: false, missing: [{ file: 'moss-audio-4b/model-00001-of-00003.safetensors', folder: 'audio_encoders', url: 'https://example.com/1' }] } };
   async function tab() {
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
@@ -118,7 +121,10 @@ async function open(work) {
         if (door === 'listener') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(turn.listener) });
         if (['look', 'write', 'hear', 'whisper'].includes(door)) { const given = route.request().postDataJSON(); turn.asked.push([door, given.file, given.for]); if (turn.slow) await turn.slow(door, given); }
         if (door === 'whisper') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { words: turn.whisper } }) });
-        const [status, body] = await ask(door, route.request().postDataJSON() ?? Object.fromEntries(url.searchParams));
+        const given = route.request().postDataJSON() ?? Object.fromEntries(url.searchParams);
+        if (door === 'settle') turn.settled.push(given.subject);
+        if (door === 'check') { turn.compared.push(given.file); given.wrong = turn.wrong(given.file, turn.compared.filter((id) => id === given.file).length); }
+        const [status, body] = await ask(door, given);
         return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
       }
       // Stagehand's own doors are the script's, where it has any.
@@ -155,6 +161,14 @@ async function open(work) {
     });
     await page.waitForFunction(() => document.querySelector('.mmc-ds-list, .mmc-ds-start, .mmc-ds-shelf'));
   }
+  /** Fill in the page for a new set and make it, for every model. */
+  const make = async (page, name, teaches = null) => {
+    await page.locator('.mmc-ds-new input[type=text]').fill(name);
+    if (teaches) await page.locator('.mmc-ds-teach', { hasText: teaches }).click();
+    for (const tick of await page.locator('.mmc-ds-for input').all()) await tick.check();
+    await page.locator('.mmc-ds-new input[type=text]').press('Enter');
+    await page.waitForSelector('.mmc-ds-start');
+  };
   const drop = (page, names) => page.evaluate((names) => {
     const data = new DataTransfer();
     for (const [name, type] of names) data.items.add(new File(['x'], name, { type }));
@@ -168,7 +182,7 @@ async function open(work) {
   const settle = (page) => page.waitForTimeout(900);
   const undo = (page) => page.keyboard.press('Control+z');
 
-  await work({ tab, start, drop, shot, row, text, count, saved, settle, undo, turn, ask, check });
+  await work({ tab, start, make, drop, shot, row, text, count, saved, settle, undo, turn, ask, check });
   assert.deepEqual(errors, []);
   console.log(results.map((name) => `ok  ${name}`).join('\n'));
   console.log(`${results.length} checks passed`);

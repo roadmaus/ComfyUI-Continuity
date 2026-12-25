@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const kept = new Map(), sent = [];
 let script = [];
 
-require('./dataset-pages.cjs')(async ({ tab, start, drop, shot, row, text, saved, settle, undo, turn, ask, check }) => {
+require('./dataset-pages.cjs')(async ({ tab, make, start, drop, shot, row, text, saved, settle, undo, turn, ask, check }) => {
   turn.talk = (door, body) => {
     if (door === '/keep') { kept.set(body.session, body.talk); return { session: body.session }; }
     if (door === '/talks') return { talks: [...kept].map(([session, talk], at) => ({ session, title: talk.title, piece: talk.piece, updated: at + 1, pinned: false, cover: '' })) };
@@ -39,9 +39,7 @@ require('./dataset-pages.cjs')(async ({ tab, start, drop, shot, row, text, saved
   let ids;
 
   await check('it opens on the set, over the bench, with the tools and the prompt of this room', async () => {
-    await page.locator('.mmc-ds-new input[type=text]').fill('Mara');
-    await page.keyboard.press('Enter');
-    await page.waitForSelector('.mmc-ds-start');
+    await make(page, 'Mara');
     await drop(page, [['a1.png', 'image/png'], ['b2.mp4', 'video/mp4'], ['c3.png', 'image/png']]);
     await page.waitForSelector('.mmc-ds-row');
     // The first files: Stagehand can be let ask about them, once.
@@ -151,6 +149,35 @@ require('./dataset-pages.cjs')(async ({ tab, start, drop, shot, row, text, saved
     const [asked] = await say('She limps.', [['write_captions', { files: [ids[1]], models: ['h3'], asked: 'and limps' }]]);
     assert.match(asked, /^Wrote 1 of 1 caption/);
     assert.equal(await text(page, 1).textContent(), 'Mara with dark red hair waits and limps.');
+  });
+
+  await check('it words a few captions itself and no more, and cannot write one that is not there', async () => {
+    // The set has three files; the count is what is held here.
+    await page.locator('.mmc-sh-box').fill('');
+    await drop(page, Array.from({ length: 5 }, (_, at) => [`w${at}.png`, 'image/png']));
+    await page.waitForFunction(() => document.querySelectorAll('.mmc-ds-row').length === 8);
+    await settle(page);
+    const all = (await saved('mara')).files.map((file) => file.id), bare = all.find((id) => !ids.includes(id));
+    const [none] = await say('Do it yourself.', [['change_caption', { file: bare, model: 'h3', part: 'who', text: 'A stranger' }]]);
+    assert.match(none, /^Error: \w+ has no caption for h3 yet: write_captions writes them/);
+    const [wrote] = await say('Then write them.', [['write_captions', { files: ['missing'] }]]);
+    assert.match(wrote, /^Wrote 15 of 15 captions/);
+    const answers = await say('Word them all.', all.slice(0, 7).map((file) => ['change_caption', { file, model: 'h3', part: 'light', text: 'Warm light' }]));
+    assert.deepEqual(answers.map((one) => one.startsWith('Error')), [false, false, false, false, false, true, true]);
+    assert.match(answers[5], /call write_captions with the files/);
+    const [again] = await say('And this one.', [['change_caption', { file: all[6], model: 'h3', part: 'light', text: 'Warm light' }]]);
+    assert.match(again, /now reads/);
+    turn.wrong = (id, times) => (id === bare && turn.compared.filter((one) => one === id).length === 1 ? { wears: 'a red coat' } : {});
+    turn.compared.length = 0;
+    const [checked] = await say('Are they right?', [['check_files', { files: [bare, all[6]] }]]);
+    assert.match(checked, new RegExp(`^Compared 2 of 2 files\\.\nLooked at again: ${bare}\\. Wrote 3 captions again\\.`));
+    turn.wrong = () => ({});
+    await page.evaluate(() => document.activeElement?.blur());
+    for (const id of all.filter((one) => !ids.includes(one))) {
+      await row(page, (await saved('mara')).files.findIndex((file) => file.id === id)).locator('.mmc-ds-meta').click();
+      await page.locator('.mmc-ds-remove').click();
+      await settle(page);
+    }
   });
 
   await check('what the person types while it writes is theirs, and stays when its message is taken back', async () => {

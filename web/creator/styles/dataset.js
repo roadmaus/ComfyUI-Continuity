@@ -8,7 +8,7 @@
 
 export const css = `
 .mmc-ds [hidden] { display: none !important; }
-.mmc-ds button:focus-visible, .mmc-ds input:focus-visible, .mmc-ds-pop input:focus-visible {
+.mmc-ds button:focus-visible, .mmc-ds input:focus-visible, .mmc-ds-pop input:focus-visible, .mmc-ds-pop textarea:focus-visible {
   outline: 2px solid var(--mmc-accent); outline-offset: 1px;
 }
 .mmc-ds .bad { color: var(--mmc-bad); }
@@ -299,10 +299,11 @@ export const css = `
 
 .mmc-ds-pop { width: min(300px, 92vw); box-sizing: border-box; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .mmc-ds-field { display: flex; flex-direction: column; gap: 4px; font-size: calc(12px * var(--mmc-type)); color: var(--mmc-dim); }
-.mmc-ds-field input {
+.mmc-ds-field input, .mmc-ds-field textarea {
   padding: 7px 9px; border: 1px solid var(--mmc-line-2); border-radius: calc(7px * var(--mmc-round));
   background: var(--mmc-wash); color: var(--mmc-strong); font: inherit; font-size: calc(13px * var(--mmc-type));
 }
+.mmc-ds-field textarea { resize: none; field-sizing: content; min-height: 4.2em; max-height: 14em; line-height: 1.45; }
 .mmc-ds-stills { width: min(420px, 92vw); }
 .mmc-ds-choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .mmc-ds-choice {
@@ -353,6 +354,7 @@ export const css = `
 .mmc-ds-sets h2 { margin: 0; font-size: calc(15px * var(--mmc-type)); font-weight: 600; color: var(--mmc-strong); }
 .mmc-ds-new { flex: none; width: min(calc(290px * var(--mmc-type)), 100%); display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
 .mmc-ds-teaches { display: flex; flex-direction: column; gap: 10px; }
+.mmc-ds-for h3 { margin: 0; font-size: calc(12px * var(--mmc-type)); font-weight: 500; color: var(--mmc-dim); }
 .mmc-ds-teach { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; font-size: calc(13px * var(--mmc-type)); }
 .mmc-ds-teach input { accent-color: var(--mmc-accent); margin: 2px 0 0; }
 .mmc-ds-teach span { display: flex; flex-direction: column; gap: 2px; }

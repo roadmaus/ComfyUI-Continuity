@@ -14,6 +14,14 @@ picks the one that shows the most and says what is seen in it.
 frames of a trim, so a clip is shown up to there and no further. A caption
 about a tenth second that never reaches the training would teach a lie.
 
+**What was seen is compared with the file once more** (`compare`), by the same
+model with nothing else in front of it. It is asked for a verdict on each part:
+asked what is wrong, a small model always finds something. What it doubts is
+looked at again, and what it still doubts then is for the person.
+
+**A face is a head and nothing around it** (`head`). Shown the whole picture a
+face comes from, a small model described that picture instead of the file.
+
 The request goes out through `ask(system, content, schema, tokens)`, bound by
 the route: `content` is a chat completion's list of parts, and the model in
 ComfyUI is given the same as numbered pictures (`as_turn`).
@@ -36,7 +44,9 @@ STILLS, SAMPLE_RATE, SHARP_EDGE = 6, 4, 320
 BLURRED = 0.5
 MOST_FACES = 4
 MOST_AREAS = 6
-TOKENS, STILL_TOKENS = 3000, 700
+TOKENS, STILL_TOKENS, CHECK_TOKENS, HEAD_TOKENS = 3000, 700, 1500, 200
+# How much is kept around a head, as a share of its size.
+AROUND = 0.25
 TEXT_MAX, LIST_MAX = 1200, 24
 
 _PROMPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompts", "dataset")
@@ -217,12 +227,53 @@ def _notes(notes, picture):
     return out
 
 
-def look(file, path, stamp, ask, subjects=(), faces=None, notes=(), video=False, model=""):
+def head(picture, subject, ask):
+    """Where somebody's head is in the picture that shows who they are ->
+    `[left, top, right, bottom]` as shares of it, or None."""
+    who = f"the {subject['class']}" if subject.get("class") else "the person"
+    side = _array(_N, 4)
+    reply = ask(prompt("head.txt"), [_part(picture, PICTURE_EDGE), _says(f"The head of {who} the picture is mostly about.")],
+                _object(box=side), HEAD_TOKENS)
+    try:
+        box = refine.json_object(reply).get("box")
+    except refine.RefineError:
+        return None
+    if not isinstance(box, list) or len(box) != 4 or not all(isinstance(at, (int, float)) and 0 <= at <= 1000 for at in box):
+        return None
+    left, top, right, bottom = (at / 1000 for at in box)
+    # A sliver, or all of the picture, is not a head that was found.
+    if right - left < 0.02 or bottom - top < 0.02 or (right - left) * (bottom - top) > 0.8:
+        return None
+    return [left, top, right, bottom]
+
+
+def headshot(picture, box):
+    """The head cut out of its picture, with a little around it."""
+    left, top, right, bottom = box
+    across, down = (right - left) * AROUND, (bottom - top) * AROUND
+    return picture.crop((round(max(0, left - across) * picture.width), round(max(0, top - down) * picture.height),
+                         round(min(1, right + across) * picture.width), round(min(1, bottom + down) * picture.height)))
+
+
+def _clip(file, start, end, crop, video):
+    url, length = _clips().encoded(file["file"], start, end, crop)
+    return [_says(f"The clip, {length:g} s" + (", as video without sound:" if video else ", as frames in order:")),
+            *_clips().parts(url, video)]
+
+
+def _doubts(wrong):
+    if not wrong:
+        return []
+    return [_says("Somebody compared earlier notes on this file with it and doubted these parts. They may be mistaken too, so look for yourself:\n"
+                  + "\n".join(f"- {part}: {now or 'not what is shown'}" for part, now in wrong.items()))]
+
+
+def look(file, path, stamp, ask, subjects=(), faces=None, notes=(), video=False, model="", doubts=None):
     """One file looked at -> its facts, as they are stored.
 
     `file` is the document's row, `path` its source. `subjects` are the ones it
     is said to show, `faces` their pictures by id, `notes` the document's notes
-    on it. Raises `refine.RefineError`
+    on it, `doubts` what `compare` found wrong the last time. Raises `refine.RefineError`
     for a reply that cannot be used and `ValueError` for a file that cannot.
     """
     crop = framing.parse(file.get("crop"), "the file")
@@ -236,15 +287,14 @@ def look(file, path, stamp, ask, subjects=(), faces=None, notes=(), video=False,
         if end <= start:
             raise ValueError("the trim starts after the clip has ended")
         of.update(seconds=seconds, rate=rate)
-        url, length = _clips().encoded(file["file"], start, end, crop)
-        content.append(_says(f"The clip, {length:g} s" + (", as video without sound:" if video else ", as frames in order:")))
-        content += _clips().parts(url, video)
+        content += _clip(file, start, end, crop, video)
         stills = candidates(path, start, end, crop)
         for at, (moment, _, picture) in enumerate(stills, 1):
             content += [_says(f"Still {at}, taken from the clip at {moment - start:.1f} s:"), _part(picture, STILL_EDGE)]
     else:
         content += [_says("The picture:"), _part(_open(path, crop), PICTURE_EDGE)]
     content += _notes(notes, lambda at: frame_at(path, at if at is not None else start, crop) if clip else _open(path, crop))
+    content += _doubts(doubts)
     content.append(_says(f"Fill in the object for this {'clip' if clip else 'picture'}."))
     seen = read(ask(prompt("look.txt"), content, schema(clip, len(stills), subjects), TOKENS), clip, subjects)
     facts = {"v": VERSION, "of": of, "by": model, "as": ("video" if video else "frames") if clip else "picture"}
@@ -273,6 +323,45 @@ def look_at_still(file, path, facts, at, ask, subjects=()):
     before = facts.get("still") or {}
     best = before.get("best") or 0.0
     return {**facts, "still": {**before, "at": round(at, 3), "shows": shows, "blurred": sharpness(picture) < BLURRED * best}}
+
+
+# ---- comparing ---------------------------------------------------------------
+
+
+def claims(seen, subjects=()):
+    """What was written down about a file, by the parts of a caption it ends up
+    in. A part nothing was said about is left out."""
+    names = {one["id"]: one["name"] for one in subjects}
+    people = [(names.get(row["subject"]) or "somebody", row) for row in seen["people"]]
+
+    def each(*keys):
+        rows = [(who, ", ".join(row[key] for key in keys if row.get(key))) for who, row in people]
+        return [f"{who}: {said}" for who, said in rows if said]
+
+    camera = seen.get("camera") or {}
+    out = {"who": each("looks", "hair"), "does": [*each("does"), *(row["what"] for row in seen.get("happens") or [])], "wears": each("wears"),
+           "where": [*each("where"), seen.get("place"), seen.get("background"), ", ".join(seen.get("things") or [])],
+           "cam": [camera.get(key) for key in ("framing", "angle", "move")], "light": [seen.get("light")], "look": [seen.get("look")]}
+    said = {part: "; ".join(filter(None, rows)) for part, rows in out.items()}
+    return {part: text for part, text in said.items() if text}
+
+
+def compare(file, path, facts, ask, subjects=(), video=False):
+    """What was seen in a file held against the file -> the facts with
+    `checked`, `{"wrong": {part: what is shown instead}}`."""
+    crop = framing.parse(file.get("crop"), "the file")
+    said = claims(facts["seen"], subjects)
+    if file["kind"] == "video":
+        content = _clip(file, *window(file, facts["of"].get("seconds")), crop, video)
+    else:
+        content = [_says("The picture:"), _part(_open(path, crop), PICTURE_EDGE)]
+    content.append(_says("The notes:\n" + "\n".join(f"{part}: {text}" for part, text in said.items())))
+    verdict = _object(verdict={"type": "string", "enum": ["fits", "wrong"]}, now=_S)
+    data = refine.json_object(ask(prompt("check.txt"), content, _object(**{part: verdict for part in said}), CHECK_TOKENS))
+    rows = {part: data[part] for part in said if isinstance(data.get(part), dict)}
+    if not rows:
+        raise refine.RefineError("the model gave no verdict on what was seen")
+    return {**facts, "checked": {"wrong": {part: _text(row.get("now")) for part, row in rows.items() if row.get("verdict") == "wrong"}}}
 
 
 # ---- the reply ---------------------------------------------------------------

@@ -4,16 +4,14 @@
 // writer are the real ones.
 const assert = require('node:assert/strict');
 
-require('./dataset-pages.cjs')(async ({ tab, start, drop, shot, row, saved, settle, undo, turn, check }) => {
+require('./dataset-pages.cjs')(async ({ tab, make, start, drop, shot, row, saved, settle, undo, turn, check }) => {
   const page = await tab();
   const part = page.locator('.mmc-ds-panel .mmc-ds-part', { hasText: 'What is heard' });
   const doors = () => turn.asked.map(([door]) => door).join(' ');
   const said = (text) => page.waitForFunction((text) => document.querySelector('.mmc-ds-say').textContent.includes(text), text);
 
   await check('without a listener the words are typed in, and a recording is captioned from them', async () => {
-    await page.locator('.mmc-ds-new input[type=text]').fill('Heard');
-    await page.keyboard.press('Enter');
-    await page.waitForSelector('.mmc-ds-start');
+    await make(page, 'Heard');
     await drop(page, [['c3.wav', 'audio/wav'], ['b2.mp4', 'video/mp4']]);
     await page.waitForSelector('.mmc-ds-row');
     await page.locator('.mmc-ds-panel button', { hasText: 'Somebody new' }).click();

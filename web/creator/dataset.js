@@ -31,7 +31,7 @@ import { BoardView } from "./datasetboard.js";
 import { FilePanel } from "./datasetpanel.js";
 import { ExportPanel } from "./datasetexport.js";
 import { SetHand } from "./datasethand.js";
-import { canCaption, missing, outdated, Run } from "./datasetrun.js";
+import { canCaption, missing, outdated, Run, unchecked } from "./datasetrun.js";
 import { SetPanel, TEACHES } from "./datasetsetup.js";
 import { t } from "./i18n.js";
 
@@ -94,7 +94,7 @@ class Dataset {
     this.stuck = null;         // {status, text}: why this set cannot be saved at all
     this.error = null;
     this.working = null;
-    this.draft = { name: "", teaches: "people" };
+    this.draft = { name: "", teaches: "people", models: [] };
   }
 
   // ---- the room --------------------------------------------------------------
@@ -314,14 +314,15 @@ class Dataset {
 
   async create() {
     const name = this.draft.name.trim();
-    if (!name || this.working) return;
-    const doc = blank(name, this.draft.teaches);
+    const { teaches, models } = this.draft;
+    if (!name || !models.length || this.working) return;
+    const doc = blank(name, teaches, models);
     this.working = t("Making the set");
     this.error = null;
     this.paintSay();
     try {
       const { id } = await datasetCall("save", { body: { set: doc } });
-      this.draft = { name: "", teaches: "people" };
+      this.draft = { name: "", teaches: "people", models: [] };
       this.working = null;
       // Read back rather than kept: the server filled in what goes by model.
       await this.openSet(id);
@@ -522,7 +523,8 @@ class Dataset {
   }
 
   outcome(run) {
-    const said = run.writes.length ? [t("Captions written: {n}.", { n: run.wrote })] : [];
+    const said = run.checking ? [t("Files compared with what was written down: {n}. Looked at again: {again}.", { n: run.compared, again: run.redone.length })] : [];
+    if (run.writes.length) said.push(t("Captions written: {n}.", { n: run.wrote }));
     if (this.trouble.size) said.push(t("Files that need a look: {n}.", { n: this.trouble.size }));
     if (run.first && !run.stopped) {
       said.push(t("This was a first batch. Look it through and tick “Good example” on the best ones: the rest are written like them."));
@@ -862,8 +864,12 @@ class Dataset {
   work() {
     if (this.run) return [];
     const files = (writes) => new Set(writes.map(([id]) => id)).size;
-    const rest = files(missing(this)), old = outdated(this);
+    const rest = files(missing(this)), old = outdated(this), bare = unchecked(this);
     return [
+      bare.length ? el("button", {
+        class: "mmc-ds-small", title: t("Compare what was written down about these files with the files. One that does not fit is looked at again and captioned again. Captions you wrote stay."),
+        onclick: () => this.begin(() => Run.check(this, unchecked(this))),
+      }, [icon("zoomIn", 13), el("span", { text: t("Check the captions ({n})", { n: bare.length }) })]) : null,
       old.length ? el("button", {
         class: "mmc-ds-small", title: t("Only captions Stagehand wrote. Yours stay as they are."),
         onclick: () => this.begin(() => new Run(this, outdated(this))),
@@ -906,13 +912,16 @@ class Dataset {
   }
 
   setsPage() {
+    const { draft } = this;
+    const ready = () => { make.disabled = !draft.name.trim() || !draft.models.length; };
     const page = el("div", { class: "mmc-ds-sets" });
     const name = el("input", {
       class: "mmc-bn-text", type: "text", value: this.draft.name, maxlength: "80", placeholder: t("Name"), "aria-label": t("Name"),
       onkeydown: (event) => { if (event.key !== "Escape") event.stopPropagation(); },
-      oninput: (event) => { this.draft.name = event.target.value; make.disabled = !this.draft.name.trim(); },
+      oninput: (event) => { draft.name = event.target.value; ready(); },
     });
-    const make = el("button", { class: "mmc-add", type: "submit", text: t("Make the set"), disabled: !this.draft.name.trim() });
+    const make = el("button", { class: "mmc-add", type: "submit", text: t("Make the set") });
+    ready();
     page.append(el("form", {
       class: "mmc-ds-new", onsubmit: (event) => { event.preventDefault(); this.create(); },
     }, [
@@ -923,6 +932,18 @@ class Dataset {
             onchange: () => { this.draft.teaches = id; } }),
           el("span", {}, [el("b", { text: label() }), el("small", { text: says() })]),
         ]))),
+      // None is ticked: every model more is another caption for every file.
+      this.models.length ? el("div", { class: "mmc-ds-teaches mmc-ds-for", role: "group", "aria-label": t("Captions for") }, [
+        el("h3", { text: t("Captions for") }),
+        ...this.models.map((model) => el("label", { class: "mmc-ds-tick" }, [
+          el("input", { type: "checkbox", checked: draft.models.includes(model.id), onchange: (event) => {
+            draft.models = this.models.map(({ id }) => id).filter((id) => (id === model.id ? event.target.checked : draft.models.includes(id)));
+            ready();
+          } }),
+          el("span", { text: model.label }),
+        ])),
+        el("small", { class: "mmc-ds-help", text: t("The models you will train. Each gets a caption of its own for every file.") }),
+      ]) : null,
       make,
     ]));
     const shelf = el("div", { class: "mmc-ds-shelf" }, [el("h2", { text: t("Your sets") })]);

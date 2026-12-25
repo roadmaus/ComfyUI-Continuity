@@ -4,6 +4,7 @@
 // because it is in the person's language. `tests/test_dataset_write.py` holds
 // that every check has one.
 
+import { PART_NAMES } from "./datasetsetup.js";
 import { t } from "./i18n.js";
 
 const SAYS = {
@@ -21,6 +22,7 @@ const SAYS = {
   look_again: () => t("The file, its trim or its crop changed since it was looked at."),
   too_long: () => t("Longer than 5.17 s: only the first 124 frames of the trim are used."),
   unsure: () => t("Something could not be told for certain."),
+  doubted: () => t("What was written down does not fit what the file shows."),
   check_words: () => t("The listener is not sure of some of the words. Compare them with the sound."),
   whose_voice: () => t("It could not be told whose voice this is. Say it under “What is heard”."),
   cut: () => t("There is a cut inside the clip."),
@@ -40,6 +42,11 @@ const OF_THE_SET = new Set(["no_caption", "isolation"]);
 
 /** The sentence for a row of the server's. */
 export const says = (row) => SAYS[row.check]?.(row.with ?? {}) ?? row.check;
+
+/** What is still doubted in a file after it was looked at twice, a sentence to
+ *  a part. */
+export const doubts = (facts) => Object.entries(facts?.checked?.wrong ?? {}).map(([part, now]) => (now
+  ? t("{part} may be wrong. It looks like: {now}", { part: PART_NAMES[part](), now }) : t("{part} may be wrong.", { part: PART_NAMES[part]() })));
 
 /** What there is to say about one file, for the model on screen. */
 export const about = (checks, fileId, model) => checks.filter((row) =>

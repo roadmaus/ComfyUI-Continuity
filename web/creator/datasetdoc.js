@@ -36,8 +36,8 @@ function freshId(prefix, rows) {
 /** A new set, not yet saved: the server gives it its id, and the models and
  *  everything set per model, which only `dataset.py` knows. A style or an action has one trigger for everything, so it starts with the
  *  subject and the frame every file goes in. */
-export function blank(name, teaches) {
-  const doc = { v: 1, name, teaches, subjects: [], frames: [], rules: {}, files: [], notes: [] };
+export function blank(name, teaches, models) {
+  const doc = { v: 1, name, teaches, models, subjects: [], frames: [], rules: {}, files: [], notes: [] };
   if (teaches === "style" || teaches === "action") frameFor(doc, [addSubject(doc, { name, word: freeWord(doc) })]);
   return doc;
 }
@@ -311,9 +311,9 @@ export function freeWord(doc) {
   return WORDS.find((word) => !letters.has(word[0])) ?? "";
 }
 
-export function addSubject(doc, { name, word = "", class: kind = "" }) {
+export function addSubject(doc, { name, word = "", class: kind = "", traits = null }) {
   const id = freshId("s", doc.subjects);
-  doc.subjects.push({ id, name, word, class: kind, face: null });
+  doc.subjects.push({ id, name, word, class: kind, face: null, traits });
   return id;
 }
 

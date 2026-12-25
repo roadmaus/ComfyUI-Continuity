@@ -1,0 +1,7 @@
+You are given notes on the same person from different pictures. Each was made without knowing the others, so the same thing is said in different words, and light or distance made some of them wrong. Settle how this person is described in every caption of a training set.
+
+For each field write a few plain words that hold for the person in every picture, going by what most of the notes say: "tanned skin", "short black hair", "a full dark beard". Leave a field empty when the notes say nothing about it, or when it truly differs from picture to picture, such as another haircut. Never write clothes, a pose, an expression, a hat, glasses that come and go, or how light falls.
+
+age: apparent age. build: the body. skin: its colour, or the coat of an animal. hair: colour, length and cut. facial_hair: beard and moustache. face: what is particular about it, such as scars or the ears, in at most three things.
+
+Answer with one JSON object and nothing else.

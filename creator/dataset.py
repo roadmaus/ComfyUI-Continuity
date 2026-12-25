@@ -248,7 +248,10 @@ def clean(given):
         raise ValueError("expected a set")
     subjects = {ident: {"id": ident, "name": _line(row.get("name"), NAME_MAX), "word": _line(row.get("word"), WORD_MAX),
                         "class": _line(row.get("class"), WORD_MAX),
-                        "face": row.get("face") if isinstance(row.get("face"), str) else None}
+                        "face": row.get("face") if isinstance(row.get("face"), str) else None,
+                        # What they look like in every caption. None until it has
+                        # been settled, and "" where the person wants none.
+                        "traits": _line(row["traits"], RULE_MAX) if isinstance(row.get("traits"), str) else None}
                 for ident, row in _keyed(_rows(given.get("subjects"), SUBJECTS_MAX, "people"), "a person").items()}
     frames = {}
     for ident, row in _keyed(_rows(given.get("frames"), FRAMES_MAX, "frames"), "a frame").items():

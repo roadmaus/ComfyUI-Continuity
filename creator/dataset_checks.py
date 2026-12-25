@@ -154,6 +154,8 @@ def _files(doc, facts, gone, changed):
         settled = file["approved"] or any(caption["by"] == "hand" for caption in file["captions"].values())
         if held["seen"].get("unsure") and not settled:
             flag("unsure", file)
+        if (held.get("checked") or {}).get("wrong") and not settled:
+            flag("doubted", file)
         if file["kind"] == "video":
             if trained and held["seen"].get("cuts"):
                 flag("cut", file)
@@ -177,5 +179,5 @@ def run(doc, facts, gone=(), changed=()):
 
 
 CHECKS = ("no_word", "same_word", "gone", "too_short", "short_voice", "no_caption", "no_still", "word_qr", "word_real", "word_shape", "near_words",
-          "look_again", "too_long", "unsure", "check_words", "whose_voice", "cut", "slow", "blurred", "isolation", "stranger", "not_named", "style_words",
+          "look_again", "too_long", "unsure", "doubted", "check_words", "whose_voice", "cut", "slow", "blurred", "isolation", "stranger", "not_named", "style_words",
           "other_words", "moving_words", "stale")

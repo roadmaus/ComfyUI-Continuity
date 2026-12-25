@@ -27,6 +27,7 @@ const TALKS = new Map();
 export class SetHand {
   constructor(bench) {
     this.desk = bench;    // the Dataset bench itself, for the tools
+    this.worded = new Set(); // files whose captions it worded itself in this message
     this.step = null;     // the step back this message's changes belong to
     this.talk = null;
   }
@@ -64,16 +65,17 @@ export class SetHand {
 
   /** Write captions, and say in the window how far it is -> the run. A Stop
    *  in Stagehand's window stops it as the bench's own does. */
-  async write(writes, { asked, hand }) {
+  async write(writes, { asked = "", hand, check = null }) {
     const bench = this.desk;
     const say = (text) => hand.told({ kind: "note", text });
     const told = (what, n, model) => say(what === "looked" ? t("Looked at {n} files, one at a time.", { n })
+      : what === "checked" ? t("Compared {n} files with what was written down. Looked at again: {again}.", { n, again: run.redone.length })
       : t("Wrote {n} captions for {model}.", { n, model: bench.model(model).label }));
     let run;
     const stop = () => { run?.stop(); }, { signal } = hand.abort;
     signal.addEventListener("abort", stop, { once: true });
     try {
-      await bench.begin(() => (run = new Run(bench, writes, { asked, step: this.under, told })));
+      await bench.begin(() => (run = check ? Run.check(bench, check, { step: this.under, told }) : new Run(bench, writes, { asked, step: this.under, told })));
     } finally {
       signal.removeEventListener("abort", stop);
     }
@@ -86,6 +88,7 @@ export class SetHand {
    *  is another step. */
   oneStep() {
     this.step = null;
+    this.worded.clear();
     this.desk.history.rest();
   }
 

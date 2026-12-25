@@ -99,6 +99,30 @@ good = copy.deepcopy(doc)
 good["files"][1].update(approved=True, captions={"h3": {"parts": [["who", "{s1} at a desk"]], "by": "hand"}})
 check("a good example goes along", "{s1} at a desk" in writer.message(good, f1, writer.basis(good, f1, "h3", FACTS)), True)
 
+# ---- what somebody always looks like -----------------------------------------
+
+plain = writer.basis(doc, f1, "h3", FACTS)
+check("nothing settled is nothing in what a caption hangs on", "traits" in plain, False)
+settled = copy.deepcopy(doc)
+settled["subjects"][0]["traits"], settled["subjects"][1]["traits"] = "pale skin, short dark hair", "tanned skin"
+held = writer.basis(settled, f1, "h3", FACTS)
+check("only those in the file", held["traits"], {"s1": "pale skin, short dark hair"})
+check("the writer is told, by token", "What {s1} always looks like, as far as it can be seen here: pale skin, short dark hair." in writer.message(settled, f1, held), True)
+check("a caption from before it was settled is stale", writer.fingerprint(held) == writer.fingerprint(plain), False)
+crowd = document(files=[file(f"c{at}") for at in range(100)])
+many = {f"c{at}": {"seen": {"people": [{"subject": "s1", "looks": f"look {at}", "hair": ""}, {"subject": "", "looks": "a stranger"}]}} for at in range(100)}
+rows = writer.described(crowd, many, "s1")
+check("a large set is told of in part, spread over it, and of nobody else", (len(rows), rows[0], rows[-1]), (40, "look 0", "look 97"))
+one = ask(json.dumps({"age": "", "skin": "pale skin.", "hair": " short dark hair"}))
+check("it is one line of what was agreed on", writer.settle(crowd, crowd["subjects"][0], many, one), "pale skin, short dark hair")
+try:
+    writer.settle(doc, doc["subjects"][0], {"f1": FACTS}, ask())
+    FAILURES.append("one file was enough to settle somebody's looks")
+except ValueError:
+    pass
+check("none, an empty one and one there is are three things", [one["traits"] for one in dataset.clean({"subjects": [{"id": "s1"}, {"id": "s2", "traits": ""}, {"id": "s3", "traits": "pale  skin"}]})["subjects"]],
+      [None, "", "pale skin"])
+
 # ---- a reply that is wrong ---------------------------------------------------
 
 for label, bad, reason in (
@@ -169,6 +193,7 @@ CASES = {
     "no_still": (document(files=[written("{s1} waves")]), {}),
     "too_long": (document(files=[file("f1", trim={"start": 1, "end": 9})]), {}),
     "unsure": (doc, {"facts": {"f1": {**FACTS, "seen": {**SEEN, "unsure": ["which is Mara"]}}}}),
+    "doubted": (doc, {"facts": {"f1": {**FACTS, "checked": {"wrong": {"wears": "a red coat"}}}}}),
     "cut": (doc, {"facts": {"f1": {**FACTS, "seen": {**SEEN, "cuts": [2.0]}}}}),
     "slow": (doc, {"facts": {"f1": {**FACTS, "of": {**FACTS["of"], "rate": 15.0}}}}),
     "blurred": (doc, {"facts": {"f1": {**FACTS, "still": {**FACTS["still"], "blurred": True}}}}),

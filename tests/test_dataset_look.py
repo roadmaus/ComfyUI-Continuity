@@ -110,6 +110,43 @@ check("facts hold until the crop, the trim or the file is another",
       [look.fresh(facts, row, (1, 2)), look.fresh(facts, {**row, "crop": None}), look.fresh(facts, row, (9, 2)), look.fresh(None, row)],
       [True, False, False, False])
 
+# ---- a head out of the picture that shows somebody ---------------------------
+
+for label, reply, box in (("a head is found", '{"box": [400, 100, 600, 300]}', [0.4, 0.1, 0.6, 0.3]), ("none is seen", '{"box": []}', None),
+                          ("the whole picture is no head", '{"box": [0, 0, 1000, 1000]}', None), ("corners the wrong way round", '{"box": [600, 100, 400, 300]}', None),
+                          ("prose", "At the top.", None)):
+    check(label, look.head(face, PEOPLE[0], lambda *_: reply), box)
+check("it is cut out with a little around it", look.headshot(face, [0.4, 0.1, 0.6, 0.3]).size, (270, 270))
+check("and never past the edge", look.headshot(face, [0, 0, 0.5, 0.5]).size, (562, 562))
+
+# ---- what was seen, held against the file ------------------------------------
+
+def verdicts(**wrong):
+    def one(system, content, schema, tokens):
+        asked.append((system, content, schema))
+        return json.dumps({part: {"verdict": "wrong" if part in wrong else "fits", "now": wrong.get(part, "nothing to say")} for part in schema["properties"]})
+    return one
+
+found = look.compare(row, still, facts, verdicts(wears="a black shirt"), PEOPLE)
+system, content, schema = asked.pop()
+check("it is shown the file and the notes, and nobody's face", [part["type"] for part in content], ["text", "image_url", "text"])
+check("the notes go by part, with who they are about", "wears: Mara: a grey suit" in words(content), True)
+check("a part with nothing in it is not asked about", "look" in schema["properties"], bool(facts["seen"]["look"]))
+check("only what is wrong is kept", found["checked"], {"wrong": {"wears": "a black shirt"}})
+check("and nothing that was seen is changed by it", {key: found[key] for key in facts}, facts)
+look.look(row, still, (1, 2), ask, PEOPLE[:1], doubts=found["checked"]["wrong"])
+check("the next look hears what was doubted", "- wears: a black shirt" in words(asked.pop()[1]), True)
+check("a new look has not been compared", "checked" in look.look(row, still, (1, 2), ask, PEOPLE[:1]), False)
+asked.pop()
+look.compare(clip, source, look.look(clip, source, (5, 6), ask, PEOPLE), verdicts(), PEOPLE, video=True)
+check("a clip is compared as a clip", [part["type"] for part in asked.pop()[1]].count("video_url"), 1)
+asked.pop()
+try:
+    look.compare(row, still, facts, lambda *_: "{}", PEOPLE)
+    check("no verdict at all is refused", "kept", "refused")
+except refine.RefineError:
+    pass
+
 one = look.read(json.dumps({"people": [{"subject": "", "hair": "red", "wears": "None specified."}], "camera": "low"}), False, PEOPLE[:1])
 check("one person seen and one named are the same", one["people"][0]["subject"], "s1")
 check("a field filled with nothing is empty", one["people"][0]["wears"], "")

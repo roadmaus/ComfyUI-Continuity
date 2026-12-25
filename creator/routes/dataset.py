@@ -181,26 +181,39 @@ def _find(body):
     return held, file
 
 
-def _faces(held, subjects, besides):
-    """The picture that says who each subject is, where the set names one. One
-    that cannot be opened is left out: the checks say its file is gone."""
+def _faces(held, subjects, besides, ask):
+    """The head of each subject, out of the picture that says who they are, where
+    the set names one. One that cannot be opened is left out: the checks say its
+    file is gone. Where the head is, is asked once and kept with that file."""
     from PIL import Image, ImageOps
+
+    root = dataset_root()
 
     def picture(file):
         crop = dataset_look.framing.parse(file["crop"], "the face")
         path = media.resolve(file["file"])
         if file["kind"] == "video":
-            at = dataset_write.still_time(file, dataset.facts(dataset_root(), held["id"]).get(file["id"]))
+            at = dataset_write.still_time(file, dataset.facts(root, held["id"]).get(file["id"]))
             return dataset_look.frame_at(path, at if at is not None else dataset_look.window(file)[0], crop)
         with Image.open(path) as opened:
             return dataset_look.framing.pil(ImageOps.exif_transpose(opened), crop).convert("RGB")
+
+    def cut(file, subject):
+        whole = picture(file)
+        known = dataset.facts(root, held["id"]).get(file["id"]) or {}
+        of = [_stamp(file["file"]), file["crop"], file["trim"], (file["still"] or {}).get("at"), subject["class"]]
+        found = (known.get("heads") or {}).get(subject["id"])
+        if not found or found["of"] != of:
+            found = {"of": of, "box": dataset_look.head(whole, subject, ask)}
+            dataset.keep_facts(root, held["id"], file["id"], {**known, "heads": {**(known.get("heads") or {}), subject["id"]: found}})
+        return dataset_look.headshot(whole, found["box"]) if found["box"] else whole
 
     out = {}
     for subject in subjects:
         file = next((file for file in held["files"] if file["id"] == subject["face"] and file["id"] != besides), None)
         try:
             if file is not None:
-                out[subject["id"]] = picture(file)
+                out[subject["id"]] = cut(file, subject)
         except (media.MediaError, ValueError, OSError):
             continue
     return out
@@ -225,16 +238,40 @@ def _look(body, held_open=None):
         video = body.get("backend") == "remote" and file["kind"] == "video" and stagehand.sees_video(
             refine_remote.converse, body["model"], held_open)
         notes = [note for note in held["notes"] if (note["on"] or {}).get("file") == file["id"] and note["text"].strip()]
-        found = dataset_look.look(file, path, stamp, ask, subjects, _faces(held, subjects, file["id"]), notes, video, body["model"])
+        found = dataset_look.look(file, path, stamp, ask, subjects, _faces(held, subjects, file["id"], ask), notes, video, body["model"],
+                                  ((before or {}).get("checked") or {}).get("wrong") if dataset_look.fresh(before, file, stamp) else None)
         # A still chosen by hand stands, and the model's choice was another one.
         chosen = file["still"] and file["still"]["by"] == "hand" and file["still"]["at"]
         start, end = dataset_look.window(file, (found["of"].get("seconds")))
         if chosen and start <= chosen < max(end, (file["trim"] or {}).get("end") or end) and chosen != found["still"]["at"]:
             found = dataset_look.look_at_still(file, path, found, chosen, ask, subjects)
-        found.update({key: before[key] for key in ("heard", "listened") if before and before.get(key)})
+        found.update({key: before[key] for key in ("heard", "listened", "heads") if before and before.get(key)})
         if found.get("heard"):
             found["heard"] = hear.matched(found["heard"], found["seen"], start)
     return {"facts": dataset.keep_facts(root, held["id"], file["id"], found)}
+
+
+def _check(body, held_open=None):
+    """What was seen in one file compared with it -> `{facts}`, kept already."""
+    root = dataset_root()
+    held, file = _find(body)
+    stamp, known = _stamp(file["file"]), dataset.facts(root, held["id"]).get(file["id"])
+    if file["kind"] == "audio" or not dataset_look.fresh(known, file, stamp):
+        raise ValueError("the file has to be looked at first")
+    video = body.get("backend") == "remote" and file["kind"] == "video" and stagehand.sees_video(
+        refine_remote.converse, body["model"], held_open)
+    found = dataset_look.compare(file, media.resolve(file["file"]), known, _asker(body, held_open), held["subjects"], video)
+    return {"facts": dataset.keep_facts(root, held["id"], file["id"], found)}
+
+
+def _settle(body, held_open=None):
+    """What somebody of the set always looks like -> `{traits}`, for the browser
+    to put in the document."""
+    held = dataset.load(dataset_root(), body.get("id"))
+    subject = next((one for one in held["subjects"] if one["id"] == body.get("subject")), None)
+    if subject is None:
+        raise dataset.Missing("that person is no longer in the set")
+    return {"traits": dataset_write.settle(held, subject, dataset.facts(dataset_root(), held["id"]), _asker(body, held_open))}
 
 
 def _stretch(file):
@@ -295,7 +332,7 @@ def _write(body, held_open=None):
     return {"caption": dataset_write.write(held, file, model, facts, _asker(body, held_open), asked)}
 
 
-_WORK = {"look": _look, "write": _write}
+_WORK = {"look": _look, "check": _check, "settle": _settle, "write": _write}
 
 
 # ---- the export --------------------------------------------------------------
@@ -358,7 +395,7 @@ async def _begin(kind, request):
     body = await _body(request)
     remote = body.get("backend") == "remote"
     refused = stagehand.refusal("remote" if remote else "local", body.get("model"))
-    if refused or not body.get("id") or not body.get("file"):
+    if refused or not body.get("id") or not body.get("subject" if kind == "settle" else "file"):
         return web.json_response({"error": refused or "expected a set and a file"}, status=400)
     if not remote:
         try:
@@ -388,6 +425,21 @@ async def look(request):
     """`{id, file, again, run, backend, model, …}` -> an id, then `{facts}`.
     With `again` the whole file is looked at, else only what is not known."""
     return await _begin("look", request)
+
+
+@PromptServer.instance.routes.post("/continuity/dataset/check")
+@same_origin
+async def check(request):
+    """`{id, file, run, backend, model, …}` -> an id, then `{facts}`, with what
+    in them is not what the file shows under `checked`."""
+    return await _begin("check", request)
+
+
+@PromptServer.instance.routes.post("/continuity/dataset/settle")
+@same_origin
+async def settle(request):
+    """`{id, subject, run, backend, model, …}` -> an id, then `{traits}`."""
+    return await _begin("settle", request)
 
 
 @PromptServer.instance.routes.get("/continuity/dataset/listener")

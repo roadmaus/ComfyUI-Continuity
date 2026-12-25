@@ -22,12 +22,15 @@ import {
   addSubject, answerNote, byId, captioned, captionText, changeSubject, frameFor, freeWord, landCaption, moveFiles, PARTS, partsOf,
   rawText, replaceWords, setTeaches, shorterFor, tokened, waiting, whoIn, withPart,
 } from "./datasetdoc.js";
-import { filesWith, says } from "./datasetchecks.js";
-import { canCaption, heardIn, missing, outdated } from "./datasetrun.js";
+import { doubts, filesWith, says } from "./datasetchecks.js";
+import { canCaption, heardIn, missing, outdated, unchecked } from "./datasetrun.js";
 import { t } from "./i18n.js";
 
 /** How many files a tool's answer lists, and how many characters of captions. */
 const MOST_FILES = 80, MOST_WORDS = 24000;
+/** In how many files `change_caption` words a caption for one message. More is
+ *  work for `write_captions`, which gives every file a request of its own. */
+const MOST_WORDED = 5;
 const TOKEN = /\{(s[0-9a-z]{1,12})\}/g;
 const TEACHES = ["people", "style", "action", "everything"];
 const LENGTHS = ["long", "medium", "short"];
@@ -100,7 +103,7 @@ function captionWords(doc, words) {
 
 function subjectLine(doc, one) {
   return [`${subjectWords(one)}: trigger word ${one.word || "not chosen yet"}`, doc.teaches === "people" && `class ${one.class || "none"}`,
-    one.face && `shown by ${one.face}`].filter(Boolean).join(", ");
+    one.traits && `always looks like: ${one.traits}`, one.face && `shown by ${one.face}`].filter(Boolean).join(", ");
 }
 
 function fileLine(bench, file) {
@@ -211,6 +214,13 @@ function factsText(bench, file) {
     heard ? `What is heard${file.heard ? ", as the person corrected it" : ""}: ${compact(heard)}` : ""].filter(Boolean).join("\n");
 }
 
+/** The files that need a look, each with why. */
+function oddOnes(bench, files) {
+  const odd = files.map((file) => [file, [bench.trouble.get(file.id),
+    ...bench.problems(file.id).flatMap((row) => (row.check === "doubted" ? doubts(bench.facts[file.id]) : [says(row)]))].filter(Boolean)]).filter(([, found]) => found.length);
+  return odd.length ? `These need a look:\n${odd.slice(0, 40).map(([file, found]) => `- ${file.id}: ${found.join(" ")}`).join("\n")}${odd.length > 40 ? `\n${odd.length - 40} more.` : ""}` : "";
+}
+
 // ---- the tools --------------------------------------------------------------------
 
 const SET_TOOLS = {
@@ -316,7 +326,7 @@ Returns:
   },
 
   write_captions: {
-    doc: `Write captions, or write them again, for some files or all. Each is written from what was seen in the file, the set's rules and what a model wants; a file nobody looked at is looked at first. It takes a while, and each caption is there as soon as it is written. The person sees every change marked and can put it back. Use it for more than a word or a phrase; change_caption and replace_words need no writing.
+    doc: `Write captions, or write them again, for some files or all. Each is written from what was seen in the file, the set's rules and what a model wants; a file nobody looked at is looked at first, and what was seen is compared with the file. Every file and every caption is a request of its own, so any number can be asked for in one call. It takes a while, and each caption is there as soon as it is written. The person sees every change marked and can put it back. Use it for more than a word or a phrase; change_caption and replace_words need no writing.
 
 What should hold for the whole set is a rule: make it with set_rule first, then write with files ["changed"]. asked is for a change to these files alone, and is forgotten afterwards.
 
@@ -353,18 +363,45 @@ Returns:
       const asked = captionWords(doc, text(args, "asked", "", 2000).trim());
       const run = await host.write(writes, { asked, hand });
       const ids = [...new Set(writes.map(([id]) => id))].map((id) => byId(doc.files, id)).filter(Boolean);
-      const odd = ids.map((file) => [file, [bench.trouble.get(file.id), ...bench.problems(file.id).map(says)].filter(Boolean)]).filter(([, found]) => found.length);
       return [
         `Wrote ${run.wrote} of ${plural(writes.length, "caption")}${run.stopped ? ": it was stopped before the end" : ""}.${bench.error ? ` ${bench.error}` : ""}`,
         ...beside,
-        odd.length ? `These need a look:\n${odd.slice(0, 40).map(([file, found]) => `- ${file.id}: ${found.join(" ")}`).join("\n")}${odd.length > 40 ? `\n${odd.length - 40} more.` : ""}` : "",
+        oddOnes(bench, ids),
+      ].filter(Boolean).join("\n");
+    },
+    run: (hand, draft, args, said) => said,
+  },
+
+  check_files: {
+    doc: `Have files compared with what was written down about them, each by a request that sees that file and nothing else. One that does not fit is looked at again and its captions are written again, but not those the person wrote by hand. write_captions does this for every new file by itself: use it when captions are doubted, instead of looking at many files yourself.
+
+Args:
+    files (list[str]): File ids, or one of these alone: "unchecked" (every file nobody compared yet), "all".
+
+Returns:
+    str: How many were compared and looked at again, and the files that still need a look.`,
+    properties: { files: strings },
+    required: ["files"],
+    ready: async (hand, args) => {
+      const host = hand.bench(), bench = host.desk;
+      if (bench.run) throw new Error("captions are being written already: wait until that is done");
+      await host.save();
+      const { doc } = bench;
+      const files = (Array.isArray(args.files) && args.files.length === 1 ? args.files[0] : args.files) === "unchecked" ? unchecked(bench) : filesIn(doc, args.files).map((file) => file.id);
+      const usable = files.filter((id) => byId(doc.files, id).kind !== "audio" && canCaption(bench, byId(doc.files, id)));
+      if (!usable.length) return "There is nothing to compare.";
+      const run = await host.write([], { hand, check: usable });
+      return [
+        `Compared ${run.compared} of ${plural(usable.length, "file")}${run.stopped ? ": it was stopped before the end" : ""}.${bench.error ? ` ${bench.error}` : ""}`,
+        run.redone.length ? `Looked at again: ${run.redone.join(", ")}. Wrote ${plural(run.wrote, "caption")} again.` : "Everything fits.",
+        oddOnes(bench, usable.map((id) => byId(doc.files, id)).filter(Boolean)),
       ].filter(Boolean).join("\n");
     },
     run: (hand, draft, args, said) => said,
   },
 
   change_caption: {
-    doc: `Say one part of one caption in other words. The rest of the caption stays as it is.
+    doc: `Say one part of one caption in other words. The rest of the caption stays as it is. For a correction in a few files: it cannot write a caption that is not there, and works in ${MOST_WORDED} files for one message. write_captions is for everything larger.
 
 Args:
     file (str): The file's id.
@@ -384,10 +421,13 @@ Returns:
       const length = args.length ?? "long";
       const at = length === "long" ? 0 : shorterFor(doc, model).indexOf(length) + 1;
       if (length !== "long" && !at) throw new Error(`the set has no ${length} captions for ${model}`);
+      if (!captioned(file, model)) throw new Error(`${file.id} has no caption for ${model} yet: write_captions writes them, for as many files as you name`);
+      if (!host.worded.has(file.id) && host.worded.size >= MOST_WORDED) throw new Error(`you have worded captions of ${MOST_WORDED} files yourself for this message. For more, call write_captions with the files and what to change in asked, replace_words for the same words everywhere, or set_rule for what should always hold`);
+      host.worded.add(file.id);
       const words = captionWords(doc, text(args, "text"));
       if (part === "words" && words.trim() && !/["“”]/.test(words)) throw new Error("what is said goes in quotation marks: saying \"…\"");
       host.edit((draft) => {
-        const held = byId(draft.files, file.id).captions[model] ?? { parts: [], by: "stagehand" };
+        const held = byId(draft.files, file.id).captions[model];
         const next = structuredClone(held);
         if (at) {
           next.shorter = [...(held.shorter ?? [])];
@@ -454,7 +494,7 @@ Returns:
   },
 
   set_subject: {
-    doc: `Add somebody to the set, or change their name, trigger word, class or face. A new trigger word or class changes what training reads in every caption, and none has to be written again.
+    doc: `Add somebody to the set, or change their name, trigger word, class, face or what they always look like. A new trigger word or class changes what training reads in every caption, and none has to be written again.
 
 A trigger word is made up: letters only, five or so, ending in a consonant, nothing like a real word, each with another first letter. Left out for somebody new, a good one is chosen.
 
@@ -464,10 +504,11 @@ Args:
     word (str, optional): The trigger word.
     class (str, optional): What they are: "woman", "man", "dog".
     face (str, optional): The id of a file that shows them well, by which they are told from the others.
+    looks (str, optional): What is so of them in every file, in the words every caption should use: "tanned skin, short black hair, a full dark beard". No clothes and no pose. It is settled by itself when a set is first captioned; the captions about them are stale when it changes.
 
 Returns:
     str: The subject as it stands.`,
-    properties: { subject: str, name: str, word: str, class: str, face: str },
+    properties: { subject: str, name: str, word: str, class: str, face: str, looks: str },
     ready: async (hand, args) => {
       const host = hand.bench(), bench = host.desk, { doc } = bench;
       if (doc.teaches === "everything") throw new Error("a set that teaches everything has no subjects and no trigger word");
@@ -477,6 +518,8 @@ Returns:
       for (const [key, most] of [["name", 80], ["word", 40], ["class", 40]]) {
         if (args[key] !== undefined && args[key] !== null) given[key] = text(args, key, undefined, most).trim();
       }
+      if (args.looks !== undefined && args.looks !== null) given.traits = text(args, "looks", undefined, 600).replace(/\s+/g, " ").trim();
+      if (given.traits && doc.teaches !== "people") throw new Error("only people always look like something");
       if (given.word && /\s/.test(given.word)) throw new Error("a trigger word is one word");
       if (given.class && doc.teaches !== "people") throw new Error("only people have a class");
       if (given.name === "" || (!held && !given.name)) throw new Error("a subject needs a name");
@@ -484,7 +527,7 @@ Returns:
       if (taken) throw new Error(`${taken.name} has the trigger word ${given.word} already`);
       const face = args.face ? fileIn(doc, args.face) : null;
       if (face?.kind === "audio") throw new Error(`${face.id} is a recording and shows nobody`);
-      if (held && !Object.keys(given).length && !face) throw new Error("nothing to change: give a name, word, class or face");
+      if (held && !Object.keys(given).length && !face) throw new Error("nothing to change: give a name, word, class, face or looks");
       const id = host.edit((draft) => {
         const one = held?.id ?? addSubject(draft, { word: freeWord(draft), ...given });
         if (held) changeSubject(draft, one, given);
@@ -493,7 +536,7 @@ Returns:
       });
       await host.save();
       const found = bench.checks.filter((row) => ["no_word", "same_word", "word_qr", "word_real", "word_shape", "near_words"].includes(row.check));
-      return `${held ? "" : "Added "}${subjectLine(doc, byId(doc.subjects, id))}.${held ? "" : " They are in no file yet: move_files says in which they are."}${found.length ? `\n${found.map(says).join(" ")}` : ""}`;
+      return `${held ? "" : "Added "}${subjectLine(doc, byId(doc.subjects, id))}.${held ? "" : " They are in no file yet: move_files says in which they are."}${found.length ? `\n${found.map(says).join(" ")}` : ""}${given.traits === undefined || !held ? "" : `\n${staleWords(bench)}`}`;
     },
     run: (hand, draft, args, said) => said,
   },
@@ -668,6 +711,7 @@ const STATUS = {
   look_at_file: () => t("looking at a file"),
   find_files: () => t("looking for files"),
   write_captions: () => t("writing captions"),
+  check_files: () => t("comparing files with their captions"),
   change_caption: () => t("changing a caption"),
   replace_words: () => t("changing the wording"),
   set_rule: () => t("changing a rule"),
@@ -685,6 +729,7 @@ const LINES = {
   look_at_file: (args) => t("Looked at {what}", { what: args.file ?? "" }),
   find_files: (args) => t("Looked for files: {words}", { words: args.words ?? "" }),
   write_captions: (args, said) => t("Captions written: {n}.", { n: /^Wrote (\d+)/.exec(said)?.[1] ?? 0 }),
+  check_files: (args, said) => t("Files compared: {n}.", { n: /^Compared (\d+)/.exec(said)?.[1] ?? 0 }),
   change_caption: (args) => t("Changed the caption of {file}", { file: args.file ?? "" }),
   replace_words: (args) => t("“{find}” is “{put}” now", { find: args.find ?? "", put: args.put ?? "" }),
   set_rule: (args) => (args.text ? t("Rule: {text}", { text: args.text }) : t("Took a rule away")),
@@ -729,7 +774,7 @@ export const SET = {
   status: (name, args) => STATUS[name]?.(args ?? {}),
   line: (name, args, said) => LINES[name]?.(args ?? {}, said ?? ""),
   tools: { load_tools, ...SET_TOOLS, ask_person: { ...ask_person, doc: ASK_DOC }, read_personas, ...MEMORY },
-  core: ["load_tools", "see_set", "read_captions", "look_at_file", "find_files", "write_captions", "change_caption", "replace_words", "set_rule",
+  core: ["load_tools", "see_set", "read_captions", "look_at_file", "find_files", "write_captions", "check_files", "change_caption", "replace_words", "set_rule",
     "answer_note", "ask_person", ...Object.keys(MEMORY)],
   index: [
     ["The set", {
@@ -748,6 +793,7 @@ export const SET = {
     ["Captions", {
       read_captions: "read captions, or one part of all of them side by side",
       write_captions: "write captions, or write them again with a change",
+      check_files: "have files compared with what was written down about them, and put right",
       change_caption: "say one part of one caption in other words",
       replace_words: "put the same words in place of others in every caption",
     }],
@@ -762,7 +808,7 @@ export const SET = {
     }],
   ],
   groups: {
-    captions: ["write_captions", "change_caption", "replace_words"],
+    captions: ["write_captions", "check_files", "change_caption", "replace_words"],
     set: ["set_rule", "set_subject", "set_teaches", "move_files", "pick_still", "set_heard"],
     memory: Object.keys(MEMORY),
   },

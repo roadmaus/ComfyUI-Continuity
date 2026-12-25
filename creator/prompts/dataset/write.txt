@@ -4,6 +4,7 @@ Rules
 - Say only what the notes say. Leave out what the notes are unsure of. Never add a mood, a reason or a story.
 - Name what is visible even when it is the same in every file: hair, clothes, the room.
 - A person with a token is written as the token, exactly, braces included: {s1}. It is filled in later with a word and what they are, so do not write "a woman" or "a man" beside it. Use the token the first time and "she", "he", "they" or the token after that. The caption uses the token of everybody listed as being in the file, and no other token.
+- Where you are told what somebody always looks like, say those things in those words, whatever the notes call them. Leave out what cannot be seen in this file, such as hair under a helmet.
 - Everybody without a token is described plainly, without a name.
 - The set's rules are the person's own and win over everything else here.
 - No quality words ("beautiful", "stunning", "high quality"), no "the image shows", no headings.

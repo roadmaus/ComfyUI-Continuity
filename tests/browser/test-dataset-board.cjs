@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const sent = [];
 let script = [];
 
-require('./dataset-pages.cjs')(async ({ tab, drop, shot, saved, settle, undo, turn, check }) => {
+require('./dataset-pages.cjs')(async ({ tab, make, drop, shot, saved, settle, undo, turn, check }) => {
   turn.talk = (door, body) => {
     if (door === '/keep') return { session: body.session };
     if (door === '/talks') return { talks: [] };
@@ -31,14 +31,8 @@ require('./dataset-pages.cjs')(async ({ tab, drop, shot, saved, settle, undo, tu
     await page.mouse.move(...to);
     await page.mouse.up();
   };
-  const make = async (name) => {
-    await page.locator('.mmc-ds-new input[type=text]').fill(name);
-    await page.keyboard.press('Enter');
-    await page.waitForSelector('.mmc-ds-start');
-  };
-
   await check('a file dropped in a frame is of whoever the frame is for, and one step takes it back', async () => {
-    await make('Mara');
+    await make(page, 'Mara');
     await drop(page, [['a1.png', 'image/png'], ['b2.mp4', 'video/mp4'], ['c3.png', 'image/png']]);
     await page.waitForSelector('.mmc-ds-row');
     await look('Board');
@@ -131,7 +125,7 @@ require('./dataset-pages.cjs')(async ({ tab, drop, shot, saved, settle, undo, tu
   });
   await check('300 files pan smoothly, and only those near the window are in the page', async () => {
     await page.locator('.mmc-ds-crumb').click();
-    await make('Many');
+    await make(page, 'Many');
     await drop(page, Array.from({ length: 300 }, (_, at) => [`p${at}.png`, 'image/png']));
     await page.waitForFunction(() => document.querySelectorAll('.mmc-ds-row').length === 300);
     await look('Board');

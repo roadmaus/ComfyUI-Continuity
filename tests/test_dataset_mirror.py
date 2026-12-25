@@ -26,7 +26,7 @@ SCRIPT = """
 const D = await import("./web/creator/datasetdoc.js");
 const [people, cases, filled] = JSON.parse(process.argv[1]);
 // As the bench has it: made here, the rest filled in by the first save.
-const made = (name, teaches) => ({ ...filled, ...D.blank(name, teaches) });
+const made = (name, teaches) => ({ ...filled, ...D.blank(name, teaches, filled.models) });
 const out = { read: cases.map((text) => D.captionText([["who", text.slice(0, 3)], ["does", text.slice(3)]], people)) };
 const copy = (value) => JSON.parse(JSON.stringify(value));
 

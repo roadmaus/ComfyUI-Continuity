@@ -12,9 +12,11 @@ place: where this is. background: what is behind the subject.
 text: every piece of writing, letter for letter, what it is on, and how it is lettered.
 camera: framing (close-up, waist up, full length, wide), angle (side view, three-quarter, from behind, eye level, low, high) and, for a clip, move ("static" when it does not move).
 light: where it comes from, how hard it is, its colour.
-look: the medium (colour photograph, film still, watercolour, 3D render), palette and finish.
+look: the medium (colour photograph, film still, watercolour, 3D render), palette and finish. It is that of the file itself: a photograph of somebody painting is a photograph.
 still: for a clip, the number of the still that shows the subject's face and what is going on best, preferring a sharp one; shows says what is seen in that one still alone, in four to six sentences, without anything from before or after it.
 unsure: what you could not tell and somebody should check, such as which of two people is the named one, or a word you could not read. Leave it empty when there is nothing.
+
+You may first be shown the faces of people who are expected in it. Those are other pictures, only for telling who is who: nothing in them goes into the notes.
 
 A strip with a time counter may be added under a clip. It is not part of the clip: use its times and never describe it.
 

@@ -11,7 +11,7 @@ import { datasetCall, viewUrl } from "./api.js";
 import { openLoupe } from "./loupe.js";
 import { formatTime, openTrim, trimLabel } from "./trim.js";
 import { addSubject, byId, captioned, captionText, changeSubject, frameFor, freeWord, partsOf, setWho, shorterFor, whoIn } from "./datasetdoc.js";
-import { says } from "./datasetchecks.js";
+import { doubts, says } from "./datasetchecks.js";
 import { captionEditor, leftOut, momentFor, nameOf, thumb } from "./datasetlist.js";
 import { comesTo } from "./datasetexport.js";
 import { heardPart } from "./datasetheard.js";
@@ -85,7 +85,8 @@ export class FilePanel {
     const [file] = files;
     const rows = files.length !== 1 ? [] : [
       ...(bench.trouble.has(file.id) ? [bench.trouble.get(file.id)] : []),
-      ...bench.problems(file.id).flatMap((row) => (row.check === "unsure" ? bench.facts[file.id]?.seen.unsure ?? [says(row)] : [says(row)])),
+      ...bench.problems(file.id).flatMap((row) => (row.check === "unsure" ? bench.facts[file.id]?.seen.unsure ?? [says(row)]
+        : row.check === "doubted" ? doubts(bench.facts[file.id]) : [says(row)])),
     ];
     this.flags.replaceChildren(...rows.map((text) => el("p", { class: "mmc-ds-flag", text })));
     this.flags.hidden = !rows.length;
@@ -325,8 +326,13 @@ export function subjectForm(bench, anchor, subject, ids = []) {
   const name = field(t("Name"), subject?.name ?? "", t("Only you see this"), { maxlength: "80" });
   const word = field(t("Trigger word"), subject?.word ?? freeWord(bench.doc), t("a made-up word"), { maxlength: "40" });
   const kind = field(t("What they are"), subject?.class ?? "", t("woman, man, dog…"), { maxlength: "40" });
+  // Text of any length, and as it is where nobody has settled it yet.
+  const looks = el("textarea", { rows: "3", maxlength: "600", spellcheck: "false", text: subject?.traits ?? "",
+    placeholder: t("Settled when the set is captioned") });
   const save = () => {
-    const given = { name: name.input.value.trim(), word: word.input.value.trim(), class: person ? kind.input.value.trim() : "" };
+    const traits = looks.value.replace(/\s+/g, " ").trim();
+    const given = { name: name.input.value.trim(), word: word.input.value.trim(), class: person ? kind.input.value.trim() : "",
+      ...(person && traits !== (subject?.traits ?? "") ? { traits } : {}) };
     if (!given.name) { name.input.focus(); return; }
     bench.edit((doc) => {
       if (subject) { changeSubject(doc, subject.id, given); return; }
@@ -343,6 +349,7 @@ export function subjectForm(bench, anchor, subject, ids = []) {
     onkeydown: (event) => { if (event.key !== "Escape") event.stopPropagation(); },
   }, [
     name.row, word.row, person ? kind.row : null,
+    person ? el("label", { class: "mmc-ds-field" }, [el("span", { text: t("Always looks like") }), looks]) : null,
     el("p", { class: "mmc-ds-help", text: person
       ? t("The word is made up, so that training can give it a meaning. Captions say it with what they are: “zwxem, a woman”.")
       : t("The word is made up, so that training can give it a meaning.") }),
