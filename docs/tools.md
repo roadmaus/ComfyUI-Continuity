@@ -567,7 +567,11 @@ MiniMax H3, Krea 2 and MOSS-Image, and writes it as the folder Fizgig or
 ai-toolkit reads. It does not train.
 
 1. **Make a set and add files**: pictures, clips and, for H3, recordings, from
-   the picker or dropped on the page.
+   the picker or dropped on the page. A set that is already captioned comes in
+   with **Import a folder**, or by dropping the folder: `a.txt` or `a.caption`
+   beside `a.png` becomes its caption, for every model of the set that trains on
+   the file. Captions dropped on their own go on the files of their name that
+   have none yet. Imported captions count as yours and are not rewritten.
 2. **Say who is in them.** After the first files, **Let Stagehand ask about the
    set** has Stagehand look at a few, ask what the set should teach and who is
    who, and sort the files. Or do it yourself: select files, tick a name or press **Somebody new**.

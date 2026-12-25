@@ -30,6 +30,18 @@ const made = (name, teaches) => ({ ...filled, ...D.blank(name, teaches, filled.m
 const out = { read: cases.map((text) => D.captionText([["who", text.slice(0, 3)], ["does", text.slice(3)]], people)) };
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
+// ---- captions that came with the files
+const brought = made("Brought", "people");
+brought.models = ["h3", "krea2"];
+brought.lengths = { ...brought.lengths, krea2: "two" };
+const [plain, own] = D.addFiles(brought, [{ path: "x/1.png", kind: "image" }, { path: "x/2 (1).png [input]", kind: "image" }]);
+D.importCaption(brought, plain, brought.models, "One long.\\r\\n\\nShort.\\nMore.");
+D.importCaption(brought, own, brought.models, "integrated_multimodal_description: A.\\n\\noverall_soundscape: B.\\n");
+const texts = (id) => { const { captions } = D.byId(brought.files, id); return Object.entries(captions).map(([model, one]) => [model, D.rawText(one.parts), (one.shorter ?? []).map(D.rawText)]); };
+out.brought = [texts(plain), texts(own), D.importCaption(brought, plain, brought.models, "Other."), D.importCaption(brought, own, ["krea2"], " ")];
+out.pairs = [[...D.pairs(["a/1.png", "b/1.png", "c.d.png"], ["a/1.txt", "c.d.png.txt", "1.txt"])],
+  D.pairsInSet(brought, ["p/1.txt", "2 (1).caption"]).map(([id, path]) => [id === plain ? 1 : 2, path]), D.pairsInSet(brought, ["p/1.txt", "q/1.txt"])];
+
 // ---- typing keeps the parts
 const parts = [["who", "{s1} with a bob"], ["does", " strides"], ["wears", " in a grey suit."]];
 const typed = (next, from = parts) => D.retext(from, next);
@@ -226,6 +238,11 @@ check("typing keeps the parts", out["typed"], {
     "all": out["typed"]["all"], "none": [], "first": [["who", "Rain."]],
     "swapped": [["who", "{s2} with a bob"], does, wears],
 })
+check("lines are lengths where the set has several; H3's fields are H3's; nothing is written over", out["brought"], [
+    [["h3", "One long. Short. More.", []], ["krea2", "One long.", ["Short."]]],
+    [["h3", "integrated_multimodal_description: A.\n\noverall_soundscape: B.", []]], False, False])
+check("a caption goes with the file of its name in its folder", out["pairs"],
+      [[["a/1.png", "a/1.txt"], ["c.d.png", "c.d.png.txt"]], [[1, "p/1.txt"], [2, "2 (1).caption"]], []])
 check("a word at a join lands in one of the two", [part for part, _ in out["typed"]["join"]], ["who", "does", "wears"])
 check("a subject is never cut in two", out["token"], [["does", "{s2} waves"]])
 check("nor is a character", out["pair"], [["who", "a \U0001F601"], ["does", " b"]])

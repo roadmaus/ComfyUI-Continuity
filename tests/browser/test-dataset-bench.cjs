@@ -24,10 +24,10 @@ require('./dataset-pages.cjs')(async ({ tab, make, start, drop, shot, row, text,
     await shot(page, 'empty');
   });
   await check('dropped files land, and what is no file for a set is said', async () => {
-    await drop(page, [['a1.png', 'image/png'], ['b2.mp4', 'video/mp4'], ['c3.wav', 'audio/wav'], ['d4.png', 'image/png'], ['notes.txt', 'text/plain']]);
+    await drop(page, [['a1.png', 'image/png'], ['b2.mp4', 'video/mp4'], ['c3.wav', 'audio/wav'], ['d4.png', 'image/png'], ['notes.pdf', 'application/pdf']]);
     await page.waitForSelector('.mmc-ds-row');
     assert.equal(await page.locator('.mmc-ds-row').count(), 4);
-    assert.match(await page.locator('.mmc-ds-say').textContent(), /Not added: notes\.txt/);
+    assert.match(await page.locator('.mmc-ds-say').textContent(), /Not added: notes\.pdf/);
     assert.equal(await count(page), '0 of 4 captioned');
   });
   await check('somebody new is named, and is in the file that was selected', async () => {

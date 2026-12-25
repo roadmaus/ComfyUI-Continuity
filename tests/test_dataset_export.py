@@ -208,6 +208,10 @@ spoken = {"parts": [["who", "{s1} strides"], ["cam", ". The camera is static."],
 talk = document([file("f1", "a.mp4", captions={"h3": spoken}, heard={"words": [{"text": "We land at six", "language": "French"}], "music": "a waltz"})],
                 trainer="ai-toolkit")
 say = lambda row=None, facts=None, **more: export.caption({**talk, **more}, {**talk["files"][0], **(row or {})}, "h3", facts)
+OWN = "integrated_multimodal_description: [Shot 1] Live-action. {s1} waits.\n\noverall_soundscape: Rain.\n\nnon_diegetic_music: N/A"
+for trainer in ("ai-toolkit", "fizgig"):
+    own = say({"captions": {"h3": {"parts": [["who", OWN]], "by": "hand"}}}, trainer=trainer)
+    check(f"H3's own fields go out as they came in, for {trainer}", (own.count("integrated_multimodal_description:"), own.endswith("waits.\n\noverall_soundscape: Rain.\n\nnon_diegetic_music: N/A\n")), (1, True))
 check("the three fields", say(), "integrated_multimodal_description: [Shot 1] Live-action. zwxem, a woman strides. The camera is static. She speaks in a low voice "
       "(S1), saying: <d>[French] We land at six.</d>\n\noverall_soundscape: Heels on a hard floor.\n\nnon_diegetic_music: a waltz\n")
 check("the kind of picture comes from the look", "[Shot 1] 2D-animated. " in say(facts={"seen": {"look": "an anime drawing"}}), True)

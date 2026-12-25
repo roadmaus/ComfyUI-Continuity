@@ -197,6 +197,7 @@ def _several(doc, model):
 # How ai-toolkit's guide for H3 opens a caption, by what the look says.
 _KINDS = ((r"claymation|stop[- ]motion", "Claymation"), (r"\b3d\b|\bcgi?\b|render", "3D CG"),
           (r"watercolou?r", "Watercolor"), (r"anime|cartoon|animat|cel[- ]shaded|drawn|drawing|illustrat|comic", "2D-animated"))
+FIELDS = "integrated_multimodal_description:"
 _QUOTED = re.compile(r'(?:,?\s*\bsaying\b\s*[,:]?)?\s*["“]([^"”]+)["”]')
 
 
@@ -248,13 +249,16 @@ def fields(doc, file, caption, facts):
         words = f"{_kind(look)}. {words}"
     sounds = _line(dataset.caption_text([["sound", text] for text in around], doc["subjects"])).lstrip(" ,.;")
     music = _line(str(heard.get("music") or ""))
-    return (f"integrated_multimodal_description: [Shot 1] {words}\n\n"
+    return (f"{FIELDS} [Shot 1] {words}\n\n"
             f"overall_soundscape: {sounds or 'N/A'}\n\nnon_diegetic_music: {music or 'N/A'}\n")
 
 
 def caption(doc, file, model, facts=None):
     """What goes in the `.txt` beside a file."""
     held = file["captions"][model]
+    if model == "h3" and "".join(text for _, text in held["parts"]).startswith(FIELDS):
+        # Brought in already in H3's own fields.
+        return dataset.caption_text(held["parts"], doc["subjects"]) + "\n"
     if model == "h3" and doc["trainer"] == "ai-toolkit":
         return fields(doc, file, held, facts)
     lines = [held["parts"], *((held.get("shorter") or []) if _several(doc, model) else [])]

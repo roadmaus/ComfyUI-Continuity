@@ -549,6 +549,53 @@ export function addFiles(doc, rows) {
   return added.map((file) => file.id);
 }
 
+// ---- captions that came with the files ---------------------------------------
+
+/** What a caption's file is called: a caption goes with the file of its name. */
+export const CAPTION_FILE = /\.(txt|caption)$/i;
+/** The server keeps no longer one (`dataset.CAPTION_MAX`). */
+export const CAPTION_MAX = 12000;
+
+const stem = (path) => path.replace(/\.[^./]+$/, "");
+const nameIn = (path) => path.slice(path.lastIndexOf("/") + 1);
+
+/** Which caption goes with which file: `a.txt` or `a.png.txt` in the folder
+ *  `a.png` is in -> `{file path: caption path}`. */
+export function pairs(files, captions) {
+  const by = new Map(captions.map((path) => [stem(path), path]));
+  return new Map(files.map((path) => [path, by.get(stem(path)) ?? by.get(path)]).filter(([, caption]) => caption));
+}
+
+/** The files of the set that captions brought in on their own belong to, by name
+ *  -> `[file id, caption path]`. Two captions of one name could be either's. */
+export function pairsInSet(doc, captions) {
+  const once = captions.filter((path) => captions.filter((other) => stem(nameIn(other)) === stem(nameIn(path))).length === 1);
+  return doc.files.flatMap((file) => {
+    const name = nameIn(file.file.replace(/ \[(input|output|temp)\]$/, "").replaceAll("\\", "/"));
+    const [caption] = pairs([name], once.map(nameIn)).values();
+    return caption ? [[file.id, once.find((path) => nameIn(path) === caption)]] : [];
+  });
+}
+
+/** Give a file the caption that came with it, for each of `models` that has none
+ *  -> whether any took it. It is the person's. Lines are lengths of one caption
+ *  where the set has several, else one text; H3's own fields stay as they are,
+ *  and are H3's only. */
+export function importCaption(doc, fileId, models, text) {
+  const file = byId(doc.files, fileId);
+  const fields = /^\s*integrated_multimodal_description:/.test(text);
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  let took = false;
+  for (const model of models) {
+    if (!lines.length || captioned(file, model) || (fields && model !== "h3")) continue;
+    const lengths = 1 + shorterFor(doc, model).length;
+    const said = fields ? [text.trim()] : lengths > 1 ? lines.slice(0, lengths) : [lines.join(" ")];
+    said.forEach((one, at) => typeCaption(doc, fileId, model, one, at));
+    took = true;
+  }
+  return took;
+}
+
 export function removeFiles(doc, fileIds) {
   const gone = new Set(fileIds);
   doc.files = doc.files.filter((file) => !gone.has(file.id));

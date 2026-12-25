@@ -21,10 +21,10 @@
 // saving and asks, because either answer it could pick alone would throw
 // somebody's captions away.
 
-import { el, icon, mark, dragsFiles, mountOverlay } from "./dom.js";
-import { datasetCall, upload } from "./api.js";
+import { droppedFiles, el, icon, mark, dragsFiles, mountOverlay } from "./dom.js";
+import { datasetCall, kindOf, upload } from "./api.js";
 import { openPicker } from "./picker.js";
-import { addFiles, blank, byId, captioned, History, judge, removeFiles, typeCaption, unjudged, waiting, whoIn } from "./datasetdoc.js";
+import { addFiles, blank, byId, CAPTION_FILE, CAPTION_MAX, captioned, History, importCaption, judge, pairs, pairsInSet, removeFiles, typeCaption, unjudged, waiting, whoIn } from "./datasetdoc.js";
 import { about } from "./datasetchecks.js";
 import { canRead, GridView, leftOut, ListView, READS, thumb } from "./datasetlist.js";
 import { BoardView } from "./datasetboard.js";
@@ -115,7 +115,7 @@ class Dataset {
         if (!dragsFiles(event)) return;
         event.preventDefault();
         this.overlay.classList.remove("dropping");
-        if (this.doc) this.bringIn([...event.dataTransfer.files]);
+        if (this.doc) this.bringIn(droppedFiles(event.dataTransfer));
       },
     }, [el("div", { class: "mmc-bn mmc-ds" }, [this.bar, this.say, this.room])]);
     this.overlay.dataset.surface = "";   // Stagehand's window floats over this
@@ -207,7 +207,7 @@ class Dataset {
     if (!files.length || !this.doc || !this.onTop() || (event.target !== document.body && !this.overlay.contains(event.target)) || event.clipboardData.types.includes("text/plain")) return;
     event.preventDefault();
     event.stopPropagation();
-    this.bringIn(files);
+    this.bringIn(files.map((file) => ({ file, path: file.name })));
   }
 
   /** Close, once what was typed is kept. Where it cannot be, the first press
@@ -570,33 +570,74 @@ class Dataset {
     if (picked?.length && this.doc === doc) this.land(picked);
   }
 
+  /** A folder of this computer, with the captions in it. */
+  addFolder() {
+    const input = el("input", { type: "file", onchange: () =>
+      this.bringIn([...input.files].map((file) => ({ file, path: file.webkitRelativePath }))) });
+    input.webkitdirectory = true;
+    input.click();
+  }
+
+  /** The set's models that train on a file. */
+  takers(file) { return this.doc.models.filter((id) => this.model(id).takes.includes(file.kind)); }
+
+  /** Put files in the set; a row's `caption` is the one that came with it. */
   land(rows) {
     let ids = [];
     this.fresh = !this.doc.files.length;
     this.history.rest();
     this.filter = "all";
-    this.history.step(this.doc, (doc) => { ids = addFiles(doc, rows); });
+    this.history.step(this.doc, (doc) => {
+      ids = addFiles(doc, rows);
+      rows.forEach(({ caption }, at) => { if (caption) importCaption(doc, ids[at], this.takers(byId(doc.files, ids[at])), caption); });
+    });
     this.chosen = new Set(ids);
     this.anchor = ids[0];
-    this.offer = ids.filter((id) => canCaption(this, byId(this.doc.files, id)));
+    // Never one that came with a caption: those asked for by name are written over.
+    this.offer = ids.map((id) => byId(this.doc.files, id))
+      .filter((file) => canCaption(this, file) && !this.takers(file).some((model) => captioned(file, model))).map((file) => file.id);
     this.notice = null;
     this.dirty();
     this.changed();
     this.list.reveal(ids);
   }
 
-  async bringIn(files) {
+  /** Bring in files of this computer, `[{file, path}]` or the promise of them. A
+   *  caption file goes on the file of its name; captions alone go on the files
+   *  the set already has. */
+  async bringIn(given) {
     if (this.working) return;
     const { doc } = this;
-    const sound = this.hears();
-    const landed = [], refused = [];
-    for (const [at, file] of files.entries()) {
-      this.working = t("Uploading {n} of {of}", { n: at + 1, of: files.length });
+    const kinds = ["image", "video", ...(this.hears() ? ["audio"] : [])];
+    const media = [], captions = new Map(), refused = [], landed = [];
+    this.working = t("Reading the files");
+    this.paintSay();
+    try {
+      for (const row of await given) {
+        const { file, path } = row, within = path.includes("/"), kind = kindOf(file);
+        if (within && file.name.startsWith(".")) continue;
+        if (CAPTION_FILE.test(path)) {
+          const text = await file.text();
+          if (text.length > CAPTION_MAX) refused.push(t("{name} (longer than {n} characters)", { name: file.name, n: CAPTION_MAX }));
+          else captions.set(path, text);
+        } else if (kinds.includes(kind)) media.push(row);
+        // What else lies in a folder was not asked for.
+        else if (kind || !within) refused.push(file.name);
+      }
+      if (media.some(({ path }) => path.includes("/"))) media.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+    } catch (error) {
+      this.working = null;
+      if (this.doc !== doc) return;
+      this.error = t("The files could not be read: {why}", { why: error.message });
+      this.paintSay();
+      return;
+    }
+    const beside = pairs(media.map(({ path }) => path), [...captions.keys()]);
+    for (const [at, { file, path }] of media.entries()) {
+      this.working = t("Uploading {n} of {of}", { n: at + 1, of: media.length });
       this.paintSay();
       try {
-        const asset = await upload(file, SUBFOLDER);
-        if (["image", "video", ...(sound ? ["audio"] : [])].includes(asset.kind)) landed.push(asset);
-        else refused.push(file.name);
+        landed.push({ ...await upload(file, SUBFOLDER), caption: captions.get(beside.get(path)) });
       } catch (error) {
         refused.push(`${file.name} (${error.message})`);
       }
@@ -604,7 +645,29 @@ class Dataset {
     this.working = null;
     if (this.doc !== doc) return;
     this.error = refused.length ? t("Not added: {list}", { list: refused.join(", ") }) : null;
-    if (landed.length) this.land(landed); else this.paintSay();
+    if (landed.length) this.land(landed);
+    if (captions.size) this.sayImported(landed, captions, media.length ? [...beside.values()] : this.captionSet(captions));
+    this.paintSay();
+  }
+
+  /** Put captions on the files the set has -> the ones that have a file there. */
+  captionSet(captions) {
+    const found = pairsInSet(this.doc, [...captions.keys()]);
+    this.took = 0;
+    this.history.rest();
+    this.edit((doc) => {
+      for (const [id, path] of found) if (importCaption(doc, id, this.takers(byId(doc.files, id)), captions.get(path))) this.took += 1;
+    });
+    return found.map(([, path]) => path);
+  }
+
+  sayImported(landed, captions, used) {
+    const said = [landed.length
+      ? t("{n} files added, {m} with a caption.", { n: landed.length, m: landed.filter(({ caption }) => caption?.trim()).length })
+      : t("Captions put on files: {n}. A caption that was there stays.", { n: this.took })];
+    const alone = [...captions.keys()].filter((path) => !used.includes(path));
+    if (alone.length) said.push(t("Captions without a file of their name: {list}", { list: alone.slice(0, 5).join(", ") + (alone.length > 5 ? " …" : "") }));
+    this.notice = said.join(" ");
   }
 
   /** A model's row in the server's table; the one on screen unless named. */
@@ -703,8 +766,10 @@ class Dataset {
         el("p", { text: this.hears()
           ? t("Add the pictures, clips and recordings to train on. Each gets a caption here.")
           : t("Add the pictures and clips to train on. Each gets a caption here.") }),
-        this.addButton(),
+        el("div", { class: "mmc-ds-jobs" }, [this.addButton(),
+          el("button", { class: "mmc-ds-small", onclick: () => this.addFolder() }, [icon("folder", 13), el("span", { text: t("Import a folder") })])]),
         el("p", { class: "mmc-ds-help", text: t("Or drop files anywhere on this page.") }),
+        el("p", { class: "mmc-ds-help", text: t("Already captioned? Bring the .txt files along: each becomes the caption of the file with its name.") }),
       ]));
       return;
     }
@@ -848,6 +913,8 @@ class Dataset {
       }))),
       this.count,
       el("button", { class: "mmc-ds-small", onclick: () => this.addFromPicker() }, [icon("plus", 13), el("span", { text: t("Add files") })]),
+      el("button", { class: "mmc-ds-small", title: t("Import a folder, with the captions in it"), "aria-label": t("Import a folder"),
+        onclick: () => this.addFolder() }, [icon("folder", 13)]),
       el("button", {
         class: "mmc-ds-small", "aria-pressed": this.side === "set", title: t("What it teaches, who is in it, and what every caption says"),
         onclick: () => this.showSide(this.side === "set" ? "file" : "set"),
@@ -901,10 +968,10 @@ class Dataset {
         this.warned ? el("span", { text: t("Close again to lose what is not saved.") }) : null];
     } else if (this.working) row = [el("span", { text: this.working })];
     else if (!this.run && this.offer.length) {
-      row = [el("span", { text: t("{n} files added.", { n: this.offer.length }) }),
+      row = [el("span", { text: this.notice ?? t("{n} files added.", { n: this.offer.length }) }),
         this.fresh ? act(t("Let Stagehand ask about the set"), () => this.hand.askAbout()) : null,
         act(t("Caption the new files"), () => this.begin(() => Run.named(this, this.offer))),
-        act(t("Later"), () => { this.offer = []; this.paintSay(); })];
+        act(t("Later"), () => { this.offer = []; this.notice = null; this.paintSay(); })];
     } else if (!this.run && this.notice) {
       row = [el("span", { text: this.notice }), act(t("Dismiss"), () => { this.notice = null; this.paintSay(); })];
     }

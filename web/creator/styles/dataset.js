@@ -343,7 +343,9 @@ export const css = `
 .mmc-ds-part > .mmc-add { align-self: flex-start; }
 .mmc-ds-jobs { display: flex; gap: 8px; }
 .mmc-ds-jobs:empty { display: none; }
-.mmc-ds-go { white-space: nowrap; }
+.mmc-ds .mmc-ds-go { white-space: nowrap; height: calc(32px * var(--mmc-type)); padding: 0 13px; font-size: calc(13px * var(--mmc-type)); }
+/* The room's main button is the amber one, as on the timeline. */
+.mmc-ds .mmc-add, .mmc-ds-pop .mmc-add { background: var(--mmc-accent); color: var(--mmc-on-accent); font-weight: 650; }
 .mmc-ds-small[aria-pressed="true"] { background: var(--mmc-surface-3); color: var(--mmc-strong); }
 .mmc-ds-popfoot { display: flex; justify-content: flex-end; }
 

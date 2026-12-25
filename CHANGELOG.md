@@ -22,6 +22,11 @@ only the captions it touches are offered for rewriting. Tick the best captions a
 like them. The bench also points out what would spoil a training, such as a missing caption, a clip that is too short, two
 people with one trigger word or a blurred still.
 
+**Bring in a training set that is already captioned.** **Import a folder** on the Dataset bench, or drop the folder on the
+page. A `.txt` or `.caption` file becomes the caption of the picture, clip or recording with its name, for every model the set
+is for. Dropped on their own, caption files go on the files already in the set that have none. Imported captions count as
+yours: only files that came without one are offered for captioning.
+
 **The training set on a board.** The Dataset bench has three views now: **Board**, **Grid** and **List**. On the board the
 files lie as pictures on a table without edges: the wheel zooms, space or the middle button pans, clips play under the
 pointer. Each person has a frame, and dropping a file in one says who it is. Put a note on a file, on a frame, on the whole

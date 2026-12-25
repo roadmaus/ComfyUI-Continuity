@@ -1228,7 +1228,7 @@ const EXTENSIONS = {
   audio: ["mp3", "wav", "flac", "ogg", "opus", "m4a", "aac", "wma"],
 };
 
-function kindOf(file, name) {
+export function kindOf(file, name = file.name) {
   const top = (file.type || "").split("/")[0];
   if (top === "image" || top === "video" || top === "audio") return top;
   const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();

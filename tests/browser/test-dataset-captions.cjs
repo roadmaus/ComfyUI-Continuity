@@ -3,8 +3,11 @@
 // The model is scripted (`dataset-pages.cjs`); the store, the checks and the
 // caption writer behind it are the real ones.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
-require('./dataset-pages.cjs')(async ({ tab, make, drop, shot, row, text, saved, settle, turn, check }) => {
+require('./dataset-pages.cjs')(async ({ tab, make, drop, shot, row, text, saved, settle, undo, turn, check }) => {
   const page = await tab();
   // ---- captioning, with a scripted model over the real store, writer and checks
   await check('one press looks at every file once and writes a caption for each model', async () => {
@@ -113,6 +116,58 @@ require('./dataset-pages.cjs')(async ({ tab, make, drop, shot, row, text, saved,
     assert.equal(await page.locator('.mmc-ds-panel .mmc-ds-text').count(), 3);
     assert.equal((await page.locator('.mmc-ds-reads').textContent()).split('\n').length, 3);
     await shot(page, 'lengths');
+  });
+  await check('a captioned folder keeps its captions, and only the rest is offered', async () => {
+    await page.locator('.mmc-ds-crumb').click();
+    await page.waitForSelector('.mmc-ds-new');
+    await make(page, 'Brought');
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'captioned-'));
+    const put = (name, text) => { fs.mkdirSync(path.dirname(path.join(home, name)), { recursive: true }); fs.writeFileSync(path.join(home, name), text); };
+    put('a/2.png', 'x'); put('a/2.txt', 'zwxem waits.\r\nIt rains.\n');
+    put('a/10.png', 'y'); put('a/10.png.txt', 'Ten.');
+    put('b/2.png', 'z'); put('b/notes.json', '{}'); put('b/alone.txt', 'Nobody.');
+    const asked = page.waitForEvent('filechooser');
+    await page.locator('.mmc-ds-start button', { hasText: 'Import a folder' }).click();
+    await (await asked).setFiles(home);
+    await page.waitForFunction(() => document.querySelectorAll('.mmc-ds-row').length === 3);
+    await settle(page);
+    fs.rmSync(home, { recursive: true });
+    const { files } = await saved('brought');
+    assert.deepEqual(files.map((file) => Object.values(file.captions).map(({ by, parts }) => [by, parts[0][1]])),
+      [Array(3).fill(['hand', 'zwxem waits. It rains.']), Array(3).fill(['hand', 'Ten.']), []]);
+    const said = await page.locator('.mmc-ds-say').textContent();
+    assert.match(said, /3 files added, 2 with a caption\..*alone\.txt/);
+    assert.doesNotMatch(said, /Not added/);
+    await shot(page, 'imported');
+    turn.asked.length = 0;
+    await page.locator('.mmc-ds-say button', { hasText: 'Caption the new files' }).click();
+    await page.waitForFunction(() => document.querySelector('.mmc-ds-say').textContent.includes('Captions written: 3.'));
+    assert.deepEqual([...new Set(turn.asked.map(([, file]) => file))], [files[2].id]);
+  });
+  await check('a folder that is dropped is opened', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dropped-'));
+    fs.mkdirSync(path.join(home, 'deep'));
+    fs.writeFileSync(path.join(home, 'deep/d.png'), 'x');
+    fs.writeFileSync(path.join(home, 'deep/d.txt'), 'Dropped.');
+    const client = await page.context().newCDPSession(page);
+    for (const type of ['dragEnter', 'dragOver', 'drop']) {
+      await client.send('Input.dispatchDragEvent', { type, x: 700, y: 500, data: { items: [], files: [home], dragOperationsMask: 1 } });
+    }
+    await page.waitForFunction(() => document.querySelectorAll('.mmc-ds-row').length === 4);
+    assert.equal(await text(page, 3).textContent(), 'Dropped.');
+    fs.rmSync(home, { recursive: true });
+    await undo(page);
+    await page.waitForFunction(() => document.querySelectorAll('.mmc-ds-row').length === 3);
+  });
+  await check('captions alone go on the files that have none', async () => {
+    await drop(page, [['c.png', 'image/png']]);
+    await page.waitForFunction(() => document.querySelectorAll('.mmc-ds-row').length === 4);
+    await drop(page, [['c.txt', 'text/plain'], ['10.txt', 'text/plain']]);
+    await page.waitForFunction(() => document.querySelector('.mmc-ds-say').textContent.includes('Captions put on files: 1.'));
+    assert.deepEqual([await text(page, 3).textContent(), await text(page, 1).textContent()], ['x', 'Ten.']);
+    await page.locator('.mmc-ds-crumb').click();
+    await page.locator('.mmc-ds-cardopen', { hasText: 'Run' }).click();
+    await page.waitForSelector('.mmc-ds-row');
   });
   await check('a file that does not fit what was seen is looked at once more, and then it is for the person', async () => {
     const [first, second] = (await saved('run')).files.filter((file) => file.kind === 'image').map((file) => file.id);
