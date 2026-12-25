@@ -1064,11 +1064,11 @@ export class PreStageEditor {
       says.push(t("The published {arch} weights ignore attached pictures, so only an edit "
         + "version of them will follow these.", { arch: S.PRESTAGE_ARCH_LABEL[this.state.arch] }));
     } else if (refs.edit) {
-      says.push(t("Krea 2 reads them through an edit LoRA on the stack, or an edit "
-        + "checkpoint: Identity Edit puts the person in the last picture somewhere new, "
+      says.push(t("Krea 2 follows them by itself, and closer with an edit LoRA on "
+        + "the stack: Identity Edit puts the person in the last picture somewhere new, "
         + "General Edit changes a picture by the instruction."));
     } else if (refs.needsLora) {
-      says.push(t("{arch} reads them through an edit LoRA on the stack, or an edit checkpoint.",
+      says.push(t("{arch} sees them through its text encoder, and follows them closer with an edit LoRA on the stack.",
         { arch: S.PRESTAGE_ARCH_LABEL[this.state.arch] }));
     }
     return says.join(" ");
@@ -1522,9 +1522,9 @@ export class PreStageEditor {
           : named
             ? t("{name} reads these references, in the layout ai-toolkit trains edit "
               + "LoRAs with.", { name: state.ref_lora })
-            : t("Krea 2 follows references through an edit LoRA or an edit checkpoint. "
-              + "If one is on the stack, pick it here; with none, the pictures are "
-              + "sent in the layout ai-toolkit trains with."),
+            : t("Krea 2 follows references by itself, and closer with an edit LoRA. "
+              + "If one is on the stack, pick it here so that it gets the pictures "
+              + "the way it was trained."),
         onclick: (event) => openChoicePopover(event.currentTarget, {
           title: t("Reference adapter"),
           options: stack,
@@ -1538,19 +1538,28 @@ export class PreStageEditor {
 
     // How the pictures are laid out for the edit LoRA, on the family whose LoRAs
     // come in more than one (MOSS-Image). Shown as what the render will use:
-    // the pick, else what a LoRA's filename says, else the family's default.
+    // the pick, else what a LoRA's filename says, else the family's default, and
+    // no adapter where nothing says there is an edit LoRA at all.
     if (refsDecl?.methodField && state.refs.length) {
+      const reads = S.preStageReadsLatents(state);
+      const shown = reads ? S.preStageRefFormat(state) : "";
+      const named = (option) => option || t("no adapter");
       pills.push(el("button", {
         class: "mmc-pill",
-        title: t("How the edit LoRA was trained to see the pictures. The LoRA's page says "
-               + "which; the wrong one still renders, but follows the pictures poorly."),
+        title: reads
+          ? t("How the edit LoRA was trained to see the pictures. The LoRA's page says "
+            + "which; the wrong one still renders, but follows the pictures poorly.")
+          : t("MOSS-Image follows pictures through its text encoder, and closer with an "
+            + "edit LoRA. If one is on the stack, pick the layout it was trained in; "
+            + "its page says which."),
         onclick: (event) => openChoicePopover(event.currentTarget, {
           title: t("Edit LoRA layout"),
-          options: [...refsDecl.methods],
-          value: S.preStageRefFormat(state),
-          onPick: (picked) => { state.ref_format = picked; this.commit(); },
+          options: ["", ...refsDecl.methods],
+          label: named,
+          value: shown,
+          onPick: (picked) => { state.ref_format = picked || null; this.commit(); },
         }),
-      }, [icon("model", 16), el("span", { text: S.preStageRefFormat(state) })]));
+      }, [icon("model", 16), el("span", { text: named(shown) })]));
     }
 
     // The last picture's two dials, once there is an edit LoRA to default

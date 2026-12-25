@@ -103,8 +103,9 @@ def manifest():
                       "checkpoint": True,
                       # The LoRA names a headless render takes for it (`creator/headless.py`).
                       "hints": {"family": r"krea"}},
-            # References, and the dials of the LoRAs that have some. Krea 2 reads
-            # a picture through an edit LoRA or an edit checkpoint. `adapter` is
+            # References, and the dials of the LoRAs that have some. Krea 2 sees
+            # a picture through its text encoder, and follows it closest with an
+            # edit LoRA or an edit checkpoint. `adapter` is
             # the blob field naming which LoRA on the stack that is, and
             # `adapter_hints` / `edit.kinds` are the filename needles that say a
             # file is one of the Krea 2 Edit pair, which have a layout and dials

@@ -156,6 +156,13 @@ the published Ideogram 4.0 weights, so a cast member goes as their description t
 fit its budget instead of refusing them. Sending a render **back** now attaches it as the picture to edit on every model
 but Ideogram 4.0. MiniMax H3 and LTX 2.5 video keep their limits.
 
+**Krea 2 follows pictures without an edit LoRA, and no longer draws blocks over them.** With no edit LoRA on the stack, a
+reference or an edit on Krea 2 came out with a grid of blocks over it: the picture's latents went to weights that were never trained
+to read them. Now they go only to an edit LoRA picked on the reference adapter pill, or to a checkpoint with `edit` in its
+filename. Otherwise the text encoder alone sees the picture, which renders clean and in about half the time. MOSS-Image
+works the same way now: its pictures go on as latents for a LoRA or checkpoint with `edit` in its filename, or once you pick
+a layout on the **Edit LoRA layout** pill.
+
 **Stagehand puts LoRAs on the pre-stage.** It could attach them only to the film, a shot or a cast member. Ask for one
 on the pre-stage and it goes on the stack there, where it can also be changed or taken off; **Undo what it did** covers
 it. Searching the LoRAs now names the pre-stage's image model too, so it can pick one that fits. The LoRA the

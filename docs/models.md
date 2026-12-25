@@ -127,12 +127,15 @@ From [Comfy-Org/Krea-2](https://huggingface.co/Comfy-Org/Krea-2):
 
 ### References: Krea 2 Edit V2
 
-Krea 2 follows an attached picture through an edit LoRA or an edit checkpoint.
-The pack knows the two
+Krea 2 follows an attached picture by itself: its text encoder sees it, which is
+enough to edit a scene or carry over a jacket, though details shift. An edit
+LoRA keeps closer to the picture. The pack knows the two
 [Krea 2 Edit V2](https://huggingface.co/conradlocke/krea2-identity-edit)
-LoRAs by name and wires them as they were trained. Any other edit LoRA goes
-through ComfyUI's own reference input, in the layout ai-toolkit trains; one
-trained there with `kv_cache` on may follow the pictures less well. In `loras`:
+LoRAs by name and wires them as they were trained. Pick any other
+edit LoRA on the reference adapter pill, and it goes through ComfyUI's own
+reference input, in the layout ai-toolkit trains; one trained there with
+`kv_cache` on may follow the pictures less well. A checkpoint with `edit` in its
+filename goes the same way. In `loras`:
 
 | LoRA | File | What it does |
 |---|---|---|

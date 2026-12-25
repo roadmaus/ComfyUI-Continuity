@@ -224,7 +224,7 @@ class FakeClip:
 # The other layout: core's own reference latents, through the real model.
 clip = FakeClip()
 encoded = edit.ContinuityKrea2ReferenceEncode.execute(
-    clip, FakeVAE(), "make it night", [scene, torch.rand(2, 1500, 1500, 3), person]).args[0]
+    clip, "make it night", [scene, torch.rand(2, 1500, 1500, 3), person], vae=FakeVAE()).args[0]
 check("each picture is labelled in front of the instruction",
       clip.text, "".join(f"Picture {n}: <|vision_start|><|image_pad|><|vision_end|>"
                          for n in (1, 2, 3)) + "make it night")
@@ -234,6 +234,13 @@ meta = encoded[0][1]
 check("...and attached at up to 1 MP on the /16 grid, one latent each",
       [tuple(l.shape[-2:]) for l in meta["reference_latents"]], [(10, 16), (128, 128), (12, 8)])
 check("...at timestep zero", meta["reference_latents_method"], "index_timestep_zero")
+
+
+bare = edit.ContinuityKrea2ReferenceEncode.execute(
+    clip, "make it night", [scene, torch.rand(1, 1500, 1500, 3)]).args[0]
+check("without a VAE the encoder alone sees them, larger, and no latent is attached",
+      ([tuple(i.shape) for i in clip.images], "reference_latents" in bare[0][1]),
+      ([(1, 80, 120, 3), (1, 768, 768, 3)], False))
 
 
 def sample_refs(refs):

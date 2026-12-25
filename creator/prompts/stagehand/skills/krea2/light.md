@@ -9,7 +9,7 @@ make_picture's text is the whole prompt. Write it in English prose, as one detai
 - Each person's expression as one clear thing the face does (one or two features: the mouth, the eyes), not as a feeling.
 
 ## Pitfalls
-- Krea 2 draws from words. It follows pictures only through an edit LoRA or an edit checkpoint; without one they may be ignored, so say everything in words.
+- Krea 2 follows a picture without an edit LoRA too, but details shift, and on Turbo it copies the person along with whatever was asked for. To take only a jacket or a place from a picture, describe the new person fully: age, hair, face.
 - With a Krea 2 Edit LoRA, send one or two pictures: the scene first, the person last. Swapping them gives worse results, and more than two is less reliable.
 - Describing limbs, joints, hands or fingers one by one gives extra or twisted limbs. Name the pose instead; mention a hand only when what it holds or does matters.
 - Quality tags ("masterpiece", "best quality", "8k") add nothing. There is no negative prompt and no weighting: say what should be there, not what should not.
