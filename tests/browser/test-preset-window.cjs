@@ -105,15 +105,22 @@ async function check(name, fn) { await fn(); results.push(name); }
     const rows = await folders();
     for (const row of ['Starred 1', `Yours ${stills.length}`, 'Ads 2', 'Spring 1', 'Books 1']) assert.ok(rows.includes(row), `${row} in ${rows}`);
     assert.ok(rows.some((row) => /^Krea 2/.test(row)), String(rows));
-    assert.deepEqual(await page.locator('.mmc-preset-group').allTextContents(), ['Yours', 'Built-in']);
+    assert.deepEqual(await page.locator('.mmc-preset-group').allTextContents(), ['Yours', 'Built-in', 'Without a picture']);
     await shot('prestage');
   });
   await check('the panel is never empty beside a full grid', async () => {
     assert.equal(await picked(), 'Harbour at night');
     assert.match(await page.locator('.mmc-preset-apply').textContent(), /Apply to Pre-stage/);
   });
-  await check('a cover is shown whole', async () => {
-    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.mmc-preset-cover')).objectFit), 'contain');
+  await check('a card has the shape of its picture, and one without any is a tile of words', async () => {
+    const off = await page.evaluate(() => [...document.querySelectorAll('img.mmc-preset-cover')].filter((image) => image.naturalWidth).map((image) => {
+      const box = image.closest('.mmc-preset-hero').getBoundingClientRect();
+      return Math.abs(box.width / box.height - image.naturalWidth / image.naturalHeight) / (image.naturalWidth / image.naturalHeight);
+    }));
+    assert.ok(off.length > 5 && off.every((far) => far < 0.05), String(off));
+    const plain = page.locator('.mmc-preset-holder.plain').first();
+    assert.equal(await plain.locator('.mmc-preset-hero').count(), 0);
+    assert.ok(await plain.locator('.mmc-preset-facts').textContent());
   });
   await check('a folder holds what is filed under it', async () => {
     await folder('Ads').click(); await settle();
@@ -168,15 +175,22 @@ async function check(name, fn) { await fn(); results.push(name); }
     assert.ok(rows.includes('People 1') && rows.includes('Objects 1'), String(rows));
     await shot('cast');
     await card('@anna').click(); await settle();
+    assert.equal(await page.locator('.mmc-cast-sheet').isVisible(), false);
+    assert.match(await page.locator('.mmc-preset-insp').textContent(), /@anna/);
+    await folder('Saved references').click(); await settle();
+    assert.equal(await page.locator('.mmc-preset-grid .mmc-mod-panel').isVisible(), true);
+    assert.equal(await page.locator('.mmc-preset-insp').isVisible(), false);
+    await shot('references');
+    await folder('All').click(); await settle();
+    await card('@anna').dblclick(); await settle();
     await shot('member');
     assert.equal(await page.locator('.mmc-gal-side').isVisible(), false);
   });
-  await check('the Library tab keeps its own rail and strip', async () => {
+  await check('the Library tab has the same sidebar', async () => {
     await open({ scope: 'piece' });
     await page.locator('.mmc-tab', { hasText: 'Library' }).click(); await page.waitForTimeout(700);
-    assert.equal(await page.locator('.mmc-gal-side').isVisible(), false);
-    assert.equal(await page.locator('.mmc-lib-rail').isVisible(), true);
-    await shot('library');
+    assert.equal(await page.locator('.mmc-gal-side').isVisible(), true);
+    assert.ok((await folders()).some((row) => /^Style 9\d\d/.test(row)));
   });
   await check('narrow, the folders fold into a button and nothing runs off the side', async () => {
     await open({ width: 700 });

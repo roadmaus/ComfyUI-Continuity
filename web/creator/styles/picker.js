@@ -222,6 +222,14 @@ button.mmc-gal-twist:hover { color: var(--mmc-strong); }
 .mmc-gal-folder[aria-pressed="true"] svg { color: var(--mmc-accent); }
 .mmc-gal-folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mmc-gal-folder-n { color: var(--mmc-dim); font-size: calc(11px * var(--mmc-type)); font-variant-numeric: tabular-nums; }
+/* A heading between two sets of rows, and a row's second button. */
+.mmc-gal-head { padding: 16px 12px 6px; color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); }
+.mmc-gal-act {
+  flex: none; display: grid; place-items: center; width: 26px; height: calc(32px * var(--mmc-type)); padding: 0; opacity: 0;
+  border: 0; border-radius: calc(8px * var(--mmc-round)); background: none; color: var(--mmc-dim); cursor: pointer;
+}
+.mmc-gal-row:hover .mmc-gal-act, .mmc-gal-act:focus-visible { opacity: 1; }
+.mmc-gal-act:hover { color: var(--mmc-strong); }
 /* A row with cargo over it, and every row while something is riding. */
 .mmc-gal.dragging .mmc-gal-folder { outline: 1px dashed var(--mmc-line-2); outline-offset: -1px; }
 .mmc-gal-row.drop .mmc-gal-folder { outline: 1px solid var(--mmc-accent); background: var(--mmc-surface-3); }

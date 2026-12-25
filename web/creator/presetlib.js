@@ -3,21 +3,15 @@
 // It is the gallery's window with a different grid in it — scope tabs where the
 // source tabs are, the folders down the left, search in the head — because a user
 // who has opened the gallery once has already learned this one. It reopens where
-// it was left, as the gallery does. What differs is the cell: a preset is picked
-// by its name as much as by its picture, so the card is a whole picture with a
-// name and a line of numbers under it. What is *in* a preset is not on the card:
-// the panel beside the grid lists it, and seven coloured chips under every
-// picture were louder than the pictures.
+// it was left, as the gallery does. Every tab is laid out the same way: what
+// there is to narrow by on the left, pictures in the middle, and the one that is
+// picked on the right, with everything that can be done with it.
 //
-// The Style tab keeps the strip of chips over its grid: it is the Library tab's
-// layout, which has a rail of its own where the folders would go.
-//
-// **The hero is the strip.** The node face already draws the piece as blocks at
-// their real relative lengths, merged shots closed up under one casing; that
-// drawing *is* the shape of the piece and it is generated from data the preset
-// already holds. Where the preset carries a cover — the render it was saved from
-// — the cover takes the band and the lane is redrawn as a ruler across its foot,
-// so the shape stays legible without competing with the picture.
+// **A card is its picture and its name.** Pictures stand in lines at their own
+// shape (`shape`), as in the gallery; which model, which canvas and what is in
+// the preset is the panel's to say. A preset with no picture anywhere — a
+// sampler row, a canvas — is a tile of words under the pictures instead of an
+// empty plate among them (`plain`).
 //
 // Nothing here stores an image. A cover is a filename in the output folder and a
 // block's picture is a filename the preset had to hold anyway; both are served by
@@ -25,7 +19,8 @@
 //
 // **The Library tab is the prompt library** (`librarytab.js`): outfits, poses,
 // light, places, and Style, which is the category drawn here. What follows is
-// about that one.
+// about that one. The window lists and pages its rows like any other tab's; what
+// a row is, what it is grouped under and what the panel says is that class's.
 //
 // **Style is the one exception, and it is a catalogue rather than a
 // shelf.** Its rows are the vendored H3 Style Atlas — shipped, read-only, stills
@@ -74,6 +69,8 @@ const SHELF_MINE = "is:mine";
 const SHELF_SHIPPED = "is:shipped";
 const SHELF_FAMILY = "family:";
 const SHELF_KIND = "kind:";
+/** The Cast tab's files: every RefMod on the machine. */
+const SHELF_REFS = "is:refs";
 const KIND_LABEL = { person: "People", object: "Objects", scene: "Places", style: "Looks" };
 
 const within = (folder, parent) => folder === parent || folder.startsWith(`${parent}/`);
@@ -86,6 +83,17 @@ export const folderName = (typed) => String(typed ?? "").replace(/:/g, "")
 // deal for the same problem. The Style tab is 941 rows, and rebuilding all of
 // them on every keystroke of the search is a tab that stutters.
 const PAGE_SIZE = 60;
+
+// The shape of every picture seen so far, by address, so that a grid drawn
+// again is laid out right before its pictures are in.
+const SHAPES = new Map();
+// Past these a picture is a sliver or a ribbon, and is shown whole inside them.
+const shapeOf = (ratio) => Math.min(3.6, Math.max(0.5, ratio));
+/** "16:9" as a number, or null. */
+const ratioOf = (aspect) => {
+  const [w, h] = String(aspect ?? "").split(":").map(Number);
+  return w > 0 && h > 0 ? w / h : null;
+};
 
 /**
  * Open the library.
@@ -224,7 +232,12 @@ class PresetLibrary {
     this.place = P.libraryPlace();
     this.scope = restyle ? "style" : (scope ?? target?.scope ?? this.place.tab ?? "piece");
     this.query = "";
-    this.shelf = this.shelfLeft();
+    this.shelf = reveal ? SHELF_REFS : this.shelfLeft();
+    // The card the grid is held at until somebody scrolls: the library and the
+    // atlas arrive one after the other, and pictures take their shapes as they
+    // load, each of which would move the place it was reopened on.
+    this.pin = null;
+    this.drawn = null;         // which shelf and search the grid was last drawn for
     // The preset being dragged onto a folder.
     this.dragging = null;
     this.rows = [];
@@ -255,7 +268,7 @@ class PresetLibrary {
       save: (member, mode, family) => this.keepAsMod(member, mode, family),
       remake: (member, mode, mods, family) => this.remake(member, mode, mods, family),
       clear: (member, family, paths) => this.forgetMods(member, family, paths),
-      library: (path) => { this.reveal = path; this.closeSheet(); this.renderInspector(); },
+      library: (path) => this.showRef(path),
       hangLora: (member, family, reveal) => this.addLora(member, family, reveal),
       loraMenu: (anchor, member, family, entry) => this.pickLora(anchor, member, family, entry),
       touch: () => this.queueSave(),
@@ -273,7 +286,7 @@ class PresetLibrary {
     // The Library tab's other categories. Not where a look is being picked for
     // the restyle pass, which reads the atlas's frames and nothing else.
     this.lib = restyle ? null : new LibraryTab(this, { handleOf: styleHandle });
-    if (category && this.lib) this.lib.category = category;
+    if (category && this.lib) this.shelf = this.lib.shelfOf(category);
     if (entry && this.lib) this.lib.opened = entry;
     // The grid, materialised in batches — see `appendCards`.
     this.gridRows = [];
@@ -290,6 +303,9 @@ class PresetLibrary {
 
   mount() {
     this.grid = el("div", { class: "mmc-preset-grid" });
+    for (const type of ["wheel", "pointerdown", "keydown", "touchmove"]) {
+      this.grid.addEventListener(type, () => { this.pin = null; }, { passive: true });
+    }
     this.inspector = el("aside", { class: "mmc-preset-insp" });
     this.problemLine = el("div", { class: "mmc-preset-problem", style: { display: "none" } });
 
@@ -297,11 +313,12 @@ class PresetLibrary {
       class: "mmc-search",
       type: "search",
       placeholder: t("Search presets…"),
-      oninput: (event) => { this.query = event.target.value.toLowerCase(); this.renderGrid(); },
+      oninput: (event) => { this.query = event.target.value.toLowerCase(); this.pin = null; this.renderGrid(); },
       onkeydown: (event) => event.stopPropagation(),
     });
 
     this.side = new FolderSide({
+      title: "Show",
       open: () => this.place.sidebar,
       keep: (open) => { this.place.sidebar = open; P.keepLibraryPlace(this.place); },
       pick: (key) => this.openShelf(key),
@@ -314,9 +331,8 @@ class PresetLibrary {
       onclick: () => this.selectScope(scope),
     }));
 
-    // The chips go in the picker's scrolling strip: a library filed into more
-    // folders than fit scrolls sideways rather than growing rows downwards and
-    // pushing the grid off the modal.
+    // The Library tab's tags, over its pictures: one line whatever it holds,
+    // which scrolls sideways past that.
     this.shelfRow = el("div", {
       class: "mmc-shelf-strip mmc-preset-shelf-strip",
       onkeydown: (event) => this.keyShelves(event),
@@ -331,21 +347,21 @@ class PresetLibrary {
     // rather than the sheet being a second overlay — it is the same window
     // showing one person instead of all of them, and a modal over a modal would
     // say otherwise.
-    this.split = el("div", { class: "mmc-preset-split" }, [this.side.side, this.grid, this.inspector]);
-    this.sheet = el("div", { class: "mmc-cast-sheet", style: { display: "none" } });
     this.shelves = el("div", { class: "mmc-shelves" }, [this.shelfRow]);
+    this.split = el("div", { class: "mmc-preset-split" }, [
+      this.side.side,
+      el("div", { class: "mmc-preset-main" }, [this.shelves, this.grid]),
+      this.inspector,
+      ...(this.lib ? [this.lib.prefs] : []),
+    ]);
+    this.sheet = el("div", { class: "mmc-cast-sheet", style: { display: "none" } });
 
     this.closeButton = el("button", { class: "mmc-close", text: "✕", title: t("Close"), onclick: () => this.close() });
     this.head = el("div", { class: "mmc-modal-head" }, [
       el("div", { class: "mmc-gal-tabs" }, this.tabs),
-      ...(this.lib ? [this.lib.head] : []),
       this.closeButton,
     ]);
-    // One column, except on the Library tab, which lays the same parts out
-    // beside its rail (`.mmc-lib-open`).
     this.frame = el("div", { class: "mmc-preset-frame" }, [
-      ...(this.lib ? [this.lib.rail] : []),
-      this.shelves,
       this.problemLine,
       this.split,
       this.sheet,
@@ -368,20 +384,17 @@ class PresetLibrary {
     this.unmount = mountOverlay(this.overlay, () => this.close());
     this.renderInspector();
     this.load();
-    // Opened straight onto the Style tab — which is what a caller asking for
-    // `scope: "style"` is doing, and what the `/` menu's door does every time.
-    // The atlas used to be read by `selectScope` alone, so arriving on the tab
-    // without pressing it left the grid on its own empty-state line: "The style
-    // atlas could not be read", about a read nobody had started.
-    if (this.scope === "style") this.readAtlas();
+    this.arrive();
+  }
+
+  /** Read what this tab lists and the presets do not. */
+  arrive() {
+    if (this.scope === "style") { this.readAtlas(); this.lib?.open(); }
     if (this.scope === "cast") this.loadMods();
-    this.lib?.redrawStrips();
-    if (this.scope === "style") this.lib?.open();
   }
 
   /**
-   * The search, and the verbs that make a preset: in the head beside the tabs,
-   * and on the Library tab under them, where its rail starts.
+   * The search, and the verbs that make a preset, in the head beside the tabs.
    *
    * Rebuilt per scope rather than built once, for the Style tab's sake — the
    * catalogue is shipped and read-only, so Save, Import and *From a render* have
@@ -392,16 +405,16 @@ class PresetLibrary {
   renderBar() {
     const catalogue = this.scope === "style";
     const roster = this.scope === "cast";
-    if (catalogue && this.lib) this.frame.insertBefore(this.bar, this.shelves);
-    else this.head.insertBefore(this.bar, this.closeButton);
-    this.search.placeholder = this.lib?.active ? t("Search the library…") : catalogue
+    this.head.insertBefore(this.bar, this.closeButton);
+    this.lib?.renderPrefs();
+    this.search.placeholder = catalogue && this.lib ? t("Search the library…") : catalogue
       ? t("Search styles…")
       : roster ? t("Search the cast…") : t("Search presets…");
     // Nothing on the Cast tab is captured off a node, so the two verbs that read
     // one are gone rather than dimmed: a member is kept from the ★ on their own
     // card, and a render holds a workflow rather than a person. Import stays —
     // a roster is exactly the thing you carry between machines.
-    if (catalogue && this.lib) { this.bar.replaceChildren(...this.lib.renderBar()); return; }
+    if (catalogue && this.lib) { this.bar.replaceChildren(this.side.button, this.search, ...this.lib.actions()); return; }
     this.bar.replaceChildren(this.side.button, this.search, ...(catalogue ? [] : [
       el("button", {
         class: "mmc-organize",
@@ -450,6 +463,8 @@ class PresetLibrary {
       this.rows = [...BUILTIN];
       this.say(t("Could not read the library — {error}", { error: error.message }));
     }
+    // The Library tab's rows are not these; it draws itself as they come.
+    if (this.scope === "style") return;
     this.renderShelves();
     this.renderGrid();
     this.returnTo();
@@ -458,47 +473,67 @@ class PresetLibrary {
 
   // ---- where it was left -----------------------------------------------------
 
-  /** The shelf this tab was left on. The Library tab's are its own. */
+  /** The shelf this tab was left on. A look being picked for a render is an
+   *  errand, not a visit: it opens on all of them and leaves nothing behind. */
   shelfLeft() {
-    return this.scope === "style" ? SHELF_ALL : this.place.shelves[this.scope] ?? SHELF_ALL;
+    return this.restyle ? SHELF_ALL : this.place.shelves[this.scope] ?? SHELF_ALL;
   }
 
+  /** Where in the grid a card is looked for: the tab and its shelf. */
+  get spot() { return `${this.scope}/${this.shelf}`; }
+
   /** Note the shelf and the card at the top of it, before leaving either. A
-   *  search is not a place, and neither is a grid that is not on screen. */
+   *  search is not a place, and neither is a grid that is not on screen, or one
+   *  that has not got back to its own place yet. */
   keepPlace() {
-    if (this.scope === "style") return;
+    if (this.restyle) return;
     this.place.shelves[this.scope] = this.shelf;
     this.place.tab = this.scope;
-    const top = this.query || this.editing ? undefined : topOf(this.grid, this.cards);
-    const at = `${this.scope}/${this.shelf}`;
-    if (top) this.place.tops[at] = top;
-    else if (top === null) delete this.place.tops[at];
+    const away = this.query || this.editing || this.pin || !this.gridRows.length
+      || (this.scope === "style" && (this.lib.tag || this.lib.editing));
+    const top = away ? undefined : topOf(this.grid, this.cards);
+    if (top) this.place.tops[this.spot] = top;
+    else if (top === null) delete this.place.tops[this.spot];
     P.keepLibraryPlace(this.place);
   }
 
   /** Scroll back to the card this shelf was left at. */
   returnTo() {
-    if (this.query || this.scope === "style") return;
-    this.cards.get(this.place.tops[`${this.scope}/${this.shelf}`])?.scrollIntoView({ block: "start" });
+    if (this.query || this.restyle) return;
+    this.pin = this.place.tops[this.spot] ?? null;
+    this.holdPin();
   }
 
-  /** Never an empty panel beside a full grid: show the preset last picked on
-   *  this tab, or the first one here. A cast card opens a page of its own and a
-   *  look is picked against a frame, so neither is chosen for anybody. */
+  /** Put the held card at the top, building the batches before it if it is past
+   *  the first. */
+  holdPin() {
+    if (!this.pin) return;
+    const at = this.gridRows.findIndex((row) => row.id === this.pin);
+    if (at < 0) return;
+    if (at >= this.visibleCount) this.growTo(at);
+    this.cards.get(this.pin)?.scrollIntoView({ block: "start" });
+  }
+
+  /** Never an empty panel beside a full grid: show the one last picked on this
+   *  tab, or the first one here. A look is picked against a frame, so none is
+   *  chosen for anybody there. */
   settle() {
-    if (this.scope === "cast" || this.scope === "style" || this.selected || !this.gridRows.length) return;
+    if (this.scope === "style") { this.lib?.settle(); return; }
+    if (this.selected || !this.gridRows.length) return;
     const left = this.place.picked[this.scope];
     this.select(this.gridRows.find((row) => row.id === left) ?? this.gridRows[0], { quiet: true });
   }
 
   openShelf(key) {
-    if (key === this.shelf) return;
+    if (this.scope === "style" && this.lib?.takes(key)) return;
+    if (key === this.shelf && !(this.scope === "style" && this.lib?.editing)) return;
     this.keepPlace();
     this.shelf = key;
+    if (this.scope === "style" && this.lib) { this.lib.arrive(); return; }
     this.renderShelves();
     this.renderGrid();
     this.returnTo();
-    if (this.scope !== "cast" && this.selected && !this.gridRows.some((row) => row.id === this.selected.id)) {
+    if (!this.selected || !this.gridRows.some((row) => row.id === this.selected.id)) {
       this.selected = null;
       this.body = null;
       this.renderInspector();
@@ -528,6 +563,8 @@ class PresetLibrary {
     this.scope = scope;
     this.selected = null;
     this.body = null;
+    this.pin = null;
+    this.lib?.leave();
     // Every tab keeps a shelf of its own, as every type does in the gallery.
     this.shelf = this.shelfLeft();
     for (const [index, tab] of P.SCOPES.entries()) {
@@ -537,22 +574,23 @@ class PresetLibrary {
     this.renderShelves();
     this.renderGrid();
     this.renderInspector();
-    if (scope === "style") this.readAtlas();
-    if (scope === "cast") this.loadMods();
-    this.lib?.leave();
-    this.lib?.redrawStrips();
-    if (scope === "style") this.lib?.open();
     this.returnTo();
     this.settle();
+    this.arrive();
   }
 
   // ---- saved references ------------------------------------------------------
   //
-  // The Cast tab's right-hand column. Elsewhere it is the inspector; on the
-  // roster a card opens its own page, so the column stood empty saying "pick a
-  // preset". What belongs there is the files: every RefMod in models/refmods,
-  // what each costs, who is built out of it, and the way to bring one in — the
-  // home a foreign mod never had, and the one place import and export live.
+  // The Cast tab's last shelf: the files. Every RefMod in models/refmods, what
+  // each costs, who is built out of it, and the way to bring one in — the home a
+  // foreign mod never had, and the one place import and export live.
+
+  /** Go to one of them, from a card's "Show in library". */
+  showRef(path) {
+    this.reveal = path;
+    this.shelf = SHELF_REFS;
+    this.closeSheet();
+  }
 
   /** Read the listing, and the members' bodies the "in @anna" line needs. */
   async loadMods() {
@@ -564,14 +602,21 @@ class PresetLibrary {
       this.modsFailed = error.message ?? String(error);
     }
     this.modsRead = true;
-    if (this.scope === "cast") this.renderInspector();
+    this.drawRefs();
     const unread = this.rows.filter((row) => row.scope === "cast" && !row.builtin
                                              && !this.bodies.has(row.id));
     if (!unread.length) return;
     await Promise.all(unread.map(async (row) => {
       this.bodies.set(row.id, await P.loadBody(row).catch(() => null));
     }));
-    if (this.scope === "cast") this.renderInspector();
+    this.drawRefs();
+  }
+
+  /** The count beside the shelf, and the files where they are on screen. */
+  drawRefs() {
+    if (this.scope !== "cast") return;
+    this.renderShelves();
+    if (this.shelf === SHELF_REFS) this.renderGrid();
   }
 
   /** The members built out of one mod, as index rows. */
@@ -594,8 +639,7 @@ class PresetLibrary {
   }
 
   renderModPanel() {
-    const panel = this.inspector;
-    panel.replaceChildren(
+    const panel = el("div", { class: "mmc-mod-panel" }, [
       el("div", { class: "mmc-mod-panel-head" }, [
         el("span", { class: "mmc-preset-insp-title", text: t("Saved references") }),
         el("button", {
@@ -608,7 +652,8 @@ class PresetLibrary {
       el("p", { class: "mmc-preset-insp-hint", text:
         t("RefMods in models/refmods — a character as one file. Import one and they "
         + "join the cast; save a member's pictures and theirs appears here.") }),
-    );
+    ]);
+    this.grid.replaceChildren(panel);
     if (this.modsFailed) {
       panel.appendChild(el("p", { class: "mmc-mod-panel-bad",
                              text: t("Could not read models/refmods — {error}", { error: this.modsFailed }) }));
@@ -842,7 +887,6 @@ class PresetLibrary {
       this.bodies.set(row.id, data);
       this.rows = this.rows.map((entry) => (entry.id === row.id ? { ...entry, ...updated } : entry));
       this.renderGrid();
-      this.renderInspector();
     } catch (error) {
       this.say(t("Could not hang it on @{handle} — {error}", { handle: row.name, error: error.message }));
     }
@@ -880,14 +924,10 @@ class PresetLibrary {
     }
     this.stylesLoading = false;
     if (this.scope !== "style") return;
+    if (this.lib) { this.lib.landed(); return; }
     this.renderShelves();
     this.renderGrid();
-    // The rail counts the looks, and the shot may be wearing one of them.
-    this.lib?.redrawStrips();
-    // Opened on a look by its id, which only now has a row.
-    const look = this.lib?.opened && this.styles.find((row) => !row.own && row.id === this.lib.opened);
-    if (look) { this.select(look); return; }
-    if (this.lib && !this.selected && !this.lib.editing && !this.lib.form) this.renderInspector();
+    if (!this.selected) this.renderInspector();
   }
 
   /** The person's own styles, in front of the atlas's, as rows like them. */
@@ -923,15 +963,25 @@ class PresetLibrary {
       : [...new Set(rows.map((row) => this.familyOfRow(row)).filter(Boolean))]
         .map((family) => shelf(`${SHELF_FAMILY}${family}`, familyLabel({ scope: this.scope, family }), "effect"));
     const full = kinds.filter(({ n }) => n);
-    if (full.length > 1) shelves.push(...full);
+    const cast = this.scope === "cast";
+    if (cast && full.length > 1) shelves.push({ head: t("Kinds") }, ...full);
 
-    const paths = this.folders().flatMap((folder) => folder.split("/")
+    // The atlas's folders are names rather than paths ("3D / CG & Game Renders"),
+    // so they are rows of their own and not a tree.
+    const looks = this.scope === "style" ? this.folders() : [];
+    if (looks.length) shelves.push({ head: t("Folders") }, ...looks.map((name) => shelf(name, name, "folder")));
+    const paths = (looks.length ? [] : this.folders()).flatMap((folder) => folder.split("/")
       .map((_, at, parts) => parts.slice(0, at + 1).join("/")));
     const entries = [...new Set(paths)].map((path) => ({ path, count: count(path) }));
-    if (![...shelves.map(({ key }) => key), ...entries.map(({ path }) => path)].includes(this.shelf)) {
+    if (entries.length) shelves.push({ head: t("Folders") });
+    const below = [
+      ...(!cast && full.length > 1 ? [{ head: t("Models") }, ...full] : []),
+      ...(cast ? [{ head: t("Files") }, { ...shelf(SHELF_REFS, t("Saved references"), "cube"), n: this.mods.length }] : []),
+    ];
+    if (![...[...shelves, ...below].map(({ key }) => key), ...entries.map(({ path }) => path)].includes(this.shelf)) {
       this.shelf = SHELF_ALL;
     }
-    return { ...folderList(entries, ""), shelves, at: this.shelf, dress: (line, key) => this.dressDrop(line, key) };
+    return { ...folderList(entries, ""), shelves, below, at: this.shelf, dress: (line, key) => this.dressDrop(line, key) };
   }
 
   /** The model a setup is for, or null where it is for any: a canvas or a seam
@@ -945,6 +995,7 @@ class PresetLibrary {
   onShelf(row, key) {
     if (key === SHELF_ALL) return true;
     if (key === SHELF_FAV) return row.starred === true;
+    if (key === SHELF_REFS) return false;
     if (key === SHELF_MINE) return !row.builtin;
     if (key === SHELF_SHIPPED) return row.builtin === true;
     if (key.startsWith(SHELF_FAMILY)) return this.familyOfRow(row) === key.slice(SHELF_FAMILY.length);
@@ -1023,41 +1074,33 @@ class PresetLibrary {
   }
 
   renderShelves() {
-    const strip = this.scope === "style";
-    this.shelves.hidden = !strip;
-    this.side.show(strip ? null : this.sideShelves());
-    if (!strip) return;
-    if (this.lib?.active) {
-      this.shelfRow.replaceChildren(...this.lib.shelves());
-      return;
-    }
-    const shelves = [
-      [SHELF_ALL, t("All")],
-      [SHELF_FAV, t("★ Starred")],
-      // On the Style tab the atlas's eight media groups follow: they arrive as
-      // folders, which is what a shelf already is.
-      ...this.folders().map((folder) => [folder, folder]),
-    ];
-    if (!shelves.some(([key]) => key === this.shelf)) this.shelf = SHELF_ALL;
-    // Rebuilt on every pick so the lit chip follows the shelf; the row's
-    // scroll is kept because a rebuild resets it and the chip you just
-    // pressed is usually the one scrolled into view.
+    this.side.show(this.scope === "style" && this.lib ? this.lib.sideShelves() : this.sideShelves());
+    const { chips, at, pick } = this.chips();
+    this.shelves.hidden = !chips.length;
+    // Rebuilt on every pick so the lit chip follows it; the row's scroll is
+    // kept because a rebuild resets it and the chip you just pressed is usually
+    // the one scrolled into view.
     const scrolled = this.shelfRow.scrollLeft;
     // A filter click replaces every button. Restore its keyboard focus too,
     // so Enter followed by another arrow does not fall out of the strip.
     const active = document.activeElement;
     const focusedKey = active?.parentElement === this.shelfRow ? active.dataset.shelf : null;
-    this.shelfRow.replaceChildren(...shelves.map(([key, label]) => el("button", {
+    this.shelfRow.replaceChildren(...chips.map(([key, label]) => el("button", {
       class: "mmc-shelf",
       "data-shelf": key,
-      "aria-pressed": key === this.shelf,
+      "aria-pressed": key === at,
       text: label,
-      onclick: () => { this.shelf = key; this.renderShelves(); this.renderGrid(); },
+      onclick: () => pick(key),
     })));
-    this.shelfRow.scrollTo({ left: scrolled, behavior: "instant" });
+    this.shelfRow.scrollTo?.({ left: scrolled, behavior: "instant" });
     if (focusedKey != null) {
       [...this.shelfRow.children].find((chip) => chip.dataset.shelf === focusedKey)?.focus({ preventScroll: true });
     }
+  }
+
+  /** The line of chips over the pictures: the Library tab's tags. */
+  chips() {
+    return this.scope === "style" && this.lib ? this.lib.chips() : { chips: [] };
   }
 
   visible() {
@@ -1073,20 +1116,59 @@ class PresetLibrary {
 
   // ---- the grid -------------------------------------------------------------
 
+  /**
+   * Draw the shelf that is open. Drawn again for the same shelf and search — a
+   * star, a save, a preview that landed — it keeps the batches that were built
+   * and the scroll.
+   */
   renderGrid() {
     this.observer?.disconnect();
     this.observer = null;
     this.cards.clear();
+    const lib = this.scope === "style" ? this.lib : null;
     if (this.lib) this.lib.syncs = [];
-    if (this.lib?.active) { this.lib.renderGrid(); return; }
-    this.gridRows = this.visible();
-    this.visibleCount = PAGE_SIZE;
-    if (!this.gridRows.length) {
-      this.grid.replaceChildren(el("div", { class: "mmc-preset-empty", text: this.emptyWords() }));
-      return;
+    const drawn = [this.spot, this.query, lib?.tag, lib?.subject].join("\n");
+    const same = drawn === this.drawn, top = this.grid.scrollTop ?? 0;
+    this.drawn = drawn;
+    const people = Boolean(lib?.onPeople), refs = this.scope === "cast" && this.shelf === SHELF_REFS;
+    this.grid.classList.toggle("mmc-per-grid", people);
+    this.inspector.hidden = refs;
+    this.gridRows = people || refs ? [] : lib ? lib.visible() : this.ordered(this.visible());
+    this.visibleCount = same ? Math.max(this.visibleCount, PAGE_SIZE) : PAGE_SIZE;
+    if (people) lib.people.renderGrid();
+    else if (refs) this.renderModPanel();
+    else if (!this.gridRows.length) {
+      this.grid.replaceChildren(el("div", { class: "mmc-preset-empty", text: lib ? lib.emptyWords() : this.emptyWords() }));
+    } else {
+      this.grid.replaceChildren();
+      this.appendCards(0);
     }
-    this.grid.replaceChildren();
-    this.appendCards(0);
+    this.grid.scrollTop = same ? top : 0;
+    this.holdPin();
+  }
+
+  /** The rows under their headings, each heading's together. */
+  ordered(rows) {
+    const kinds = Object.keys(KIND_LABEL);
+    const rank = (row) => (row.scope === "cast" ? kinds.indexOf(row.facts?.takes ?? "person")
+      : row.scope === "style" ? 0 : (this.plain(row) ? 2 : 0) + (row.builtin ? 1 : 0));
+    return rows.map((row, at) => ({ row, at, rank: rank(row) }))
+      .sort((a, b) => a.rank - b.rank || a.at - b.at).map(({ row }) => row);
+  }
+
+  /** What a row stands under, as the gallery puts a day over its pictures. */
+  groupOf(row) {
+    if (row.scope === "cast") return t(KIND_LABEL[row.facts?.takes] ?? KIND_LABEL.person);
+    if (row.scope === "style") return row.folder ?? "";
+    if (this.plain(row)) return t("Without a picture");
+    return row.builtin ? t("Built-in") : t("Yours");
+  }
+
+  /** Whether there is nothing to show of it: no cover, no canvas's picture and
+   *  no frame of a shot. */
+  plain(row) {
+    return !["cast", "style"].includes(row.scope) && !this.pictureOf(row)
+      && !(row.frames ?? []).some((frame) => stillUrl(frame));
   }
 
   /** Materialise cards from `from` up to `visibleCount`; where rows remain, a
@@ -1095,39 +1177,67 @@ class PresetLibrary {
    *  never re-fetched — the picker's arrangement, for the picker's reason. */
   appendCards(from) {
     const to = Math.min(this.visibleCount, this.gridRows.length);
-    // Your own and the shipped ones under a heading each, as the gallery puts a
-    // day over its pictures. Only where both are here: one kind needs no name.
-    const both = this.scope !== "style" && this.gridRows.some((row) => row.builtin)
-      && this.gridRows.some((row) => !row.builtin);
-    for (const [at, row] of this.gridRows.slice(from, to).entries()) {
-      const before = this.gridRows[from + at - 1];
-      if (both && (!before || Boolean(before.builtin) !== Boolean(row.builtin))) {
-        this.grid.appendChild(el("h3", { class: "mmc-preset-group", text: row.builtin ? t("Built-in") : t("Yours") }));
+    const lib = this.scope === "style" ? this.lib : null;
+    const group = (row) => (lib ? lib.groupOf(row) : this.groupOf(row));
+    // One heading over everything says nothing the sidebar does not.
+    const many = this.gridRows.some((row) => group(row) !== group(this.gridRows[0]));
+    for (let at = from; at < to; at++) {
+      const row = this.gridRows[at], name = group(row);
+      if (many && (!at || name !== group(this.gridRows[at - 1]))) {
+        if (at) this.grid.appendChild(el("i", { class: "mmc-gal-fill" }));
+        this.grid.appendChild(el("h3", { class: "mmc-gal-day mmc-preset-group", text: name }));
       }
-      const holder = this.renderCard(row);
-      this.cards.set(row.id, holder.firstElementChild);
+      const holder = lib ? lib.card(row) : this.renderCard(row);
+      this.cards.set(row.id, holder.firstElementChild ?? holder.children[0]);
       this.grid.appendChild(holder);
     }
-    if (to >= this.gridRows.length) return;
-    const sentinel = el("div", { class: "mmc-grid-sentinel" });
-    this.grid.appendChild(sentinel);
+    if (to >= this.gridRows.length) {
+      // Takes what the last line leaves over, so its pictures are not blown up.
+      this.grid.appendChild(el("i", { class: "mmc-gal-fill" }));
+      return;
+    }
+    this.sentinel = el("div", { class: "mmc-grid-sentinel" });
+    this.grid.appendChild(this.sentinel);
     this.observer = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      this.observer.disconnect();
-      this.observer = null;
-      sentinel.remove();
-      this.visibleCount = to + PAGE_SIZE;
-      this.appendCards(to);
+      if (entries.some((entry) => entry.isIntersecting)) this.growTo(to);
     }, { root: this.grid, rootMargin: "300px" });
-    this.observer.observe(sentinel);
+    this.observer.observe(this.sentinel);
+  }
+
+  /** Build the batches up to and past row `at`. */
+  growTo(at) {
+    const from = this.visibleCount;
+    this.observer?.disconnect();
+    this.observer = null;
+    this.sentinel?.remove();
+    this.visibleCount = Math.max(at, from) + PAGE_SIZE;
+    this.appendCards(from);
+  }
+
+  /** Give a card its picture's shape: as far as it is known now, and for good
+   *  once the picture is in. */
+  shape(holder, picture, url, guess) {
+    const set = (ratio) => holder.style.setProperty("--mmc-ar", shapeOf(ratio).toFixed(3));
+    set(SHAPES.get(url) ?? guess ?? 1);
+    picture?.addEventListener("load", () => {
+      if (!picture.naturalWidth || !picture.naturalHeight) return;
+      const ratio = picture.naturalWidth / picture.naturalHeight;
+      // Set even when known: another card of the same picture may have been the
+      // one to find out, after this one was given a guess.
+      SHAPES.set(url, ratio);
+      set(ratio);
+      this.holdPin();
+    });
+    return holder;
   }
 
   /** Move the selection ring without rebuilding the grid. Selecting is the one
    *  thing that happens constantly, and a rebuild would throw away every card
    *  scrolled to past the first batch — on the Style tab, most of them. */
   markSelected() {
+    const picked = this.scope === "style" && this.lib ? this.lib.picked : this.selected?.id;
     for (const [id, card] of this.cards) {
-      card.setAttribute("aria-selected", String(this.selected?.id === id));
+      card.setAttribute("aria-selected", String(picked === id));
     }
   }
 
@@ -1152,11 +1262,11 @@ class PresetLibrary {
   }
 
   renderCard(row) {
-    if (row.scope === "style" && this.lib) return this.lib.styleCard(row);
     // The card and its star are siblings in a wrapper rather than the star being
     // inside the card: a button inside a button is invalid, and the inner one's
     // clicks are the browser's to route however it likes.
-    const holder = el("div", { class: "mmc-preset-holder" });
+    const plain = this.plain(row);
+    const holder = el("div", { class: `mmc-preset-holder${plain ? " plain" : ""}` });
     // Yours can be dragged onto a folder; a shipped one is filed nowhere.
     if (!row.builtin && row.scope !== "style") {
       holder.draggable = true;
@@ -1170,131 +1280,84 @@ class PresetLibrary {
         this.modal.classList.remove("dragging");
       });
     }
-    // A style card carries the descriptor: it *is* the content. The
-    // opening clauses are the name and the rest of the sentence is set under it,
-    // so the whole thing is readable and no half of it is printed twice.
-    const style = row.scope === "style";
-    // A member's name is a handle
-    // rather than a title, so it is written the way it is written in a prompt —
-    // with the @ on it, in the face the prompt box uses.
+    // A member's name is a handle rather than a title, so it is written the way
+    // it is written in a prompt — with the @ on it, in the face the prompt box
+    // uses.
     const cast = row.scope === "cast";
-    const card = el("button", {
+    const name = cast ? `@${row.name}` : row.name;
+    const url = this.pictureOf(row);
+    const picture = url ? this.coverOf(url, (image) => image.replaceWith(this.standIn(row))) : null;
+    const more = row.scope === "style" ? (row.thumbs?.length ?? 1) - 1 : 0;
+    holder.append(el("button", {
       class: "mmc-preset-card",
       "aria-selected": this.selected?.id === row.id,
-      "data-style": style ? "" : null,
       "data-cast": cast ? "" : null,
+      title: name,
       onclick: () => this.select(row),
+      // A member is a thing you keep working on, so a second press opens them.
+      ondblclick: cast ? () => this.edit(row) : null,
     }, [
-      this.renderHero(row),
-      el("p", { class: "mmc-preset-name", text: cast ? `@${row.name}` : row.name }),
-      ...(style && row.rest ? [el("p", { class: "mmc-style-rest", text: row.rest })] : []),
-      el("p", { class: "mmc-preset-facts", text: this.factsLine(row) }),
-      // A member's own prose, under their numbers. Without it a roster of twelve
-      // is twelve rows of "person · 2 pictures" and the only thing telling them
-      // apart is a name you chose months ago — which is the same reason the
-      // description exists on the shelf at all.
-      ...(cast && row.blurb ? [el("p", { class: "mmc-cast-blurb", text: row.blurb })] : []),
-    ]);
-    holder.append(card);
+      ...(plain ? [] : [el("div", { class: "mmc-preset-hero" }, [
+        picture ?? this.standIn(row),
+        // Somebody whose looks are saved files wears the word on their picture:
+        // it is what a roster is scanned for once mods exist at all.
+        ...(cast && row.facts?.mods?.length ? [el("span", { class: "mmc-cast-hero-mod", text: "RefMod" })] : []),
+        ...(more > 0 ? [el("em", { class: "mmc-style-more", text: `+${more}` })] : []),
+      ])]),
+      el("p", { class: "mmc-preset-name", text: name }),
+      ...(plain ? [el("p", { class: "mmc-preset-facts", text: this.factsLine(row) })] : []),
+    ]));
+    if (!plain) {
+      this.shape(holder, picture, url,
+        cast ? 1 : row.scope === "style" ? 4 / 3 : ratioOf(row.canvas?.aspect ?? row.facts?.aspect) ?? 16 / 9);
+    }
     // Not on a builtin starter: it is the same for everybody and has nowhere
     // to keep a star. A catalogue style is shipped too, and keeps its star
-    // beside the catalogue instead (#23) — the card looks the same either way,
-    // which is the point: one star, in one place, on every card that can take
-    // one.
-    if (!row.builtin || style) {
-      holder.append(el("button", {
-        class: "mmc-preset-star",
-        "aria-pressed": row.starred === true,
-        title: row.starred ? t("Remove from Starred") : t("Add to Starred"),
-        onclick: () => this.toggleStar(row),
-      }, [icon("star", 14)]));
-    }
+    // beside the catalogue instead (#23).
+    if (!row.builtin || row.scope === "style") holder.append(this.starOf(row.starred === true, () => this.toggleStar(row)));
     return holder;
   }
 
+  starOf(lit, go) {
+    return el("button", {
+      class: "mmc-preset-star",
+      "aria-pressed": lit,
+      title: lit ? t("Remove from Starred") : t("Add to Starred"),
+      onclick: go,
+    }, [icon("star", 14)]);
+  }
+
   /**
-   * The hero, in its three states — see the stylesheet. Each is the fallback of
-   * the one before it: a cover, else the pictured lane, else the bare shape.
+   * The address of a row's picture, or null.
+   *
+   * A style's is a file this pack ships. A member's is one of their own
+   * references — an *input* file, not a render — unless a cover was set by hand:
+   * somebody who picked a frame of them walking picked it because it is the
+   * better likeness. A pre-stage without a cover has the one its starter ships
+   * with, or the picture its canvas was saved with.
    */
-  renderHero(row) {
-    // A style's picture is a file this pack ships, addressed directly — there is
-    // no output folder behind it and no thumbnail route to resolve it through,
-    // which is the one place the library's "nothing here stores an image" rule
-    // does not hold. Where the descriptor was read off several clips, the first
-    // fills the band and the others are counted in the corner; all of them are
-    // in the inspector, which is where there is room to look at them.
-    if (row.scope === "style") {
-      const hero = el("div", { class: "mmc-preset-hero" });
-      const [first, ...more] = row.thumbs ?? [];
-      if (first) {
-        hero.append(el("img", {
-          class: "mmc-preset-cover",
-          onerror: (event) => event.target.remove(),
-          src: first, alt: "", loading: "lazy",
-        }));
-      }
-      if (more.length) hero.append(el("em", { class: "mmc-style-more", text: `+${more.length}` }));
-      return hero;
-    }
-    // A member's picture is one of their own references — an *input* file, not a
-    // render — so it is addressed directly rather than through the still route.
-    // A cover set by hand still wins: somebody who picked a frame of them walking
-    // picked it because it is the better likeness.
-    if (row.scope === "cast" && !row.cover) {
-      const hero = el("div", { class: "mmc-preset-hero mmc-cast-hero" });
-      // Somebody whose looks are saved files wears the word on their picture:
-      // it is what a roster is scanned for once mods exist at all.
-      if ((row.facts?.mods ?? []).length) {
-        hero.append(el("span", { class: "mmc-cast-hero-mod", text: "RefMod" }));
-      }
-      if (row.portrait) {
-        hero.append(el("img", {
-          class: "mmc-preset-cover",
-          onerror: (event) => { event.target.remove(); hero.append(this.renderCastGlyph(row)); },
-          src: viewUrl(row.portrait, { preview: true }), alt: "", loading: "lazy",
-        }));
-      } else {
-        hero.append(this.renderCastGlyph(row));
-      }
-      return hero;
-    }
+  pictureOf(row) {
+    if (row.scope === "style") return row.thumbs?.[0] ?? null;
     const cover = stillUrl(row.cover);
-    const hero = el("div", { class: "mmc-preset-hero", "data-cover": cover ? "" : null });
-    if (cover) {
-      hero.append(el("img", {
-        class: "mmc-preset-cover",
-        // A render since deleted is a 404, and the card falls back to the lane
-        // underneath rather than showing a broken picture. The same honest
-        // fallback a missing block has. Before `src`, because `el` sets props in
-        // order and a listener attached after the request is a listener that can
-        // miss it.
-        onerror: (event) => {
-          event.target.remove();
-          hero.removeAttribute("data-cover");
-        },
-        src: cover, alt: "", loading: "lazy",
-      }));
-    }
-    // A member with a cover is their cover and nothing else — there is no lane
-    // behind a person to draw under it.
-    if (row.scope === "cast") return hero;
-    if (row.scope === "prestage") {
-      if (!cover) hero.append(this.renderCanvasFigure(row));
-      return hero;
-    }
-    if (row.scope === "shot") {
-      if (!cover) hero.append(this.renderSolo(row));
-      return hero;
-    }
-    // A piece preset that keeps settings alone has no strip to draw: its canvas
-    // stands in where it sets one, and a glyph where it is a sampler row.
-    if (!cover && !row.lane?.runs?.length) {
-      hero.append(row.sections?.includes("look") ? this.renderCanvasFigure(row)
-        : el("div", { class: "mmc-cast-hero-blank" }, [icon("effect", 26)]));
-      return hero;
-    }
-    hero.append(this.renderLane(row, { pictured: !cover }));
-    return hero;
+    if (cover) return cover;
+    if (row.scope === "cast") return row.portrait ? viewUrl(row.portrait, { preview: true }) : null;
+    return row.picture ?? stillUrl(row.canvas?.picture);
+  }
+
+  /** The picture at an address. `lost` is told when it is gone: a render since
+   *  deleted is a 404. The listener comes before `src`, because `el` sets props
+   *  in order and one attached after the request can miss it. */
+  coverOf(url, lost, props = { class: "mmc-preset-cover", loading: "lazy" }) {
+    return el("img", { ...props, alt: "", onerror: (event) => lost(event.target), src: url });
+  }
+
+  /** What stands where a picture would: a member's glyph, the strip with the
+   *  frames it has, or the empty canvas. */
+  standIn(row) {
+    if (row.scope === "cast") return this.renderCastGlyph(row);
+    if (row.scope === "piece" && row.lane?.runs?.length) return this.renderLane(row, { pictured: true });
+    if (row.scope === "shot") return this.renderSolo(row);
+    return this.renderCanvasFigure(row);
   }
 
   /** Their glyph, where no picture of them exists — a member kept in words alone,
@@ -1354,17 +1417,9 @@ class PresetLibrary {
   }
 
   renderCanvasFigure(row) {
-    const [w, h] = String(row.canvas?.aspect ?? row.facts?.aspect ?? "16:9").split(":").map(Number);
-    const holder = el("div", { class: "mmc-preset-canvas" });
-    const blank = el("span", { style: { aspectRatio: w && h ? `${w} / ${h}` : "16 / 9" } });
-    // A starter's shipped picture, else the picture the canvas was saved with,
-    // whole: a sheet cut to the card's shape loses the panels that make it one.
-    // The empty canvas is what is left where there is none, or it was deleted.
-    const picture = row.picture ?? stillUrl(row.canvas?.picture);
-    holder.append(picture
-      ? el("img", { onerror: (event) => event.target.replaceWith(blank), src: picture, alt: "", loading: "lazy" })
-      : blank);
-    return holder;
+    return el("div", { class: "mmc-preset-canvas" }, [
+      el("span", { style: { aspectRatio: String(ratioOf(row.canvas?.aspect ?? row.facts?.aspect) ?? 16 / 9) } }),
+    ]);
   }
 
   factsLine(row) {
@@ -1410,12 +1465,6 @@ class PresetLibrary {
   // ---- the inspector --------------------------------------------------------
 
   async select(row, { quiet = false } = {}) {
-    // On the roster a card opens the editor rather than the inspector: a member
-    // is a thing you keep working on — another picture, a line of description —
-    // and the panel that could only read them back is what sent people to the
-    // node and the star in the first place.
-    if (row.scope === "cast") return this.edit(row);
-    this.lib?.leave();
     this.selected = row;
     this.body = null;
     this.stillIndex = 0;
@@ -1434,7 +1483,7 @@ class PresetLibrary {
     const body = await P.loadBody(row);
     // A second click while the first was in flight: only paint for the row that
     // is still selected.
-    if (this.selected?.id !== row.id) return;
+    if (this.selected?.id !== row.id || this.editing) return;
     this.body = body;
     // Everything applicable, ticked — less whatever was last unticked, on any
     // preset: the ticks are remembered across the library rather than per
@@ -1524,6 +1573,7 @@ class PresetLibrary {
   async edit(row) {
     this.editing = row;
     this.selected = row;
+    this.place.picked.cast = row.id;
     this.armed = null;
     this.looksNote = null;
     this.say(null);
@@ -1547,7 +1597,10 @@ class PresetLibrary {
     this.body = null;
     this.armed = null;
     this.renderSheet();
+    this.renderShelves();
     this.renderGrid();
+    this.renderInspector();
+    this.settle();
   }
 
   /**
@@ -1587,7 +1640,6 @@ class PresetLibrary {
     const open = Boolean(this.editing);
     this.split.style.display = open ? "none" : "";
     this.sheet.style.display = open ? "" : "none";
-    this.shelves.style.display = open ? "none" : "";
     this.bar.style.display = open ? "none" : "";
     if (!open) { this.sheet.replaceChildren(); return; }
 
@@ -2353,9 +2405,7 @@ class PresetLibrary {
 
   renderInspector() {
     const row = this.selected;
-    this.inspector.classList.toggle("mmc-mod-panel", this.scope === "cast");
-    if (this.scope === "cast") { this.renderModPanel(); return; }
-    if (this.scope === "style" && this.lib && !row) { this.lib.renderInspector(); return; }
+    if (this.scope === "style" && this.lib) { this.lib.renderInspector(); return; }
     if (!row) {
       this.inspector.replaceChildren(el("div", { class: "mmc-preset-insp-hint", text:
         this.restyle
@@ -2371,14 +2421,18 @@ class PresetLibrary {
         el("div", { class: "mmc-preset-insp-hint", text: t("Reading…") }));
       return;
     }
-    if (row.scope === "style") { this.renderStyleInspector(row); return; }
+    if (row.scope === "style") { this.renderRestyleInspector(row); return; }
 
     const applicable = [...this.keys].length;
+    const cast = row.scope === "cast";
+    const url = this.pictureOf(row);
+    const about = this.body.cast?.description || row.blurb;
     this.inspector.replaceChildren(
+      ...(url ? [this.coverOf(url, (image) => image.remove(), { class: "mmc-preset-insp-pic" })] : []),
       // A builtin's name is not editable — it is the same for everybody, and
       // "Save as…" from one is how you get a copy that is yours.
-      row.builtin
-        ? el("div", { class: "mmc-preset-insp-title", text: row.name })
+      row.builtin || cast
+        ? el("div", { class: "mmc-preset-insp-title", text: cast ? `@${row.name}` : row.name })
         : el("input", {
             class: "mmc-preset-insp-name",
             value: row.name,
@@ -2389,9 +2443,12 @@ class PresetLibrary {
             },
             onchange: (event) => this.rename(row, event.target.value),
           }),
+      el("p", { class: "mmc-preset-facts", text: this.factsLine(row) }),
+      ...(cast && about ? [el("p", { class: "mmc-cast-blurb", text: about })] : []),
       ...(row.note ? [el("p", { class: "mmc-preset-insp-hint mmc-preset-note", text: t(row.note) })] : []),
-      ...(row.builtin ? [] : [this.renderMeta(row), this.renderFolder(row)]),
-      el("div", { class: "mmc-preset-rows" }, this.renderSectionRows(row)),
+      ...(row.builtin || cast ? [] : [this.renderMeta(row)]),
+      ...(row.builtin ? [] : [this.renderFolder(row)]),
+      ...(cast ? [] : [el("div", { class: "mmc-preset-rows" }, this.renderSectionRows(row))]),
       ...(this.target ? [el("button", {
         class: "mmc-preset-apply",
         disabled: !applicable || this.busy,
@@ -2399,7 +2456,7 @@ class PresetLibrary {
         // the same act, and it says where they land — which is the question
         // somebody with two nodes open actually has.
         text: applicable
-          ? (row.scope === "cast"
+          ? (cast
               ? t("Cast @{handle} into {label}",
                   { handle: this.body?.cast?.handle ?? row.name, label: this.target.label })
               : t("Apply to {label} ({count})", { label: this.target.label, count: applicable }))
@@ -2407,6 +2464,7 @@ class PresetLibrary {
         onclick: () => this.apply(row),
       })] : []),
       el("div", { class: "mmc-preset-insp-acts" }, [
+        ...(cast ? [el("button", { class: "mmc-preset-danger", "data-act": "page", text: t("Open their page"), onclick: () => this.edit(row) })] : []),
         el("button", {
           class: "mmc-preset-danger",
           text: t("Export"),
@@ -2414,7 +2472,8 @@ class PresetLibrary {
         }),
         // Two presses, the picker's own deal for the same irreversible verb —
         // rather than a browser confirm() this page cannot style or place.
-        ...(row.builtin ? [] : [el("button", {
+        // A member is deleted from their page.
+        ...(row.builtin || cast ? [] : [el("button", {
           class: `mmc-preset-danger${this.armed === row.id ? " armed" : ""}`,
           text: this.armed === row.id ? t("Really delete?") : t("Delete"),
           onclick: () => {
@@ -2424,99 +2483,6 @@ class PresetLibrary {
           },
         })]),
       ]),
-    );
-  }
-
-  /**
-   * A style, in the inspector.
-   *
-   * Its own renderer rather than a handful of branches through the preset one,
-   * because almost none of that panel applies: there is no name to edit, no
-   * cover to set, nothing to export and nothing to delete. What is left is the
-   * descriptor — the whole of it, selectable, because it is the text that is
-   * about to go into the prompt — every still the atlas read it off, and Apply.
-   *
-   * The stills are the panel's argument, and now they are also a way in. A
-   * descriptor is a paragraph of English and two of them can read almost
-   * identically; the frames are what tell "grainy 16mm exploitation print" from
-   * "faded 35mm exploitation print" at a glance. Pressing one casts it — see
-   * `castStill` — because the picture is the better half of what a style is and
-   * there is no other way to get a frame of an obscure look.
-   */
-  renderStyleInspector(row) {
-    if (this.restyle) { this.renderRestyleInspector(row); return; }
-    const clips = row.data?.style?.clips ?? [];
-    const caption = row.data?.style?.caption ?? "";
-    const item = this.lib.asItem(row);
-    const on = this.lib.wornNow().some((one) => one.id === row.id);
-    this.inspector.replaceChildren(
-      el("button", { class: "mmc-lib-crumb", "data-act": "back", onclick: () => this.lib.back() }, [
-        icon("chevron", 13), el("span", { text: this.target?.label ?? t("Library") }),
-      ]),
-      el("div", { class: "mmc-preset-insp-title", text: row.name }),
-      ...(row.rest ? [el("p", { class: "mmc-style-full", text: row.rest })] : []),
-      el("p", { class: "mmc-preset-insp-meta", text: this.factsLine(row) }),
-      // The frames pick as well as show, where there is more than one of them.
-      // A figure is a choice rather than a button, and the one verb sits under
-      // the strip: five clips of a look are five views of one thing, not five
-      // things to do.
-      el("div", { class: "mmc-style-shots" }, (row.thumbs ?? []).map((url, index) => {
-        const chosen = index === this.stillIndex;
-        const only = (row.thumbs ?? []).length < 2;
-        const figure = el("figure", { "data-chosen": chosen && !only ? "" : null }, [
-          el("img", { onerror: (event) => event.target.remove(),
-                      src: url, alt: "", loading: "lazy" }),
-          el("figcaption", { text: clips[index] ?? "" }),
-        ]);
-        if (only) return figure;
-        return el("button", {
-          class: "mmc-style-shot",
-          "aria-pressed": chosen,
-          title: t("Read off clip {clip}", { clip: clips[index] ?? "" }),
-          onclick: () => { this.stillIndex = index; this.renderInspector(); },
-        }, [figure]);
-      })),
-      // The picture is the half of a style that words cannot carry, and for a
-      // medium nobody has a folder of it is the only picture there is. So the
-      // frame is offered as plainly as the phrase, right under it.
-      // Only onto a piece: a look is cast the way anybody is cast, and a card of
-      // a strip has its cast a level up — `applyToPiece` is the only apply that
-      // takes a `cast` section, so pressing this on a shot uploaded a frame and
-      // then quietly did nothing with it.
-      ...(this.target?.scope === "piece" && row.stills?.length ? [el("button", {
-        class: "mmc-style-cast",
-        disabled: this.busy,
-        title: t("Attach the frame at its full size as a look to build from, and put the "
-               + "style's own words in its description. It arrives as @{handle} at the "
-               + "front of the prompt — click the name to edit it, delete it to take the "
-               + "look off. Replaces whatever look was there.",
-          { handle: styleHandle(row.name) }),
-        onclick: () => this.castStill(row, this.stillIndex),
-      }, [icon("effect", 13), el("span", { text: t("Cast this frame as a look") })])] : []),
-      // What the clip's caption said, where it said more than the style. Not
-      // applied and not searchable-only: somebody comparing this entry against
-      // the atlas page has to be able to see the sentence they remember, and
-      // somebody wondering why the phrase is short has to be able to see what
-      // came out of it.
-      ...(caption ? [el("details", { class: "mmc-style-caption" }, [
-        el("summary", { text: t("What the clip's own caption said") }),
-        el("p", { text: caption }),
-      ])] : []),
-      ...(this.target ? [el("button", {
-        class: "mmc-preset-apply",
-        text: on ? t("Take it off {label}", { label: this.target.label }) : t("Attach to {label}", { label: this.target.label }),
-        onclick: () => this.lib.toggle(item),
-      })] : []),
-      ...(this.lib?.data ? [el("button", {
-        class: "mmc-preset-danger",
-        text: t("Duplicate to edit"),
-        onclick: () => this.lib.duplicate({ category: STYLE, title: row.name, prompt: row.data?.style?.text ?? row.name }),
-      })] : []),
-      // The atlas is somebody else's work and the dataset under it is somebody
-      // else's again. Both are named where a style is used, not only in a readme.
-      el("p", { class: "mmc-style-credit", text:
-        t("Style Atlas by hoodtronik · dataset {dataset} by ostris",
-          { dataset: this.atlas?.dataset ?? "minimax_h3_1k" }) }),
     );
   }
 
@@ -2881,6 +2847,7 @@ class PresetLibrary {
         cover: captured.cover ?? null,
       });
       this.keepPlace();
+      this.pin = null;
       this.rows = [row, ...this.rows];
       this.scope = row.scope;
       this.shelf = this.shelfLeft();
@@ -2910,11 +2877,7 @@ class PresetLibrary {
   async toggleStar(row) {
     try {
       let updated;
-      if (row.own) {
-        await this.lib.pin(row.own);
-        updated = { ...row, starred: row.own.pinned === true };
-        this.styles = this.styles.map((entry) => (entry.id === row.id ? updated : entry));
-      } else if (row.scope === "style") {
+      if (row.scope === "style") {
         // A catalogue row is not in the index; its star is a set of ids beside
         // it, and the row on screen is this tab's copy.
         await P.setStyleStar(row.id, !row.starred);

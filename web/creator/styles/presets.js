@@ -5,7 +5,7 @@ export const css = `
    a user who has opened the gallery once has already learned this one. What is new below is the card, which is a different kind of thing from
    a 140px media square and is laid out as one. */
 
-/* This row is also used by the Style catalogue. Keep a visible drag fallback
+/* The line of tags. Keep a visible drag fallback
    for mouse users; override only this library strip, not every hidden rail. */
 .mmc-overlay .mmc-preset-shelf-strip { scrollbar-width: thin; scrollbar-color: var(--mmc-line-3) transparent; }
 .mmc-overlay .mmc-preset-shelf-strip::-webkit-scrollbar { display: block; height: 6px; }
@@ -17,35 +17,48 @@ export const css = `
 /* The search and the verbs, in the head. */
 .mmc-modal-head > .mmc-modal-bar { flex: 1 1 420px; min-width: 0; flex-wrap: wrap; gap: 10px; padding: 0; }
 .mmc-preset-win .mmc-tab { white-space: nowrap; }
-.mmc-preset-win:not(.mmc-lib-open) .mmc-close { margin-left: auto; }
+.mmc-preset-win .mmc-close { margin-left: auto; }
 
-/* Everything under the tabs. One column; the Library tab lays it out in three. */
+/* Everything under the tabs: what to narrow by, the pictures, the one picked. */
 .mmc-preset-frame { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .mmc-preset-split { position: relative; flex: 1; display: flex; min-height: 0; }
+.mmc-preset-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.mmc-preset-main > .mmc-shelves { flex: none; padding: 12px 20px 6px; }
+/* Lines of whole pictures, as in the gallery: a card takes a share of its line
+   by its picture's shape (--mmc-ar), and a filler closes the last one. */
 .mmc-preset-grid {
-  flex: 1; min-width: 0; overflow-y: auto; padding: 14px 20px 28px;
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(236px * var(--mmc-type))), 1fr));
-  gap: 18px 14px; align-content: start; grid-auto-rows: max-content;
+  flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 8px 20px 40px;
+  display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; gap: 12px 10px;
 }
-.mmc-preset-group {
-  grid-column: 1 / -1; margin: 0; padding-top: 4px;
-  color: var(--mmc-strong); font-size: calc(13px * var(--mmc-type)); font-weight: 600;
-}
-.mmc-preset-holder + .mmc-preset-group { padding-top: 14px; }
+.mmc-preset-grid > .mmc-grid-sentinel { flex: 1 0 100%; }
+.mmc-preset-group { padding-top: 8px; }
 .mmc-preset-empty {
-  grid-column: 1 / -1; padding: 60px 20px; text-align: center;
+  flex: 1 0 100%; box-sizing: border-box; padding: 60px 20px; text-align: center;
   color: var(--mmc-dim); font-size: calc(13.5px * var(--mmc-type)); line-height: 1.6;
 }
 
 /* ---- the card ------------------------------------------------------------ */
 
 /* The card and its star, which cannot be nested — see renderCard. */
-.mmc-preset-holder { position: relative; display: flex; min-width: 0; }
+.mmc-preset-holder {
+  --mmc-row: calc(180px * var(--mmc-type));
+  position: relative; display: flex; min-width: 0; scroll-margin-top: 8px;
+  flex: var(--mmc-ar, 1) 1 calc(var(--mmc-ar, 1) * var(--mmc-row)); max-width: calc(var(--mmc-ar, 1) * var(--mmc-row) * 1.6);
+}
+/* No picture anywhere: a tile of words. */
+.mmc-preset-holder.plain { flex: 1 1 calc(230px * var(--mmc-type)); max-width: calc(320px * var(--mmc-type)); }
+.mmc-preset-holder.plain > .mmc-preset-card {
+  gap: 4px; box-sizing: border-box; padding: 11px 40px 11px 14px; border: 2px solid transparent; border-radius: calc(12px * var(--mmc-round)); background: var(--mmc-surface);
+}
+.mmc-preset-holder.plain > .mmc-preset-card:hover { background: var(--mmc-surface-2); }
+.mmc-preset-holder.plain > .mmc-preset-card[aria-selected="true"] { border-color: var(--mmc-strong); }
+.mmc-preset-holder.plain > .mmc-preset-card:focus-visible { border-color: var(--mmc-accent); }
+.mmc-preset-holder.plain .mmc-preset-facts { margin: 0; }
 .mmc-preset-holder > .mmc-preset-card { flex: 1; min-width: 0; }
 
 .mmc-preset-card {
   background: none; border: 0; padding: 0; text-align: left;
-  display: flex; flex-direction: column; gap: 9px; position: relative;
+  display: flex; flex-direction: column; gap: 6px; position: relative;
   color: var(--mmc-text); font-family: inherit; cursor: pointer; min-width: 0;
 }
 /* The picture is the card, so the picture wears its states. */
@@ -54,12 +67,9 @@ export const css = `
 .mmc-preset-card:focus-visible { outline: none; }
 .mmc-preset-card:focus-visible .mmc-preset-hero { border-color: var(--mmc-accent); }
 
-/* The hero: one plate, three states. A cover is shown whole on it and the lane
-   becomes a ruler across its foot; no cover and the lane fills it outright;
-   neither and the lane is the flat blocks it always was. One shape throughout, so
-   the grid keeps its rhythm whatever a card holds. */
+/* The plate is the picture's own shape; what stands in for one fills it. */
 .mmc-preset-hero {
-  aspect-ratio: 16 / 10; box-sizing: border-box; width: 100%;
+  aspect-ratio: var(--mmc-ar, 1); box-sizing: border-box; width: 100%;
   border: 2px solid transparent; border-radius: calc(12px * var(--mmc-round)); overflow: hidden; position: relative;
   background: var(--mmc-surface); display: flex; flex-direction: column;
 }
@@ -89,22 +99,6 @@ export const css = `
   background: repeating-linear-gradient(135deg, var(--mmc-scrim) 0 4px, transparent 4px 8px);
 }
 
-/* With a cover the lane is demoted to a ruler over the picture's foot: the shape
-   stays legible without competing with the render for the band. */
-.mmc-preset-hero[data-cover] .mmc-preset-lane {
-  flex: none;   position: absolute; left: 0; right: 0; bottom: 0; height: 7px;
-  padding: 3px 3px 0; gap: 2px;
-  background: linear-gradient(transparent, var(--mmc-scrim-2));
-}
-.mmc-preset-hero[data-cover] .mmc-preset-pass {
-  border-color: color-mix(in srgb, var(--mmc-strong) 55%, transparent); border-radius: calc(2px * var(--mmc-round)); padding: 0;
-}
-.mmc-preset-hero[data-cover] .mmc-preset-blk {
-  background: color-mix(in srgb, var(--mmc-strong) 72%, transparent); border-radius: calc(1px * var(--mmc-round));
-}
-.mmc-preset-hero[data-cover] .mmc-preset-blk img { display: none; }
-.mmc-preset-hero[data-cover] .mmc-preset-blk[data-clip]::after { opacity: .5; }
-
 /* A pre-stage has no strip, so it draws the canvas at its true aspect — a
    still's characteristic artifact the way a strip is a piece's. */
 .mmc-preset-canvas { height: 100%; display: flex; align-items: center; justify-content: center; }
@@ -113,7 +107,6 @@ export const css = `
   border: 1.5px solid var(--mmc-line-2); border-radius: calc(4px * var(--mmc-round));
   background: var(--mmc-surface-3);
 }
-.mmc-preset-canvas img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 
 /* One shot: a single block at the width its seconds earn against the card. */
 .mmc-preset-solo { flex: 1; min-height: 0; display: flex; align-items: center; gap: 8px; padding: 10px; }
@@ -137,21 +130,25 @@ export const css = `
 .mmc-preset-star[aria-pressed="true"] svg { fill: currentColor; }
 
 .mmc-preset-name {
-  font-size: calc(14px * var(--mmc-type)); font-weight: 600; line-height: 1.3; margin: 0;
+  font-size: calc(12.5px * var(--mmc-type)); line-height: 1.35; margin: 0; padding: 0 2px; color: var(--mmc-text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.mmc-preset-card[aria-selected="true"] .mmc-preset-name { color: var(--mmc-strong); }
+
 .mmc-preset-facts {
   font-size: calc(12px * var(--mmc-type)); color: var(--mmc-dim); font-variant-numeric: tabular-nums;
-  margin: -6px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  margin: -8px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
 /* ---- inspector ----------------------------------------------------------- */
 
 .mmc-preset-insp {
-  width: 306px; flex: none; border-left: 1px solid var(--mmc-line);
+  width: 320px; box-sizing: border-box; flex: none; border-left: 1px solid var(--mmc-line);
   background: var(--mmc-float); padding: 18px; overflow-y: auto;
   display: flex; flex-direction: column; gap: 13px;
 }
+/* The picture that is picked, whole. */
+.mmc-preset-insp-pic { flex: none; align-self: center; display: block; max-width: 100%; max-height: 280px; border-radius: calc(12px * var(--mmc-round)); }
 .mmc-preset-insp-title {
   font-size: calc(16px * var(--mmc-type)); font-weight: 600; letter-spacing: -.01em; line-height: 1.3;
 }
@@ -209,7 +206,7 @@ export const css = `
 }
 
 .mmc-preset-apply {
-  margin-top: auto; height: calc(38px * var(--mmc-type)); border-radius: calc(19px * var(--mmc-round)); background: var(--mmc-ink); border: 0;
+  flex: none; margin-top: auto; height: calc(38px * var(--mmc-type)); border-radius: calc(19px * var(--mmc-round)); background: var(--mmc-ink); border: 0;
   color: var(--mmc-on-ink); font-size: calc(13.5px * var(--mmc-type)); font-weight: 500; font-family: inherit; cursor: pointer;
 }
 .mmc-preset-apply:disabled { background: var(--mmc-surface-3); color: var(--mmc-off); cursor: default; }
@@ -230,32 +227,7 @@ export const css = `
   color: color-mix(in srgb, var(--mmc-tag-3) 60%, var(--mmc-ink)); font-size: calc(12.5px * var(--mmc-type));
 }
 
-/* ---- the Style tab ------------------------------------------------------- */
-/* The catalogue's card is the preset card with its middle swapped: the hero is a
-   still rather than a strip, and the descriptor stands where the section chips
-   would. A row of chips all reading "style", under nine hundred cards on a tab
-   that holds nothing else, would be nine hundred repetitions of the tab's own
-   name — so the words go there instead, and they are the words that are about to
-   land in the prompt.
-
-   Taller band than a preset's, and the still fills it rather than fitting inside
-   it. The atlas keeps each clip's true shape, so a fitted still would draw a
-   4:3 clip at half the width of a 16:9 one — and the shape of somebody else's
-   dataset clip has no bearing on the canvas you are about to render. What is
-   being judged here is grain, palette and medium, and those want pixels. */
-.mmc-preset-card[data-style] .mmc-preset-cover { object-fit: cover; }
-.mmc-preset-card[data-style] .mmc-preset-name {
-  font-size: calc(13.5px * var(--mmc-type)); line-height: 1.35; white-space: normal; padding-right: 0;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-  line-clamp: 2; overflow: hidden;
-}
-/* The rest of the descriptor, which is what tells one entry from the twenty
-   beside it that open on the same three words. */
-.mmc-style-rest {
-  margin: -6px 0 0; font-size: calc(11.5px * var(--mmc-type)); line-height: 1.45; color: var(--mmc-dim);
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-  line-clamp: 2; overflow: hidden;
-}
+/* ---- looks --------------------------------------------------------------- */
 /* One descriptor can be read off several clips. The first fills the band and the
    rest are counted here; all of them are in the inspector. */
 .mmc-style-more {
@@ -348,20 +320,6 @@ export const css = `
 .mmc-restyle-hint { font-size: calc(11.5px * var(--mmc-type)); color: var(--mmc-faint); line-height: 1.45; }
 .mmc-restyle-dial { padding-top: 10px; border-top: 1px solid var(--mmc-line); }
 
-/* The frame, offered as plainly as the phrase. A style is half a sentence and
-   half a picture, and for a medium nobody has a folder of the picture is the
-   only half you can get anywhere else. */
-.mmc-style-cast {
-  display: flex; align-items: center; justify-content: center; gap: 6px;
-  width: 100%; padding: 7px 10px; border-radius: calc(8px * var(--mmc-round)); cursor: pointer;
-  border: 1px solid var(--mmc-line); background: var(--mmc-surface-2);
-  color: var(--mmc-text); font-size: calc(12px * var(--mmc-type));
-}
-.mmc-style-cast:hover:not(:disabled) {
-  background: var(--mmc-surface-3); border-color: var(--mmc-line-2);
-}
-.mmc-style-cast:disabled { opacity: .5; cursor: default; }
-
 /* What the clip's caption said, where the style clause is a cut of it. Folded
    away: it is provenance, not the text going into the prompt, and the whole
    point of cutting it was that it is mostly somebody else's scene. */
@@ -382,10 +340,7 @@ export const css = `
 
 /* ---- the Cast tab -------------------------------------------------------- */
 
-/* A roster card is a portrait, so its plate is square: what you are reading off
-   it is a face, and a wide one leaves a face small between two empty sides. */
-.mmc-preset-card[data-cast] .mmc-preset-hero { aspect-ratio: 1; }
-.mmc-cast-hero { background: var(--mmc-surface-3); }
+.mmc-cast-hero-blank { background: var(--mmc-surface-2); }
 /* Somebody whose looks are saved files wears the word on their picture — it is
    what a roster is scanned for once mods exist at all. */
 .mmc-cast-hero-mod {
@@ -406,22 +361,17 @@ export const css = `
    the face the prompt box sets handles in, at the size a card's title wants. */
 .mmc-preset-card[data-cast] .mmc-preset-name {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: calc(14px * var(--mmc-type)); font-weight: 500; padding-right: 22px;
+  font-size: calc(12.5px * var(--mmc-type));
 }
 
-/* A member's own prose on their card, under the numbers. Two lines: enough to
-   tell twelve people apart, not enough to turn the grid into a page of text. */
-.mmc-cast-blurb {
-  margin: -4px 0 0; font-size: calc(11.5px * var(--mmc-type)); line-height: 1.45; color: var(--mmc-off);
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-  line-clamp: 2; overflow: hidden;
-}
+/* A member's own prose, in the panel. */
+.mmc-cast-blurb { margin: 0; font-size: calc(13px * var(--mmc-type)); line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; user-select: text; }
 
 /* Narrow, the panel goes under the cards rather than beside a sliver of them. */
 @media (max-width: 860px) {
   .mmc-modal-head > .mmc-modal-bar { order: 1; flex-basis: 100%; }
-  .mmc-preset-win:not(.mmc-lib-open) .mmc-preset-split { flex-direction: column; }
-  .mmc-preset-win:not(.mmc-lib-open) .mmc-preset-insp {
+  .mmc-preset-win .mmc-preset-split { flex-direction: column; }
+  .mmc-preset-win .mmc-preset-insp {
     width: auto; max-height: 38vh; border-left: 0; border-top: 1px solid var(--mmc-line);
   }
 }
@@ -626,11 +576,9 @@ export const css = `
 .mmc-cast-sheet-apply { margin: 0; padding: 0 22px; }
 
 /* ---- saved references ------------------------------------------------------ */
-/* The Cast tab's right-hand column. Elsewhere it is the inspector; on the
-   roster a card opens its own page, so the column stood empty saying "pick a
-   preset". What belongs there is the files: every RefMod in models/refmods,
-   what each costs, who is built out of it, and the way to bring one in. */
-.mmc-mod-panel { gap: 10px; }
+/* The Cast tab's last shelf: every RefMod in models/refmods, what each costs,
+   who is built out of it, and the way to bring one in. */
+.mmc-mod-panel { flex: 1 0 100%; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding-top: 8px; box-sizing: border-box; }
 .mmc-mod-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mmc-mod-panel-import {
   display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: var(--mmc-pill-r);
@@ -643,32 +591,19 @@ export const css = `
   font-size: calc(12px * var(--mmc-type)); line-height: 1.55; color: var(--mmc-dim);
 }
 .mmc-mod-panel-bad { color: var(--mmc-bad); border-style: solid; }
-/* flex: none: the inspector is a flex column that scrolls, and a child with
-   overflow: hidden has a zero minimum height — it would be squashed to fit
-   and clip its rows instead of pushing the column into a scroll. */
-.mmc-mod-list {
-  display: flex; flex-direction: column; flex: none; min-width: 0;
-  background: var(--mmc-surface); border: 1px solid var(--mmc-line); border-radius: calc(10px * var(--mmc-round)); overflow: hidden;
-}
-.mmc-mod-folder {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: calc(10.5px * var(--mmc-type)); color: var(--mmc-off); padding: 6px 10px;
-  background: var(--mmc-surface-2);
-}
-.mmc-mod-folder:not(:first-child) { border-top: 1px solid var(--mmc-line); }
+.mmc-mod-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(190px * var(--mmc-type))), 1fr)); gap: 12px 10px; }
+.mmc-mod-folder { grid-column: 1 / -1; padding-top: 10px; color: var(--mmc-strong); font-size: calc(13px * var(--mmc-type)); font-weight: 600; }
 .mmc-mod-row {
-  display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 10px; align-items: center;
-  padding: 8px 10px; min-width: 0; border: 0; background: none; color: inherit; font: inherit;
-  text-align: left; cursor: pointer; border-top: 1px solid var(--mmc-line);
+  position: relative; display: flex; flex-direction: column; gap: 8px; padding: 0 0 6px; min-width: 0; border: 0;
+  border-radius: calc(12px * var(--mmc-round)); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
 }
-.mmc-mod-row:hover { background: var(--mmc-surface-2); }
-.mmc-mod-row:focus-visible { outline: 2px solid var(--mmc-accent); outline-offset: -2px; }
+.mmc-mod-row:hover .mmc-mod-thumb { background-color: var(--mmc-surface-2); }
+.mmc-mod-row:focus-visible { outline: 2px solid var(--mmc-accent); outline-offset: 2px; }
 /* The one a card's "Show in library" asked for. */
-.mmc-mod-row.lit { box-shadow: inset 3px 0 0 var(--mmc-accent); }
+.mmc-mod-row.lit .mmc-mod-thumb { box-shadow: 0 0 0 2px var(--mmc-accent); }
 .mmc-mod-thumb {
-  width: 40px; height: 40px; border-radius: calc(9px * var(--mmc-round)); object-fit: cover; display: flex;
-  align-items: center; justify-content: center; color: var(--mmc-dim); background: var(--mmc-surface-3);
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--mmc-accent) 65%, transparent);
+  width: 100%; height: calc(150px * var(--mmc-type)); border-radius: calc(12px * var(--mmc-round)); object-fit: contain; display: flex;
+  align-items: center; justify-content: center; color: var(--mmc-dim); background: var(--mmc-surface);
 }
 .mmc-mod-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .mmc-mod-name {
@@ -683,7 +618,7 @@ export const css = `
 .mmc-mod-who-name {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--tag, var(--mmc-text));
 }
-.mmc-mod-more { color: var(--mmc-off); font-size: calc(16px * var(--mmc-type)); letter-spacing: 1px; }
+.mmc-mod-more { position: absolute; top: 4px; right: 12px; color: var(--mmc-text); font-size: calc(16px * var(--mmc-type)); letter-spacing: 1px; }
 
 /* ---- the save sheet ------------------------------------------------------ */
 

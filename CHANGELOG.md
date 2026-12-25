@@ -6,12 +6,17 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
-**The preset library works like the gallery.** It has the gallery's larger window, with folders down the left that fold into
-a button: starred, yours, built-in, one for each model, and folders of your own. Drag a preset onto a folder, or type a name in the
-panel beside it, which also makes the folder. Pictures show whole, with the name under them, and the coloured chips are
-gone from the cards because the panel lists the same thing. The library reopens on the shelf, the preset and the place you left,
-for each tab separately. The Cast tab sorts by people, objects, places and looks. A built-in preset now shows its note, and
-no longer claims it was updated in 1970.
+**The preset library works like the gallery.** All five tabs now share one window: what to narrow by down the left, whole
+pictures in their own shape in the middle, and the one you picked on the right, with everything you can do with it. The left
+side lists starred, yours, built-in, each model, and folders of your own. Drag a preset onto a folder, or type a name in the
+panel, which also makes the folder. Presets without a picture are small tiles under the others. The library reopens on the
+tab, the shelf, the preset and the place you left, for each tab separately. On the Cast tab a click shows a member and a
+double click opens their page, and **Saved references** is a row on the left.
+
+**The Library tab is laid out like the others.** The categories are on the left with Style's folders under it, **All** shows
+every category at once, and one line of tags over the pictures filters them. Clicking a picture now only shows it; the **+**
+on it, a double click or the button on the right puts it on the shot. The preview model, the preview figure, what Stagehand may
+save and drawing missing previews are behind **Preview settings**.
 
 **The PreStage gallery filters by type, as the shot's does.** It showed pictures only, so the row of types was missing
 under Renders. Stills, videos and everything are there now, and audio under Inputs. A picture is attached by clicking it,

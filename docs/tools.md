@@ -1098,12 +1098,13 @@ family it was made on and won't push it onto another family's shot. **From a
 render** turns a finished MP4 or PNG back into a preset, from the workflow the
 file already carries.
 
-The list on the left narrows the cards: starred, yours, built-in, one row for
-each model you have presets for, and your own folders. To file a preset, drag its
-card onto a folder, or type a name beside the folder icon in the panel on the right.
-A new name makes the folder, `Ads/Spring` makes one inside the other, and
-dropping a card on **All** takes it out again. Each tab reopens on the shelf and
-the preset you left it on.
+The list on the left narrows the cards: starred, yours, built-in, your own folders,
+and one row for each model you have presets for. Press a card to see it on the right,
+where you choose what to apply. Presets without a picture are small tiles under the
+others. To file a preset, drag its card onto a folder, or type a name beside the folder
+icon in the panel on the right. A new name makes the folder, `Ads/Spring` makes one
+inside the other, and dropping a card on **All** takes it out again. Each tab reopens on
+the shelf, the preset and the place you left it on.
 
 The library ships a few starters, each with a picture of what it draws. **Character
 sheet — Qwen Image 2.1** and **Character sheet — Krea 2** put a costume
@@ -1149,15 +1150,17 @@ with a picture: **Clothing**, **Pose**, **Expression**, **Camera**,
 first six. The rest are the ones you and Stagehand add.
 
 The categories are down the left, each with the number of entries it holds, and
-the shot or film the window was opened from is on the right, with what is
-attached to it and the prompt as it stands.
+Style's folders are under it. **All** shows every category at once, and the rows
+above them show what is starred, yours, Stagehand's or built-in. The line of tags
+over the pictures narrows them further: press a tag, and press it again to clear it.
 
-**Attach** on a card, or a press on its picture, adds its words to the prompt;
-press again to take them out. The words go at the end of the prompt after the
-category's name ("Lighting: low, warm sunlight…"), as ordinary text. Change
-them by hand in the prompt and they are yours: the entry leaves the list on the
-right, the text stays. A style is different: it goes at the front, one at a
-time. Press a card's title or words to open the entry.
+Press a picture to see it on the right with its words. **+** on the picture, a
+double click, or **Add to** on the right adds its words to the prompt; the same
+again takes them out. The words go at the end of the prompt after the category's
+name ("Lighting: low, warm sunlight…"), as ordinary text. Under the entry is the
+list of what is on the shot. Change the words by hand in the prompt and they are
+yours: the entry leaves that list, the text stays. A style is different: it goes at
+the front, one at a time.
 
 In the prompt the words show as a **pill** with the entry's name. You can also
 add one there: type `/` and part of a name (`/coat`), or `/` alone to choose a
@@ -1174,7 +1177,7 @@ category, and it goes in where the caret is.
 Copying a pill copies its words. Changing an entry in the library does not
 change prompts that already have it: they keep the old words, as plain text.
 
-For clothing, objects and places, **As ref** casts the preview as a reference
+For clothing, objects and places, **As reference** casts the preview as a reference
 picture instead of adding the words. It needs a preview, and is offered for the
 whole film and the pre-stage, not for a single shot. On a style of the atlas it
 casts the look's frame, for the whole film.
@@ -1184,19 +1187,18 @@ that is rendered as soon as you add it. On the page of one of your entries each
 field is saved as you leave it, and **Save** goes back to the cards; changing
 the words draws the preview again. Built-in entries cannot be edited, but
 **Duplicate to edit** gives you a copy that can, and the same goes for a style
-of the atlas. **+ New category** makes a category, with a choice of what its
-previews show; the pencil beside its name changes it.
+of the atlas. **New category** makes a category, with a choice of what its
+previews show; the pencil on its row changes it.
 
-**Preview model**, at the top of the window, is the image model that draws the
-previews. It starts on the family your pre-stage is set to and goes along with
-it; pick another and that one is used until you change it. With no pre-stage, or
-one whose model is not set up, it is the quickest one installed. Under the
-categories you set whether Stagehand may save what it writes. The entries that
-ship have no previews until you draw them, with **Draw missing previews** over
-the cards. Previews are ordinary renders on ComfyUI's queue.
+**Preview settings**, at the top of the window, holds what you set once.
+**Preview model** is the image model that draws the previews. It starts on the
+family your pre-stage is set to and goes along with it; pick another and that one
+is used until you change it. With no pre-stage, or one whose model is not set up,
+it is the quickest one installed. **Preview figure** chooses whose previews you
+see, and the last setting is whether Stagehand may save what it writes. The
+entries that ship have no previews until you draw them, with **Draw missing
+previews**. Previews are ordinary renders on ComfyUI's queue.
 
-The dot on a card says who made it: grey for built-in, amber for yours, teal
-for Stagehand's.
 Everything is kept in ComfyUI's `user/continuity/library/`, so an update of
 Continuity does not touch it.
 

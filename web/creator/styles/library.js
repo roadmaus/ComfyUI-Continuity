@@ -1,28 +1,14 @@
-// The Library tab (`librarytab.js`): the category rail, the bar, the cards, the
-// shot beside them and an entry's page. The window and its inspector are the
-// preset library's (`styles/presets.js`), which comes before this in the
-// cascade; `.mmc-lib-open` is that window while this tab is up, and lays its
-// parts out in three columns.
+// The Library tab (`librarytab.js`): what is on its cards beside a preset's, the
+// panel's list of what is on the shot, the preview settings, an entry's page, and
+// an entry's words in a prompt. The window, its cards and its panel are the
+// preset library's (`styles/presets.js`), which comes before this in the cascade.
 
 export const css = `
-.mmc-lib-rail, .mmc-lib-page { display: none; }
-
-.mmc-lib-open .mmc-preset-frame {
-  display: grid; grid-template: auto auto auto minmax(0, 1fr) / 212px minmax(0, 1fr) 312px;
-}
-.mmc-lib-open .mmc-preset-split { display: contents; }
-.mmc-lib-open .mmc-modal-bar { grid-area: 1 / 2; flex-wrap: wrap; gap: 12px; padding: 20px 24px 0; }
-.mmc-lib-open .mmc-shelves { grid-area: 2 / 2; padding: 16px 24px; }
-.mmc-lib-open .mmc-preset-problem { grid-area: 3 / 2; margin: 0 24px 12px; }
-.mmc-lib-open .mmc-preset-grid {
-  grid-area: 4 / 2; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; padding: 0 24px 24px;
-}
-.mmc-lib-open .mmc-preset-insp { grid-area: 1 / 3 / -1; width: auto; padding: 20px; gap: 14px; }
-.mmc-lib-open .mmc-lib-rail { grid-area: 1 / 1 / -1; display: flex; }
-.mmc-lib-editing .mmc-preset-frame { grid-template-rows: 0 0 auto minmax(0, 1fr); }
-.mmc-lib-editing .mmc-modal-bar, .mmc-lib-editing .mmc-shelves, .mmc-lib-editing .mmc-preset-grid, .mmc-lib-editing .mmc-preset-insp { display: none; }
-.mmc-lib-editing .mmc-preset-problem { grid-area: 3 / 2 / auto / -1; margin: 20px 28px 0; }
-.mmc-lib-editing .mmc-lib-page { grid-area: 4 / 2 / auto / -1; display: flex; }
+.mmc-lib-page { display: none; }
+.mmc-lib-editing .mmc-preset-split, .mmc-lib-editing .mmc-modal-bar { display: none; }
+.mmc-lib-editing .mmc-close { margin-left: auto; }
+.mmc-lib-editing .mmc-preset-problem { margin: 20px 28px 0; }
+.mmc-lib-editing .mmc-lib-page { flex: 1; min-height: 0; display: flex; }
 
 /* Over a block: what it is. */
 .mmc-lib-eyebrow {
@@ -30,36 +16,14 @@ export const css = `
 }
 .mmc-lib-title { margin: 0; font-size: calc(22px * var(--mmc-type)); font-weight: 600; line-height: 1.2; color: var(--mmc-strong); }
 
-/* ---- the head's one setting ---- */
-.mmc-lib-model { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); white-space: nowrap; }
-.mmc-lib-model .mmc-lib-input { width: auto; max-width: 240px; min-height: calc(30px * var(--mmc-type)); padding: 3px 8px; font-size: calc(12px * var(--mmc-type)); }
-.mmc-lib-open .mmc-close { margin-left: 0; }
-
-/* ---- the rail ---- */
-.mmc-lib-rail { flex-direction: column; gap: 2px; padding: 20px 12px; border-right: 1px solid var(--mmc-line); overflow-y: auto; }
-.mmc-lib-rail > .mmc-lib-eyebrow { padding: 0 10px 10px; }
-.mmc-lib-cats { display: flex; flex-direction: column; gap: 2px; }
-.mmc-lib-cat {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: calc(40px * var(--mmc-type)); padding: 0 10px;
-  border: 0; border-radius: calc(7px * var(--mmc-round)); background: none; color: var(--mmc-text); text-align: left;
-  font-size: calc(13px * var(--mmc-type)); font-family: inherit; cursor: pointer;
+/* ---- the preview settings, over the panel's side of the cards ---- */
+.mmc-lib-prefs {
+  position: absolute; z-index: 5; top: 10px; right: 16px; width: calc(310px * var(--mmc-type)); max-width: calc(100% - 32px); max-height: calc(100% - 24px);
+  box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto;
+  border: 1px solid var(--mmc-line-2); border-radius: calc(14px * var(--mmc-round)); background: var(--mmc-surface); box-shadow: 0 20px 50px var(--mmc-shadow);
 }
-.mmc-lib-cat:hover { background: var(--mmc-surface); }
-.mmc-lib-cat[aria-selected="true"] { color: var(--mmc-strong); background: var(--mmc-surface-2); }
-.mmc-lib-cat-name { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
-.mmc-lib-count { color: var(--mmc-dim); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: calc(11px * var(--mmc-type)); }
-.mmc-lib-newcat {
-  flex: none; margin: 6px 10px 0; height: calc(36px * var(--mmc-type)); border: 1px dashed var(--mmc-line-3); border-radius: calc(7px * var(--mmc-round));
-  background: none; color: var(--mmc-text); font-family: inherit; font-size: calc(12px * var(--mmc-type)); cursor: pointer;
-}
-.mmc-lib-newcat:hover:not(:disabled) { background: var(--mmc-surface); }
-.mmc-lib-newcat:disabled { opacity: .5; cursor: default; }
-.mmc-lib-rule { flex: none; height: 1px; margin: 14px 10px; background: var(--mmc-line); }
-.mmc-lib-origins { display: flex; flex-direction: column; gap: 8px; padding: 0 10px; }
-.mmc-lib-origin { display: flex; align-items: center; gap: 8px; font-size: calc(13px * var(--mmc-type)); }
-.mmc-lib-railfield { padding: 0 10px; }
-.mmc-lib-cat:focus-visible, .mmc-lib-newcat:focus-visible, .mmc-lib-btn:focus-visible, .mmc-lib-attach:focus-visible, .mmc-lib-ref:focus-visible,
-.mmc-lib-plate:focus-visible, .mmc-lib-words:focus-visible, .mmc-lib-crumb:focus-visible, .mmc-lib-seg > button:focus-visible,
+.mmc-lib-prefs .mmc-lib-input { background: var(--mmc-surface-2); }
+.mmc-lib-btn:focus-visible, .mmc-lib-attach:focus-visible, .mmc-lib-words:focus-visible, .mmc-lib-crumb:focus-visible, .mmc-lib-seg > button:focus-visible,
 .mmc-lib-worn-name:focus-visible, .mmc-lib-worn-x:focus-visible, .mmc-lib-pin:focus-visible { outline: 2px solid var(--mmc-accent); outline-offset: -2px; }
 
 /* Who made it. */
@@ -67,11 +31,6 @@ export const css = `
 .mmc-lib-mark[data-origin="user"] { background: var(--mmc-accent); }
 .mmc-lib-mark[data-origin="stagehand"] { background: var(--mmc-tag-4); }
 
-/* ---- the bar ---- */
-.mmc-lib-hint { margin-right: auto; color: var(--mmc-dim); font-size: calc(13px * var(--mmc-type)); }
-.mmc-lib-edit { display: flex; padding: 5px; margin-left: -6px; border: 0; border-radius: calc(6px * var(--mmc-round)); background: none; color: var(--mmc-dim); cursor: pointer; }
-.mmc-lib-edit:hover { color: var(--mmc-strong); background: var(--mmc-surface-2); }
-.mmc-lib-open .mmc-search { flex: 0 1 230px; height: calc(36px * var(--mmc-type)); border-radius: calc(8px * var(--mmc-round)); font-size: calc(13px * var(--mmc-type)); }
 .mmc-lib-seg { display: flex; align-self: flex-start; padding: 3px; border: 1px solid var(--mmc-line); border-radius: calc(8px * var(--mmc-round)); background: var(--mmc-surface); }
 .mmc-lib-seg > button {
   height: calc(28px * var(--mmc-type)); padding: 0 10px; border: 0; border-radius: calc(6px * var(--mmc-round)); background: none;
@@ -90,27 +49,29 @@ export const css = `
 .mmc-lib-btn.danger { color: var(--mmc-warn); border-color: color-mix(in srgb, var(--mmc-warn) 45%, transparent); }
 .mmc-lib-btn.danger.armed { color: var(--mmc-strong); background: var(--mmc-bad-solid); border-color: transparent; }
 
-/* The tags wrap here, where there is a whole column for them. */
-.mmc-lib-open .mmc-preset-shelf-strip { flex-wrap: wrap; gap: 6px; padding: 0; overflow: visible; }
-.mmc-lib-open .mmc-shelf { background: none; border-color: var(--mmc-line-2); color: var(--mmc-text); }
-.mmc-lib-open .mmc-shelf:hover { background: var(--mmc-surface-2); }
-.mmc-lib-open .mmc-shelf[aria-pressed="true"], .mmc-lib-attach[aria-pressed="true"], .mmc-lib-btn[aria-pressed="true"], .mmc-lib-pin[aria-pressed="true"] {
+.mmc-lib-attach[aria-pressed="true"], .mmc-lib-btn[aria-pressed="true"], .mmc-lib-pin[aria-pressed="true"] {
   color: var(--mmc-accent); background: color-mix(in srgb, var(--mmc-accent) 13%, transparent); border-color: var(--mmc-accent);
 }
-.mmc-lib-missing { margin-left: auto; display: flex; align-items: center; gap: 6px; height: calc(30px * var(--mmc-type)); padding: 0 6px; border: 0; background: none;
-  color: var(--mmc-dim); font-family: inherit; font-size: calc(12px * var(--mmc-type)); cursor: pointer; }
-.mmc-lib-missing:hover { color: var(--mmc-strong); }
 
 /* ---- the cards ---- */
+/* On the shot, or the way there. Waits for the pointer until it is on. */
+.mmc-lib-quick {
+  position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
+  border: 0; border-radius: 50%; background: var(--mmc-scrim-3); color: var(--mmc-strong); cursor: pointer; opacity: 0;
+}
+.mmc-preset-holder:hover > .mmc-lib-quick, .mmc-preset-holder:focus-within > .mmc-lib-quick, .mmc-lib-quick[aria-pressed="true"] { opacity: 1; }
+.mmc-lib-quick:hover { background: var(--mmc-surface-3); }
+.mmc-lib-quick[aria-pressed="true"] { background: var(--mmc-accent); color: var(--mmc-on-accent); }
+.mmc-lib-quick:focus-visible { outline: 2px solid var(--mmc-accent); outline-offset: 2px; }
+.mmc-lib-item > .mmc-preset-star { right: auto; left: 8px; }
+.mmc-lib-item .mmc-lib-hero { height: 100%; }
+.mmc-lib-item .mmc-lib-hero > img { object-fit: contain; }
+/* A persona's: words in a frame, for want of a picture. */
 .mmc-lib-card {
   position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden;
   border: 1px solid var(--mmc-line); border-radius: calc(10px * var(--mmc-round)); background: var(--mmc-surface);
 }
 .mmc-lib-card:hover { border-color: var(--mmc-line-2); }
-.mmc-lib-card:has(> .mmc-lib-plate[aria-selected="true"]) { border-color: var(--mmc-line-3); background: var(--mmc-surface-2); }
-.mmc-lib-plate { position: relative; display: block; height: 170px; padding: 0; border: 0; background: none; cursor: pointer; }
-.mmc-lib-plate > .mmc-lib-mark { position: absolute; top: 10px; right: 10px; width: 10px; height: 10px; box-shadow: 0 0 0 2px var(--mmc-scrim); }
-.mmc-lib-plate .mmc-lib-hero { height: 100%; }
 .mmc-lib-hero { position: relative; width: 100%; overflow: hidden; background: var(--mmc-float); display: flex; align-items: center; justify-content: center; }
 .mmc-lib-hero > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 /* Drawn on white, so shown whole on white: filling the plate would cut off an
@@ -132,10 +93,6 @@ export const css = `
 }
 @keyframes mmc-lib-turn { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .mmc-lib-hero[data-empty] > .mmc-lib-state[data-state="rendering"]::before { animation: none; } }
-/* The star waits for the pointer, unless it is lit. */
-.mmc-lib-card > .mmc-preset-star { right: auto; left: 8px; background: var(--mmc-scrim-3); color: var(--mmc-text); opacity: 0; }
-.mmc-lib-card:hover > .mmc-preset-star, .mmc-lib-card > .mmc-preset-star:focus-visible, .mmc-lib-card > .mmc-preset-star[aria-pressed="true"] { opacity: 1; }
-.mmc-lib-card > .mmc-preset-star[aria-pressed="true"] { color: var(--mmc-accent); }
 .mmc-lib-words {
   flex: 1; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 0; background: none;
   color: var(--mmc-text); font-family: inherit; text-align: left; cursor: pointer;
@@ -150,36 +107,31 @@ export const css = `
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden;
 }
 .mmc-lib-acts-row { display: flex; gap: 6px; padding: 0 12px 12px; }
-.mmc-lib-attach, .mmc-lib-ref {
-  height: calc(30px * var(--mmc-type)); border-radius: calc(6px * var(--mmc-round)); font-family: inherit; font-size: calc(12px * var(--mmc-type)); white-space: nowrap; cursor: pointer;
+.mmc-lib-attach {
+  flex: 1; height: calc(30px * var(--mmc-type)); border: 1px solid transparent; border-radius: calc(6px * var(--mmc-round)); background: var(--mmc-ink);
+  color: var(--mmc-on-ink); font-family: inherit; font-size: calc(12px * var(--mmc-type)); font-weight: 500; white-space: nowrap; cursor: pointer;
 }
-.mmc-lib-attach { flex: 1; border: 1px solid transparent; background: var(--mmc-ink); color: var(--mmc-on-ink); font-weight: 500; }
-.mmc-lib-ref { padding: 0 10px; border: 1px solid var(--mmc-line-2); background: none; color: var(--mmc-text); }
-.mmc-lib-ref:hover:not(:disabled) { background: var(--mmc-surface-3); }
-.mmc-lib-ref:disabled { opacity: .45; cursor: default; }
 
-/* ---- the shot ---- */
-.mmc-lib-open .mmc-preset-insp > .mmc-lib-eyebrow:not(:first-child) { margin-top: 6px; }
+/* ---- the panel ---- */
+.mmc-lib-of { margin: 3px 0 0; color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); }
+.mmc-lib-says { margin: 0; font-size: calc(13px * var(--mmc-type)); line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; user-select: text; }
+.mmc-lib-ref:disabled { opacity: .45; cursor: default; }
 .mmc-lib-shot { display: flex; flex-direction: column; gap: 2px; font-size: calc(13px * var(--mmc-type)); }
 .mmc-lib-shot > b { font-weight: 500; color: var(--mmc-strong); }
-.mmc-lib-shot > b::first-letter { text-transform: uppercase; }
 .mmc-lib-shot > span { color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); }
-.mmc-lib-worn { display: flex; flex-direction: column; gap: 8px; }
-.mmc-lib-worn-row {
-  display: flex; align-items: center; gap: 10px; padding: 4px 4px 4px 10px; border: 1px solid var(--mmc-line-2);
-  border-radius: calc(8px * var(--mmc-round)); background: var(--mmc-surface);
+.mmc-lib-worn { display: flex; flex-direction: column; gap: 6px; padding-top: 14px; border-top: 1px solid var(--mmc-line); }
+.mmc-lib-worn:first-child { padding-top: 0; border-top: 0; }
+.mmc-lib-over { color: var(--mmc-dim); font-size: calc(12px * var(--mmc-type)); }
+.mmc-lib-worn-row { display: flex; align-items: center; gap: 10px; }
+.mmc-lib-worn-row > img, .mmc-lib-worn-row > i {
+  width: 34px; height: 34px; flex: none; display: grid; place-items: center; object-fit: cover; border-radius: calc(8px * var(--mmc-round));
+  background: var(--mmc-surface-2); color: var(--mmc-dim);
 }
-.mmc-lib-worn-kind { width: 70px; flex: none; color: var(--mmc-dim); font-size: calc(10px * var(--mmc-type)); letter-spacing: .06em; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; }
 .mmc-lib-worn-name { flex: 1; min-width: 0; padding: 4px 0; border: 0; background: none; color: var(--mmc-text); font-family: inherit; font-size: calc(12.5px * var(--mmc-type)); line-height: 1.35; text-align: left; cursor: pointer; }
 .mmc-lib-worn-name:hover { color: var(--mmc-strong); }
 .mmc-lib-worn-x { width: 28px; height: 28px; flex: none; border: 0; border-radius: calc(6px * var(--mmc-round)); background: none; color: var(--mmc-dim); font-size: calc(16px * var(--mmc-type)); cursor: pointer; }
 .mmc-lib-worn-x:hover { color: var(--mmc-strong); background: var(--mmc-surface-3); }
-.mmc-lib-said {
-  padding: 12px; border: 1px solid var(--mmc-line); border-radius: calc(8px * var(--mmc-round)); background: var(--mmc-surface);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: calc(11.5px * var(--mmc-type)); line-height: 1.55;
-  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
-}
-.mmc-lib-open .mmc-preset-insp-hint { margin: 0; }
+.mmc-preset-win .mmc-preset-insp-hint { margin: 0; }
 
 /* ---- an entry's page ---- */
 .mmc-lib-page { flex-direction: column; gap: 24px; padding: 24px 28px 28px; overflow-y: auto; }
@@ -234,31 +186,9 @@ export const css = `
 .mmc-lib-page textarea.mmc-lib-input { padding: 12px; line-height: 1.6; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .mmc-lib-settings { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--mmc-line); display: flex; flex-direction: column; gap: 12px; }
 
-/* Narrower, the shot goes under the cards, and the rail lies down over them. */
 @media (max-width: 1080px) {
-  .mmc-lib-open .mmc-preset-frame { grid-template: auto auto auto minmax(0, 1fr) auto / 176px minmax(0, 1fr); }
-  .mmc-lib-open .mmc-preset-insp { grid-area: 5 / 2; max-height: 34vh; border-left: 0; border-top: 1px solid var(--mmc-line); }
   .mmc-lib-page-body { flex-direction: column; align-items: stretch; }
   .mmc-lib-page-left { flex: none; }
-}
-@media (max-width: 700px) {
-  .mmc-lib-open .mmc-preset-frame { grid-template: auto auto auto auto minmax(0, 1fr) auto / minmax(0, 1fr); }
-  .mmc-lib-open .mmc-lib-rail { grid-area: 1 / 1; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--mmc-line); }
-  .mmc-lib-rail > :not(.mmc-lib-cats) { display: none; }
-  .mmc-lib-cats { flex-direction: row; overflow-x: auto; }
-  .mmc-lib-cat { flex: none; }
-  .mmc-lib-cat-name { white-space: nowrap; }
-  .mmc-lib-open .mmc-modal-head { gap: 14px; padding: 16px 16px 12px; }
-  .mmc-lib-open .mmc-tab { white-space: nowrap; font-size: calc(15px * var(--mmc-type)); }
-  .mmc-lib-open .mmc-close { flex: none; }
-  .mmc-lib-model > span { display: none; }
-  .mmc-lib-model, .mmc-lib-model .mmc-lib-input { min-width: 0; }
-  .mmc-lib-open .mmc-modal-bar { grid-area: 2 / 1; }
-  .mmc-lib-open .mmc-shelves { grid-area: 3 / 1; }
-  .mmc-lib-open .mmc-preset-problem { grid-area: 4 / 1; }
-  .mmc-lib-open .mmc-preset-grid, .mmc-lib-editing .mmc-lib-page { grid-area: 5 / 1; }
-  .mmc-lib-open .mmc-preset-insp { grid-area: 6 / 1; max-height: 20vh; }
-  .mmc-lib-open .mmc-preset-shelf-strip { flex-wrap: nowrap; overflow-x: auto; }
 }
 
 /* An entry's words in a prompt (PromptBox.pill). Neutral where a citation is

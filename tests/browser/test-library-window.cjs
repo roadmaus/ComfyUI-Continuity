@@ -1,5 +1,5 @@
-// Browser checks for the Library tab of the preset window: the category rail,
-// the cards, what is on the shot, and an entry's own page. presetlib.js is
+// Browser checks for the Library tab of the preset window: the categories,
+// the tags, the cards, what is on the shot, and an entry's own page. presetlib.js is
 // loaded from this checkout into a headless page with ComfyUI's api and app
 // stubbed; the library route is a small library kept in the page.
 const assert = require('node:assert/strict');
@@ -38,6 +38,7 @@ export const api = {
     if (url.startsWith('/continuity/families')) return ok(${JSON.stringify(families)});
     if (url === '/continuity/library/families') return ok({ families: globalThis.models, quickest: 'ideogram46' });
     if (url === '/continuity/library') return ok(held);
+    if (url === '/continuity/stagehand/personas') return ok({ attached: null, personas: [{ id: 'vera', name: 'Vera', role: 'Documentary photographer', card: 'Waits.', kit: ['35mm', 'Tri-X'], judges: '', judging: true, origin: 'builtin' }] });
     if (url.startsWith('/continuity/library/')) {
       const door = url.slice('/continuity/library/'.length), body = JSON.parse(options.body);
       writes.push([door, body]);
@@ -69,7 +70,8 @@ async function check(name, fn) { await fn(); results.push(name); }
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   let page;
-  async function open({ prompt = '', category = 'clothing', scope = 'piece', entry = null, node = true, width = 1440, arch = null } = {}) {
+  async function open({ prompt = '', category = 'clothing', scope = 'piece', entry = null, node = true, width = 1440, arch = null, keep = false } = {}) {
+    if (keep) category = null;
     await page?.close();
     page = await context.newPage();
     await page.setViewportSize({ width, height: 900 });
@@ -110,55 +112,103 @@ async function check(name, fn) { await fn(); results.push(name); }
   const shot = async (name) => { if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `${name}.png`) }); };
 const said = () => page.evaluate(() => globalThis.shot.prompt);
   const worn = () => page.evaluate(() => [...document.querySelectorAll('.mmc-lib-worn-name')].map((row) => row.textContent));
-  const card = (title) => page.locator('.mmc-lib-card', { hasText: title }).first();
+  const card = (title) => page.locator('.mmc-lib-item', { hasText: title }).first();
+  const pick = (title) => card(title).locator('.mmc-preset-card').click();
+  const quick = (title) => card(title).locator('.mmc-lib-quick');
+  const door = (name) => page.locator(`.mmc-preset-insp [data-act=${name}]`);
+  const row = (name) => page.locator('.mmc-gal-folder', { has: page.locator('.mmc-gal-folder-name', { hasText: new RegExp(`^${name}$`) }) }).first();
+  const lit = () => page.evaluate(() => document.querySelector('.mmc-preset-card[aria-selected=true] .mmc-preset-name')?.textContent ?? null);
+  const names = () => page.locator('.mmc-lib-item .mmc-preset-name').allTextContents();
+  const openPage = async (title) => { await pick(title); await door('open').click(); };
   const act = (name) => page.locator(`.mmc-lib-page [data-act=${name}]`);
   const writes = (door) => page.evaluate((door) => globalThis.writes.filter(([name]) => name === door).map(([, body]) => body), door);
   const settle = () => page.waitForTimeout(150);
 
-  await check('the rail lists every category with how many it holds', async () => {
-    await open();
-    const rail = await page.evaluate(() => [...document.querySelectorAll('.mmc-lib-cat')].map((row) => [row.querySelector('.mmc-lib-cat-name').textContent, Number(row.querySelector('.mmc-lib-count').textContent)]));
-    assert.deepEqual(rail.map(([name]) => name), ['Clothing', 'Pose', 'Expression', 'Camera', 'Lighting', 'Location', 'Style', 'Vehicles', 'Personas']);
-    assert.equal(rail[0][1], 6);
-    assert.ok(rail[6][1] > 900, String(rail[6]));
+  await check('the sidebar lists every category with how many it holds', async () => {
+    await open({ category: 'clothing' });
+    const rows = await page.evaluate(() => [...document.querySelectorAll('.mmc-gal-folder')].map((row) => [row.querySelector('.mmc-gal-folder-name').textContent, Number(row.querySelector('.mmc-gal-folder-n').textContent)]));
+    const named = rows.map(([name]) => name), at = Object.fromEntries(rows.reverse());
+    assert.deepEqual(named.slice(0, 5), ['All', 'Starred', 'Yours', 'By Stagehand', 'Built-in']);
+    for (const name of ['Clothing', 'Pose', 'Expression', 'Camera', 'Lighting', 'Location', 'Style', 'Vehicles', 'New category', 'Personas']) assert.ok(named.includes(name), name);
+    assert.equal(at.Clothing, 6);
+    assert.ok(at.Style > 900, String(at.Style));
     await shot('clothing');
   });
-  await check('rail, cards and shot stand side by side', async () => {
+  await check('sidebar, cards and panel stand side by side', async () => {
     const box = (name) => page.locator(name).boundingBox();
-    const [rail, grid, side] = [await box('.mmc-lib-rail'), await box('.mmc-preset-grid'), await box('.mmc-preset-insp')];
-    assert.ok(rail.x + rail.width <= grid.x && grid.x + grid.width <= side.x, JSON.stringify([rail, grid, side]));
-    assert.ok(Math.abs(rail.y - side.y) < 2);
+    const [side, grid, panel] = [await box('.mmc-gal-side'), await box('.mmc-preset-grid'), await box('.mmc-preset-insp')];
+    assert.ok(side.x + side.width <= grid.x + 1 && grid.x + grid.width <= panel.x + 1, JSON.stringify([side, grid, panel]));
+    assert.ok(Math.abs(side.y - panel.y) < 2);
   });
-  await check('Attach puts an entry on, lights the card and lists it, and takes it off again', async () => {
-    const attach = card('Utility jacket with cargo').locator('.mmc-lib-attach');
-    await attach.click();
+  await check('a press on a card only shows it', async () => {
+    await pick('Denim jacket');
+    assert.equal(await said(), '');
+    assert.equal(await lit(), await card('Denim jacket').locator('.mmc-preset-name').textContent());
+    assert.match(await page.locator('.mmc-preset-insp-title').textContent(), /Denim jacket/);
+  });
+  await check('the + puts an entry on, lights the card and lists it, and takes it off again', async () => {
+    await card('Utility jacket with cargo').hover();
+    await quick('Utility jacket with cargo').click();
     assert.match(await said(), /^Clothing: A heavy olive canvas utility jacket/);
     assert.deepEqual(await worn(), ['Utility jacket with cargo trousers']);
-    assert.equal(await attach.getAttribute('aria-pressed'), 'true');
+    assert.equal(await quick('Utility jacket with cargo').getAttribute('aria-pressed'), 'true');
     await shot('attached');
-    await attach.click();
+    await quick('Utility jacket with cargo').click();
     assert.equal(await said(), '');
-    assert.equal(await attach.textContent(), 'Attach');
   });
-  await check('the picture does what Attach does, and × takes it off', async () => {
-    await card('Denim jacket').locator('.mmc-lib-plate').click();
+  await check('a double press and the button of the panel do the same, and × takes it off', async () => {
+    await card('Denim jacket').locator('.mmc-preset-card').dblclick();
     assert.equal((await worn()).length, 1);
     await page.locator('.mmc-lib-worn-x').click();
     assert.equal(await said(), '');
-    assert.equal(await card('Denim jacket').locator('.mmc-lib-attach').getAttribute('aria-pressed'), 'false');
+    await door('attach').click();
+    assert.equal((await worn()).length, 1);
+    await door('attach').click();
+    assert.equal(await said(), '');
+    assert.equal(await quick('Denim jacket').getAttribute('aria-pressed'), 'false');
   });
-  await check('As ref is on things, needs a preview, and is not on poses or a single shot', async () => {
-    assert.equal(await card('Utility jacket with cargo').locator('.mmc-lib-ref').isEnabled(), true);
-    assert.equal(await card('Yellow raincoat').locator('.mmc-lib-ref').isEnabled(), false);
-    await page.locator('[data-category=pose]').click();
+  await check('the tags are one line, and one of them narrows the cards', async () => {
+    const all = await names();
+    const strip = await page.locator('.mmc-shelf-strip').boundingBox();
+    assert.ok(strip.height < 45, String(strip.height));
+    await page.locator('.mmc-shelf', { hasText: 'workwear' }).click();
+    const left = await names();
+    assert.ok(left.length && left.length < all.length, `${left.length} of ${all.length}`);
+    await shot('tag');
+    await page.locator('.mmc-shelf[aria-pressed=true]').click();
+    assert.equal((await names()).length, all.length);
+  });
+  await check('As reference is on things, needs a preview, and is not on poses or a single shot', async () => {
+    await pick('Utility jacket with cargo');
+    assert.equal(await page.locator('.mmc-lib-ref').isEnabled(), true);
+    await pick('Yellow raincoat');
+    assert.equal(await page.locator('.mmc-lib-ref').isEnabled(), false);
+    await row('Pose').click(); await settle();
     assert.equal(await page.locator('.mmc-lib-ref').count(), 0);
     await shot('pose');
-    await open({ scope: 'shot' });
+    await open({ scope: 'shot', category: 'clothing' });
+    await pick('Utility jacket with cargo');
     assert.equal(await page.locator('.mmc-lib-ref').count(), 0);
   });
-  await check('the words of a card open its page, without attaching it', async () => {
-    await open();
-    await card('Utility jacket with cargo').locator('.mmc-lib-words').click();
+  await check('it reopens on the category, the card and the place it was left on', async () => {
+    await row('Style').click(); await settle();
+    for (let n = 0; n < 6; n++) { await page.locator('.mmc-preset-grid').hover(); await page.mouse.wheel(0, 1500); await page.waitForTimeout(150); }
+    const seen = () => page.evaluate(() => { const grid = document.querySelector('.mmc-preset-grid'), top = grid.getBoundingClientRect().top;
+      return [...grid.querySelectorAll('.mmc-lib-item')].find((one) => one.getBoundingClientRect().bottom > top + 20)?.dataset.entry; });
+    const at = await page.evaluate(() => { const grid = document.querySelector('.mmc-preset-grid'), box = grid.getBoundingClientRect();
+      const one = [...grid.querySelectorAll('.mmc-lib-item')].find((card) => card.getBoundingClientRect().top > box.top + 80); one.querySelector('.mmc-preset-card').click(); return one.dataset.entry; });
+    const first = await seen();
+    await page.locator('.mmc-close').click();
+    await open({ keep: true });
+    assert.equal(await page.locator('.mmc-gal-folder[aria-pressed=true] .mmc-gal-folder-name').textContent(), 'Style');
+    assert.equal(await page.evaluate(() => document.querySelector('.mmc-preset-card[aria-selected=true]')?.parentElement.dataset.entry), at);
+    const near = await page.evaluate(([a, b]) => { const all = [...document.querySelectorAll('.mmc-lib-item')].map((one) => one.dataset.entry); return Math.abs(all.indexOf(a) - all.indexOf(b)); }, [first, await seen()]);
+    assert.ok(near <= 6, `${near} cards off`);
+    await shot('reopened');
+  });
+  await check('Open shows the page of an entry, without attaching it', async () => {
+    await open({ category: 'clothing' });
+    await openPage('Utility jacket with cargo');
     assert.equal(await said(), '');
     assert.equal(await page.locator('.mmc-preset-grid').isVisible(), false);
     assert.equal(await page.locator('.mmc-lib-page .mmc-lib-title').textContent(), 'Utility jacket with cargo trousers');
@@ -173,7 +223,7 @@ const said = () => page.evaluate(() => globalThis.shot.prompt);
     assert.equal(await card('Foundry kit').count(), 1);
   });
   await check('what the server refuses is said, and the page stays', async () => {
-    await card('Foundry kit').locator('.mmc-lib-words').click();
+    await openPage('Foundry kit');
     await page.locator('[data-field=title]').fill('');
     await act('save').click();
     await settle();
@@ -205,7 +255,7 @@ const said = () => page.evaluate(() => globalThis.shot.prompt);
     assert.equal(await card('Foundry kit').count(), 0);
   });
   await check('an entry that ships is read, not edited, and its copy opens', async () => {
-    await card('Denim jacket').locator('.mmc-lib-words').click();
+    await openPage('Denim jacket');
     assert.equal(await page.locator('.mmc-lib-page [data-field]').count(), 0);
     assert.equal(await act('save').count(), 0);
     await act('duplicate').click();
@@ -226,62 +276,93 @@ const said = () => page.evaluate(() => globalThis.shot.prompt);
   });
   await check('a style of the atlas attaches in place, one at a time, and is listed', async () => {
     await open({ category: 'style' });
-    const cards = page.locator('.mmc-lib-card');
-    await cards.nth(1).locator('.mmc-lib-attach').click();
+    const cards = page.locator('.mmc-lib-item');
+    await cards.nth(1).hover(); await cards.nth(1).locator('.mmc-lib-quick').click();
     assert.equal((await worn()).length, 1);
-    await cards.nth(4).locator('.mmc-lib-attach').click();
+    await cards.nth(4).hover(); await cards.nth(4).locator('.mmc-lib-quick').click();
     assert.equal((await worn()).length, 1);
-    assert.equal(await page.locator('.mmc-lib-attach[aria-pressed=true]').count(), 1);
+    assert.equal(await page.locator('.mmc-lib-quick[aria-pressed=true]').count(), 1);
     await shot('style');
-    await cards.nth(1).locator('.mmc-lib-words').click();
+    await cards.nth(1).locator('.mmc-preset-card').click();
     await settle();
-    assert.equal(await page.locator('.mmc-style-cast').isVisible(), true);
+    assert.equal(await page.locator('.mmc-lib-ref').isVisible(), true);
     await shot('look');
-    await page.locator('.mmc-preset-insp [data-act=back]').click();
     assert.equal((await worn()).length, 1);
   });
   await check('a new category is made beside the cards', async () => {
-    await page.locator('.mmc-lib-newcat').click();
+    await row('New category').click();
     assert.equal(await page.locator('.mmc-preset-insp [data-field=label]').isVisible(), true);
     await shot('category');
+  });
+  await check('All shows every category under its name', async () => {
+    await open({ category: 'clothing' });
+    await row('All').click(); await settle();
+    const groups = await page.locator('.mmc-preset-group').allTextContents();
+    assert.deepEqual(groups.slice(0, 3), ['Clothing', 'Pose', 'Expression']);
+    await shot('all');
+  });
+  await check('Personas stand where the cards are, and leaving them brings the cards back', async () => {
+    await row('Personas').click(); await settle();
+    assert.equal(await page.locator('.mmc-per-card').count(), 1);
+    assert.equal(await page.locator('.mmc-lib-item').count(), 0);
+    await shot('personas');
+    await row('Clothing').click(); await settle();
+    assert.equal((await names()).length, 6);
+  });
+  await check('a look is picked for a restyle, against the frame', async () => {
+    await open({ keep: true });
+    await page.locator('.mmc-close').click();
+    await page.evaluate(async () => {
+      const { openPresetLibrary } = await import('/ext/web/creator/presetlib.js');
+      openPresetLibrary({ restyle: { frame: '', family: 'h3', file: 'style.safetensors', onRestyle: (got) => { globalThis.restyled = got.row.name; } } });
+    });
+    await page.waitForTimeout(700);
+    assert.equal(await page.locator('.mmc-lib-quick').count(), 0);
+    const looks = page.locator('.mmc-preset-holder .mmc-preset-card');
+    assert.ok(await looks.count() > 20);
+    assert.equal(await row('3D / CG & Game Renders').count(), 1);
+    await looks.nth(2).click(); await settle();
+    await shot('restyle');
+    await page.locator('.mmc-preset-insp .mmc-preset-apply').click();
+    assert.ok(await page.evaluate(() => globalThis.restyled));
   });
   await check('opened on an entry with no node behind it, as Stagehand does', async () => {
     await open({ entry: 'my.utility', node: false });
     assert.equal(await page.locator('.mmc-lib-page .mmc-lib-title').textContent(), 'Utility jacket with cargo trousers');
     assert.equal(await act('attach').count(), 0);
     await act('back').click();
-    assert.equal(await page.locator('.mmc-lib-attach').count(), 0);
+    assert.equal(await page.locator('.mmc-lib-quick').count(), 0);
   });
-  const picker = () => page.evaluate(() => { const box = document.querySelector('.mmc-lib-model select');
+  const prefs = () => page.locator('[data-act=prefs]').click();
+  const picker = () => page.evaluate(() => { const box = document.querySelector('.mmc-lib-prefs [data-field=family]');
     return { shown: box.selectedOptions[0].textContent, all: [...box.options].map((one) => `${one.textContent}${one.disabled ? ' (off)' : ''}`) }; });
   await check("the preview model is the pre-stage's, by name, with every other one to pick", async () => {
-    await open({ arch: 'krea2' });
+    await open({ arch: 'krea2', category: 'clothing' }); await prefs();
     assert.deepEqual(await picker(), { shown: 'Krea 2 · as on the pre-stage', all: ['Krea 2 · as on the pre-stage', 'Ideogram 4.6', 'MOSS · not set up (off)'] });
-    await page.locator('.mmc-lib-missing').click();
+    await page.locator('.mmc-lib-prefs [data-act=missing]').click();
     await settle();
     assert.equal((await writes('render')).at(-1).now, 'krea2');
   });
   await check('one that is picked stays, and the pre-stage can be gone back to', async () => {
-    await page.locator('.mmc-lib-model select').selectOption('ideogram46');
+    await page.locator('.mmc-lib-prefs [data-field=family]').selectOption('ideogram46');
     await settle();
     assert.deepEqual((await writes('settings')).at(-1), { family: 'ideogram46' });
-    await page.locator('[data-category=pose]').click();
+    await row('Pose').click(); await prefs();
     assert.equal((await picker()).shown, 'Ideogram 4.6');
     await shot('model');
-    await page.locator('.mmc-lib-model select').selectOption('');
+    await page.locator('.mmc-lib-prefs [data-field=family]').selectOption('');
     await settle();
     assert.deepEqual((await writes('settings')).at(-1), { family: '' });
   });
   await check('without a usable pre-stage it is the quickest', async () => {
-    await open({ arch: 'moss' });
+    await open({ arch: 'moss' }); await prefs();
     assert.equal((await picker()).shown, 'Ideogram 4.6 · the quickest here');
-    await open();
+    await open(); await prefs();
     assert.equal((await picker()).shown, 'Ideogram 4.6 · the quickest here');
   });
   await check('the other tabs have their search in the head, and the cards under it', async () => {
     await page.locator('.mmc-tab', { hasText: 'Piece' }).click();
-    assert.equal(await page.locator('.mmc-lib-rail').isVisible(), false);
-    assert.equal(await page.locator('.mmc-lib-model').isVisible(), false);
+    assert.equal(await page.locator('.mmc-lib-prefs').isVisible(), false);
     const [bar, split] = [await page.locator('.mmc-modal-bar').boundingBox(), await page.locator('.mmc-preset-split').boundingBox()];
     assert.ok(bar.x > 300 && split.y >= bar.y + bar.height, JSON.stringify([bar, split]));
     await shot('piece');

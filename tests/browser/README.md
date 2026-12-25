@@ -55,9 +55,13 @@ scripts do not launch ComfyUI, touch a user browser profile, or modify project d
   behind a stubbed route that answers, refuses or never answers. Inserting,
   opening, dragging, swapping, copying and deleting a pill. Set `SHOTS` to a
   folder to keep screenshots.
+- **Preset window:** its other tabs, over a small index kept in the page. The
+  sidebar, the shape of the cards, filing a preset, reopening where it was left,
+  the cast and its saved references, and a narrow window.
 - **Library window:** the real preset window on its Library tab, over a small
-  library kept in the page. The rail and its counts, attaching and taking off,
-  an entry's page (saving, a refusal, tags, deleting, duplicating, a draft), the
+  library kept in the page. The categories and their counts, picking a card,
+  putting it on and taking it off, the tags, reopening where it was left,
+  personas, picking a look for a restyle, an entry's page (saving, a refusal, tags, deleting, duplicating, a draft), the
   atlas's cards, the window opened with no node behind it, the other tabs, and
   narrow windows. Set `SHOTS` to a folder to keep screenshots.
 - **Dataset bench:** the real bench over the real store (`creator/dataset.py` in a

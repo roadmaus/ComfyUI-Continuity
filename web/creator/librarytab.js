@@ -1,43 +1,47 @@
-// The Library tab of the preset window: a rail of categories, the cards of one
-// of them, what is on the shot, and an entry's own page.
+// The Library tab of the preset window: phrases for a prompt, each with a
+// picture, in categories. This class says what the window's own parts show while
+// the tab is up: the rows down the left, the line of tags, the cards, the panel
+// on the right, and an entry's own page over all of it.
 //
-// `PresetLibrary` (`presetlib.js`) owns the window and the elements; while this
-// tab is up the window is laid out as rail, cards and shot (`.mmc-lib-open`),
-// and this class fills the rail, the bar, the right-hand side and every card.
-// The rows of Style are still the window's: the atlas is nine hundred looks
-// with media shelves, batches and frames to cast, and an atlas look opens in
-// the window's own inspector. Its cards are drawn here, like all the others.
+// `PresetLibrary` (`presetlib.js`) owns the window, pages the cards and
+// remembers the place. Style is one category among the others here, though its
+// rows come from somewhere else: the atlas is nine hundred looks the window
+// reads, and `asItem` gives them an entry's shape.
 //
-// **Attach puts an entry on the shot, and pressed again takes it off.** So does
-// its picture. The window stays open, since an outfit, a light and a place are
-// picked together. The words of a card open the entry. What is on the shot is
-// read off its text (`library.worn`), so the list on the right says what is
-// there however it got there. A change of it lights the cards in place
-// (`syncs`): the grid is never rebuilt for it, which on Style would throw away
-// the scroll.
+// **A press on a card shows it; the + on it puts it on the shot.** So does the
+// panel's button, and a double press. The window stays open, since an outfit, a
+// light and a place are picked together. What is on the shot is read off its
+// text (`library.worn`), so the list in the panel says what is there however it
+// got there. A change of it lights the cards in place (`syncs`): the grid is
+// never rebuilt for it, which on Style would throw away the scroll.
 //
 // An entry of one's own saves itself as it is edited, as a cast member's sheet
 // does; Save waits for that and goes back to the cards. A new one is a draft
 // until it has a title and words, because the server draws a picture of it the
 // moment it exists.
 //
-// **Personas are in the rail too**, under the categories, though one is not an
+// **Personas are in the list too**, under the categories, though one is not an
 // entry: it is somebody Stagehand works as. While Personas is picked,
-// `PersonaShelf` (`personatab.js`) fills the bar, the cards, the right-hand
-// side and the page in this class's place.
+// `PersonaShelf` (`personatab.js`) fills the cards, the panel and the page in
+// this class's place.
 
 import { api } from "../../../scripts/api.js";
 import { el, icon } from "./dom.js";
 import { t } from "./i18n.js";
 import { styleLeadOf } from "./presets.js";
-import { FAMILY_LABEL, PRESTAGE_ARCH_LABEL } from "./state.js";
 import { EVENT, STYLE, familyInUse, loadLibrary, previewFamilies, previewUrl, search, withEntry, without, worn, writeLibrary } from "./library.js";
 import { PERSONA } from "./personas.js";
 import { PersonaShelf } from "./personatab.js";
 
-const ALL = "all", PINNED = "fav";
-/** The most tags the strip offers; the search reads them all. */
-const MOST_TAGS = 16;
+const ALL = "all", PINNED = "fav", MINE = "is:mine", BY_STAGEHAND = "is:stagehand", SHIPPED = "is:shipped";
+/** Rows that are a category (`cat:style/2D Animation` is a folder of one), and
+ *  the one that makes a category instead of going to one. */
+const CATEGORY = "cat:", NEW = "new:category";
+/** The shelves that are about who wrote an entry. */
+const ORIGIN = { [MINE]: "user", [BY_STAGEHAND]: "stagehand", [SHIPPED]: "builtin" };
+const KIND_ICON = { clothing: "bookmark", pose: "grip", expression: "face", camera: "video", lighting: "effect", location: "globe", style: "palette" };
+/** The most tags the line offers; the search reads them all. */
+const MOST_TAGS = 24;
 /** The presets whose picture is of the thing alone, so that it can be handed
  *  to a model as a reference without a stranger in it. */
 const ALONE = { object: "object", clothing: "object", plate: "scene" };
@@ -54,6 +58,8 @@ const ON_WHITE = new Set(["clothing", "figure", "head", "camera", "object"]);
 
 export const ORIGIN_LABEL = { builtin: "Built-in", user: "Mine", stagehand: "Stagehand" };
 
+const ratioOf = (aspect) => { const [w, h] = String(aspect ?? "1:1").split(":").map(Number); return w / h || 1; };
+
 export class LibraryTab {
   /** `handleOf(title)` names the cast member a reference arrives as. */
   constructor(host, { handleOf }) {
@@ -61,8 +67,11 @@ export class LibraryTab {
     this.handleOf = handleOf;
     this.data = null;
     this.failed = "";
-    this.category = STYLE;
+    this.tag = "";           // the one tag the cards are narrowed to
     this.subject = "";
+    this.picked = "";        // the id of the card the panel shows
+    this.asking = false;     // whether the preview settings are open
+    this.on = new Set();     // what is on the shot, as the cards were last lit
     this.opened = null;      // the id of the entry whose page is up
     this.draft = null;       // an entry not saved yet
     this.form = null;        // a category being made, or changed
@@ -71,18 +80,22 @@ export class LibraryTab {
     this.saving = null;      // the last write of an entry, for Save to wait for
     this.page = null;        // the parts of the open page a save changes
     this.syncs = [];         // one per card: light it, or not
-    this.rail = el("nav", { class: "mmc-lib-rail", "aria-label": t("Categories") });
-    this.head = el("label", { class: "mmc-lib-model" });
+    this.prefs = el("div", { class: "mmc-lib-prefs", hidden: true });
     this.sheet = el("section", { class: "mmc-lib-page" });
     this.hear = ({ detail }) => this.heard(detail);
     this.people = new PersonaShelf(this);
   }
 
-  /** Whether Personas is picked in the rail, and `PersonaShelf` draws. */
+  /** The row a category is on. */
+  shelfOf(category) { return category === PERSONA ? PERSONA : CATEGORY + category; }
+  /** The category that is open, or "" on a shelf that goes across them. */
+  get category() {
+    const { scope, shelf } = this.host;
+    if (scope !== STYLE) return "";
+    return shelf === PERSONA ? PERSONA : shelf.startsWith(CATEGORY) ? shelf.slice(CATEGORY.length).split("/")[0] : "";
+  }
   get onPeople() { return this.category === PERSONA; }
 
-  /** Whether this class draws the window just now. */
-  get active() { return this.host.scope === STYLE && this.category !== STYLE; }
   /** Whether an entry's page stands where the cards are. */
   get editing() { return this.host.scope === STYLE && (this.onPeople ? this.people.editing : Boolean(this.draft ?? this.entry(this.opened))); }
 
@@ -96,10 +109,18 @@ export class LibraryTab {
   // ---- coming and going ----------------------------------------------------------
 
   async open() {
-    this.redrawStrips();
-    if (!this.listening) { api.addEventListener(EVENT, this.hear); this.listening = true; }
+    if (!this.listening) {
+      api.addEventListener(EVENT, this.hear);
+      this.host.modal.addEventListener("pointerdown", (event) => {
+        if (!this.asking || this.prefs.contains(event.target) || event.target.closest?.("[data-act=prefs]")) return;
+        this.asking = false;
+        this.renderPrefs();
+      });
+      this.listening = true;
+    }
+    this.arrive();
     if (!this.families) {
-      previewFamilies().then((found) => { this.families = found.families; this.quickest = found.quickest; this.renderHead(); },
+      previewFamilies().then((found) => { this.families = found.families; this.quickest = found.quickest; this.renderPrefs(); },
         (problem) => this.host.say(problem.message));
     }
     await this.load();
@@ -125,11 +146,45 @@ export class LibraryTab {
     if (!quiet) await this.people.load();
     if (this.host.scope !== STYLE) return;
     this.host.ownStyles();
-    if (!quiet) { this.redraw(); return; }
+    if (!quiet) { this.landed(); return; }
     this.redrawStrips();
-    this.host.renderShelves();
     this.host.renderGrid();
-    if (this.editing) this.refreshPage(); else if (!this.form) this.host.renderInspector();
+    if (this.editing) this.refreshPage(); else if (!this.form) this.renderInspector();
+  }
+
+  /** The library or the atlas is in: draw it, and go back to where the shelf
+   *  was left, unless somebody has scrolled since the window opened. */
+  landed() {
+    // Opened on a look by its id, which only the atlas has a row for.
+    const look = this.opened && !this.entry(this.opened) && this.host.styles.some((row) => row.id === this.opened);
+    if (look) { this.picked = this.host.pin = this.opened; this.opened = null; }
+    // Not a page that is up: somebody may be typing in it.
+    if (this.editing && this.sheet.firstElementChild) { this.redrawStrips(); this.host.renderGrid(); return; }
+    this.redraw();
+    this.settle();
+  }
+
+  /** On a shelf just opened, or on the tab: no tag, and the place it was left. */
+  arrive() {
+    this.tag = "";
+    this.subject = "";
+    if (this.data) this.leave();
+    this.redraw();
+    this.host.returnTo();
+    this.settle();
+  }
+
+  /** The panel shows the card last picked here, or the first one. */
+  settle() {
+    const { gridRows, place } = this.host;
+    if (this.editing || this.form || !gridRows.length) return;
+    const here = (id) => gridRows.some((item) => item.id === id);
+    const next = [place.picked[STYLE], this.picked].find(here) ?? gridRows[0].id;
+    if (next === this.picked) return;
+    this.picked = next;
+    this.host.stillIndex = 0;
+    this.host.markSelected();
+    this.renderInspector();
   }
 
   /** A preview landed, or could not be drawn. */
@@ -140,9 +195,8 @@ export class LibraryTab {
   redraw() {
     this.redrawStrips();
     this.host.renderBar();
-    this.host.renderShelves();
     this.host.renderGrid();
-    this.host.renderInspector();
+    this.renderInspector();
   }
 
   async do(work) {
@@ -156,46 +210,54 @@ export class LibraryTab {
     }
   }
 
-  // ---- the rail and the head -----------------------------------------------------
+  // ---- the list on the left ------------------------------------------------------
 
+  /** The rows on the left, the tags and the settings, brought up to date. */
   redrawStrips() {
-    const shown = this.host.scope === STYLE;
-    this.host.modal.classList.toggle("mmc-lib-open", shown);
     this.host.modal.classList.toggle("mmc-lib-editing", this.editing);
-    this.renderHead();
-    if (!shown) return;
+    this.host.renderShelves();
+    this.renderPrefs();
+  }
+
+  /** What the window's sidebar lists: who wrote it, the categories, and Personas. */
+  sideShelves() {
+    const items = this.items();
+    const { shelf } = this.host;
+    const count = (key) => items.filter((item) => this.onShelf(item, key)).length;
+    const row = (key, label, iconName, more = {}) => ({ key, label, iconName, n: count(key), ...more });
+    const folders = [...new Set(items.filter((item) => item.category === STYLE).map((item) => this.folderOf(item)))].sort();
     const kinds = this.kinds.length ? this.kinds : [{ id: STYLE, label: "Style", origin: "builtin" }];
-    const held = new Map();
-    for (const item of this.entries) held.set(item.category, (held.get(item.category) ?? 0) + 1);
-    held.set(STYLE, Math.max(held.get(STYLE) ?? 0, this.host.styles.length));
-    const origin = (key) => el("span", { class: "mmc-lib-origin" }, [this.marker(key), el("span", { text: t(ORIGIN_LABEL[key]) })]);
-    this.rail.replaceChildren(
-      el("div", { class: "mmc-lib-eyebrow", text: t("Categories") }),
-      el("div", { class: "mmc-lib-cats", role: "tablist", "aria-orientation": "vertical", "aria-label": t("Categories") },
-        kinds.map((kind) => el("button", {
-          class: "mmc-lib-cat", role: "tab", "data-category": kind.id, "aria-selected": kind.id === this.category, title: kind.description ?? "",
-          onclick: () => this.go(kind.id),
-        }, [el("span", { class: "mmc-lib-cat-name" }, [el("span", { text: this.nameOf(kind) }),
-              ...(kind.origin !== "builtin" ? [this.marker(kind.origin)] : [])]),
-            el("span", { class: "mmc-lib-count", text: String(held.get(kind.id) ?? 0) })]))),
-      el("button", { class: "mmc-lib-newcat", text: t("+ New category"), disabled: !this.data, onclick: () => {
-        this.leave();
-        this.host.selected = null;
-        this.form = { label: "", description: "", preview_preset: "object", preview_hint: "", attach_mode: "multi" };
-        this.host.renderInspector();
-      } }),
-      el("div", { class: "mmc-lib-rule" }),
-      el("div", { class: "mmc-lib-eyebrow", text: t("Stagehand") }),
-      el("div", { class: "mmc-lib-cats" }, [el("button", { class: "mmc-lib-cat", "data-category": PERSONA, "aria-selected": this.onPeople,
-        title: t("Who Stagehand works as: a way of working, a kit and a taste of their own"), onclick: () => this.go(PERSONA) },
-      [el("span", { class: "mmc-lib-cat-name" }, [el("span", { text: t("Personas") })]), el("span", { class: "mmc-lib-count", text: String(this.people.count) })])]),
-      el("div", { class: "mmc-lib-rule" }),
-      el("div", { class: "mmc-lib-eyebrow", text: t("Origin") }),
-      el("div", { class: "mmc-lib-origins" }, ["builtin", "user", "stagehand"].map(origin)),
-      ...(this.data ? [el("div", { class: "mmc-lib-rule" }),
-        el("div", { class: "mmc-lib-railfield" }, [this.field(t("When Stagehand writes a new entry"),
-          this.choice(this.data.settings.save, [["auto", t("Save it")], ["ask", t("Ask me first")], ["never", t("Never save")]], (save) => this.set({ save })))])] : []),
-    );
+    const shelves = [
+      row(ALL, t("All"), "gallery"), row(PINNED, t("Starred"), "star"), row(MINE, t("Yours"), "edit"),
+      row(BY_STAGEHAND, t("By Stagehand"), "wand"), row(SHIPPED, t("Built-in"), "weights"),
+      { head: t("Categories") },
+      ...kinds.map((kind) => row(CATEGORY + kind.id, this.nameOf(kind), KIND_ICON[kind.id] ?? "folder", {
+        title: kind.description || undefined,
+        ...(kind.id === STYLE ? { kids: folders.map((folder) => row(`${CATEGORY}${STYLE}/${folder}`, folder, "folder")) } : {}),
+        ...(kind.origin !== "builtin" ? { act: { label: t("Edit this category"), iconName: "edit", go: () => this.openForm({ ...kind }) } } : {}),
+      })),
+      ...(this.data ? [{ key: NEW, label: t("New category"), iconName: "plus", n: 0 }] : []),
+      { head: t("Stagehand") },
+      { key: PERSONA, label: t("Personas"), iconName: "speech", n: this.people.count,
+        title: t("Who Stagehand works as: a way of working, a kit and a taste of their own") },
+    ];
+    // A shelf that is gone is only known to be once everything has been read.
+    const known = shelves.flatMap((one) => [one.key, ...(one.kids ?? []).map((kid) => kid.key)]);
+    if (this.data && this.host.atlas && !known.includes(shelf)) this.host.shelf = ALL;
+    return { folders: [], counts: new Map(), shelves, at: this.host.shelf };
+  }
+
+  /** Whether a row does something else than open: the one that makes a category. */
+  takes(key) {
+    if (key !== NEW) return false;
+    this.openForm({ label: "", description: "", preview_preset: "object", preview_hint: "", attach_mode: "multi" });
+    return true;
+  }
+
+  openForm(form) {
+    this.leave();
+    this.form = form;
+    this.renderInspector();
   }
 
   /** The image family in use, which draws the previews until another is picked. */
@@ -204,49 +266,51 @@ export class LibraryTab {
   /** A write that may draw a preview, from this window's own node. */
   put(door, body) { return writeLibrary(door, { ...body, now: this.now || undefined }); }
 
-  /** Which model draws the previews, by name, in the window's head. The first
-   *  choice goes along with the pre-stage; any other one stays picked. */
-  renderHead() {
-    const shown = this.host.scope === STYLE && this.data;
-    this.head.style.display = shown ? "" : "none";
+  /** What is set once and then left alone, behind one button: which model draws
+   *  the previews and of whom, and what Stagehand may keep. The first model goes
+   *  along with the pre-stage; any other one stays picked. */
+  renderPrefs() {
+    const shown = this.asking && this.host.scope === STYLE && Boolean(this.data) && !this.editing;
+    this.prefs.hidden = !shown;
+    this.host.bar?.querySelector?.("[data-act=prefs]")?.setAttribute("aria-expanded", String(shown));
     if (!shown) return;
     const picked = this.data.settings.family, families = this.families ?? [];
     const used = families.find((family) => family.id === this.now && family.ready);
     const first = used ?? families.find((family) => family.id === this.quickest);
     const rest = families.filter((family) => family !== first || family.id === picked);
-    this.head.replaceChildren(el("span", { text: t("Preview model") }),
-      this.choice(picked, [
+    const bare = this.entries.filter((item) => this.onShelf(item, this.host.shelf) && !item.preview && item.render?.state !== "rendering");
+    this.prefs.replaceChildren(
+      this.field(t("Preview model"), this.choice(picked, [
         ["", used ? t("{model} · as on the pre-stage", { model: t(used.label) }) : first ? t("{model} · the quickest here", { model: t(first.label) })
           : this.families ? t("No image model is set up") : t("Reading…")],
         ...rest.map((family) => [family.id, family.ready ? t(family.label) : t("{model} · not set up", { model: t(family.label) }), !family.ready]),
         ...(picked && !families.some((family) => family.id === picked) ? [[picked, picked]] : [])],
-      (family) => this.set({ family })));
+      (family) => this.set({ family }), { "data-field": "family" })),
+      el("div", { class: "mmc-lib-field" }, [el("span", { text: t("Preview figure") }), this.segments(t("Preview figure"), this.subject || "any", (key) => {
+        this.subject = key === "any" ? "" : key;
+        this.renderPrefs();
+        this.host.renderGrid();
+        this.settle();
+      })]),
+      this.field(t("When Stagehand writes a new entry"),
+        this.choice(this.data.settings.save, [["auto", t("Save it")], ["ask", t("Ask me first")], ["never", t("Never save")]], (save) => this.set({ save }), { "data-field": "save" })),
+      ...(bare.length ? [el("button", { class: "mmc-lib-btn", "data-act": "missing", onclick: () => this.draw(bare.map((item) => item.id)),
+        text: t(bare.length === 1 ? "Draw {n} missing preview" : "Draw {n} missing previews", { n: bare.length }) })] : []),
+    );
   }
 
   set(change) {
     return this.do(async () => { this.data.settings = (await writeLibrary("settings", change)).settings; });
   }
 
-  /** The bar over the cards: the category, what its previews show, the search
-   *  (the window's own), whose body, and a new entry. */
-  renderBar() {
-    if (this.onPeople) return this.people.bar();
-    const { kind } = this;
-    const made = kind && kind.origin !== "builtin" ? kind : null;
-    const shown = kind && t(kind.id === STYLE ? "A rendering look, one at a time" : SHOWN[kind.preview_preset] ?? "");
-    const hint = !made ? shown : t(made.origin === "stagehand" ? "Category by Stagehand · {shows}" : "Your category · {shows}", { shows: shown });
+  /** The window's verbs on this tab, after its search. */
+  actions() {
+    if (this.onPeople) return this.people.actions();
+    if (!this.data) return [];
     return [
-      el("h2", { class: "mmc-lib-title", text: kind ? this.nameOf(kind) : t("Library") }),
-      ...(made ? [el("button", { class: "mmc-lib-edit", title: t("Edit this category"), "aria-label": t("Edit this category"),
-        onclick: () => { this.leave(); this.host.selected = null; this.form = { ...made }; this.host.renderInspector(); } }, [icon("edit", 14)])] : []),
-      el("span", { class: "mmc-lib-hint", text: hint ?? "" }),
-      this.host.search,
-      ...(kind?.subject ? [this.segments(t("Preview figure"), this.subject || "any", (key) => {
-        this.subject = key === "any" ? "" : key;
-        this.host.renderBar();
-        this.host.renderGrid();
-      })] : []),
-      ...(this.data ? [el("button", { class: "mmc-lib-btn", "data-act": "new", text: t("+ New entry"), onclick: () => this.newEntry() })] : []),
+      el("button", { class: "mmc-organize", "data-act": "prefs", "aria-expanded": this.asking, onclick: () => { this.asking = !this.asking; this.renderPrefs(); } },
+        [icon("sliders", 14), el("span", { text: t("Preview settings") })]),
+      el("button", { class: "mmc-upload", "data-act": "new", text: t("+ New entry"), onclick: () => this.newEntry() }),
     ];
   }
 
@@ -255,16 +319,6 @@ export class LibraryTab {
     return el("div", { class: "mmc-lib-seg", role: "group", "aria-label": label },
       [["female", t("Female")], ["male", t("Male")], ["any", t("Any")]].map(([key, words]) => el("button", {
         "aria-pressed": key === value, "data-subject": key, text: words, onclick: () => pick(key) })));
-  }
-
-  go(id) {
-    this.leave();
-    this.category = id;
-    this.subject = "";
-    this.host.shelf = ALL;
-    this.host.selected = null;
-    this.host.body = null;
-    this.redraw();
   }
 
   leave() {
@@ -295,124 +349,169 @@ export class LibraryTab {
     return [...(look ? [look] : []), ...worn(words.words, this.entries.filter((item) => item.category !== STYLE))];
   }
 
-  /** The right-hand side with nothing open: the shot, and what is on it. */
+  /** Under the card that is picked: the shot, and what is on it. */
   shotPanel() {
     const { target } = this.host;
     if (!target) return [el("p", { class: "mmc-preset-insp-hint", text: t("Open the library from a node to add entries to a shot.") })];
-    const on = this.wornNow();
-    const model = FAMILY_LABEL[target.family?.()] ?? PRESTAGE_ARCH_LABEL[target.arch?.()];
-    const words = target.words?.() ?? { style: "", words: "" };
-    const said = [...new Set([words.style, words.words])].map((text) => text.trim()).filter(Boolean).join("\n\n");
-    return [
-      el("div", { class: "mmc-lib-eyebrow", text: t("Attaching to") }),
-      el("div", { class: "mmc-lib-shot" }, [el("b", { text: target.label }), ...(model ? [el("span", { text: t(model) })] : [])]),
-      el("div", { class: "mmc-lib-eyebrow", text: t("Attached from the library") }),
-      on.length ? el("div", { class: "mmc-lib-worn" }, on.map((item) => el("div", { class: "mmc-lib-worn-row", "data-worn": item.id }, [
-        el("span", { class: "mmc-lib-worn-kind", text: this.nameOf(this.kindOf(item.category) ?? { label: item.category }) }),
-        el("button", { class: "mmc-lib-worn-name", text: item.title, title: item.prompt, onclick: () => this.show(item) }),
-        el("button", { class: "mmc-lib-worn-x", text: "×", "aria-label": t("Take {what} off", { what: item.title }), onclick: () => this.takeOff(item) }),
-      ]))) : el("p", { class: "mmc-preset-insp-hint", text: t("Nothing yet. Attach on a card puts its words in the prompt.") }),
-      ...(said ? [el("div", { class: "mmc-lib-eyebrow", text: t("The prompt now") }), el("div", { class: "mmc-lib-said", text: said })] : []),
-      el("p", { class: "mmc-preset-insp-hint", text: t("What you attach is ordinary text in the prompt. Change its words there and it comes loose from the library; the entry stays as it is.") }),
-    ];
+    const worn = this.wornNow();
+    return [el("section", { class: "mmc-lib-worn" }, [
+      el("div", { class: "mmc-lib-over", text: t("On {label}", { label: target.label }) }),
+      ...worn.map((item) => {
+        const url = this.urlOf(item);
+        return el("div", { class: "mmc-lib-worn-row", "data-worn": item.id }, [
+          url ? el("img", { onerror: (event) => event.target.remove(), src: url, alt: "" }) : el("i", {}, [icon(KIND_ICON[item.category] ?? "folder", 15)]),
+          el("button", { class: "mmc-lib-worn-name", text: item.title, title: item.prompt, onclick: () => this.pick(item) }),
+          el("button", { class: "mmc-lib-worn-x", text: "×", "aria-label": t("Take {what} off", { what: item.title }), onclick: () => this.takeOff(item) }),
+        ]);
+      }),
+      ...(worn.length ? [] : [el("p", { class: "mmc-preset-insp-hint", text: t("Nothing yet. The + on a picture puts its words in the prompt.") })]),
+    ])];
   }
 
-  /** Go to an entry, without putting it on or off. */
-  show(item) {
-    if (item.category !== this.category) this.go(item.category);
+  /** Show a card in the panel. */
+  pick(item) {
     this.leave();
-    if (item.atlas) { this.host.select(item.atlas); return; }
-    this.host.selected = null;
+    this.picked = item.id;
+    this.host.stillIndex = 0;
+    this.host.place.picked[STYLE] = item.id;
+    this.host.say(null);
+    this.host.markSelected();
+    this.renderInspector();
+  }
+
+  /** Open an entry's page; a look of the atlas has none, and is picked. */
+  show(item) {
+    if (!this.onShelf(item, this.host.shelf)) {
+      this.host.shelf = this.shelfOf(item.category);
+      this.tag = "";
+      this.redrawStrips();
+      this.host.renderGrid();
+    }
+    this.pick(item);
+    if (item.atlas) return;
     this.opened = item.id;
     this.renderInspector();
   }
 
-  /** Back from a page, a form or a look to the cards and the shot. */
+  /** Back from a page or a form to the cards. */
   back() {
     this.leave();
-    this.host.selected = null;
-    this.host.body = null;
-    this.host.markSelected();
-    this.host.renderInspector();
+    this.host.renderGrid();
+    this.renderInspector();
+    this.settle();
   }
 
   marker(origin) {
     return el("i", { class: "mmc-lib-mark", "data-origin": origin, title: t(ORIGIN_LABEL[origin] ?? origin) });
   }
 
-  // ---- shelves and grid ----------------------------------------------------------
+  // ---- the cards -----------------------------------------------------------------
 
-  /** The strip under the bar: all, pinned, the tags, and the previews there are none of yet. */
-  shelves() {
-    if (this.onPeople) return [];
+  /** Everything there is, category by category, a starred entry first in its own. */
+  items() {
+    const rank = new Map(this.kinds.map((kind, at) => [kind.id, at]));
+    const own = this.entries.filter((item) => item.category !== STYLE);
+    const looks = this.host.styles.map((row) => this.asItem(row));
+    return [...own, ...looks].map((item, at) => ({ item, at }))
+      .sort((a, b) => (rank.get(a.item.category) ?? 99) - (rank.get(b.item.category) ?? 99)
+        || (a.item.category === STYLE ? this.folderOf(a.item).localeCompare(this.folderOf(b.item)) : 0)
+        || Number(Boolean(b.item.pinned)) - Number(Boolean(a.item.pinned)) || a.at - b.at).map(({ item }) => item);
+  }
+
+  /** Which folder of Style a look is in. */
+  folderOf(item) { return item.atlas ? item.atlas.folder || t("Style") : t(item.origin === "stagehand" ? "Stagehand" : "Mine"); }
+
+  onShelf(item, key) {
+    if (key === ALL) return true;
+    if (key === PINNED) return item.pinned === true;
+    if (ORIGIN[key]) return item.origin === ORIGIN[key];
+    if (!key.startsWith(CATEGORY)) return false;
+    const [category, ...folder] = key.slice(CATEGORY.length).split("/");
+    return item.category === category && (!folder.length || this.folderOf(item) === folder.join("/"));
+  }
+
+  /** The line of tags over the cards, the commonest first. Style has folders
+   *  instead, and its nine hundred looks no tags. */
+  chips() {
+    if (this.onPeople || this.category === STYLE) return { chips: [] };
     const tags = new Map();
     for (const item of this.entries) {
-      if (item.category === this.category) for (const tag of item.tags ?? []) tags.set(tag, (tags.get(tag) ?? 0) + 1);
+      if (this.onShelf(item, this.host.shelf)) for (const tag of item.tags ?? []) tags.set(tag, (tags.get(tag) ?? 0) + 1);
     }
-    const named = [...tags].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, MOST_TAGS).map(([tag]) => [`tag:${tag}`, tag]);
-    if (![ALL, PINNED, ...named.map(([key]) => key)].includes(this.host.shelf)) this.host.shelf = ALL;
-    const shelf = ([key, label]) => el("button", { class: "mmc-shelf", "data-shelf": key, "aria-pressed": key === this.host.shelf, text: label,
-      onclick: () => { this.host.shelf = key; this.host.renderShelves(); this.renderGrid(); } });
-    const bare = this.entries.filter((item) => item.category === this.category && !item.preview && item.render?.state !== "rendering");
-    return [...[[ALL, t("All")], [PINNED, t("★ Starred")]].map(shelf),
-      ...named.map(shelf),
-      ...(bare.length ? [el("button", { class: "mmc-lib-missing", onclick: () => this.draw(bare.map((item) => item.id)) },
-        [icon("image", 13), el("span", { text: t(bare.length === 1 ? "Draw {n} missing preview" : "Draw {n} missing previews", { n: bare.length }) })])] : [])];
+    if (this.tag && !tags.has(this.tag)) this.tag = "";
+    if (!tags.size) return { chips: [] };
+    const named = [...tags].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([tag]) => tag).slice(0, MOST_TAGS);
+    if (this.tag && !named.includes(this.tag)) named.push(this.tag);
+    return { chips: [["", t("All")], ...named.map((tag) => [tag, tag])], at: this.tag, pick: (tag) => {
+      this.tag = tag === this.tag ? "" : tag;
+      this.host.pin = null;
+      this.host.renderShelves();
+      this.host.renderGrid();
+      this.settle();
+    } };
   }
 
+  /** What the open shelf, the tag and the search leave. Ranked only for a
+   *  search. Browsing keeps the library's own order, so that a card does not
+   *  move from under the pointer for having been used. */
   visible() {
+    this.on = new Set(this.wornNow().map((item) => item.id));
+    if (!this.data && !this.host.styles.length) return [];
     const { shelf, query } = this.host;
-    // Ranked only for a search. Browsing keeps the library's own order, so that
-    // a card does not move from under the pointer for having been used.
-    const found = new Map(search(this.entries, query, { category: this.category, subject: this.subject }).map(({ row }, at) => [row, at]));
-    const rows = this.entries.filter((item) => found.has(item));
-    return (query.trim() ? rows.sort((a, b) => found.get(a) - found.get(b)) : rows)
-      .filter((item) => (shelf === PINNED ? item.pinned : shelf.startsWith("tag:") ? item.tags?.includes(shelf.slice(4)) : true))
-      .sort((a, b) => Number(b.pinned) - Number(a.pinned));
+    const rows = this.items().filter((item) => this.onShelf(item, shelf) && (!this.tag || item.tags?.includes(this.tag)));
+    const found = new Map(search(rows, query, { subject: this.subject }).map(({ row }, at) => [row, at]));
+    const left = rows.filter((item) => found.has(item));
+    return query.trim() ? left.sort((a, b) => found.get(a) - found.get(b)) : left;
   }
 
-  renderGrid() {
-    this.syncs = [];
-    if (this.onPeople) { this.people.renderGrid(); return; }
-    const rows = this.data ? this.visible() : [];
-    const on = new Set(this.wornNow().map((item) => item.id));
-    const { grid } = this.host;
-    if (rows.length) { grid.replaceChildren(...rows.map((item) => this.card(item, on.has(item.id)))); return; }
-    grid.replaceChildren(el("div", { class: "mmc-preset-empty", text: this.failed ? t("The library could not be read.")
-      : !this.data ? t("Reading…")
-      : this.host.query ? t("Nothing here matches “{query}”.", { query: this.host.query })
-      : t("Nothing here yet. Make an entry with New entry, or ask Stagehand for one.") }));
+  /** What a card stands under; a search is one list, best first. */
+  groupOf(item) {
+    if (this.host.query.trim()) return "";
+    const kind = this.nameOf(this.kindOf(item.category) ?? { origin: "builtin", label: item.category === STYLE ? "Style" : item.category });
+    return item.category === STYLE ? `${kind} · ${this.folderOf(item)}` : kind;
   }
 
-  /** A row of the window's style list, drawn like any other entry. */
-  styleCard(row) {
-    const item = this.asItem(row);
-    return this.card(item, this.wornNow().some((one) => one.id === item.id), row);
+  emptyWords() {
+    const { shelf, query } = this.host;
+    if (this.failed && !this.host.styles.length) return t("The library could not be read.");
+    if (!this.data || (this.category === STYLE && this.host.stylesLoading)) return t("Reading…");
+    if (query) return t("Nothing here matches “{query}”.", { query });
+    if (shelf === PINNED) return t("No starred presets yet. The star on a card puts it here.");
+    if (this.category === STYLE && this.host.atlasFailed) return t("The style atlas could not be read.");
+    return t("Nothing here yet. Make an entry with New entry, or ask Stagehand for one.");
   }
 
-  /** Its picture and Attach put it on or take it off; its words open it. */
-  card(item, on, row = null) {
-    const { target } = this.host;
-    const attach = target ? el("button", { class: "mmc-lib-attach", onclick: () => this.toggle(item) }) : null;
-    const plate = el("button", { class: "mmc-lib-plate", "data-entry": item.id, "aria-selected": this.host.selected?.id === item.id, title: item.title,
-      onclick: () => (target ? this.toggle(item) : this.show(item)) }, [this.picture(item, row), this.marker(item.origin)]);
-    const sync = (lit) => {
-      plate.setAttribute("aria-pressed", String(lit));
-      if (!attach) return;
-      attach.setAttribute("aria-pressed", String(lit));
-      attach.textContent = lit ? t("Attached ✓") : t("Attach");
-    };
-    sync(on);
-    this.syncs.push({ id: item.id, sync });
-    return el("article", { class: "mmc-lib-card" }, [
-      plate,
-      el("button", { class: "mmc-preset-star", "aria-pressed": item.pinned === true, title: item.pinned ? t("Remove from Starred") : t("Add to Starred"),
-        onclick: () => (row ? this.host.toggleStar(row) : this.pin(item)) }, [icon("star", 14)]),
-      el("button", { class: "mmc-lib-words", title: t("Open {what}", { what: item.title }), onclick: () => this.show(item) }, [
-        el("b", { text: item.title }), el("span", { text: item.prompt }),
+  /** The address of an entry's picture, or "". */
+  urlOf(item) { return (item.atlas ? item.atlas.thumbs?.[0] : previewUrl(item)) || ""; }
+
+  /** One card: its picture and its name, and over the picture the star and the
+   *  + that puts it on the shot. */
+  card(item) {
+    const { host } = this;
+    const picture = this.picture(item);
+    const more = (item.atlas?.thumbs?.length ?? 1) - 1;
+    const holder = el("div", { class: "mmc-preset-holder mmc-lib-item", "data-entry": item.id }, [
+      el("button", { class: "mmc-preset-card", "aria-selected": this.picked === item.id, title: item.title,
+        onclick: () => this.pick(item), ondblclick: host.target ? () => this.toggle(item) : null }, [
+        el("div", { class: "mmc-preset-hero" }, [picture, ...(more > 0 ? [el("em", { class: "mmc-style-more", text: `+${more}` })] : [])]),
+        el("p", { class: "mmc-preset-name", text: item.title }),
       ]),
-      ...(target ? [el("div", { class: "mmc-lib-acts-row" }, [attach, ...this.refDoor(item, "mmc-lib-ref", t("As ref"))])] : []),
+      host.starOf(item.pinned === true, () => (item.atlas ? host.toggleStar(item.atlas) : this.pin(item))),
     ]);
+    if (host.target) {
+      const quick = el("button", { class: "mmc-lib-quick", onclick: () => this.toggle(item) });
+      const sync = (lit) => {
+        const words = lit ? t("Take it off {label}", { label: host.target.label }) : t("Add to {label}", { label: host.target.label });
+        quick.setAttribute("aria-pressed", String(lit));
+        quick.setAttribute("aria-label", words);
+        quick.title = words;
+        quick.replaceChildren(lit ? el("b", { text: "✓" }) : icon("plus", 15));
+      };
+      sync(this.on.has(item.id));
+      this.syncs.push({ id: item.id, sync });
+      holder.append(quick);
+    }
+    return host.shape(holder, picture.querySelector("img"), this.urlOf(item), item.atlas ? 4 / 3 : ratioOf(this.kindOf(item.category)?.aspect));
   }
 
   /** The button that casts its picture, where there is one to cast: of a thing
@@ -422,7 +521,7 @@ export class LibraryTab {
     const { target } = this.host;
     if (item.atlas) {
       return target?.scope === "piece" && item.atlas.stills?.length ? [el("button", { class: style, text: label,
-        title: t("Cast this look's frame, in place of the look on the film now."), onclick: () => this.host.castStill(item.atlas, 0) })] : [];
+        title: t("Cast this look's frame, in place of the look on the film now."), onclick: () => this.host.castStill(item.atlas, this.host.stillIndex) })] : [];
     }
     const takes = ALONE[this.kindOf(item.category)?.preview_preset];
     if (!target || !takes || target.scope === "shot") return [];
@@ -432,8 +531,8 @@ export class LibraryTab {
   }
 
   /** An entry's picture, or what there is instead of one. */
-  picture(item, row = null) {
-    const url = row ? row.thumbs?.[0] : previewUrl(item);
+  picture(item) {
+    const url = this.urlOf(item);
     const state = item.render?.state;
     const kind = this.kindOf(item.category);
     return el("div", { class: "mmc-lib-hero", "data-empty": url ? null : "", "data-white": url && ON_WHITE.has(kind?.preview_preset) ? "" : null,
@@ -467,9 +566,10 @@ export class LibraryTab {
 
   after() {
     const on = new Set(this.wornNow().map((item) => item.id));
+    this.on = on;
     for (const { id, sync } of this.syncs) sync(on.has(id));
     if (this.page?.attach) this.page.attach(on);
-    if (!this.editing) this.host.renderInspector();
+    if (!this.editing) this.renderInspector();
   }
 
   putOn(item) {
@@ -507,12 +607,13 @@ export class LibraryTab {
   async pin(item) {
     if (!await this.do(() => writeLibrary("mark", { id: item.id, pinned: !item.pinned }))) return;
     item.pinned = !item.pinned;
+    this.host.renderShelves();
     this.host.renderGrid();
   }
 
   // ---- the inspector -------------------------------------------------------------
 
-  /** An entry's page over the cards, or the right-hand side beside them. */
+  /** An entry's page over the window, or the panel beside the cards. */
   renderInspector() {
     if (this.onPeople) { this.people.renderInspector(); return; }
     const held = this.draft ?? this.entry(this.opened);
@@ -520,7 +621,55 @@ export class LibraryTab {
     if (held) { this.sheet.replaceChildren(...this.entryPage(held)); return; }
     this.page = null;
     this.sheet.replaceChildren();
-    this.host.inspector.replaceChildren(...(this.form ? this.categoryForm() : this.shotPanel()));
+    if (this.form) { this.host.inspector.replaceChildren(...this.categoryForm()); return; }
+    const item = this.items().find((one) => one.id === this.picked);
+    this.host.inspector.replaceChildren(...(item ? this.itemPanel(item) : []), ...this.shotPanel(), ...(item ? this.itemDoors(item) : []));
+  }
+
+  /** The card that is picked: its picture, what it is and its words. A look of
+   *  the atlas has the frames it was read off, and one of them is what As
+   *  reference casts. */
+  itemPanel(item) {
+    const { host } = this, row = item.atlas;
+    const clips = row?.data?.style?.clips ?? [], caption = row?.data?.style?.caption ?? "";
+    const url = row ? row.stills?.[host.stillIndex] ?? row.thumbs?.[host.stillIndex] : this.urlOf(item);
+    const kind = this.kindOf(item.category);
+    const state = item.render?.state;
+    return [
+      ...(url ? [host.coverOf(url, (image) => image.remove(), { class: "mmc-preset-insp-pic" })]
+        : [el("p", { class: "mmc-preset-insp-hint", text: state === "rendering" ? t("Rendering…") : state ? t("Preview failed") : t("No preview yet") })]),
+      ...((row?.thumbs?.length ?? 0) > 1 ? [el("div", { class: "mmc-style-shots" }, row.thumbs.map((thumb, index) => el("button", {
+        class: "mmc-style-shot", "aria-pressed": index === host.stillIndex, title: t("Read off clip {clip}", { clip: clips[index] ?? "" }),
+        onclick: () => { host.stillIndex = index; this.renderInspector(); },
+      }, [el("figure", { "data-chosen": index === host.stillIndex ? "" : null }, [
+        el("img", { onerror: (event) => event.target.remove(), src: thumb, alt: "", loading: "lazy" })])])))] : []),
+      el("div", {}, [
+        el("div", { class: "mmc-preset-insp-title", text: item.title }),
+        el("p", { class: "mmc-lib-of", text: [kind ? this.nameOf(kind) : t("Style"), row ? row.folder : t(ORIGIN_LABEL[item.origin] ?? item.origin)].filter(Boolean).join(" · ") }),
+      ]),
+      el("p", { class: "mmc-lib-says", text: item.prompt }),
+      // What the clip's caption said, where it said more than the style: for
+      // somebody comparing this against the sentence they remember.
+      ...(caption ? [el("details", { class: "mmc-style-caption" }, [el("summary", { text: t("What the clip's own caption said") }), el("p", { text: caption })])] : []),
+    ];
+  }
+
+  /** What can be done with it, at the foot of the panel. */
+  itemDoors(item) {
+    const { target } = this.host, row = item.atlas;
+    const lit = this.on.has(item.id);
+    return [
+      ...(target ? [el("button", { class: "mmc-preset-apply", "data-act": "attach", "aria-pressed": lit, onclick: () => this.toggle(item),
+        text: lit ? t("Take it off {label}", { label: target.label }) : t("Add to {label}", { label: target.label }) })] : []),
+      el("div", { class: "mmc-preset-insp-acts" }, [
+        ...(row ? (this.data ? [el("button", { class: "mmc-preset-danger", "data-act": "duplicate", text: t("Duplicate to edit"), onclick: () => this.duplicate(item) })] : [])
+          : [el("button", { class: "mmc-preset-danger", "data-act": "open", text: item.origin === "builtin" ? t("Open") : t("Edit"), onclick: () => this.show(item) })]),
+        ...this.refDoor(item, "mmc-preset-danger mmc-lib-ref", t("As reference")),
+      ]),
+      // The atlas is somebody else's work and the dataset under it is somebody
+      // else's again. Both are named where a style is used, not only in a readme.
+      ...(row ? [el("p", { class: "mmc-style-credit", text: t("Style Atlas by hoodtronik · dataset {dataset} by ostris", { dataset: this.host.atlas?.dataset ?? "minimax_h3_1k" }) })] : []),
+    ];
   }
 
   field(label, node, note = "") {
@@ -598,6 +747,9 @@ export class LibraryTab {
         ...doors,
       ]),
       el("div", { class: "mmc-lib-page-body" }, [left, el("div", { class: "mmc-lib-page-right" }, [
+        // Made from a shelf that goes across the categories, it has to be told.
+        ...(draft ? [this.field(t("Category"), this.choice(item.category, this.kinds.map((one) => [one.id, this.nameOf(one)]),
+          (category) => { item.category = category; this.renderInspector(); }, { "data-field": "category" }))] : []),
         ...(own ? [
           this.field(t("Title"), this.typed("input", item.title, set("title"), { maxlength: "80", "data-field": "title" })),
           this.field(t("Prompt · natural language, for any model"), this.typed("textarea", item.prompt, set("prompt"), { rows: "7", maxlength: "2000", "data-field": "prompt",
@@ -720,9 +872,9 @@ export class LibraryTab {
   // ---- changes -------------------------------------------------------------------
 
   newEntry() {
+    const category = this.category || this.items().find((item) => item.id === this.picked)?.category || this.kinds[0]?.id;
     this.leave();
-    this.draft = { category: this.category, title: "", prompt: "", tags: [], subject: this.subject || "any", origin: "user" };
-    this.host.selected = null;
+    this.draft = { category, title: "", prompt: "", tags: [], subject: this.subject || "any", origin: "user" };
     this.renderInspector();
     this.sheet.querySelector?.("[data-field=title]")?.focus?.();
   }
@@ -760,7 +912,6 @@ export class LibraryTab {
   async remove(item) {
     if (!await this.do(() => writeLibrary("entry/remove", { id: item.id }))) return;
     this.leave();
-    this.host.selected = null;
     await this.load();
   }
 
@@ -774,7 +925,7 @@ export class LibraryTab {
     const saved = await this.do(() => this.put("category", { ...(form.id ? { id: form.id } : {}), category: form }));
     if (!saved) return;
     this.leave();
-    this.category = saved.category.id;
+    this.host.shelf = this.shelfOf(saved.category.id);
     await this.load();
   }
 
@@ -782,7 +933,7 @@ export class LibraryTab {
     const { id } = this.form;
     if (!await this.do(() => this.put("category/remove", { id, ...(to ? { to } : {}) }))) return;
     this.leave();
-    this.category = to || this.kinds.find((kind) => kind.id !== STYLE && kind.id !== id).id;
+    this.host.shelf = to ? this.shelfOf(to) : ALL;
     await this.load();
   }
 }

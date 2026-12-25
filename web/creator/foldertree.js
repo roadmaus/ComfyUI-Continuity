@@ -15,7 +15,10 @@ const within = (folder, parent) => folder === parent || folder.startsWith(`${par
 /**
  * @param {object} options
  * @param {{key: string, label: string, iconName: string, n: number, drops?: boolean}[]} options.shelves
- *        the rows above the folders: everything, and what is not a place
+ *        the rows above the folders: everything, and what is not a place. One with
+ *        `kids` is a branch of rows like it, one with `act` ({label, iconName, go})
+ *        carries a second button, and `{head}` alone is a heading
+ * @param {object[]} [options.below]    rows like `shelves`, under the folders
  * @param {string[]} options.folders    every folder, parents included
  * @param {Map<string, number>} options.counts
  * @param {string} options.at           the key of the row that is pressed
@@ -25,7 +28,7 @@ const within = (folder, parent) => folder === parent || folder.startsWith(`${par
  * @param {() => void} options.redraw   a branch was opened or closed
  * @param {(line: HTMLElement, key: string) => HTMLElement} [options.dress]
  */
-export function folderTree({ shelves, folders, counts, at, here, unfolded, pick, redraw,
+export function folderTree({ shelves, below = [], folders, counts, at, here, unfolded, pick, redraw,
                              dress = (line) => line }) {
   const inside = new Map();
   for (const folder of folders) {
@@ -33,7 +36,7 @@ export function folderTree({ shelves, folders, counts, at, here, unfolded, pick,
     if (!inside.has(parent)) inside.set(parent, []);
     inside.get(parent).push(folder);
   }
-  const row = ({ key, label, iconName, n, title = key, depth = 0, drops = true, open = null }) => {
+  const row = ({ key, label, iconName, n, title = key, depth = 0, drops = true, open = null, act = null }) => {
     const line = el("div", { class: "mmc-gal-row" }, [
       // A button beside the folder's own and not inside it: opening the
       // branch and going there are two things.
@@ -49,12 +52,22 @@ export function folderTree({ shelves, folders, counts, at, here, unfolded, pick,
         el("span", { class: "mmc-gal-folder-name", text: label }),
         el("span", { class: "mmc-gal-folder-n", text: n ? String(n) : "" }),
       ]),
+      act && el("button", {
+        class: "mmc-gal-act", title: act.label, "aria-label": act.label, onclick: act.go,
+      }, [icon(act.iconName, 13)]),
     ]);
     line.style.paddingLeft = `${depth * 14}px`;
     return drops ? dress(line, key) : line;
   };
 
-  const rows = shelves.map((shelf) => row({ ...shelf, title: shelf.label }));
+  const rows = [];
+  const put = (shelf, depth = 0) => {
+    if (shelf.head) { rows.push(el("div", { class: "mmc-gal-head", text: shelf.head })); return; }
+    const open = shelf.kids?.length ? (unfolded.get(shelf.key) ?? true) : null;
+    rows.push(row({ ...shelf, title: shelf.title ?? shelf.label, depth, open }));
+    if (open) for (const kid of shelf.kids) put(kid, depth + 1);
+  };
+  for (const shelf of shelves) put(shelf);
   // Opened by itself along the way to where you are, and at the first level,
   // which is where the pack's own folders split. Deeper is a press: an output
   // folder dated by day and cut by take has hundreds of leaves.
@@ -68,6 +81,7 @@ export function folderTree({ shelves, folders, counts, at, here, unfolded, pick,
     }
   };
   walk("", 0);
+  for (const shelf of below) put(shelf);
   return el("div", { class: "mmc-gal-tree" }, rows);
 }
 
@@ -93,14 +107,19 @@ export function topOf(grid, cards) {
   return null;
 }
 
+/** Every row of `shelves` and `below` that can be gone to, the branches' too. */
+const flat = (rows = []) => rows.flatMap((row) => (row.head ? [] : [row, ...flat(row.kids)]));
+
 export class FolderSide {
   /**
    * @param {object} options
+   * @param {string} [options.title]            what is said over the list
    * @param {() => boolean} options.open        whether the sidebar is kept open
    * @param {(open: boolean) => void} options.keep  remember that it is, or not
    * @param {(key: string) => void} options.pick
    */
-  constructor({ open, keep, pick }) {
+  constructor({ title = "Folders", open, keep, pick }) {
+    this.title = title;
     this.isOpen = open;
     this.keep = keep;
     this.pick = pick;
@@ -150,8 +169,8 @@ export class FolderSide {
     this.button.hidden = !this.held || !folded;
     this.button.setAttribute("aria-expanded", String(this.menuOpen));
     if (!this.held) return;
-    const { at, shelves } = this.held;
-    this.label.textContent = shelves.find((shelf) => shelf.key === at)?.label
+    const { at, shelves, below } = this.held;
+    this.label.textContent = flat([...shelves, ...(below ?? [])]).find((shelf) => shelf.key === at)?.label
       ?? at.split("/").slice(-2).join(" / ");
   }
 
@@ -160,15 +179,15 @@ export class FolderSide {
     if (!this.held) return;
     const top = this.side.querySelector(".mmc-gal-tree")?.scrollTop ?? 0;
     const fold = this.isOpen() ? t("Fold the folders away") : t("Keep the folders open");
-    const { at, shelves } = this.held;
+    const { at, shelves, below } = this.held;
     const tree = folderTree({
-      ...this.held, here: shelves.some((shelf) => shelf.key === at) ? "" : at,
+      ...this.held, here: flat([...shelves, ...(below ?? [])]).some((shelf) => shelf.key === at) ? "" : at,
       unfolded: this.unfolded, redraw: () => this.draw(),
       pick: (key) => { this.menuOpen = false; this.pick(key); this.dress(); },
     });
     this.side.replaceChildren(
       el("div", { class: "mmc-gal-side-head" }, [
-        el("span", { text: t("Folders") }),
+        el("span", { text: t(this.title) }),
         this.narrow ? null : el("button", {
           class: "mmc-gal-fold", title: fold, "aria-label": fold,
           onclick: () => { this.menuOpen = false; this.keep(!this.isOpen()); this.draw(); },

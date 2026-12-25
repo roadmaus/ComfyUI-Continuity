@@ -3,10 +3,10 @@
 // A persona is not a library entry: an entry is a phrase that goes into a
 // shot's text, and a persona is somebody Stagehand works as, who writes the
 // text (`creator/stagehand_personas.py`). They are kept in the Library all the
-// same, because that is where a person goes for what they reuse. So the rail
-// has Personas under the categories, and while it is picked this class fills
-// what `LibraryTab` fills for a category: the bar, the cards, the right-hand
-// side, and a persona's own page.
+// same, because that is where a person goes for what they reuse. So the list has
+// Personas under the categories, and while it is picked this class fills what
+// `LibraryTab` fills for a category: the cards, the panel beside them, and a
+// persona's own page.
 //
 // **Attach is to Stagehand, not to the shot.** One persona at a time, on the
 // machine: it stays attached in every conversation until it is taken off, here
@@ -57,14 +57,11 @@ export class PersonaShelf {
     this.renderInspector();
   }
 
-  // ---- the bar and the cards -----------------------------------------------------
+  // ---- the cards -----------------------------------------------------------------
 
-  bar() {
-    return [
-      el("h2", { class: "mmc-lib-title", text: t("Personas") }),
-      el("span", { class: "mmc-lib-hint", text: t("Who Stagehand works as: a way of working, a kit and a taste of their own") }),
-      el("button", { class: "mmc-lib-btn", "data-act": "new", text: t("+ New persona"), onclick: () => this.create() }),
-    ];
+  /** The window's verb while they are up. */
+  actions() {
+    return [el("button", { class: "mmc-upload", "data-act": "new", text: t("+ New persona"), onclick: () => this.create() })];
   }
 
   renderGrid() {
@@ -128,14 +125,12 @@ export class PersonaShelf {
 
   show(id) {
     this.tab.leave();
-    this.host.selected = null;
     this.tab.opened = id;
     this.renderInspector();
   }
 
   create(from = null) {
     this.tab.leave();
-    this.host.selected = null;
     this.draft = from ?? { name: "", role: "", card: "", kit: [], judges: "", judging: true, origin: "user" };
     this.renderInspector();
     this.tab.sheet.querySelector?.("[data-field=name]")?.focus?.();

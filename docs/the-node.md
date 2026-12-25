@@ -314,7 +314,7 @@ line shows the cost too, amber once every look is a mod.
 tab — lands in `models/refmods` and a member is made out of it on the spot,
 named after the file and described from its header, and their page opens —
 *Cast @name into this piece* is at its foot. Importing the same file twice is
-still one member. The Cast tab's right-hand column is
+still one member. The last row on the left of the Cast tab is
 *Saved references*: every RefMod on the machine, what each costs, which members
 are built out of it. A stray one's menu casts it (or opens their page), hangs
 it on an existing member, downloads it, renames or moves it (members follow),

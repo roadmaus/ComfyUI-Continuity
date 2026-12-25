@@ -127,6 +127,8 @@ try {
   const lib = globalThis.__lib;
 
   // ---- the panel ---------------------------------------------------------
+  lib.openShelf("is:refs");
+  await settle();
   const panel = one(modal, "mmc-mod-panel");
   out.panel = {
     there: Boolean(panel),
@@ -160,8 +162,11 @@ try {
 
   // ---- who uses what, on the card and in the panel ---------------------------
   const rows = (await P.listPresets({ force: true })).filter((r) => r.scope === "cast");
+  lib.openShelf("all");
+  await settle();
   out.card = { facts: rows[0].facts.mods, line: P.castFactsLine(rows[0].facts, { tokens: 1024 }),
                badge: Boolean(one(modal, "mmc-cast-hero-mod")) };
+  lib.openShelf("is:refs");
   await lib.loadMods();
   await settle();
   out.usedBy = all(one(modal, "mmc-mod-panel"), "mmc-mod-row").map((row) => text(one(row, "mmc-mod-who")));
@@ -283,7 +288,7 @@ from harness import FAILURES, check, passed  # noqa: E402
 
 FAILURES.extend(report["errors"])
 panel = report.get("panel") or {}
-check("the Cast tab's column is the Saved references panel", panel.get("there"), True)
+check("the Cast tab's Saved references are a shelf of it", panel.get("there"), True)
 check("...titled as such", panel.get("title"), "Saved references")
 check("...grouped by folder", panel.get("folders"), ["(top level)", "cast/"])
 check("...one row a mod: name, what it costs, who uses it", panel.get("rows"), [

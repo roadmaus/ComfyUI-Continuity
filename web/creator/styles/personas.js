@@ -4,6 +4,9 @@
 // place of a picture, and a list of what it remembers.
 
 export const css = `
+/* Cards of words, so all of one width. */
+.mmc-preset-grid.mmc-per-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); align-items: stretch; grid-auto-rows: max-content; gap: 14px; }
+.mmc-per-grid > .mmc-preset-empty { grid-column: 1 / -1; }
 .mmc-per-card { padding-top: 6px; }
 .mmc-per-card[data-attached] { border-color: var(--mmc-accent); }
 .mmc-per-card > .mmc-lib-mark { position: absolute; top: 12px; right: 12px; width: 10px; height: 10px; }

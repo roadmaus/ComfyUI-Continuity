@@ -56,7 +56,7 @@ function fixture(version) {
     ${helper('mountOverlay')}
     const t = (text) => text;
     const P = { SCOPES: ['style'], SCOPE_LABEL: { style: 'Style' } };
-    const SHELF_ALL = 'all', SHELF_FAV = 'fav';
+    const SHELF_ALL = 'all', SHELF_FAV = 'fav', SHELF_REFS = 'is:refs';
     class FolderSide {
       constructor() { this.side = el('nav', { hidden: true }); this.button = el('button', { hidden: true }); }
       show() {} watch() {} dispose() {}
@@ -68,7 +68,12 @@ function fixture(version) {
       ${methods}
       renderBar() { this.bar.replaceChildren(this.search); this.head.insertBefore(this.bar, this.closeButton); }
       renderInspector() {}
-      readAtlas() {}
+      arrive() {}
+      sideShelves() { return null; }
+      chips() {
+        return { at: this.shelf, chips: [['all', 'All'], ['fav', 'Starred'], ...[...new Set(this.styles.map((row) => row.folder))].sort().map((name) => [name, name])],
+          pick: (key) => { this.shelf = key; this.renderShelves(); this.renderGrid(); } };
+      }
       load() { this.renderShelves(); this.renderGrid(); }
       close() { this.unmount(); }
       renderGrid() {
