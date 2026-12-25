@@ -5219,6 +5219,19 @@ export function preStageRefFormat(state) {
   return refs.defaultMethod;
 }
 
+/** Whether MOSS-Image's pictures go to an edit LoRA or an edit checkpoint as
+ *  latents too, or to the text encoder alone. Mirrors
+ *  `families/moss/still.reads_latents`. */
+export function preStageReadsLatents(state) {
+  const refs = PRESTAGE_REFS[state?.arch];
+  if (!refs?.methodField) return false;
+  if (refs.methods.includes(state.ref_format)) return true;
+  const stack = (state.loras ?? []).filter((entry) => entry?.name
+    && entry.enabled !== false && Number(entry.strength ?? 1) !== 0);
+  return [state.models?.[state.arch]?.model, ...stack.map((entry) => entry.name)]
+    .some((name) => (name ?? "").toLowerCase().includes("edit"));
+}
+
 /** The last picture's dials as this render will use them: what the blob set,
  *  else the LoRA's default for this many pictures. -> `{boost, place}`, or null
  *  where there is no edit LoRA to default from. Mirrors `still.edit_dials`. */

@@ -1,0 +1,1 @@
+The set teaches the model an action, and the token stands for it. The caption leads with the part does: the token, then the action in exactly the words of the set's rule for does, when there is one. After that everybody and everything around it, as fully as in any other caption.

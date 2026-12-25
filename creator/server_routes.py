@@ -33,7 +33,7 @@ from aiohttp import web
 import folder_paths
 from server import PromptServer
 
-from . import (assets, compile as compiler, crop as framing, latents, lift, lorameta, lorasearch, media,
+from . import (assets, compile as compiler, crop as framing, latents, lift, lorameta, lorasearch, media, outputs,
                models, refmod, preview, renders, settings, setups, vdn)
 from .guard import same_origin
 from .screens import spec as screen_spec
@@ -747,7 +747,8 @@ async def list_assets(request):
     # A walk with two stat calls per file is nothing on a local disk and minutes
     # on a network share, and the event loop is also the prompt queue.
     loop = asyncio.get_running_loop()
-    found, folders = await loop.run_in_executor(None, assets.scan, root, annotation)
+    found, folders = await loop.run_in_executor(None, assets.scan, root, annotation,
+                                                 (outputs.DATASETS,) if annotation else ())
     if annotation:
         await loop.run_in_executor(None, renders.annotate, root, found, annotation)
     found.sort(key=lambda a: a["mtime"], reverse=True)

@@ -215,7 +215,22 @@ def system():
     return _read["system"]
 
 
-def prompt(family=None, memory=None, film=None, persona=None):
+def room_prompt(shown=None):
+    """The front of a conversation on the Dataset bench: its own prompt in place
+    of the node's, which speaks of screens and tools that are not there, and how
+    the model whose captions are on screen wants them. Read from disk each time,
+    as the caption writer reads the same cards (`dataset_look.prompt`)."""
+    from . import dataset, dataset_look
+
+    with open(os.path.join(_PROMPTS, "dataset.txt"), "r", encoding="utf-8") as handle:
+        front = handle.read().strip()
+    if shown not in dataset.MODELS:
+        return front
+    label = dataset.MODEL_TABLE[shown]["label"]
+    return f"{front}\n\nThe bench shows the captions for {label}. What whoever writes those is told:\n\n{dataset_look.prompt(f'models/{shown}.md')}"
+
+
+def prompt(family=None, memory=None, film=None, persona=None, room=None, shown=None):
     """The system text of one exchange: the prompt, then the persona Stagehand
     works as (`stagehand_personas.block`), then the card of the family the
     person is working with, read from disk now (`stagehand_skills`), then what
@@ -224,7 +239,10 @@ def prompt(family=None, memory=None, film=None, persona=None):
     and no memory add nothing. `film` is the film's video family when the
     screen's is another (the pre-stage): its card goes in beside the still
     family's, for when a picture is to be animated. `persona` is one as
-    `stagehand_personas.find` gives it."""
+    `stagehand_personas.find` gives it. `room` is "dataset" on the Dataset
+    bench, whose own prompt then leads (`room_prompt`); `shown` the model whose
+    captions it shows."""
+    front = room_prompt(shown) if room == "dataset" else system()
     card = stagehand_skills.card(family, film=film) if family or film else ""
     role = stagehand_personas.block(persona) if persona else ""
     kept = ""
@@ -233,7 +251,7 @@ def prompt(family=None, memory=None, film=None, persona=None):
             kept = stagehand_memory.block(memory, family, persona=persona)
         except Exception:  # the registry could not be read: say it without labels
             kept = stagehand_memory.block(memory, family, {}, persona=persona)
-    return "\n\n".join(part for part in (system(), role, card, kept) if part)
+    return "\n\n".join(part for part in (front, role, card, kept) if part)
 
 
 def fenced_prompt():
@@ -307,7 +325,7 @@ def _sweep(root):
 
 def turn(session, model, messages, tools, seen, backend="remote", eject=False, reasoning=None,
          root=None, ask=None, write=None, fenced=False, heard=None, family=None, film=None, rewound=False,
-         persona=None):
+         persona=None, room=None, shown=None):
     """One exchange -> the reply, as a chat-completions server gives one.
 
     `ask(model, conversation, tools, reasoning=, held=)` is a server asked with
@@ -335,6 +353,9 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
     `persona` is the id of the persona attached, or None; it is read now, so
     one edited since the last message is the one that answers.
 
+    `room` is "dataset" for a conversation on the Dataset bench, and `shown` the
+    model whose captions are on screen there; both change only what is in front.
+
     `rewound` says the person edited or retried an earlier message, so the
     browser cut the conversation back to `seen` messages before adding the new
     one. The log is told where, and counts from there again: otherwise it would
@@ -357,7 +378,7 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
             raise refine.RefineError("a model in ComfyUI is asked on ComfyUI's queue")
         body = _exchange(state, session, model, messages, tools, seen, backend, reasoning,
                          root or log_root(), ask or refine_remote.converse, held, write, fenced, heard, family, film,
-                         rewound, persona)
+                         rewound, persona, room, shown)
         over = not body["choices"][0]["message"].get("tool_calls")
         return body
     finally:
@@ -371,7 +392,7 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
 
 
 def _exchange(state, session, model, messages, tools, seen, backend, reasoning, root, ask, held, write, fenced, heard, family=None, film=None,
-              rewound=False, persona=None):
+              rewound=False, persona=None, room=None, shown=None):
     folder = os.path.join(root, session)
     new = not os.path.isdir(folder)
     os.makedirs(folder, exist_ok=True)
@@ -393,7 +414,7 @@ def _exchange(state, session, model, messages, tools, seen, backend, reasoning, 
                 state.memory = stagehand_memory.snapshot(root)
             except OSError:
                 state.memory = []
-        front = prompt(family, state.memory, film, stagehand_personas.find(persona, root))
+        front = prompt(family, state.memory, film, stagehand_personas.find(persona, root), room, shown)
         # Again when the tools changed (the render chip takes one out), or the
         # system text did (another family's card, a card edited on disk, or
         # another persona).
@@ -615,12 +636,8 @@ def _clip_parts(clip, video):
         url, seconds = stagehand_clip.encoded(clip.get("file"), clip.get("start"), clip.get("end"))
         if video:
             return [{"type": "text", "text": f"{name}, {seconds:g} s, as video without sound:"},
-                    {"type": "video_url", "video_url": {"url": url}}]
-        out = [{"type": "text", "text": f"{name}, {seconds:g} s, as frames:"}]
-        for at, picture in stagehand_clip.frames(url):
-            out.extend([{"type": "text", "text": f"t = {at:g} s"},
-                        {"type": "image_url", "image_url": {"url": picture}}])
-        return out
+                    *stagehand_clip.parts(url, True)]
+        return [{"type": "text", "text": f"{name}, {seconds:g} s, as frames:"}, *stagehand_clip.parts(url, False)]
     except Exception as exc:  # noqa: BLE001 — a file gone is said, not an exchange lost
         return [{"type": "text", "text": f"({name} could not be read: {exc})"}]
 

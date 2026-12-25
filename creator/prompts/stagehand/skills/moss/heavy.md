@@ -1,6 +1,6 @@
 # MOSS-Image (heavy)
 
-MOSS-Image is OpenMOSS's 5B text-to-image model, read through a Qwen3.5 9B text encoder. The published checkpoints draw from words alone; with an edit LoRA or an edit checkpoint it also reads pictures. What it does better than most open models is rendered text in English and Chinese. What follows comes from OpenMOSS's own user guide and prompt-enhancer notes, plus what the node does to the text before MOSS reads it. The guide was written for the Base model; the SFT model most people run follows the same prompt format.
+MOSS-Image is OpenMOSS's 5B text-to-image model, read through a Qwen3.5 9B text encoder. The published checkpoints were trained on words alone. Their text encoder does see an attached picture, which steers the result; an edit LoRA or an edit checkpoint follows it closely. What it does better than most open models is rendered text in English and Chinese. What follows comes from OpenMOSS's own user guide and prompt-enhancer notes, plus what the node does to the text before MOSS reads it. The guide was written for the Base model; the SFT model most people run follows the same prompt format.
 
 ## 1. What MOSS receives
 
@@ -10,7 +10,7 @@ MOSS-Image is OpenMOSS's 5B text-to-image model, read through a Qwen3.5 9B text 
   - The trigger words of any active LoRA are put in front, separated by commas. In a JSON layout they go at the front of `summary.caption` instead, so the layout stays valid.
   - `{a|b}` groups are resolved by the seed.
 - There is no negative prompt to write. The node sends an empty one, as the model card does.
-- `from` and change_picture work, with any number of pictures, but only an edit LoRA or an edit checkpoint follows them. Without one, anything that should carry over from a picture (a place, a costume, a layout) has to be described in words.
+- `from` and change_picture work, with any number of pictures, but only an edit LoRA or an edit checkpoint follows them closely. Without one the text encoder alone sees them, so describe in words too whatever should carry over from a picture (a place, a costume, a layout).
 - MOSS accepts prose, comma-separated tags and a JSON layout. Use prose unless section 5 applies.
 
 ## 2. Writing the caption

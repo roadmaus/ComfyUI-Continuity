@@ -415,25 +415,30 @@ check("a blob saved with the retired layout field still compiles",
       ci.compile_prestage(refs_blob(ref_method="index_timestep_zero"), k2).refs,
       ["a.png", "b.png"])
 
-# Any other stack — an edit LoRA that is not one of the pair, or none over an
-# edit checkpoint — reads them in core's own layout.
+# Any other stack reads them in ai-toolkit's layout, with their latents attached
+# only where a named edit LoRA or an edit checkpoint was trained to read those.
 OTHER = {"name": "my_krea_edit.safetensors", "strength": 1.0}
-for _what, _stack, _named in (("no LoRA at all", [], None),
-                              ("a muted one of the pair", [{**IDENTITY, "enabled": False}], IDENTITY["name"]),
-                              ("an edit LoRA of somebody else's", [OTHER], OTHER["name"]),
-                              ("a name that is no longer on the stack", [OTHER], IDENTITY["name"])):
+for _what, _stack, _named, _latents in (("no LoRA at all", [], None, False),
+                              ("a muted one of the pair", [{**IDENTITY, "enabled": False}], IDENTITY["name"], False),
+                              ("an edit LoRA of somebody else's", [OTHER], OTHER["name"], True),
+                              ("a LoRA nobody named", [OTHER], None, False),
+                              ("a name that is no longer on the stack", [OTHER], IDENTITY["name"], False)):
     _native = refs_graph(refs_blob(loras=_stack, ref_lora=_named, prompt="like @img-1", refs=[
         {"filename": f"{letter}.png", "handle": f"img-{n}"} for n, letter in enumerate("abcd", 1)]))
     _encode = _native["ContinuityKrea2ReferenceEncode"][0][1]
-    check(f"{_what}: the pictures go through core's reference latents, all four",
+    check(f"{_what}: the pictures go to the reference encoder, all four",
           ("ContinuityKrea2EditPatch" in _native, len(_native["ContinuityPictureList"]),
            _encode["prompt"]), (False, 4, "like Picture 1"))
+    check(f"{_what}: ...with latents only for weights trained on them", "vae" in _encode, _latents)
     check(f"{_what}: ...in order", [
         {n: i["image"] for n, i in _native["LoadImage"]}[i["image"][0]]
         for _, i in _native["ContinuityPictureList"]], ["a.png", "b.png", "c.png", "d.png"])
     check(f"{_what}: ...on the sampler's own positive, the negative zeroed at cfg 1",
           (_native["KSampler"][0][1]["positive"][0] == _native["ContinuityKrea2ReferenceEncode"][0][0],
            "ConditioningZeroOut" in _native), (True, True))
+check("an edit checkpoint says so in its filename",
+      [k2.reads_latents("", [], name) for name in ("krea2_raw.safetensors", "Krea2-Edit_int8.safetensors")],
+      [False, True])
 _guided = refs_graph(refs_blob(loras=[OTHER], ref_lora=OTHER["name"]), cfg=3.5)
 check("at real CFG the native negative is the same pictures with nothing asked",
       sorted(i["prompt"] for _, i in _guided["ContinuityKrea2ReferenceEncode"]), ["", "p"])
@@ -1447,6 +1452,11 @@ else:
               ([sorted(k for k in i if k.startswith("images.")) for _, i in medit[ms.EDIT_NODE]],
                len(medit["ImageScaleToTotalPixels"]), "CLIPTextEncode" in medit),
               ([["images.image_0", "images.image_1"]] * 2, 2, False))
+        check("...the text encoder alone, with no edit LoRA to read their latents",
+              [["vae" in i for _, i in moss_edit(refs=["a.png"], **more)[ms.EDIT_NODE]] for more in (
+                  {}, {"loras": [{"name": "some_style.safetensors", "strength": 1.0}]},
+                  {"loras": [{"name": "my_edit.safetensors", "strength": 1.0}]}, {"ref_format": "ai-toolkit"})],
+              [[False, False], [False, False], [True, True], [True, True]])
         check("...in ai-toolkit's layout until something says otherwise",
               {i["edit_format"] for _, i in medit[ms.EDIT_NODE]}, {"ai-toolkit"})
         check("...or the blob's",

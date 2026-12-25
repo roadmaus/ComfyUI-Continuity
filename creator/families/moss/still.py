@@ -4,8 +4,9 @@ branch.
 The shared flow — prompt, triggers, the init image, the /16 canvas — is
 `compile_image.compile_prestage` and `render_image.emit`, which take this
 module as the `family` and read the declarations below. What stays here is
-what only MOSS-Image knows: it reads pictures through an edit LoRA, in the
-layout that LoRA was trained with (`EDIT_FORMATS`); its unconditional pass runs
+what only MOSS-Image knows: it sees pictures through its text
+encoder, and an edit LoRA gets them as reference latents too, in the layout it
+was trained with (`EDIT_FORMATS`, `reads_latents`); its unconditional pass runs
 with one layer skipped, which is the model card's guidance rather than a
 tuning of ours; and its text encoder has to be a file core can recognise,
 which not every published cut is (`check_clip`).
@@ -42,10 +43,10 @@ VAE_KIND = "flux2"
 # type — the chat template with an open think block, last hidden state.
 CLIP_TYPE = "moss_image"
 
-# What an attached picture is called. The card's weights are text to image;
-# what reads a picture is an edit LoRA on the stack, or a checkpoint with one
-# merged in, and neither is something this pack can tell from a filename — so
-# the pictures are wired whatever is loaded.
+# What an attached picture is called. The card's weights are text to image, but
+# their text encoder is a vision model, so a picture shown to it steers them.
+# Reference latents are read by an edit LoRA on the stack, or a checkpoint with
+# one merged in, and by nothing else (`reads_latents`).
 REFS_NOUN = ("picture", "pictures")
 
 # `Picture 1` can be the picture changed: it sets the canvas, and the latent
@@ -125,6 +126,15 @@ def edit_format(payload):
     return DEFAULT_EDIT_FORMAT
 
 
+def reads_latents(payload, checkpoint):
+    """Whether these weights were trained on reference latents: the blob names
+    the layout they were trained with, or a LoRA on the stack or the checkpoint
+    says in its filename that it edits."""
+    names = [checkpoint or "", *(entry["name"] for entry in payload.loras)]
+    return bool(payload.schedule.get(EDIT_FORMAT_FIELD)
+                or any("edit" in name.lower() for name in names))
+
+
 def refs_need_vision(payload):
     """Whether this render shows its pictures to the text encoder at all — see
     `render_image.check_vision`."""
@@ -200,8 +210,11 @@ def emit_graph(graph, payload, sampling, weights, clip, vae, model, unique_id,
                                resolution_steps=16).out(0)
                     for i, name in enumerate(payload.refs)]
 
+        # Without a VAE the node shows them to the text encoder alone.
+        wired = {"vae": vae} if reads_latents(payload, weights.get(payload.checkpoint_field)) else {}
+
         def encode(text):
-            return manypictures.emit(graph, EDIT_NODE, pictures, clip=clip, vae=vae,
+            return manypictures.emit(graph, EDIT_NODE, pictures, clip=clip, **wired,
                                      prompt=text, edit_format=edit_format(payload),
                                      image_strength=1.0).out(0)
     else:

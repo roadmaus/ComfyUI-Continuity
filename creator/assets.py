@@ -20,10 +20,11 @@ def classify(filename):
     return None
 
 
-def scan(root, annotation=""):
+def scan(root, annotation="", skip=()):
     """Walk one media folder -> `(assets, folders)`.
 
-    `annotation` is ComfyUI's ` [output]` suffix.
+    `annotation` is ComfyUI's ` [output]` suffix. `skip` names folders under
+    `root` that are neither listed nor walked.
 
     The folders come back because the folders *are* the answer: a shelf in the
     picker is a directory on this disk and nothing else, so the listing has to
@@ -64,6 +65,8 @@ def scan(root, annotation=""):
             continue
         subfolder = os.path.relpath(directory, root)
         subfolder = "" if subfolder == "." else subfolder.replace(os.sep, "/")
+        if subfolder in skip:
+            continue
         if subfolder:
             folders.append(subfolder)
         for entry in entries:

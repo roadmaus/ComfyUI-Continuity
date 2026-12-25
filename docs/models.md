@@ -127,12 +127,15 @@ From [Comfy-Org/Krea-2](https://huggingface.co/Comfy-Org/Krea-2):
 
 ### References: Krea 2 Edit V2
 
-Krea 2 follows an attached picture through an edit LoRA or an edit checkpoint.
-The pack knows the two
+Krea 2 follows an attached picture by itself: its text encoder sees it, which is
+enough to edit a scene or carry over a jacket, though details shift. An edit
+LoRA keeps closer to the picture. The pack knows the two
 [Krea 2 Edit V2](https://huggingface.co/conradlocke/krea2-identity-edit)
-LoRAs by name and wires them as they were trained. Any other edit LoRA goes
-through ComfyUI's own reference input, in the layout ai-toolkit trains; one
-trained there with `kv_cache` on may follow the pictures less well. In `loras`:
+LoRAs by name and wires them as they were trained. Pick any other
+edit LoRA on the reference adapter pill, and it goes through ComfyUI's own
+reference input, in the layout ai-toolkit trains; one trained there with
+`kv_cache` on may follow the pictures less well. A checkpoint with `edit` in its
+filename goes the same way. In `loras`:
 
 | LoRA | File | What it does |
 |---|---|---|
@@ -385,6 +388,22 @@ under `models/`.
 
 All of them are on Comfy-Org's Hugging Face pages (Pixal3D, TRELLIS.2, MoGe
 and BiRefNet). See [tools.md](tools.md#image-to-3d).
+
+## The Dataset bench
+
+Writing captions uses the model chosen for [the Refine button](#the-refine-button). To write down what is heard in clips
+and recordings, for MiniMax H3 only, the bench needs MOSS-Audio 4B from
+[OpenMOSS-Team/MOSS-Audio-4B-Instruct](https://huggingface.co/OpenMOSS-Team/MOSS-Audio-4B-Instruct) (Apache 2.0,
+10.4 GB). Make the folder `moss-audio-4b` yourself; the other files on that page are not needed.
+
+| File | Folder |
+|---|---|
+| `model-00001-of-00003.safetensors` | `audio_encoders/moss-audio-4b` |
+| `model-00002-of-00003.safetensors` | `audio_encoders/moss-audio-4b` |
+| `model-00003-of-00003.safetensors` | `audio_encoders/moss-audio-4b` |
+
+It needs a recent ComfyUI. Without it everything else works, and you can type in what is heard. See
+[tools.md](tools.md#dataset-bench).
 
 ## Splats
 

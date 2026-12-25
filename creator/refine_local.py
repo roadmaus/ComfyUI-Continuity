@@ -203,10 +203,10 @@ def unload():
 # ---- images -----------------------------------------------------------------
 
 
-def to_tensor(image):
+def to_tensor(image, edge=refine.IMAGE_LONG_EDGE):
     """A PIL image -> the `[1, H, W, C]` float batch ComfyUI passes around.
 
-    Downscaled to `refine.IMAGE_LONG_EDGE`. The model is looking at the picture
+    Downscaled to `edge` on its long side. The model is looking at the picture
     to say what is in it, and every extra pixel is vision tokens that sit in the
     context for the whole generation, where each of a few thousand output tokens
     attends over them again.
@@ -216,8 +216,8 @@ def to_tensor(image):
     from PIL import Image
 
     image = image.convert("RGB")
-    if max(image.size) > refine.IMAGE_LONG_EDGE:
-        image.thumbnail((refine.IMAGE_LONG_EDGE, refine.IMAGE_LONG_EDGE), Image.LANCZOS)
+    if max(image.size) > edge:
+        image.thumbnail((edge, edge), Image.LANCZOS)
     array = numpy.asarray(image, dtype=numpy.float32) / 255.0
     return torch.from_numpy(array).unsqueeze(0)
 

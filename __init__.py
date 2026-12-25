@@ -21,6 +21,7 @@ from .creator.routes import stagehand  # noqa: F401  (registers /continuity/stag
 from .creator.routes import cast  # noqa: F401  (registers /continuity/cast)
 from .creator.routes import chat  # noqa: F401  (registers /continuity/chat)
 from .creator.routes import control  # noqa: F401  (registers /continuity/control)
+from .creator.routes import dataset  # noqa: F401  (registers /continuity/dataset)
 from .creator.routes import director  # noqa: F401  (registers /continuity/director)
 from .creator.routes import download  # noqa: F401  (registers /continuity/download)
 from .creator.routes import families  # noqa: F401  (registers /continuity/families)

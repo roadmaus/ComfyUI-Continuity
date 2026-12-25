@@ -96,6 +96,8 @@ check("a place from an older page is answered", post("/continuity/stagehand", {*
 check("and not handed on", "place" in turned.pop()[1], False)
 post("/continuity/stagehand", {**body, "family": "ltx25"})
 check("the family on the screen is handed on", turned.pop()[1].get("family"), "ltx25")
+post("/continuity/stagehand", {**body, "room": "dataset", "shown": "moss"})
+check("and so is the Dataset bench", [(row.get("room"), row.get("shown")) for row in [turned.pop()[1]]], [("dataset", "moss")])
 del later[1:]
 
 for label, change, said_as in (

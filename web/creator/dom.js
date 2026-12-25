@@ -50,6 +50,25 @@ export function dragsFiles(event) {
   return types ? Array.prototype.includes.call(types, "Files") : false;
 }
 
+/** What was dropped, folders opened -> `[{file, path}]`. The browser empties the
+ *  drop once the event is over, so the entries are taken before anything waits. */
+export function droppedFiles(transfer) {
+  const flat = [...transfer.files].map((file) => ({ file, path: file.name }));
+  const entries = [...transfer.items].map((item) => item.webkitGetAsEntry()).filter(Boolean);
+  if (!entries.some((entry) => entry.isDirectory)) return Promise.resolve(flat);
+  const walk = async (entry) => {
+    if (entry.isFile) return [{ file: await new Promise((done, failed) => entry.file(done, failed)), path: entry.fullPath.slice(1) }];
+    const reader = entry.createReader(), out = [];
+    // A reader answers with a hundred or so at a time, and with none at the end.
+    for (;;) {
+      const some = await new Promise((done, failed) => reader.readEntries(done, failed));
+      if (!some.length) return out;
+      for (const one of some) out.push(...await walk(one));
+    }
+  };
+  return Promise.all(entries.map(walk)).then((rows) => rows.flat());
+}
+
 /** Give a <video>'s player back to the browser. Dropping the element is not
  *  enough: the player lives until the collector reaches it. */
 export function releaseVideo(video) {
@@ -159,6 +178,8 @@ export const ICONS = {
   // means "back to the graph" in the same window, and one mark cannot be both a
   // way out and a handle.
   grip: `<path d="M5 11l8 8"/><path d="M11 5l8 8"/>`,
+  /** The board's plain pointer. */
+  pointer: `<path d="M5 3.5l14 7-6 2.2-2.4 6.3z"/>`,
   expand: `<path d="M14 4h6v6"/><path d="M20 4l-7 7"/><path d="M10 20H4v-6"/><path d="M4 20l7-7"/>`,
   // The pack writes "remove" as a ✕ in text, and in a row of text that is the
   // right ✕: it sits on the same baseline as the name it takes away. Drawn on a

@@ -191,7 +191,7 @@ real_request = remote._request
 
 def _fake(answers):
     """Record every call and answer from `answers`, keyed by the whole URL."""
-    def request(url, key, payload=None, timeout=None, parse=True):
+    def request(url, key, payload=None, timeout=None, parse=True, held=None):
         calls.append((url, payload))
         answer = answers.get(url)
         if isinstance(answer, Exception):
@@ -226,7 +226,7 @@ check("…which says zero seconds, which is Ollama for now",
 # one) and answers a bare `OK` that must not read as a failed call.
 calls.clear()
 seen = []
-def _swap(url, key, payload=None, timeout=None, parse=True):
+def _swap(url, key, payload=None, timeout=None, parse=True, held=None):
     calls.append((url, payload))
     if url != "http://localhost:1234/api/models/unload/org/qwen%203":
         raise remote.ServerError("404", 404, "")

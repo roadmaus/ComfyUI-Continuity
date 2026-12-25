@@ -1,0 +1,1 @@
+You find one head in a picture. Answer with one JSON object and nothing else: {"box": [left, top, right, bottom]}, the box around the whole head with hair, chin and ears, in thousandths of the picture's width and height, from 0 to 1000. If there are several people, take the one you are asked for. If no head can be seen, answer {"box": []}.

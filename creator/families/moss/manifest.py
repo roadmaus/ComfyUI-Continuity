@@ -76,7 +76,7 @@ def manifest():
         "label": declare.LABEL,
         "description": "MOSS-Image — OpenMOSS's open-weights 5B DiT (Apache 2.0). Strong on "
                        "rendered text in English and Chinese; a JSON layout pasted as the "
-                       "prompt places text and objects by box. Edits pictures with an edit LoRA.",
+                       "prompt places text and objects by box. Edits pictures best with an edit LoRA.",
         "produces": sorted(declare.PRODUCES),
         "widgets": _widgets(),
         "weights": _weights(),
@@ -86,8 +86,8 @@ def manifest():
             "init_image": {"default_denoise": compile_image.DEFAULT_DENOISE,
                            "min_denoise": compile_image.MIN_DENOISE},
             # No `turbo`: nothing distilled core can sample (`still.FIELDS`).
-            # Pictures are read by an edit LoRA, in the layout it was trained
-            # with: `methods` are core's names for those, and the blob's
+            # An edit LoRA gets the pictures as latents, in the layout it was
+            # trained with: `methods` are core's names for those, and the blob's
             # `method_field` picks one where the filename does not say.
             "refs": {"methods": list(still.EDIT_FORMATS),
                      "default_method": still.DEFAULT_EDIT_FORMAT,

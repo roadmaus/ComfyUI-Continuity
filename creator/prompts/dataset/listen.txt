@@ -1,0 +1,23 @@
+## words
+Transcribe this audio. Give the start and end time in seconds of every sentence.
+
+## check
+Please transcribe this audio.
+
+## language
+What language is spoken in this audio? Answer with the name of the language only.
+
+## sounds
+What sounds can be heard in this audio besides speech and music?
+
+## music
+Is there music in this audio? If so, describe it.
+
+## any music
+Is there music in this audio? Answer yes or no.
+
+## who
+Is the speaker a man or a woman?
+
+## voice
+Describe the pitch, the pace and the mood of the voice in a few words.

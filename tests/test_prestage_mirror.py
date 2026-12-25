@@ -73,6 +73,10 @@ out.ref_formats = ["edits/my_edit.safetensors", "Moss_Image Edit v1.safetensors"
   s.preStageRefFormat({ arch: "moss", loras: [{ name, strength: 1 }] }));
 out.ref_format_picked = s.preStageRefFormat({ arch: "moss", ref_format: "ai-toolkit (kv_cache off)",
   loras: [{ name: "moss-image-edit.safetensors", strength: 1 }] });
+out.reads_latents = [{}, { loras: [{ name: "style.safetensors" }] }, { loras: [{ name: "my_edit.safetensors" }] },
+                     { loras: [{ name: "my_edit.safetensors", strength: 0 }] }, { ref_format: "ai-toolkit" },
+                     { models: { moss: { model: "moss-edit-merged.safetensors" } } }]
+  .map((state) => s.preStageReadsLatents({ arch: "moss", ...state }));
 out.edition_guess = ["Qwen-Image-Edit-2511-fp8.safetensors",
                      "qwen_image_edit_2509_Q4_K_M.gguf",
                      "qwen_image_edit_bf16.safetensors",
@@ -371,6 +375,14 @@ check("...which are the two that differ", reflected["ref_formats"], ["ai-toolkit
 check("...and the blob's pick beats the name", reflected["ref_format_picked"],
       ms.edit_format(_Payload("moss-image-edit.safetensors",
                               {ms.EDIT_FORMAT_FIELD: "ai-toolkit (kv_cache off)"})))
+check("whether MOSS's pictures go anywhere but the text encoder", reflected["reads_latents"],
+      [ms.reads_latents(_payload, _model) for _payload, _model in (
+          (_Payload(""), "moss_image_sft.safetensors"), (_Payload("style.safetensors"), None),
+          (_Payload("my_edit.safetensors"), None), (_Payload(""), None),
+          (_Payload("", {ms.EDIT_FORMAT_FIELD: "ai-toolkit"}), None),
+          (_Payload(""), "moss-edit-merged.safetensors"))])
+check("...which only an edit LoRA, a picked layout or an edit checkpoint does", reflected["reads_latents"],
+      [False, False, True, False, True, True])
 check("...and which edition a filename looks like", reflected["edition_guess"],
       ["2511", "2509", None, None])
 

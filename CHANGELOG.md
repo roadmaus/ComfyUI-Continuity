@@ -6,6 +6,74 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**A bench for making training sets.** **Dataset**, a new card under Tools, keeps the pictures, clips and recordings you
+want to train a LoRA on, with a caption for each. Pick files from the picker, which marks what is already in the set, or
+drop them on the page. Say who is in each one, on one file or many at once, and write the captions in a list, separately
+for MiniMax H3, Krea 2 and MOSS-Image. People are named by a chip instead of their trigger word, so changing the word
+changes every caption at once, and the panel shows exactly what training will read. Everything can be undone and is saved
+as you go; the same set open in two tabs is never overwritten.
+
+**Stagehand writes the captions of a training set.** One press looks at every picture and clip and writes a caption for
+each model the set is for, with the model you have chosen for the Refiner, on a server or in ComfyUI. You can stop at any
+time and carry on later, and nothing you typed is replaced unless you ask for that file. For Krea 2 and MOSS-Image, which
+train on pictures, a clip is stood for by its best still, and you can pick another. A set panel holds what the set
+teaches, who is in it, a rule for each part of the caption, and how it will be trained. When a rule or a file changes,
+only the captions it touches are offered for rewriting. Tick the best captions as good examples and the rest are written
+like them. The bench also points out what would spoil a training, such as a missing caption, a clip that is too short, two
+people with one trigger word or a blurred still.
+
+**Bring in a training set that is already captioned.** **Import a folder** on the Dataset bench, or drop the folder on the
+page. A `.txt` or `.caption` file becomes the caption of the picture, clip or recording with its name, for every model the set
+is for. Dropped on their own, caption files go on the files already in the set that have none. Imported captions count as
+yours: only files that came without one are offered for captioning.
+
+**The training set on a board.** The Dataset bench has three views now: **Board**, **Grid** and **List**. On the board the
+files lie as pictures on a table without edges: the wheel zooms, space or the middle button pans, clips play under the
+pointer. Each person has a frame, and dropping a file in one says who it is. Put a note on a file, on a frame, on the whole
+set or on a marked part of a picture ("Not Mara. Keep her a stranger."), and **Send** hands the waiting ones to Stagehand,
+which changes the captions and answers each. The grid is for going through pictures quickly with the arrow keys. In the
+grid and the list, **Read for** lights one thing up in every caption, such as the clothes, so that a missing or different
+wording stands out.
+
+**What is heard in a training clip goes into its caption.** MiniMax H3 trains on sound as well, so the Dataset bench now has
+**What is heard** beside every clip and recording: the words with their times and who says them, the voice, the sounds and
+the music. Type it in, or put MOSS-Audio 4B in `models/audio_encoders/moss-audio-4b` (10.4 GB, the bench links the files) and
+ComfyUI listens before it looks. The words are asked for twice, and where the two do not agree the bench asks you to
+compare. With several people in a clip, a voice goes to the one whose mouth moves. Recordings are captioned from what is
+heard in them. Clear English speech is written down well, with the
+right times, but a wrong word can slip through, and the sounds are often a guess. Read them before you train on them. If
+`faster-whisper` or `openai-whisper` is installed with a model already downloaded, **Check with Whisper** shows what it hears
+beside them, and you choose whose words to keep.
+
+**Stagehand asks about a new training set.** After the first files are added, press **Let Stagehand ask about the set**. It
+looks at a few of them, asks what the set should teach and who is who, gives each person a trigger word known to train
+well, and sorts the files. It writes no captions until you ask for them.
+
+**A new training set asks which models it is for, and what was seen in a file is compared with it.** No model is ticked for
+you any more, since each one is another caption for every file. Before captions are written, a request that sees one file and
+nothing else compares it with the notes made about it. A file that does not fit is looked at once more, and what is still in
+doubt is flagged for you to decide. **Check the captions** does this for sets made before. Somebody seen in three files or more
+is described once, under **Always looks like**, so that every caption starts from the same skin and hair; you can change it.
+The picture that shows who somebody is, is cut down to their head, because a small model described that picture instead of the
+file. In the chat, Stagehand words captions itself in at most five files for one message. More than that is written with a
+request for each file, so a large set no longer fills up its conversation.
+
+**Talk to Stagehand about a training set.** **Stagehand** is on the Dataset bench too. Tell it "always say her hair colour"
+and it makes that a rule and writes again only the captions that have to change. It can read all captions side by side, look
+at a file again, change one phrase in one caption or the same words everywhere, say who is in which files, and correct what
+is heard. Every change is marked in the list with the words that went and the words that came, and you keep it or put it
+back, one at a time or all at once. One message is one step to undo. You can go on typing while it writes: a caption you
+change meanwhile stays yours. Each set has a conversation of its own, which is there again when you open the set. It
+cannot add or remove files, or export.
+
+**A training set becomes a folder your trainer can read.** **Export** on the Dataset bench writes it for Fizgig or
+ai-toolkit, one model at a time, to `output/continuity/datasets`. For MiniMax H3 every clip is converted to what training
+accepts: 24 frames a second, a length and a size it takes, the sound cut to match. For Krea 2 and MOSS-Image each clip
+becomes its still. People get a folder each, every file has its caption beside it, and a READ ME.txt lists the steps for the
+trainer. Before anything is written the panel shows what will be in the folder and what still stands in the way, and the
+file panel says what a file will come to. Your own files are only copied, an earlier export is kept, and exports do not show
+up in the gallery.
+
 **You can watch a splat being built.** The Splats stage used to show one small, still picture that changed every few
 hundred steps. Now it shows the splat itself, turning slowly and yours to drag at any time. In a scene, your photographs
 fly to where they were taken, scattered points fill out into soft shapes, and those sharpen into the place, with new
@@ -87,6 +155,13 @@ are followed is up to the weights: Krea 2 and MOSS-Image need an edit LoRA or ch
 the published Ideogram 4.0 weights, so a cast member goes as their description there. Ideogram 4.6 shrinks pictures to
 fit its budget instead of refusing them. Sending a render **back** now attaches it as the picture to edit on every model
 but Ideogram 4.0. MiniMax H3 and LTX 2.5 video keep their limits.
+
+**Krea 2 follows pictures without an edit LoRA, and no longer draws blocks over them.** With no edit LoRA on the stack, a
+reference or an edit on Krea 2 came out with a grid of blocks over it: the picture's latents went to weights that were never trained
+to read them. Now they go only to an edit LoRA picked on the reference adapter pill, or to a checkpoint with `edit` in its
+filename. Otherwise the text encoder alone sees the picture, which renders clean and in about half the time. MOSS-Image
+works the same way now: its pictures go on as latents for a LoRA or checkpoint with `edit` in its filename, or once you pick
+a layout on the **Edit LoRA layout** pill.
 
 **Stagehand puts LoRAs on the pre-stage.** It could attach them only to the film, a shot or a cast member. Ask for one
 on the pre-stage and it goes on the stack there, where it can also be changed or taken off; **Undo what it did** covers

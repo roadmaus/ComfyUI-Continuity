@@ -22,9 +22,7 @@
 import { el, icon, copyText } from "./dom.js";
 import { markdown } from "./markdown.js";
 import { t } from "./i18n.js";
-import * as S from "./state.js";
-import { syncStagingWords } from "./blockout.js";
-import { Stagehand, refinerRequest, MOST_PICTURES, madeOf, renderSummary, groupsOf, GROUP_WORDS } from "./stagehand.js";
+import { Stagehand, refinerRequest, MOST_PICTURES, madeOf, renderSummary, groupsOf, PIECE } from "./stagehand.js";
 import { PromptBox, focusEnd } from "./prompt.js";
 import { openChoicePopover } from "./pills.js";
 import { viewUrl, upload, download } from "./api.js";
@@ -52,9 +50,10 @@ function readMemorySwitch() {
   listMemory().then((memory) => { memorySwitch.on = memory.enabled !== false; }, () => {});
 }
 
-/** The conversation about this piece: the one there is, or a new one. */
-export function talkOf(timeline) {
-  if (!TALKS.has(timeline)) TALKS.set(timeline, new Talk(timeline));
+/** The conversation about this piece: the one there is, or a new one. `room`
+ *  says what kind of document it is (`stagehand.js` `PIECE`). */
+export function talkOf(timeline, room = PIECE) {
+  if (!TALKS.has(timeline)) TALKS.set(timeline, new Talk(timeline, room));
   return TALKS.get(timeline);
 }
 
@@ -259,7 +258,7 @@ const shownIn = (content) => (typeof content === "string" ? [] : content.map((pa
   part.type === "clip" ? viewUrl(part.clip.file, { preview: true }) : part.image_url?.url)).filter(Boolean));
 
 /** A file a message carries, as the transcript draws it. */
-const attachmentUrl = (item) => viewUrl(item.file, { preview: true, ...(item.crop ? { crop: item.crop } : {}) });
+const attachmentUrl = (item) => viewUrl(item.file, { preview: true, ...(item.crop ? { crop: item.crop } : {}), at: item.at ?? null });
 
 /** Whether a dropped or pasted file can go with a message. */
 const isMedia = (file) => /^(image|video)\//.test(file?.type ?? "");
@@ -270,8 +269,9 @@ const PAINTS = new Set(["make_picture", "change_picture"]);
 // ---- one conversation -------------------------------------------------------------
 
 export class Talk {
-  constructor(timeline) {
+  constructor(timeline, room = PIECE) {
     this.timeline = timeline;
+    this.room = room;
     this.bench = null;       // the window on the piece, while one is open
     this.screen = "";        // what the newest surface is, for the window's header: "shot", "prestage", "timeline", "blockout"
     this.write = null;       // how the node is written when none is
@@ -305,10 +305,9 @@ export class Talk {
     readPersonas();
   }
 
-  /** Which piece this is, as a saved conversation remembers it: its first
-   *  card's id, which the blob keeps. */
+  /** Which piece this is, as a saved conversation remembers it. */
   get pieceKey() {
-    return String(this.timeline.segments?.[0]?.card_id ?? "");
+    return this.room.key(this.timeline);
   }
 
   /** The title shown and saved. */
@@ -343,6 +342,10 @@ export class Talk {
     if (this.working) return;
     await this.save();
     const saved = await loadTalk(session);
+    // Its messages are full of tools that are not here.
+    if (saved.piece && !this.room.owns(saved.piece)) {
+      throw new Error(this.room.owns("") ? t("That conversation is about a training set. Open it on the Dataset bench.") : t("That conversation is about a film. Open it there."));
+    }
     const hand = this.fresh();
     Object.assign(hand, { session: saved.session, messages: saved.messages ?? [], made: saved.made ?? [],
       setId: saved.set ?? null, logged: (saved.messages ?? []).length,
@@ -369,7 +372,7 @@ export class Talk {
     this.undo = null;
     this.preUndo = null;
     if (saved.piece && saved.piece !== this.pieceKey) {
-      this.items.push({ kind: "note", text: t("This conversation was about another piece. From here it works on this one.") });
+      this.items.push({ kind: "note", text: this.room.says.other() });
     }
     this.changed();
   }
@@ -388,6 +391,8 @@ export class Talk {
 
   fresh() {
     return new Stagehand({
+      room: this.room,
+      bench: () => this.bench,
       timeline: () => this.timeline,
       apply: (next) => this.land(next),
       windowState: () => [this.news, this.refusedLine()].filter(Boolean).join(" "),
@@ -417,7 +422,7 @@ export class Talk {
     if (this.waiting || !this.working) return;
     this.waiting = true;
     this.bench?.oneStep(this.held);
-    this.pausedAt = S.serializeTimeline(this.timeline);
+    this.pausedAt = this.room.text(this.timeline);
     this.heldPainter?.lock?.(false);
     this.bench?.renderLock();
   }
@@ -426,7 +431,7 @@ export class Talk {
   resume() {
     if (!this.waiting) return;
     this.waiting = false;
-    const text = S.serializeTimeline(this.timeline);
+    const text = this.room.text(this.timeline);
     // Undoing what was done before the wait would take the person's edits too.
     if (text !== this.pausedAt) this.undo = null;
     this.held = { state: structuredClone(this.timeline), text };
@@ -516,16 +521,11 @@ export class Talk {
   }
 
   /** A changed piece, put where the piece is. Through the bench's commit while
-   *  a bench is open; with none open, the same things by hand: the words
-   *  follow the staging, a kept take whose shot changed is released, and the
-   *  node is written. */
+   *  a bench is open; with none open, the same things by hand (the room's
+   *  `land`), and the node is written. */
   land(next) {
     if (this.bench) { this.bench.land(next); return; }
-    for (const key of Object.keys(this.timeline)) delete this.timeline[key];
-    Object.assign(this.timeline, structuredClone(next));
-    syncStagingWords(this.timeline);
-    S.syncTimeline(this.timeline);
-    S.releaseEdited(this.timeline);
+    this.room.land(this.timeline, next);
     this.write?.();
   }
 
@@ -565,7 +565,7 @@ export class Talk {
     const item = { kind: "user", text: words, at: this.hand.messages.length, files: files.map((file, at) => ({ ...file, handle: `a${next + at + 1}` })) };
     const painter = this.painter?.() ?? null;
     this.before.set(item, {
-      state: structuredClone(this.timeline), text: S.serializeTimeline(this.timeline),
+      state: structuredClone(this.timeline), text: this.room.text(this.timeline),
       pre: painter?.snapshot ? { painter, text: painter.snapshot() } : null,
     });
     this.items.push(item);
@@ -603,8 +603,8 @@ export class Talk {
    *  was sent in this sitting and the piece or the pre-stage changed since. */
   canRestore(item) {
     const back = this.before.get(item);
-    if (!back) return false;
-    return back.text !== S.serializeTimeline(this.timeline) || Boolean(back.pre && back.pre.painter.snapshot() !== back.pre.text);
+    if (!back || !this.room.restores) return false;
+    return back.text !== this.room.text(this.timeline) || Boolean(back.pre && back.pre.painter.snapshot() !== back.pre.text);
   }
 
   /** The person's newest message, which Retry sends again. */
@@ -625,7 +625,7 @@ export class Talk {
     const cut = this.messageAt(item);
     const back = restore ? this.before.get(item) : null;
     if (back) {
-      const held = { state: structuredClone(this.timeline), text: S.serializeTimeline(this.timeline) };
+      const held = { state: structuredClone(this.timeline), text: this.room.text(this.timeline) };
       if (back.text !== held.text) {
         this.land(structuredClone(back.state));
         this.bench?.oneStep(held);
@@ -674,7 +674,7 @@ export class Talk {
     this.status = "";
     this.trying = null;
     this.live = null;
-    this.held = { state: structuredClone(this.timeline), text: S.serializeTimeline(this.timeline) };
+    this.held = { state: structuredClone(this.timeline), text: this.room.text(this.timeline) };
     // The pre-stage is written as the piece is: held, waiting while it works,
     // and one step back with the rest.
     const painter = this.painter?.() ?? null;
@@ -734,15 +734,15 @@ export class Talk {
   allow(group, on) {
     if (on) delete this.allowed[group];
     else this.allowed[group] = false;
-    this.news = [this.news, `${on ? "Now allowed" : "No longer allowed"}: ${GROUP_WORDS[group]}.`].filter(Boolean).join(" ");
+    this.news = [this.news, `${on ? "Now allowed" : "No longer allowed"}: ${this.room.words[group]}.`].filter(Boolean).join(" ");
     this.changed();
     this.save();
   }
 
   /** The groups refused here, said to the model with every message. */
   refusedLine() {
-    const off = groupsOf().filter((group) => this.allowed[group] === false);
-    return off.length ? `The person has not allowed these in this conversation, and a call to one is refused: ${off.map((group) => GROUP_WORDS[group]).join(", ")}.` : "";
+    const off = groupsOf(this.room).filter((group) => this.allowed[group] === false);
+    return off.length ? `The person has not allowed these in this conversation, and a call to one is refused: ${off.map((group) => this.room.words[group]).join(", ")}.` : "";
   }
 
   /** A render card, for the film as it is now. One offered before it is for a
@@ -918,7 +918,7 @@ export class Talk {
       return;
     }
     if (event.kind === "call") {
-      this.status = statusOf(event.name, event.args);
+      this.status = this.room.status?.(event.name, event.args) ?? statusOf(event.name, event.args);
       this.bench?.paintAgent();
       return;
     }
@@ -937,7 +937,7 @@ export class Talk {
       const set = (this.timeline.sets ?? []).find((item) => item.id === this.hand.setId)?.name ?? "";
       this.items.push({
         kind: "call", id: event.id, refused: event.refused, answer: text,
-        line: lineOf(event.name, event.args, text, set),
+        line: this.room.line?.(event.name, event.args, text) ?? lineOf(event.name, event.args, text, set),
         looks: event.name.startsWith("look_") && !event.refused,
         pictures: shownIn(content),
       });
@@ -988,7 +988,8 @@ const cardEntry = ({ id, title, prompt, category = "", label = "", origin = "bui
 const MEMORY_WRITES = new Set(["remember", "change_memory", "forget_memory"]);
 
 /** The chips' names and what each covers. */
-const ALLOW_NAMES = { film: "Film", frame: "Frame", model: "Model", pictures: "Pictures", loras: "LoRAs", library: "Library", render: "Render", memory: "Memory" };
+const ALLOW_NAMES = { film: "Film", frame: "Frame", model: "Model", pictures: "Pictures", loras: "LoRAs", library: "Library", render: "Render", memory: "Memory",
+  captions: "Captions", set: "The set" };
 
 /** Whether what Stagehand makes is checked by a second viewer without being
  *  asked: every picture, and a render started from its card. Off unless the
@@ -1001,6 +1002,8 @@ function setChecking(on) {
   try { localStorage.setItem(CHECKING_KEY, on ? "on" : "off"); } catch { /* not kept, and that is all */ }
 }
 const ALLOW_TITLES = {
+  captions: "Writing captions and changing them. Reading them is always allowed.",
+  set: "The rules, who is in the set and in each file, what it teaches, and the stills.",
   film: "The film's text, cast, shots and sets.",
   frame: "The frame's shape and size.",
   model: "The video model and its checkpoint route.",
@@ -1076,7 +1079,7 @@ const SHAPE_ICONS = {
   float: "M5 4.5h8v9H5z",
   side: "M11 2.5h4.5v13H11z",
 };
-const SCREEN_NAMES = { blockout: "Blockout", timeline: "Timeline", shot: "Shot", prestage: "Pre-stage" };
+const SCREEN_NAMES = { blockout: "Blockout", timeline: "Timeline", shot: "Shot", prestage: "Pre-stage", dataset: "Dataset" };
 const SHAPE_NAMES = { float: "Float", side: "Dock to the side" };
 
 export class StagehandWindow {
@@ -1088,7 +1091,7 @@ export class StagehandWindow {
     this.minimised = false;
     this.geometry = storedGeometry();
     this.host = null;
-    this.restartButton = el("button", { class: "mmc-sh-btn", text: t("New"), title: t("Start a new conversation. The piece is not changed."),
+    this.restartButton = el("button", { class: "mmc-sh-btn", text: t("New"), title: talk.room.says.fresh(),
       onclick: () => this.talk.restart() });
     this.log = el("div", { class: "mmc-sh-log", role: "log", "aria-label": t("The conversation") });
     // A card's picture or clip gets its height when it loads, after the log was
@@ -1121,14 +1124,14 @@ export class StagehandWindow {
     // piece's cast and offers the cast library, and somebody picked from there
     // is cast onto the piece, so the scene the model is told names them.
     this.box = new PromptBox({
-      placeholder: t("Say what to build or change"),
+      placeholder: talk.room.says.write(),
       getState: () => ({ assets: [] }),
       onInput: (text) => { this.talk.draft = text; this.renderSend(); },
       onSubmit: () => this.send(),
       // A file out of the input folder rides the message, as a picked one does.
       onAttach: (row) => { this.attach([{ file: row.path, kind: row.kind }]); return null; },
       attachBlocked: () => null,
-      getCast: () => this.talk.timeline.subjects ?? [],
+      getCast: () => this.talk.room.cast(this.talk.timeline),
       castFromLibrary: (member) => this.talk.bench?.castFromLibrary?.(member) ?? null,
     });
     this.box.root.classList.add("mmc-sh-box");
@@ -1304,11 +1307,11 @@ export class StagehandWindow {
     this.search ??= el("input", { class: "mmc-sh-search", type: "search", placeholder: t("Search"), "aria-label": t("Search conversations"),
       oninput: () => this.renderHistory() });
     this.onlyHere ??= false;
-    const here = el("button", { class: "mmc-sh-chipbtn", "aria-pressed": String(this.onlyHere), text: t("This piece"),
+    const here = el("button", { class: "mmc-sh-chipbtn", "aria-pressed": String(this.onlyHere), text: this.talk.room.says.here(),
       onclick: () => { this.onlyHere = !this.onlyHere; this.renderHistory(); } });
     const query = this.search.value.trim().toLowerCase();
     const current = this.talk.hand.session;
-    const all = this.talks ?? [];
+    const all = (this.talks ?? []).filter((item) => this.talk.room.owns(item.piece));
     const shown = all.filter((item) => (!query || item.title.toLowerCase().includes(query))
       && (!this.onlyHere || item.piece === this.talk.pieceKey));
     // Pinned first, then today, then earlier.
@@ -1462,7 +1465,7 @@ export class StagehandWindow {
   }
 
   openSettings(anchor) {
-    openRefinerSettings(anchor, () => this.render(), S.pieceFamily(this.talk.timeline));
+    openRefinerSettings(anchor, () => this.render(), this.talk.room.family(this.talk.timeline));
   }
 
   /** The pack's own file picker, over the inputs and the renders. */
@@ -1572,7 +1575,7 @@ export class StagehandWindow {
     this.box.root.contentEditable = writable ? "true" : "false";
     this.box.root.classList.toggle("off", !writable);
     this.box.root.dataset.placeholder = this.talk.pending ? t("Choose above, or type your own answer")
-      : working ? t("Stagehand is working") : t("Say what to build or change");
+      : working ? t("Stagehand is working") : this.talk.room.says.write();
     if (this.box.getValue() !== this.talk.draft && document.activeElement !== this.box.root) this.box.setValue(this.talk.draft);
     this.addButton.disabled = working || !model;
     this.renderSend();
@@ -1657,7 +1660,7 @@ export class StagehandWindow {
     if (bar) rows.push(bar);
     if (!rows.length) {
       this.empty ??= el("div", { class: "mmc-sh-empty" });
-      this.empty.textContent = t("Say what the film is, who is in it and what the shots are. Stagehand builds it while you watch, and never shoots it on its own. Attach a picture or a clip with +, ask for a picture and it makes one, or ask what is wrong with a render and it watches it.");
+      this.empty.textContent = this.talk.room.says.empty();
       rows.push(this.empty);
     }
     // The newest line stays in view.
@@ -2189,7 +2192,7 @@ export class StagehandWindow {
   /** The chips: one per group of tools. Off, its tools are refused for the
    *  rest of the conversation. */
   renderAllows() {
-    const groups = groupsOf();
+    const { room } = this.talk, groups = groupsOf(room);
     const on = groups.filter((group) => this.talk.allowed[group] !== false).length;
     this.allowButton.textContent = on === groups.length ? t("Can change all") : t("Can change {n} of {of}", { n: on, of: groups.length });
     this.allows.replaceChildren(...groups.map((group) => {
@@ -2197,9 +2200,9 @@ export class StagehandWindow {
       return el("button", { class: "mmc-sh-allow", "aria-pressed": String(allowed), "data-group": group,
         text: t(ALLOW_NAMES[group]), title: t(ALLOW_TITLES[group]),
         onclick: () => this.talk.allow(group, !allowed) });
-    }), el("button", { class: "mmc-sh-allow", "aria-pressed": String(checkingOn()), "data-group": "checking",
+    }), ...(room.checks ? [el("button", { class: "mmc-sh-allow", "aria-pressed": String(checkingOn()), "data-group": "checking",
       text: t("Check its work"), title: t("A second viewer checks every picture it makes, and a render started from its card. Off, it checks only when you ask."),
-      onclick: () => { setChecking(!checkingOn()); this.renderAllows(); } }));
+      onclick: () => { setChecking(!checkingOn()); this.renderAllows(); } })] : []));
   }
 
   /** A render Stagehand offered: what it would be, and the person's doors. */

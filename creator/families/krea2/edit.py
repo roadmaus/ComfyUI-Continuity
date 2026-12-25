@@ -9,8 +9,10 @@ have two image sockets; its forward pass and its template take any number, so
 past two this module composes the same helpers itself (`_patch_all`) and the
 vendored file stays the copy it is.
 
-The third, `ContinuityKrea2ReferenceEncode`, is for every other edit LoRA and
-for an edit checkpoint: ai-toolkit's Krea 2 layout, read by core's own model.
+The third, `ContinuityKrea2ReferenceEncode`, is for everything else:
+ai-toolkit's Krea 2 layout, read by core's own model. An edit LoRA or an edit
+checkpoint gets the pictures as reference latents too; the base weights, which
+were not trained on those, only have them shown to the text encoder.
 
 **Which picture is which.** Upstream's convention, and the training's: with two
 references the first is the scene and the second the subject — frame 1 and
@@ -198,8 +200,8 @@ def _shrunk(image, pixels, step=1):
 
 
 class ContinuityKrea2ReferenceEncode(io.ComfyNode):
-    """Any number of pictures as Krea 2 reference latents, the way ai-toolkit's
-    edit LoRAs were trained on them."""
+    """Any number of pictures the way ai-toolkit's edit LoRAs were trained on
+    them; without a VAE, for the text encoder alone."""
 
     @classmethod
     def define_schema(cls):
@@ -208,28 +210,35 @@ class ContinuityKrea2ReferenceEncode(io.ComfyNode):
             display_name="Continuity Krea 2 References",
             category="Continuity/internal",
             description="Encodes a Krea 2 edit instruction with reference pictures in ai-toolkit's "
-                        "layout: each shown to the text encoder and attached as a reference latent.",
+                        "layout: each shown to the text encoder and, with a VAE, attached as a "
+                        "reference latent.",
             is_dev_only=True,
             inputs=[
                 io.Clip.Input("clip"),
-                io.Vae.Input("vae"),
                 io.String.Input("prompt", multiline=True, default=""),
                 Pictures.Input("pictures"),
+                io.Vae.Input("vae", optional=True,
+                    tooltip="Attaches each picture as a reference latent, for weights trained to read them."),
             ],
             outputs=[io.Conditioning.Output()],
         )
 
     @classmethod
-    def execute(cls, clip, vae, prompt, pictures) -> io.NodeOutput:
+    def execute(cls, clip, prompt, pictures, vae=None) -> io.NodeOutput:
         import node_helpers
         from comfy.text_encoders.krea2 import KREA2_TEMPLATE
 
         pictures = [picture[:1] for picture in pictures]
         labels = "".join(f"Picture {n}: <|vision_start|><|image_pad|><|vision_end|>"
                          for n in range(1, len(pictures) + 1))
+        # Alone, what the encoder sees is all there is of the picture, so it is
+        # shown larger than the LoRAs were trained at.
+        seen = VISION_PIXELS if vae is not None else still.GROUNDING_PX ** 2
         conditioning = clip.encode_from_tokens_scheduled(clip.tokenize(
-            labels + prompt, images=[_shrunk(one, VISION_PIXELS) for one in pictures],
+            labels + prompt, images=[_shrunk(one, seen) for one in pictures],
             llama_template=KREA2_TEMPLATE))
+        if vae is None:
+            return io.NodeOutput(conditioning)
         conditioning = node_helpers.conditioning_set_values(
             conditioning,
             {"reference_latents": [vae.encode(_shrunk(one, LATENT_PIXELS, LATENT_STEP))

@@ -226,13 +226,13 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     script = [[['write_film_text', { look: 'Rain at night, sodium light.' }]]];
     await page.locator('.mmc-sh-box').fill('Make it rain.');
     await page.locator('.mmc-sh-box').press('Enter');
-    await page.waitForFunction(() => !talk.working && document.querySelector('.mmc-sh-undo'));
+    await page.waitForFunction(() => !talk.working && document.querySelector('.mmc-sh-turnbar button:not(.mmc-sh-retry)'));
     assert.equal(sent.at(-1).place, undefined, 'no place is sent: the agent is the same everywhere');
     const after = await page.evaluate(() => [S.serializeTimeline(one.timeline).includes('sodium light'), one.commits]);
     assert.deepEqual([after[0], after[1] > before[1]], [true, true]);
-    await page.click('.mmc-sh-undo button');
+    await page.click('.mmc-sh-turnbar button:not(.mmc-sh-retry)');
     const undone = await page.evaluate(() => [S.serializeTimeline(one.timeline).includes('sodium light'),
-      Boolean(document.querySelector('.mmc-sh-undo')), document.querySelector('.mmc-sh-log').textContent.includes('Undone.')]);
+      Boolean(document.querySelector('.mmc-sh-turnbar button:not(.mmc-sh-retry)')), document.querySelector('.mmc-sh-log').textContent.includes('Undone.')]);
     assert.deepEqual(undone, [false, false, true]);
   });
 
@@ -250,14 +250,14 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
     script = [[['make_picture', { text: 'a gull over the pier' }]]];
     await page.locator('.mmc-sh-box').fill('Make me a picture of a gull.');
     await page.locator('.mmc-sh-box').press('Enter');
-    await page.waitForFunction(() => !talk.working && document.querySelector('.mmc-sh-undo'));
+    await page.waitForFunction(() => !talk.working && document.querySelector('.mmc-sh-turnbar button:not(.mmc-sh-retry)'));
     const told = sent.at(-1).messages.filter((message) => message.role === 'user').at(-1).content;
     const during = await page.evaluate(() => ({ ...pre }));
     const toldText = typeof told === 'string' ? told : JSON.stringify(told);
     assert.equal(toldText.includes('the person\'s still'), true, 'on the Pre-stage tab Stagehand is told what its prompt reads');
     assert.ok(toldText.includes('The person moved to the pre-stage.') && !toldText.includes('Shot 1:'), `on the Pre-stage tab, nothing of the film: ${toldText}`);
     assert.deepEqual([during.text, during.locksDuring, during.locks, during.lit], ['a gull over the pier', [true], [true, false], 1]);
-    await page.click('.mmc-sh-undo button');
+    await page.click('.mmc-sh-turnbar button:not(.mmc-sh-retry)');
     assert.equal(await page.evaluate(() => pre.text), 'the person\'s still');
     await page.evaluate(() => { one.preStage = null; });
     // Back to the Shot tab, where the checks after this one start.
@@ -347,7 +347,7 @@ async function check(name, fn) { await fn(); results.push({ name, passed: true }
   await check('The chips allow or refuse a group for this conversation, and the model is told', async () => {
     const chips = () => page.evaluate(() => [...document.querySelectorAll('.mmc-sh-allow')].map((chip) => `${chip.dataset.group}:${chip.getAttribute('aria-pressed')}`));
     assert.deepEqual(await chips(), ['film:true', 'frame:true', 'model:true', 'pictures:true', 'loras:true', 'library:true', 'render:true', 'memory:true', 'checking:false']);
-    await page.click('.mmc-sh-quietbtn[aria-expanded]');
+    await page.click('.mmc-sh-quietbtn[aria-expanded]:not(.mmc-sh-personabtn)');
     await page.click('.mmc-sh-allow[data-group="model"]');
     assert.deepEqual((await chips())[2], 'model:false');
     script = [[['set_model', { model: 'ltx25' }]]];

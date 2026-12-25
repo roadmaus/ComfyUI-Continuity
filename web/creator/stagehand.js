@@ -53,7 +53,7 @@ import { settings as refinerSettings, chosenModel } from "./refine.js";
 import { asking } from "./talk.js";
 import { MODELS, MODEL_GROUPS } from "./setmodels.js";
 import { SCENES } from "./setscenes.js";
-import { Raster, DEG, stagedAt, filmAt, project, cornersOf, forwardOf, rightOf, upOf, vfovOf, guideSize, faceArrival, facingOf, aimedMarks } from "./blockout.js";
+import { Raster, DEG, stagedAt, filmAt, project, cornersOf, forwardOf, rightOf, upOf, vfovOf, guideSize, faceArrival, facingOf, aimedMarks, syncStagingWords } from "./blockout.js";
 
 /** Where a loop that never ends is ended. */
 export const MOST_TURNS = 60;
@@ -249,7 +249,7 @@ export function setText(timeline, setId) {
 // shows: the pre-stage says nothing about the film.
 
 /** The words of a screen's name, for "The person moved to …". */
-export const SCREEN_WORDS = { prestage: "the pre-stage", shot: "the Shot step", timeline: "the timeline", blockout: "the blockout bench" };
+export const SCREEN_WORDS = { prestage: "the pre-stage", shot: "the Shot step", timeline: "the timeline", blockout: "the blockout bench", dataset: "the Dataset bench" };
 
 /** One shot as `see_shot` reads it. */
 export const shotText = (timeline, index) => shotLines(timeline, timeline.segments[index], index, true).join("\n");
@@ -703,7 +703,7 @@ function sheet(pictures, columns) {
 /** An attachment as a picture: a still as it is framed, a clip as frames
  *  across its trim, left to right. `close` is `look_at`'s, larger. */
 async function attachedPicture(item, close = false) {
-  if (!item.clip) return sheet([await fetched(viewUrl(item.file, { preview: !close, crop: item.crop }), close ? CLOSE_EDGE : Infinity)], 1);
+  if (!item.clip) return sheet([await fetched(viewUrl(item.file, { preview: !close, crop: item.crop, at: item.at ?? null }), close ? CLOSE_EDGE : Infinity)], 1);
   const span = item.trim && item.trim.end > item.trim.start ? { start: item.trim.start, end: item.trim.end } : {};
   const frames = await Promise.all((close ? CLIP_GRID : CLIP_STRIP).map((fraction) =>
     fetched(viewUrl(item.file, { preview: !close, crop: item.crop, at: { fraction, ...span } }), close ? CLOSE_FRAME : Infinity)));
@@ -1798,7 +1798,7 @@ const pictureArgs = {
 };
 const PICTURE_ARGS_DOC = `    text (str): What the picture shows, written for an image model: who and what is in it, where, the light, the framing. A cast member is named as @handle, and their picture and description go with it, so the text does not describe them; somebody or something named in from is named, not described again.
     count (int, optional): How many to make, 1 to ${MOST_MADE}, each from a new seed. Default 1.
-    from (list[str], optional): Other pictures to make it from: "prestage" for the picture the pre-stage shows, "prestage/@img-1" for one loaded into it, a picture made before or attached to a message, as p2 or a1, or a file on the film by its @handle (as 3/@img-1 for the one on shot 3 where two shots have one). The model reads only so many, a cast member named with a picture among them; the answer says when it reads none.`;
+    from (list[str], optional): Leave it out unless the person asks for something in a particular picture to be carried over: the same room, that jacket, this layout. A new picture is drawn from its words alone, also when the pre-stage shows a picture, one was made before, or the person wants another or a different one. When something is to be carried over, name only the picture it is in: "prestage" for the picture the pre-stage shows, "prestage/@img-1" for one loaded into it, a picture made before or attached to a message, as p2 or a1, or a file on the film by its @handle (as 3/@img-1 for the one on shot 3 where two shots have one).`;
 
 /** Hang pictures made before on a cast member, where the cast shelf's "+" puts
  *  a picture: the lone shot's row, or the pool. */
@@ -2053,7 +2053,7 @@ Returns:
   },
 
   change_picture: {
-    doc: `Make a changed picture from one there is, with the pre-stage's image model: the same picture with what the words say changed. Only when the person asks for it. The new pictures are named like any other and are not on the film; put_picture puts one there.
+    doc: `Make a changed picture from one there is, with the pre-stage's image model: the same picture with what the words say changed. Only when the person wants that very picture kept and something in it changed. For another try, a new idea or a different scene, use make_picture without from. The new pictures are named like any other and are not on the film; put_picture puts one there.
 
 Args:
     picture (str): The picture to change: "prestage" for the one the pre-stage shows, a picture made before, as p2, or a file on the film by its @handle (as 3/@img-1 where two shots have one).
@@ -2320,17 +2320,15 @@ Returns:
   ready: async (hand, args) => {
     const questions = readQuestions(args);
     // An option's picture is a name; the card draws the file behind it.
-    const timeline = hand.timeline();
     for (const option of questions.flatMap((one) => one.options)) {
       if (!option.picture) continue;
       try {
-        const [item] = seenTarget(hand, timeline, { what: option.picture }).items;
-        Object.assign(option, { file: item.file, clip: Boolean(item.clip) });
+        Object.assign(option, hand.room.seen(hand, option.picture));
       } catch { /* a name that stands for nothing is a choice without a picture */ }
     }
-    const before = hand.timeline() && S.serializeTimeline(hand.timeline());
+    const before = hand.room.text(hand.timeline());
     const answers = await hand.askPerson(questions);
-    const changed = S.serializeTimeline(hand.timeline()) !== before;
+    const changed = hand.room.text(hand.timeline()) !== before;
     const screen = changed ? hand.screenText() : "";
     if (screen) hand.known = screen;
     return { said: answeredText(questions, answers) + (changed ? `\n\nThe person changed things while you waited.${screen ? ` Their screen now:\n${screen}` : ""}` : "") };
@@ -2926,17 +2924,15 @@ export const GROUPS = {
 export const READ_ONLY = ["load_tools", "see_film", "see_shot", "see_set", "look_overview", "look_from", "look_through_camera", "look_at", "check",
   "find_loras", "read_lora", "find_in_library", "read_personas", "read_settings", "read_prompt", "read_sampling", "load_model_skill", "find_presets", "ask_person"];
 
-const GROUP_OF = Object.fromEntries(Object.entries(GROUPS).flatMap(([group, names]) => names.map((name) => [name, group])));
-
 /** The group a tool is in, or null for one that only reads. */
-export const groupOf = (name) => GROUP_OF[name] ?? null;
+export const groupOf = (name, room = PIECE) => Object.keys(room.groups).find((group) => room.groups[group].includes(name)) ?? null;
 
 /** A group as a refusal and the window state name it. */
-export const GROUP_WORDS = { film: "changes to the film", frame: "the frame", model: "the model",
+const GROUP_WORDS = { film: "changes to the film", frame: "the frame", model: "the model",
   pictures: "pictures", loras: "LoRAs", library: "saving to the library", render: "render cards", memory: "memory" };
 
 /** The groups, in the order the chips show them. */
-export const groupsOf = () => Object.keys(GROUPS);
+export const groupsOf = (room = PIECE) => Object.keys(room.groups);
 
 // ---- the index, and which tools are loaded ----------------------------------------
 //
@@ -2967,7 +2963,7 @@ const INDEX = [
   }],
   ["Pictures and clips", {
     make_picture: "make pictures on the pre-stage; they go nowhere else",
-    change_picture: "make an edited version of a picture, on the pre-stage",
+    change_picture: "change something in a picture the person wants kept, on the pre-stage",
     put_picture: "put a picture on a shot (start frame, end frame, reference) or on the film",
     take_off: "take a picture or a clip off a shot or the film",
     look_at: "look at a picture or watch a clip",
@@ -3032,12 +3028,12 @@ const INDEX = [
  *  not, and with memory refused or switched off in the panel, its three tools
  *  are not (the window says `memory: false` for either). */
 const OFFERED_ONLY_WHEN_ALLOWED = new Set(["render", "memory"]);
-const offered = (name, off) => !(OFFERED_ONLY_WHEN_ALLOWED.has(groupOf(name)) && off[groupOf(name)] === false);
+const offered = (name, off, room) => !(OFFERED_ONLY_WHEN_ALLOWED.has(groupOf(name, room)) && off[groupOf(name, room)] === false);
 
-function indexDoc(off) {
-  const sections = INDEX.map(([title, entries]) => [`${title}:`,
-    ...Object.entries(entries).filter(([name]) => offered(name, off)).map(([name, line]) => `    ${name}: ${line}`)].join("\n"));
-  return `Load tools by name, so that you can call them. You start with ${CORE.filter((name) => name !== "load_tools" && offered(name, off)).join(", ")}. Every tool is listed here; load the ones the request needs, and call them from your next reply on. Loading changes nothing in the node.
+function indexDoc(off, room) {
+  const sections = room.index.map(([title, entries]) => [`${title}:`,
+    ...Object.entries(entries).filter(([name]) => offered(name, off, room)).map(([name, line]) => `    ${name}: ${line}`)].join("\n"));
+  return `Load tools by name, so that you can call them. You start with ${room.core.filter((name) => name !== "load_tools" && offered(name, off, room)).join(", ")}. Every tool is listed here; load the ones the request needs, and call them from your next reply on. Loading changes nothing in ${room.place}.
 
 ${sections.join("\n\n")}
 
@@ -3054,12 +3050,17 @@ ALL_TOOLS.load_tools = {
   run: (hand, draft, args) => {
     const asked = (Array.isArray(args.names) ? args.names : [args.names]).map((name) => String(name ?? "").trim()).filter(Boolean);
     if (!asked.length) throw new Error("names is empty: name the tools to load");
-    const known = asked.filter((name) => Object.hasOwn(ALL_TOOLS, name));
+    const known = asked.filter((name) => Object.hasOwn(hand.room.tools, name));
     const unknown = asked.filter((name) => !known.includes(name));
     if (!known.length) throw new Error(`there is no tool ${unknown.join(", ")}: the index names them all`);
     return `Loaded ${known.join(", ")}. Call ${known.length === 1 ? "it" : "them"} from your next reply on.${unknown.length ? ` There is no ${unknown.join(", ")}.` : ""}`;
   },
 };
+
+/** The tools that are about the person and not about a film: every room has
+ *  them, as they are. */
+export const SHARED_TOOLS = { load_tools: ALL_TOOLS.load_tools, ask_person, ...MEMORY_TOOLS, read_personas: PERSONA_TOOLS.read_personas };
+export { text as textArg, attachedPicture, clipPart };
 
 /** What calling a tool loads beside it: a search of the library is nearly
  *  always followed by one of these, and its answer names them. */
@@ -3068,8 +3069,8 @@ const BRINGS = { find_in_library: ["use_from_library", "save_to_library"] };
 /** The tools a conversation has loaded: the core, every tool it has called,
  *  and every one `load_tools` named. Read off the messages, so a saved
  *  conversation loads what it had; a name that is no tool now is passed over. */
-export function loadedIn(messages) {
-  const names = new Set(CORE), called = new Set();
+export function loadedIn(messages, room = PIECE) {
+  const names = new Set(room.core), called = new Set();
   for (const message of messages ?? []) {
     for (const call of message?.tool_calls ?? []) {
       const name = call?.function?.name;
@@ -3081,19 +3082,83 @@ export function loadedIn(messages) {
     }
   }
   for (const [name, more] of Object.entries(BRINGS)) if (called.has(name)) for (const one of more) names.add(one);
-  return new Set([...names].filter((name) => Object.hasOwn(ALL_TOOLS, name)));
+  return new Set([...names].filter((name) => Object.hasOwn(room.tools, name)));
 }
 
 /** The tools as the model is sent them: those loaded, in the index's order.
  *  With render refused, `ask_render` is left out, and the memory tools with
  *  memory off (see `offered`). */
-export const tools = (off = {}, loaded = new Set(CORE)) => Object.entries(ALL_TOOLS)
-  .filter(([name]) => loaded.has(name) && offered(name, off))
+export const tools = (off = {}, loaded = new Set(CORE), room = PIECE) => Object.entries(room.tools)
+  .filter(([name]) => loaded.has(name) && offered(name, off, room))
   .map(([name, { doc, properties = {}, required = [] }]) =>
-    ({ type: "function", function: { name, description: name === "load_tools" ? indexDoc(off) : doc, parameters: { type: "object", properties, required } } }));
+    ({ type: "function", function: { name, description: name === "load_tools" ? indexDoc(off, room) : doc, parameters: { type: "object", properties, required } } }));
 
 /** Every tool's name, in the order the index lists its sections. */
-export const toolNames = () => Object.keys(ALL_TOOLS);
+export const toolNames = (room = PIECE) => Object.keys(room.tools);
+
+/**
+ * What a conversation works on, as `Stagehand` and the window's `Talk` need to
+ * know it: a piece here, a training set on the Dataset bench
+ * (`datasettools.js`). Everything either of them does to a document whose
+ * shape it would have to know goes through this, so neither has to ask which
+ * kind it holds.
+ *
+ * - `text(doc)`: the document as a string. Two documents are the same when
+ *   their texts are.
+ * - `parse(text)`: a document of its own from that string.
+ * - `tidy(doc)`: a draft put right after a tool wrote to it, before it is
+ *   compared and landed.
+ * - `key(doc)`: which document a saved conversation is about.
+ * - `family(doc)`: the model family whose card goes in front, or null.
+ * - `tools`, `core`, `index`, `groups`, `words`: the tool table, the tools a
+ *   conversation starts with, the index `load_tools` shows, the groups the
+ *   chips allow or refuse, and each group as a refusal names it.
+ * - `owns(key)`: whether a saved conversation with that key is of this kind.
+ * - `restores`: whether asking a message again first puts the document back as
+ *   that message found it.
+ * - `status(name, args)`, `line(name, args, content)`: what a call is and was
+ *   called, for tools the window has no words of its own for. Optional.
+ * - `more(doc)`: what goes to the server beside the room's name. Optional.
+ * - `says`: the window's few sentences that name the document.
+ * - `seen(hand, name)`: the file a name stands for.
+ * - `cast(doc)`: who `@` in the message box offers.
+ * - `land(doc, next)`: a changed document in place of this one, where no bench
+ *   is open to do it.
+ * - `checks`: whether a second viewer can check what is made.
+ * - `place`: what the document lives in, for a sentence.
+ * - `room`: the name the server knows it by, which picks the prompt.
+ */
+export const PIECE = {
+  room: "piece",
+  /** A film's conversations, and those from before rooms had names. */
+  owns: (key) => !String(key ?? "").startsWith("dataset:"),
+  says: {
+    fresh: () => t("Start a new conversation. The piece is not changed."), here: () => t("This piece"),
+    empty: () => t("Say what the film is, who is in it and what the shots are. Stagehand builds it while you watch, and never shoots it on its own. Attach a picture or a clip with +, ask for a picture and it makes one, or ask what is wrong with a render and it watches it."),
+    write: () => t("Say what to build or change"), other: () => t("This conversation was about another piece. From here it works on this one."),
+  },
+  /** The file behind a name, for the picture on a choice put to the person. */
+  seen: (hand, name) => { const [item] = seenTarget(hand, hand.timeline(), { what: name }).items; return { file: item.file, clip: Boolean(item.clip) }; },
+  place: "the node",
+  text: S.serializeTimeline,
+  parse: S.parseTimeline,
+  tidy: (doc) => { S.ensureCardIds(doc); S.syncTimeline(doc); },
+  /** Its first card's id, which the blob keeps. */
+  key: (doc) => String(doc.segments?.[0]?.card_id ?? ""),
+  family: (doc) => S.pieceFamily(doc) ?? null,
+  cast: (doc) => doc.subjects ?? [],
+  checks: true,
+  restores: true,
+  /** The words follow the staging, and a kept take whose shot changed is released. */
+  land: (doc, next) => {
+    for (const key of Object.keys(doc)) delete doc[key];
+    Object.assign(doc, structuredClone(next));
+    syncStagingWords(doc);
+    S.syncTimeline(doc);
+    S.releaseEdited(doc);
+  },
+  tools: ALL_TOOLS, core: CORE, index: INDEX, groups: GROUPS, words: GROUP_WORDS,
+};
 
 /** The longest shot the piece's family renders, in seconds. */
 export const longestShot = (timeline) => rulesFor(S.pieceFamily(timeline)).maxSeconds;
@@ -3205,7 +3270,7 @@ export function streamed(was, change) {
 
 export class Stagehand {
   constructor({ timeline, apply, request = refinerRequest, windowState = () => "", screen = () => null, told = () => {}, library = LIBRARY, shelves = SHELVES,
-    painter = () => null, seed = () => null, allowed = () => ({}), presets = PRESETS, question = null, checking = () => false, persona = () => null }) {
+    painter = () => null, seed = () => null, allowed = () => ({}), presets = PRESETS, question = null, checking = () => false, persona = () => null, room = PIECE, bench = () => null }) {
     // `question(questions)`: put them to the person and wait; null where there
     // is nobody to ask.
     // `allowed()`: the conversation's groups, `{group: false}` for one refused.
@@ -3214,7 +3279,10 @@ export class Stagehand {
     // `checking()`: whether what is made is checked without being asked.
     // `persona()`: the persona attached, `{id, name, judging}`, or null. Asked
     // again for every message, so one attached meanwhile answers the next.
-    Object.assign(this, { timeline, apply, request, windowState, screen, told, library, shelves, painter, seed, allowed, presets, question, checking, persona });
+    // `room`: what kind of document `timeline()` is (`PIECE`).
+    // `bench()`: the surface the conversation works through, for a room whose
+    // tools need more of it than the document.
+    Object.assign(this, { room, bench, timeline, apply, request, windowState, screen, told, library, shelves, painter, seed, allowed, presets, question, checking, persona });
     this.attached = [];     // what the person attached to messages: {name, file, clip, trim, crop}
     this.film = "";         // the finished film of the last render started here
     this.lastWords = "";    // the person's last message, which a check holds a result to
@@ -3316,7 +3384,7 @@ export class Stagehand {
    *  card is in front too: a still made there is often animated next. */
   filmFamily() {
     try {
-      return S.pieceFamily(this.timeline()) ?? null;
+      return this.room.family(this.timeline());
     } catch {
       return null;
     }
@@ -3335,15 +3403,16 @@ export class Stagehand {
   }
 
   /** A file the person attached, kept under the next name. */
-  hold({ file, kind, trim = null, crop = null }) {
-    const held = { name: `a${this.attached.length + 1}`, file, clip: kind === "video", trim, crop };
+  hold({ file, kind, trim = null, crop = null, at = null }) {
+    const held = { name: `a${this.attached.length + 1}`, file, clip: kind === "video", trim, crop, ...(at ? { at } : {}) };
     this.attached.push(held);
     return held;
   }
 
   /** Say something, with up to `MOST_PICTURES` attachments, and let the model
    *  work until it has nothing left to call. -> its last words. An attachment
-   *  is `{file, kind: "image" | "video", trim?, crop?}`, or a `data:` URL.
+   *  is `{file, kind: "image" | "video", trim?, crop?, at?}`, or a `data:` URL;
+   *  `at` makes a picture of one moment of a clip (`api.thumbUrl`).
    *  `own` is false for words the app wrote, which no check holds a result to. */
   async send(words, attachments = [], { own = true } = {}) {
     if (this.abort) throw new Error("it is still working");
@@ -3484,8 +3553,9 @@ export class Stagehand {
     api.addEventListener(STREAM, hear);
     let body;
     try {
-      const asked = runJob(ROUTE, { session: this.session, ...this.asking, messages: this.messages, tools: tools(this.allowed(), loadedIn(this.messages)), seen: this.logged,
-        family: this.family(), film: this.filmFamily(), persona: this.persona()?.id ?? null, rewound: this.rewound === true },
+      const asked = runJob(ROUTE, { session: this.session, ...this.asking, messages: this.messages, tools: tools(this.allowed(), loadedIn(this.messages, this.room), this.room), seen: this.logged,
+        family: this.family(), film: this.filmFamily(), persona: this.persona()?.id ?? null, rewound: this.rewound === true,
+        ...(this.room === PIECE ? {} : { room: this.room.room, ...this.room.more?.(this.timeline()) }) },
         { onQueued: (id) => { this.queued = id; } });
       // Left behind by a Stop, it still ends, and nobody is listening.
       asked.catch(() => {});
@@ -3629,26 +3699,25 @@ export class Stagehand {
   async answer(call) {
     this.abort.signal.throwIfAborted();
     const { name } = call.function;
-    const tool = Object.hasOwn(ALL_TOOLS, name) ? ALL_TOOLS[name] : null;
+    const { room } = this, tool = Object.hasOwn(room.tools, name) ? room.tools[name] : null;
     let content, changed = false, refused = false, args = {}, ready;
     try {
       if (!tool) throw new Error(`there is no tool ${name}`);
       args = JSON.parse(call.function.arguments || "{}");
       if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("the arguments have to be an object");
       this.told({ kind: "call", id: call.id, name, args });
-      const group = groupOf(name);
+      const group = groupOf(name, room);
       if (group && this.allowed()[group] === false) {
-        throw new Error(`the person has not allowed ${GROUP_WORDS[group]} in this conversation. Say what you would do, and that they can allow it in the message box`);
+        throw new Error(`the person has not allowed ${room.words[group]} in this conversation. Say what you would do, and that they can allow it in the message box`);
       }
       // What a tool needs to ask somebody else is asked before the piece is
       // copied, so a change made meanwhile by hand is not written over.
       ready = tool.ready ? await tool.ready(this, args) : undefined;
       this.abort.signal.throwIfAborted();
-      const draft = S.parseTimeline(S.serializeTimeline(this.timeline()));
+      const draft = room.parse(room.text(this.timeline()));
       content = tool.run(this, draft, args, ready);
-      S.ensureCardIds(draft);
-      S.syncTimeline(draft);
-      changed = S.serializeTimeline(draft) !== S.serializeTimeline(this.timeline());
+      room.tidy(draft);
+      changed = room.text(draft) !== room.text(this.timeline());
       if (changed) this.apply(draft);
     } catch (exc) {
       content = `Error: ${exc.message ?? exc}`;

@@ -1,0 +1,1 @@
+The set teaches the model a style, and the token stands for it. Begin the caption with the token and a comma, in the part look, then say what is in the picture. Never say how it is made: no medium, no palette, no technique, no "in the style of", no word like watercolour, illustration, render, film grain or vintage. Use the part look for the token only.

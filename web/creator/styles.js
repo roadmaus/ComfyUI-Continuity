@@ -40,6 +40,7 @@ import { css as director } from "./styles/director.js";
 import { css as lift } from "./styles/lift.js";
 import { css as forge } from "./styles/forge.js";
 import { css as splat } from "./styles/splat.js";
+import { css as dataset } from "./styles/dataset.js";
 
 const CSS = [
   base,
@@ -107,6 +108,8 @@ const CSS = [
   // Last: the shell hosts every body in the pack and lifts the caps the node
   // face put on them, so its rules have to win over the sections that set them.
   fullscreen,
+  // The benches' bar and overlay again, and after the popovers one of its own is.
+  dataset,
 ].join("");
 
 /* What the settings hold that the stylesheet cannot: how large the text is

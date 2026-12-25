@@ -2001,6 +2001,17 @@ export const css = `
 }
 @keyframes mmc-dash-walk { to { transform: translateX(136px); } }
 
+/* The dataset card: three pictures and a caption beside each. Amber is the
+   trigger word. Under the pointer the captions are written, line by line. */
+.mmc-dash-trigger { stroke: var(--mmc-accent); stroke-width: 2.4; stroke-linecap: round; }
+.mmc-dash-written {
+  stroke: color-mix(in srgb, var(--mmc-ink) 42%, transparent); stroke-width: 2; stroke-linecap: round;
+}
+.mmc-dash-card:hover .mmc-dash-written, .mmc-dash-card:focus-visible .mmc-dash-written {
+  stroke-dasharray: 1; animation: mmc-dash-write 260ms ease-out both; animation-delay: calc(var(--n) * 90ms);
+}
+@keyframes mmc-dash-write { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
 @media (prefers-reduced-motion: reduce) {
   .mmc-dash-drawn * { transition: none !important; animation: none !important; }
   .mmc-dash-card:hover .mmc-dash-cam { offset-distance: 62%; }

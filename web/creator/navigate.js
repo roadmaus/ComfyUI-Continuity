@@ -134,7 +134,7 @@ function plate(item) {
  *  something else, and nothing smaller than a bar has to survive two hundred
  *  and thirty pixels. The Go-to cards fall back to a drawing too, on the day
  *  the piece has no frame yet. */
-const DRAWN = new Set(["frame", "reel", "chat", "dials", "edges", "blocks", "grow", "lift", "splat", "forge"]);
+const DRAWN = new Set(["frame", "reel", "chat", "dials", "edges", "blocks", "grow", "lift", "splat", "forge", "dataset"]);
 
 /** A drawn plate: one static SVG in the plate's 16:9, built from the constants
  *  in this module and nothing else — no outside text reaches `innerHTML`. */
@@ -434,6 +434,17 @@ const TREATMENTS = {
       ${cells}
       <rect class="mmc-dash-play" x="${left}" y="${top}" width="${cell}" height="${base - top}"/>`);
   },
+
+  /** A set: three pictures down the left and the caption beside each. The
+   *  first word of every caption is the trigger, and it is the amber one;
+   *  under the pointer the lines are written out. */
+  dataset: () => drawn("dataset", [0, 1, 2].map((row) => {
+    const y = 11 + row * 24;
+    const lines = [[62, 118], [48, 108], [48, 84 + row * 9]];
+    return `<rect class="mmc-dash-cell" x="18" y="${y}" width="24" height="18"/>${scene(18, y, 24, 18, row * -3, 2)}`
+      + `<line class="mmc-dash-trigger" x1="48" y1="${y + 3}" x2="58" y2="${y + 3}"/>`
+      + lines.map(([x1, x2], at) => `<line class="mmc-dash-written" x1="${x1}" y1="${y + 3 + at * 6}" x2="${x2 + 22}" y2="${y + 3 + at * 6}" pathLength="1" style="--n:${row * 3 + at}"/>`).join("");
+  }).join("")),
 };
 
 /**

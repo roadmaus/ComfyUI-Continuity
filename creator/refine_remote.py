@@ -472,7 +472,7 @@ def unload(model):
     return ""
 
 
-def to_data_url(image):
+def to_data_url(image, edge=refine.IMAGE_LONG_EDGE):
     """A PIL image -> a `data:` URL, downscaled like `refine_local.to_tensor`.
 
     JPEG, because the picture is being looked at, not kept: at
@@ -482,8 +482,8 @@ def to_data_url(image):
     from PIL import Image
 
     image = image.convert("RGB")
-    if max(image.size) > refine.IMAGE_LONG_EDGE:
-        image.thumbnail((refine.IMAGE_LONG_EDGE, refine.IMAGE_LONG_EDGE), Image.LANCZOS)
+    if max(image.size) > edge:
+        image.thumbnail((edge, edge), Image.LANCZOS)
     buffer = io.BytesIO()
     image.save(buffer, "JPEG", quality=90)
     encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
@@ -566,13 +566,14 @@ def _content(body):
 
 def chat(model, system, message, images=(), temperature=0.7, seed=-1,
          max_tokens=None, prefill=refine.PREFILL, eject=False, schema=None,
-         reasoning=None):
+         reasoning=None, held=None):
     """One generation -> the assistant's raw content string.
 
     The same signature as `refine_local.chat`, which is what lets the routes
     hold one call site per path. Two deliberate differences under it. `images`
     are `data:` URLs, not tensors — `to_data_url` is the counterpart of
-    `to_tensor`. And `prefill` shapes nothing: chat-completions has no slot for
+    `to_tensor` — and a `message` that is a list of content parts goes as it is,
+    for a caller that shows a video or labels its pictures (`dataset_look`). And `prefill` shapes nothing: chat-completions has no slot for
     beginning the assistant's turn, so the JSON shape rides on the system
     prompt alone and on `refine.json_object`'s tolerance for a fenced or
     prefaced object — the models people point this at are large enough that
@@ -592,6 +593,8 @@ def chat(model, system, message, images=(), temperature=0.7, seed=-1,
     model large enough to reason does not need the help. A server with no
     reasoning parser hands the trace back inside the content, and
     `refine.answer` takes it off.
+
+    `held` is given the connection, so a Stop can close it under the wait.
     """
     think = refine.reasoning(reasoning)
     stored = _read()
@@ -640,7 +643,7 @@ def chat(model, system, message, images=(), temperature=0.7, seed=-1,
     try:
         for _ in range(len(NEGOTIABLE) + 1):
             try:
-                body = _request(f"{url}/chat/completions", key, payload)
+                body = _request(f"{url}/chat/completions", key, payload, held=held)
                 break
             except ServerError as exc:
                 if exc.code != 400 or not adapt(exc.detail, payload):

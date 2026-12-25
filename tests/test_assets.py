@@ -163,6 +163,15 @@ def test_unreadable_directory_is_stepped_over():
             os.chmod(shut, 0o700)
 
 
+def test_a_skipped_folder_is_not_listed():
+    with tempfile.TemporaryDirectory() as root:
+        _touch(os.path.join(root, "continuity", "datasets", "mara", "h3", "a.png"))
+        _touch(os.path.join(root, "continuity", "stills", "b.png"))
+        found, folders = _scan(root, " [output]", ("continuity/datasets",))
+        assert [a["path"] for a in found] == ["continuity/stills/b.png [output]"], found
+        assert "continuity/datasets" not in folders and "continuity/datasets/mara" not in folders, folders
+
+
 def main():
     tests = [value for name, value in sorted(globals().items())
              if name.startswith("test_") and callable(value)]

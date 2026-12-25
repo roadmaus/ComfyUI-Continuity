@@ -9,14 +9,14 @@ same node on all of them; the model pill picks which one a render lands on.
 |---|---|---|
 | MiniMax H3 | video with sound | each encoded on its own, addressed in a structured prompt |
 | LTX 2.5 | video with sound | up to nine stills, composited into one reference sheet |
-| Krea 2 | stills | any number, through an edit LoRA or edit checkpoint; click the first to edit it in place |
+| Krea 2 | stills | any number, closest with an edit LoRA; click the first to edit it in place |
 | Ideogram 4.0 | stills | any number, but the published weights ignore them; needs an edit version |
 | Ideogram 4.6 | stills | any number, scaled to share ~21 MP; click the first to edit it in place |
 | Qwen Image Edit | stills | any number; click the first to edit it in place |
 | Flux 2 Klein | stills | any number; click the first to edit it in place |
 | Flux 3 Klein | stills | any number; click the first to edit it in place |
 | Qwen Image 2.1 | stills | any number; click the first to edit it in place |
-| MOSS-Image | stills | any number, through an edit LoRA or edit checkpoint; click the first to edit it in place |
+| MOSS-Image | stills | any number, closest with an edit LoRA; click the first to edit it in place |
 | MiniMax H3 Image | stills | any number; click the first to edit it in place, or mask it to inpaint |
 | MiniMax H3 Still | stills | any number; click the first to fit the canvas to it |
 
@@ -84,10 +84,9 @@ Video with synchronized sound.
 
 ## Krea 2
 
-Stills, from prose or from pictures. Pictures are followed through an edit
-LoRA or an edit checkpoint; see
-[References: Krea 2](models.md#references-krea-2-edit-v2). Without one they are
-sent and may be ignored.
+Stills, from prose or from pictures. It follows pictures by itself, and
+closer with an edit LoRA; see
+[References: Krea 2](models.md#references-krea-2-edit-v2).
 
 - Two checkpoints: RAW is the reference, Turbo is the distilled one the turbo
   pill swaps in. LoRAs train on RAW and apply on Turbo, so the turbo pill
@@ -263,16 +262,17 @@ Stills, drawn from prose or edited from pictures, on one checkpoint.
 
 ## MOSS-Image
 
-Stills from prose, or from pictures with an edit LoRA or edit checkpoint.
+Stills from prose, or from pictures, which it follows closest with an edit LoRA.
 
 - OpenMOSS's 5B DiT (Apache 2.0), behind a Qwen3.5 9B text encoder and the
   Flux 2 VAE. Its strength is rendered text — signs, notes, labels, in
   English and Chinese — so quote the words you want drawn.
 - **Pictures** go through ComfyUI's MOSS-Image edit encoder. The published
-  checkpoints were trained on words alone, so it takes an edit LoRA or edit
-  checkpoint to follow them. The **Edit LoRA layout** pill says which trainer
-  the LoRA came from: ai-toolkit (its `kv_cache` option on or off) or
-  Moss-Image-Edit. It guesses from the file's name and starts at ai-toolkit.
+  checkpoints were trained on words alone: their text encoder sees a picture,
+  which steers the render, but following it closely takes an edit LoRA or edit
+  checkpoint. One is recognised by `edit` in its filename. For any other, pick
+  its trainer on the **Edit LoRA layout** pill: ai-toolkit (its `kv_cache`
+  option on or off) or Moss-Image-Edit.
 - The row is the model card's: 50 steps at cfg 3, euler/simple. The card
   calls 30 the bottom of the useful range. On the unconditional pass layer 22
   is skipped, which is the card's own guidance; the pack adds it for you and

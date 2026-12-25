@@ -8,8 +8,9 @@ Turbo is an 8-step distillation at cfg 1; the two want different timestep shifts
 and this is where that is put right (`KREA_RAW_SHIFT`); and references are read
 in one of two layouts, by which edit LoRA is on the stack: the Krea 2 Edit pair
 through the vendored Krea2Edit nodes it was trained with (`edit.py`,
-`creator/krea2edit/`), anything else through core's own reference latents in
-ai-toolkit's layout (`reads_as_pair`).
+`creator/krea2edit/`), anything else in ai-toolkit's layout (`reads_as_pair`),
+whose reference latents go only to weights trained to read them
+(`reads_latents`).
 """
 
 import logging
@@ -79,9 +80,11 @@ DEFAULT_TURBO_QUALITY = "good"
 KREA_RAW_SHIFT = {"max_shift": 0.90625, "base_shift": 0.5}
 KREA_TURBO_SHIFT = 1.15
 
-# How references reach the model. Krea 2's base weights never learned to read a
-# picture, so what reads one is a LoRA or a checkpoint trained to, and there are
-# two lineages of those with two layouts.
+# How references reach the model. Krea 2's text encoder is a vision model, so
+# the base weights follow a picture it is shown, for an edit as for a reference.
+# What they never learned is a picture's latents among the image tokens: given
+# those they draw a grid of blocks over the render. Those are for a LoRA or a
+# checkpoint trained on them, and there are two lineages with two layouts.
 #
 # Lars Bouaraba's Krea 2 Edit pair — Identity Edit (one photo of a person in,
 # that person anywhere out) and General Edit (an instruction applied to a
@@ -92,7 +95,8 @@ KREA_TURBO_SHIFT = 1.15
 # Everything trained with ai-toolkit reads core's own reference latents,
 # appended to the sequence at timestep zero, with each picture shown to the
 # encoder behind a `Picture N:` label. That is the layout any LoRA that is not
-# one of the pair gets, and an edit checkpoint with no LoRA at all.
+# one of the pair gets, and an edit checkpoint with no LoRA at all. With
+# neither, the labels and the pictures go to the encoder and no latents do.
 #
 # Which of the two is decided by the filename, because the file does not say
 # either (`reads_as_pair`). Neither is refused for being unfamiliar, and neither
@@ -261,6 +265,14 @@ def reads_as_pair(named, loras):
     return kind_of(adapter_of(named, loras)) is not None
 
 
+def reads_latents(named, loras, checkpoint):
+    """Whether these weights were trained on core's reference latents: a LoRA
+    somebody named as the one that reads the pictures, or a checkpoint whose
+    filename says it edits. A LoRA nobody named is taken for a style."""
+    return (bool(named) and any(entry["name"] == named for entry in loras)
+            or "edit" in (checkpoint or "").lower())
+
+
 def refs_citation(data, loras):
     """The spelling a cited picture takes — see `REFS_CITATION`."""
     return REFS_CITATION if reads_as_pair(_named(data), loras) else REFS_CITATION_NATIVE
@@ -365,7 +377,9 @@ def emit_graph(graph, payload, sampling, weights, clip, vae, model, unique_id,
         if pair:
             model, encode = _pair_refs(graph, payload, sampling, clip, vae, model, latent, images)
         else:
-            encode = _native_refs(graph, clip, vae, images)
+            latents = reads_latents(payload.schedule.get(REF_LORA_FIELD), payload.loras,
+                                    weights.get(payload.checkpoint_field))
+            encode = _native_refs(graph, clip, vae if latents else None, images)
         positive = encode(payload.prompt)
         negative = _refs_negative(graph, sampling, positive, encode)
     else:
@@ -422,16 +436,18 @@ def _pair_refs(graph, payload, sampling, clip, vae, model, latent, images):
 
 
 def _native_refs(graph, clip, vae, images):
-    """Core's reference latents in ai-toolkit's layout — see `edit.py`'s
-    `ContinuityKrea2ReferenceEncode`. The model needs no patch: core's Krea 2
-    reads them off the conditioning. -> `encode`."""
+    """The pictures in ai-toolkit's layout — see `edit.py`'s
+    `ContinuityKrea2ReferenceEncode`. Without a `vae` only the text encoder sees
+    them. The model needs no patch: core's Krea 2 reads the latents off the
+    conditioning. -> `encode`."""
     from ... import manypictures
 
     pictures = manypictures.emit_list(graph, images)
+    wired = {} if vae is None else {"vae": vae}
 
     def encode(prompt):
-        return graph.node("ContinuityKrea2ReferenceEncode", clip=clip, vae=vae,
-                          prompt=prompt, pictures=pictures).out(0)
+        return graph.node("ContinuityKrea2ReferenceEncode", clip=clip,
+                          prompt=prompt, pictures=pictures, **wired).out(0)
 
     return encode
 

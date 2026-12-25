@@ -1,6 +1,6 @@
 # Krea 2 (heavy)
 
-Krea 2 is Krea's open-weights text-to-image model, read through a Qwen3-VL text encoder. It comes as two checkpoints: RAW (the base, about 52 steps at cfg 3.5) and Turbo (an 8-step distillation at cfg 1, which the turbo switch loads). The base model draws from words alone. It follows pictures through an edit LoRA or an edit checkpoint. The two best known are the community LoRAs Krea 2 Identity Edit V2 and Krea 2 General Edit V2, which this node wires the way they were trained; any other goes through ComfyUI's own reference input. What follows comes from Krea's own prompting notes and model card, the Edit LoRAs' model card, and what the node does to the text before Krea 2 reads it. Krea's official guidance is short; where a point comes from testing rather than from Krea, it says so.
+Krea 2 is Krea's open-weights text-to-image model, read through a Qwen3-VL text encoder. It comes as two checkpoints: RAW (the base, about 52 steps at cfg 3.5) and Turbo (an 8-step distillation at cfg 1, which the turbo switch loads). The base model follows a picture its text encoder is shown, and an edit LoRA or an edit checkpoint keeps closer to it. The two best known are the community LoRAs Krea 2 Identity Edit V2 and Krea 2 General Edit V2, which this node wires the way they were trained; any other goes through ComfyUI's own reference input. What follows comes from Krea's own prompting notes and model card, the Edit LoRAs' model card, and what the node does to the text before Krea 2 reads it. Krea's official guidance is short; where a point comes from testing rather than from Krea, it says so.
 
 ## 1. What Krea 2 receives
 
@@ -43,7 +43,7 @@ Krea 2 is Krea's open-weights text-to-image model, read through a Qwen3-VL text 
 
 ## 5. Pictures: the Edit LoRAs
 
-Krea 2 follows a picture through an edit LoRA on the stack, named as the reference adapter, or an edit checkpoint. Without either the pictures are sent all the same and may be ignored. The two Krea 2 Edit LoRAs do different jobs; use one per render.
+Without an edit LoRA, Krea 2 sees a picture through its text encoder alone. That is enough to change a scene or carry something over, but details shift, and Turbo copies the person in the picture along with whatever was asked for: describe the new person fully, or tell the person that RAW follows the words more closely. An edit LoRA on the stack, named as the reference adapter, or an edit checkpoint keeps closer to the picture. The two Krea 2 Edit LoRAs do different jobs; use one per render.
 
 - **Identity Edit V2** puts a person from a picture somewhere new: a new scene, pose, outfit or light. It is not a general editor and tends to ignore removals, recolours and camera changes.
 - **General Edit V2** changes a picture: remove or add objects, recolour, relight, change the season, swap the background, rewrite sign text, change an outfit, restyle.

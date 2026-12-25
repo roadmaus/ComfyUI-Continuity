@@ -1228,7 +1228,7 @@ const EXTENSIONS = {
   audio: ["mp3", "wav", "flac", "ogg", "opus", "m4a", "aac", "wma"],
 };
 
-function kindOf(file, name) {
+export function kindOf(file, name = file.name) {
   const top = (file.type || "").split("/")[0];
   if (top === "image" || top === "video" || top === "audio") return top;
   const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
@@ -1755,4 +1755,20 @@ export function forgeFileUrl(project, path, version = null) {
   const query = new URLSearchParams({ project, path });
   if (version != null) query.set("v", String(version));
   return api.apiURL(`/continuity/forge/file?${query}`);
+}
+
+// ---- the Dataset bench ------------------------------------------------------
+
+/** Call `/continuity/dataset/<door>`: a GET with a query, or a POST with a
+ *  body. A refusal is an Error with the server's sentence and its `status`;
+ *  409 is a set another tab has saved since. */
+export async function datasetCall(door, { query = null, body = null } = {}) {
+  const url = `/continuity/dataset/${door}${query ? `?${new URLSearchParams(query)}` : ""}`;
+  const response = body
+    ? await api.fetchApi(url, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+    : await api.fetchApi(url, { cache: "no-store" });
+  const answer = await response.json().catch(() => null);
+  if (response.ok && answer) return answer;
+  throw Object.assign(new Error(answer?.error || t("the server refused ({status})", { status: response.status })),
+    { status: response.status });
 }

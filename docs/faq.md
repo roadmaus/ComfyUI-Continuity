@@ -64,11 +64,18 @@ The published weights have no input for pictures, so ComfyUI drops them; the
 log says so when it happens. They work with an edit version of the weights.
 Otherwise switch the model pill to Ideogram 4.6 or another stills family.
 
-### References do little on Krea 2 or MOSS-Image
+### References do little on MOSS-Image
 
-Both follow pictures through an edit LoRA or an edit checkpoint. Without one
-the pictures are sent and the model may ignore them. On MOSS-Image, check the
-**Edit LoRA layout** pill too: it has to match how the LoRA was trained.
+Its published weights only see a picture through the text encoder. To follow one
+closely it needs an edit LoRA or an edit checkpoint, such as Comfy-Org's
+`moss_image_edit_lora_rank_64_bf16.safetensors`. With one on, check the **Edit
+LoRA layout** pill: it has to match how the LoRA was trained.
+
+### Krea 2 copies too much of a reference
+
+Without an edit LoRA, Turbo tends to keep the person along with the jacket.
+Describe who should be there instead, not only "a man", or switch turbo off: RAW
+follows the words more closely.
 
 ### References do nothing on LTX 2.5
 
