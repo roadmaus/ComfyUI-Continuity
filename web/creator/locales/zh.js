@@ -1633,6 +1633,7 @@ export const zh = {
  "{family} reads no attached references. Its shots are conditioned by a start or end frame, a seam, and the piece's sound lane.": "{family} 不读取附加的参考文件。它的镜头靠首帧或尾帧、接缝，以及作品的声音轨道来做条件控制。",
  "{count} selected": "已选 {count} 个",
  "Pick as many as you like": "想选多少都可以",
+ "Click a file to view it": "点击文件即可查看",
  "Tools": "工具",
  "More to come": "更多功能即将到来",
  "New tools arrive here as cards.": "新工具会以卡片的形式出现在这里。",

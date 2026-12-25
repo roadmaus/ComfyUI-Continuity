@@ -530,12 +530,13 @@ export class PreStageEditor {
   /**
    * The gallery: the picker on the renders tab, as on the shot's rail.
    *
-   * A pick is a picture attached, as many as are picked. Pictures only: a clip
-   * in the tab has no bucket here.
+   * A pick is a picture attached, as many as are picked. Every type is offered
+   * all the same, as on the shot: this is where what was made is looked at. A
+   * clip or a recording has no bucket here, so pressing one opens it.
    */
   async openGallery() {
     const chosen = await openPicker({
-      kinds: ["renders", "image"], kind: "renders", rendersBucket: "image",
+      kinds: ["renders", "image", "video", "audio"], kind: "renders", rendersBucket: "image",
       aspect: this.pickerAspect(),
       plate: this.plateSpec(),
       capacity: (kind) => ({ used: 0, max: kind && kind !== "image" ? 0 : Infinity,

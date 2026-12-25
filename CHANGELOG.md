@@ -6,6 +6,10 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**The PreStage gallery filters by type, as the shot's does.** It showed pictures only, so the row of types was missing
+under Renders. Stills, videos and everything are there now, and audio under Inputs. A picture is attached by clicking it,
+as before; a clip or recording cannot be attached to a still, so clicking one opens it.
+
 **A bench for making training sets.** **Dataset**, a new card under Tools, keeps the pictures, clips and recordings you
 want to train a LoRA on, with a caption for each. Pick files from the picker, which marks what is already in the set, or
 drop them on the page. Say who is in each one, on one file or many at once, and write the captions in a list, separately

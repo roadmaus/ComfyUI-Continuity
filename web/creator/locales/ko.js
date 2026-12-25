@@ -1632,6 +1632,7 @@ export const ko = {
  "{family} reads no attached references. Its shots are conditioned by a start or end frame, a seam, and the piece's sound lane.": "{family}은(는) 첨부된 레퍼런스를 읽지 않습니다. 샷은 시작·끝 프레임, 심, 그리고 작품의 사운드 레인으로 조건이 주어집니다.",
  "{count} selected": "{count}개 선택됨",
  "Pick as many as you like": "원하는 만큼 고르세요",
+ "Click a file to view it": "파일을 클릭하면 볼 수 있습니다",
  "Tools": "도구",
  "More to come": "더 추가될 예정",
  "New tools arrive here as cards.": "새 도구는 여기에 카드로 추가됩니다.",

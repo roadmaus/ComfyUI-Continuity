@@ -168,6 +168,39 @@ out.full = await laid([
   out.picks = picks;
 }
 
+// The pre-stage's gallery: every type is there to be looked at, and only a
+// picture can be attached. It is opened through the pre-stage itself, so the
+// types are the ones it really asks for.
+{
+  const { PreStageEditor } = await import("./web/creator/prestage.js");
+  const view = Picker.prototype.view;
+  const mountPicker = Picker.prototype.mount;
+  let picker = null;
+  const viewed = [];
+  Picker.prototype.view = function (asset) { viewed.push(asset.path); };
+  Picker.prototype.mount = function () { picker = this; return mountPicker.call(this); };
+  document.body.children.length = 0;
+  PreStageEditor.prototype.openGallery.call({ pickerAspect: () => null, plateSpec: () => null });
+  // The first listing (stubbed empty) has to land before the rows are handed over.
+  for (let n = 0; n < 10; n++) await new Promise((done) => setTimeout(done, 0));
+  const row = (path, kind) => ({ path, name: path, kind, subfolder: "", mtime: 1 });
+  picker.renders = [row("a.png", "image"), row("b.mp4", "video")];
+  const opens = [picker.source(), picker.type()];
+  picker.openView("renders", "all"); picker.renderGrid();
+  const press = (path) => picker.cells.get(path).listeners.click[0]({});
+  const still = { types: [picker.types("renders"), picker.types("inputs")], opens };
+  press("b.mp4");
+  still.clip = [picker.selected.length, [...viewed]];
+  press("a.png");
+  still.picture = [picker.selected.map((a) => a.path), viewed.length];
+  press("a.png");
+  picker.openView("renders", "video");
+  still.foot = find("mmc-slots").textContent;
+  Picker.prototype.view = view;
+  Picker.prototype.mount = mountPicker;
+  out.still = still;
+}
+
 // Where it was left. Three pages of clips and a few stills, in folders of their
 // own, with one picker closed and the next opened from another caller.
 {
@@ -256,6 +289,13 @@ check("...on the source it asked for", got["lane"]["tabs"], ["Inputs"])
 # failure this is guarding against as much as the throw is.
 check("...and the readout invites a pick instead of naming a maximum",
       got["lane"]["slots"], "Pick as many as you like")
+
+check("the pre-stage's gallery filters by every type, as the shot's does", got["still"]["types"],
+      [["video", "image", "all"], ["image", "video", "audio", "all"]])
+check("...and opens on the stills where nothing is remembered", got["still"]["opens"], ["renders", "image"])
+check("...a clip pressed there opens and is not picked", got["still"]["clip"], [0, ["b.mp4"]])
+check("...a picture is picked", got["still"]["picture"], [["a.png"], 1])
+check("...and the clips are not counted against no slots", got["still"]["foot"], "Click a file to view it")
 
 check("a bucketed caller still mounts", got["bucketed"]["ok"], True)
 check("...and still prices its picks", got["bucketed"]["slots"], "2 / 9 slots filled")

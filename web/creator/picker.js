@@ -467,10 +467,13 @@ export class Picker {
     return kinds.filter((kind) => kind !== "guides").length > 1 ? [...kinds, "all"] : kinds;
   }
 
-  /** A source and a type -> the `kind` and `renderType` everything else reads. */
+  /** A source and a type -> the `kind` and `renderType` everything else reads.
+   *  Renders with no type named open on what the caller is mostly after. */
   viewOf(source, type) {
     const types = this.types(source);
-    const held = types.includes(type) ? type : types[0];
+    const usual = source === "renders" && types.includes(this.options.rendersBucket)
+      ? this.options.rendersBucket : types[0];
+    const held = types.includes(type) ? type : usual;
     if (source === "renders") return { kind: "renders", renderType: held };
     return { kind: source !== "inputs" ? source : held === "all" ? "inputs" : held, renderType: null };
   }
@@ -1331,6 +1334,18 @@ export class Picker {
     return used + this.claimed(kind) + extra <= max && this.claimedFiles() + extra <= filesLeft;
   }
 
+  /** Has the caller no bucket at all for `kind`? Not a full one: none. */
+  bucketless(kind) {
+    return !this.options.single && this.options.capacity?.(kind).max === 0;
+  }
+
+  /** A file shown to be looked at, where the caller can never attach its kind —
+   *  the pre-stage's gallery shows clips. Pressing it opens it, because a press
+   *  that is refused with nothing said reads as a broken grid. */
+  lookOnly(asset) {
+    return this.bucketless(this.targetKind(asset));
+  }
+
   room(kind) {
     return this.fits(kind, 1);
   }
@@ -1580,7 +1595,7 @@ export class Picker {
           if (double) this.view(asset);
           return;
         }
-        if (this.options.viewOnly) {
+        if (this.options.viewOnly || this.lookOnly(asset)) {
           if (!double) this.view(asset);
           return;
         }
@@ -1592,6 +1607,7 @@ export class Picker {
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
         if (this.organize) (event.shiftKey ? this.markRun(asset) : this.mark(asset));
+        else if (this.lookOnly(asset)) this.view(asset);
         else (event.shiftKey ? this.toggleRun(asset) : this.toggle(asset));
       },
     });
@@ -2730,6 +2746,12 @@ export class Picker {
       this.slots.textContent = this.selected.length
         ? t("{count} selected", { count: this.selected.length })
         : t("Pick as many as you like");
+      this.slots.classList.remove("full");
+    } else if (this.bucketless(this.bucket())) {
+      // "0 / 0 slots filled" would be a limit reported on something never taken.
+      this.slots.textContent = this.selected.length
+        ? t("{count} selected", { count: this.selected.length })
+        : t("Click a file to view it");
       this.slots.classList.remove("full");
     } else {
       const bucket = this.bucket();
