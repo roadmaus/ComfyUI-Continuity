@@ -61,6 +61,12 @@ MODEL_TABLE = {"h3": {"label": "MiniMax H3", "takes": KINDS},
 MODELS = tuple(MODEL_TABLE)
 PARTS = ("look", "who", "does", "wears", "where", "cam", "light", "sound", "words")
 WRITERS = ("stagehand", "hand")
+# Fizgig's LoRA Isolation: what it can read a subject to be from the captions,
+# how many it takes, and how many photos of each it sets beside a stranger.
+CLASS_WORDS = ("woman", "man", "girl", "boy", "lady", "guy", "person", "child", "kid", "baby", "teenager", "dog", "cat",
+               "puppy", "kitten", "horse")
+APART_MOST = 4
+APART_PHOTOS = 16
 
 NAME_MAX = 80
 WORD_MAX = 40
@@ -357,6 +363,67 @@ def caption_text(parts, subjects):
         return f"{word}, {_article(subject['class'])} {subject['class']}"
 
     return _TOKEN.sub(named, "".join(text for _, text in parts)).strip()
+
+
+# ---- several people in one LoRA ----------------------------------------------
+
+
+def photos_of(doc, model):
+    """The files a trainer has a photo from, by the subject whose folder they go
+    in: the first one named. A picture model has a still of every clip; H3 keeps
+    clips as clips, and LoRA Isolation leaves those out."""
+    kinds = ("image",) if "audio" in MODEL_TABLE[model]["takes"] else ("image", "video")
+    out = {subject["id"]: [] for subject in doc["subjects"]}
+    for file in doc["files"]:
+        who = who_in(doc, file)
+        if who and file["kind"] in kinds:
+            out[who[0]].append(file["id"])
+    return out
+
+
+def wants_isolation(doc, model):
+    """Whether Fizgig's LoRA Isolation is asked for, and there is more than one
+    person to keep apart. Fizgig does not offer it for one."""
+    return (doc["trainer"] == "fizgig" and doc["training"] == "lora" and doc["teaches"] == "people"
+            and doc["isolation"][model] and len(doc["subjects"]) > 1)
+
+
+def isolated(doc, model):
+    """The subjects LoRA Isolation is given a folder for. None of them where that
+    is fewer than two, because then it cannot be turned on."""
+    if not wants_isolation(doc, model):
+        return []
+    photos = photos_of(doc, model)
+    held = [subject for subject in doc["subjects"] if photos[subject["id"]]]
+    return held if len(held) > 1 else []
+
+
+def noun(subject):
+    """What Fizgig joins to the trigger: the last word of what they are."""
+    return (subject["class"].split() or [""])[-1].lower()
+
+
+def joined(subject):
+    """The one word Fizgig trains a subject as under LoRA Isolation."""
+    return re.sub(r"\s+", "", subject["word"]) + noun(subject)
+
+
+def join_others(text, doc, file, model):
+    """A caption with everybody but the folder's own person already joined.
+
+    Fizgig joins `zwxem, a woman` into `zwxemwoman` itself, but in each folder
+    only for the person that folder is of. Somebody else in the same picture
+    would train as the bare trigger beside the plain "man" that every other man
+    shares, and the pass that protects the model would not know them. The
+    folder's own person stays as they are: that opening is what Fizgig reads the
+    trigger and the class from.
+    """
+    who = who_in(doc, file)
+    for subject in isolated(doc, model) if len(who) > 1 else []:
+        if subject["id"] in who[1:] and subject["word"] and subject["class"]:
+            named = rf"(?<!\w){re.escape(subject['word'])}(?:,?\s+an?\s+{re.escape(noun(subject))})?(?!\w)"
+            text = re.sub(named, lambda _, word=joined(subject): word, text, flags=re.I)
+    return text
 
 
 # ---- the folder --------------------------------------------------------------

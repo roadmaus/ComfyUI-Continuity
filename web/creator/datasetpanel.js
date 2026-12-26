@@ -10,7 +10,7 @@ import { el, icon, placeNear, dismissable } from "./dom.js";
 import { datasetCall, viewUrl } from "./api.js";
 import { openLoupe } from "./loupe.js";
 import { formatTime, openTrim, trimLabel } from "./trim.js";
-import { addSubject, byId, captioned, captionText, changeSubject, frameFor, freeWord, partsOf, setWho, shorterFor, whoIn } from "./datasetdoc.js";
+import { addSubject, byId, captioned, changeSubject, frameFor, freeWord, partsOf, setWho, shorterFor, trainedText, whoIn } from "./datasetdoc.js";
 import { doubts, says } from "./datasetchecks.js";
 import { captionEditor, leftOut, momentFor, nameOf, thumb } from "./datasetlist.js";
 import { comesTo } from "./datasetexport.js";
@@ -126,7 +126,7 @@ export class FilePanel {
     const { doc } = this.bench;
     const file = byId(doc.files, [...this.bench.chosen][0]);
     const words = [0, ...shorterFor(doc, doc.shown).map((_, at) => at + 1)]
-      .map((at) => captionText(partsOf(file, doc.shown, at), doc.subjects)).filter(Boolean).join("\n");
+      .map((at) => trainedText(doc, file, this.bench.model(), partsOf(file, doc.shown, at))).filter(Boolean).join("\n");
     this.reads.textContent = words || t("Nothing yet. A file without a caption does not train.");
     this.reads.classList.toggle("empty", !words);
   }

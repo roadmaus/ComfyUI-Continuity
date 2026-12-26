@@ -193,7 +193,7 @@ def written(text, model="krea2", **more):
 
 rows = found(doc, {"f1": FACTS})
 check("a file without a caption stops the export", (rows["no_caption", "h3"]["files"], rows["no_caption", "h3"]["stop"]), (["f2"], True))
-check("a set in order says nothing more", {name for name, _ in rows}, {"no_caption"})
+check("a set in order says nothing more than that Isolation has few photos to go by", {name for name, _ in rows}, {"no_caption", "no_photos", "few_photos"})
 CASES = {
     "no_word": (document(subjects=[{"id": "s1", "name": "Mara"}]), {}),
     "same_word": (document(subjects=[{"id": "s1", "name": "A", "word": "zwxem"}, {"id": "s2", "name": "B", "word": "Zwxem"}]), {}),
@@ -215,6 +215,11 @@ CASES = {
     "slow": (doc, {"facts": {"f1": {**FACTS, "of": {**FACTS["of"], "rate": 15.0}}}}),
     "blurred": (doc, {"facts": {"f1": {**FACTS, "still": {**FACTS["still"], "blurred": True}}}}),
     "isolation": (document(isolation={"h3": True}), {}),
+    **{name: (document(models=["krea2"], **more), {}) for name, more in {
+        "many_people": {"subjects": [{"id": f"s{n}", "name": str(n), "word": "zwxem", "class": "man"} for n in range(5)]},
+        "no_class": {"subjects": [{"id": "s1", "name": "A", "word": "zwxem"}, {"id": "s2", "name": "B", "word": "gwelt", "class": "man"}]},
+        "odd_class": {"subjects": [{"id": "s1", "name": "A", "word": "zwxem", "class": "robot"}, {"id": "s2", "name": "B", "word": "gwelt", "class": "man"}]},
+        "no_photos": {}, "few_photos": {}, "nobody": {"files": [file("f1", frame=None)]}}.items()},
     "stranger": (document(files=[written("{s1} and gwelt")]), {}),
     "not_named": (document(files=[written("A woman waves")]), {}),
     "style_words": (document(teaches="style", files=[written("{s1}, a watercolour of a boat")]), {}),
@@ -226,6 +231,9 @@ CASES = {
 check("every check has a case here", sorted(CASES), sorted(checks.CHECKS))
 for name, (held, given) in CASES.items():
     check(f"the check {name}", name in {row for row, _ in found(held, **given)}, True)
+APART = {"many_people", "no_class", "odd_class", "no_photos", "few_photos", "nobody", "isolation"}
+check("one person, or no Isolation, is told nothing about it", [APART & {name for name, _ in found(document(models=["krea2"], **more))} for more in (
+    {"subjects": [{"id": "s1", "name": "A", "word": "zwxem", "class": "robot"}]}, {"trainer": "ai-toolkit"}, {"isolation": {"krea2": False}})], [set()] * 3)
 seen_to = document(files=[written("{s1} waves", approved=True)])
 check("what the person has called good is not in doubt", "unsure" in {row for row, _ in found(seen_to, CASES["unsure"][1]["facts"])}, False)
 good_one = copy.deepcopy(CASES["doubted"][0])

@@ -258,11 +258,12 @@ def caption(doc, file, model, facts=None):
     held = file["captions"][model]
     if model == "h3" and "".join(text for _, text in held["parts"]).startswith(FIELDS):
         # Brought in already in H3's own fields.
-        return dataset.caption_text(held["parts"], doc["subjects"]) + "\n"
+        return dataset.join_others(dataset.caption_text(held["parts"], doc["subjects"]), doc, file, model) + "\n"
     if model == "h3" and doc["trainer"] == "ai-toolkit":
         return fields(doc, file, held, facts)
     lines = [held["parts"], *((held.get("shorter") or []) if _several(doc, model) else [])]
-    return "\n".join(line for line in (_line(dataset.caption_text(parts, doc["subjects"])) for parts in lines) if line) + "\n"
+    lines = [dataset.join_others(_line(dataset.caption_text(parts, doc["subjects"])), doc, file, model) for parts in lines]
+    return "\n".join(line for line in lines if line) + "\n"
 
 
 # ---- the files ---------------------------------------------------------------
@@ -362,6 +363,7 @@ def readme(doc, model, rows):
     used = {row["folder"] for row in rows}
     names = _folders(doc)
     known = [one for one in doc["subjects"] if doc["teaches"] != "everything" and (not people or names[one["id"]] in used)]
+    apart = dataset.isolated(doc, model)
     out = [doc["name"], "", f"For {'Fizgig' if fizgig else 'ai-toolkit'}, to train {'a LoRA' if lora else 'the whole model'}.", ""]
     steps = [f"Train on {BASE[model]}."]
     if not fizgig:
@@ -369,20 +371,34 @@ def readme(doc, model, rows):
     elif people:
         steps.append("Give each person their own folder and trigger word: "
                      + "; ".join(f"{names[one['id']]}/ is {one['word']}, {one['class'] or 'no class'}" for one in known) + ".")
-        if len(known) > 1 and lora:
-            steps.append("Turn on LoRA Isolation." + (" On H3 it trains photos only: clips and recordings are left out." if model == "h3" else "")
-                         if doc["isolation"][model] else "Leave LoRA Isolation off and choose More than one subject.")
+        if apart:
+            steps.append("Turn on LoRA Isolation." + (" On H3 it trains photos only: clips and recordings are left out. It needs Fizgig 9.7.6 or "
+                                                      "newer: before that it learned nothing on H3." if model == "h3" else ""))
+            if len(apart) > dataset.APART_MOST:
+                steps.append(f"LoRA Isolation takes {dataset.APART_MOST} people at most. Pick {dataset.APART_MOST} of the folders.")
+            odd = [one for one in apart if dataset.noun(one) not in dataset.CLASS_WORDS]
+            if odd:
+                steps.append("Tick Correct a trigger word, or what a subject is, and type what they are: "
+                             + "; ".join(f"{one['word']} is {one['class'] or '(woman, man, dog...)'}" for one in odd) + ".")
+            kinds = [dataset.noun(one) for one in apart]
+            if any(kind and kinds.count(kind) > 1 for kind in kinds):
+                steps.append("Some of them are the same kind of person, which takes about 1.6 times the epochs.")
+        elif len(known) > 1 and lora:
+            steps.append("Leave LoRA Isolation off and choose More than one subject.")
         if OTHERS in used:
-            steps.append(f"{OTHERS}/ holds the files nobody is named in.")
+            steps.append(f"{OTHERS}/ holds the files nobody is named in." + (" Leave it out: LoRA Isolation needs a trigger word for every folder."
+                                                                            if apart else ""))
     else:
         steps.append(f"The folder is {doc['id']}/.")
     if _several(doc, model):
         steps.append("Tick Several captions per picture: every line of a .txt is one caption.")
-    if fizgig and known and model != "krea2":
-        steps.append("Run Check a trigger word on the Subjects card. The words were only checked for Krea 2.")
+    if fizgig and known and model == "moss":
+        # H3 reads captions with the tokenizer Krea 2 does.
+        steps.append("Run Check a trigger word on the Subjects card. The words were only checked for Krea 2 and MiniMax H3.")
     if known:
-        # Fizgig trains `word, a class` as one word (spec, §3).
-        words = [re.sub(r"\s+", "", one["word"] + one["class"]) if fizgig and people else one["word"] for one in known]
+        # Fizgig trains `word, a class` as one word under LoRA Isolation, and
+        # only there (spec, §3).
+        words = [dataset.joined(one) if one in apart else one["word"] for one in known]
         steps.append("Prompt what comes out of it with: " + ", ".join(words) + ".")
     return "\n".join([*out, *(f"{at}. {step}" for at, step in enumerate(steps, 1))]) + "\n"
 

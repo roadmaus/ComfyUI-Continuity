@@ -64,7 +64,7 @@ Out:
 ## 3. Facts about the trainers and models
 
 What the design depends on. "Checked" means read in the trainer's source or docs
-(Fizgig at `3585e84`, ai-toolkit at `6eb28f0`).
+(Fizgig at `3585e84`, its LoRA Isolation at `7711a564`, ai-toolkit at `6eb28f0`).
 
 | | H3 | Krea 2 | MOSS-Image |
 |---|---|---|---|
@@ -92,21 +92,32 @@ is refused.
 
 - One folder and one trigger word per person. Fizgig's *LoRA Isolation* takes up to four.
 - A caption starts `zwxem, a woman`. Fizgig trains that as `zwxemwoman`; the file on disk
-  does not change. The finished LoRA is prompted with the joined word.
+  does not change. The finished LoRA is prompted with the joined word. This is Isolation only:
+  without it nothing is joined, and the LoRA is prompted with the plain trigger.
+- What is joined is the last word of the class (`a young woman` gives `zwxemwoman`). Fizgig finds the
+  class in the captions only if it is one of its own words (`dataset.CLASS_WORDS`); any other is refused,
+  or misread as the next such word in the caption, until it is typed on the Subjects card.
+- Isolation needs two people or more, and is greyed out for one. Every folder needs one trigger, so files
+  with nobody named have no place in it.
+- Each person gets 16 side-by-side pictures from their own photos, `FaceCrop_` files first, then photos
+  with a face. Fewer photos are used more than once.
 - A picture with two of the people goes in either one's folder, with both triggers. A trigger
-  never appears in a caption when that person is not in the picture.
+  never appears in a caption when that person is not in the picture. **Fizgig joins only the trigger of the
+  person the folder is of** (`launch.dataset_toml`, `_fuse`), so the other one would train as a bare trigger.
+  The export writes that one joined already: `zwxem, a woman and gweltman`.
 - Everybody else is described plainly, without a trigger.
 - Two people of the same class (two women) need about 1.6 times the epochs.
 - On H3, Isolation trains **photos only**. Clips and voices are left out. *More than one
   subject* without Isolation keeps them.
-- Isolation is measured on Krea 2. No results are published for MOSS or H3.
+- Isolation is measured on Krea 2. On H3 it learned nothing before Fizgig 9.7.6; since then its author has
+  trained two women with it and kept them apart. No results are published for MOSS.
 
 ai-toolkit has no joined words: one dataset entry per folder, triggers written literally.
 
 **Trigger words** (checked for Krea 2's text encoder only): made up, a different first letter
 for each, no shared beginning, ending in a consonant. Known good: `dlor`, `gwelt`, `jeskv`,
 `knurv`, `vorlk`, `thrisk`, `zwxem`. Avoid real words, names and acronyms, and `qrxt` (starts
-with "qr", makes QR codes). For MOSS and H3, send the person to *Check a trigger word* on
+with "qr", makes QR codes). H3 has the same tokenizer as Krea 2. For MOSS, send the person to *Check a trigger word* on
 Fizgig's Subjects card.
 
 **Several captions per picture** (checked): Fizgig has a tick for it, one caption per line, one
@@ -654,6 +665,8 @@ Warnings:
 - slow motion or a source under 24 fps, which is said to teach a floaty or stuttering movement
 - words that were not sure and not confirmed
 - Isolation on for H3 with clips or voices in the set: they will not train
+- Isolation on with two people or more: more than four of them, no class or one Fizgig does not know, a person with
+  no photos of their own or fewer than 16, files with nobody named
 - a clip or voice on Krea 2 or MOSS: what stands for it (a still) or that it is left out (a voice)
 - the same place, clothes or background in nearly every file: it will be learned too. Say what to add.
 
@@ -719,8 +732,8 @@ For reading. A thumbnail, and the caption at full reading size, editable in plac
   long one, *Rewrite the shorter ones* is offered; nothing rewrites them unasked.
 - **What is heard**: words with times and speaker, voice, sounds, music. All editable. "Are these the
   right words? *Yes*". A tick for *Train without its sound*.
-- **What training reads**: the exact text of the `.txt`, and for Fizgig with Isolation the joined form
-  (`zwxemwoman with a short dark bob …`).
+- **What training reads**: the exact text of the `.txt`, which with Isolation has everybody but the folder's own
+  person joined (§3).
 - What export will do to the file: "4.46 s, 24 fps, 107 frames, 640 × 384".
 - *Good example*: sets `approved`.
 
@@ -816,8 +829,8 @@ For H3 each dataset has `auto_frame_count: true`, `fps: 24`, `do_audio: true` in
 and `name_or_path` is left out.
 
 `READ ME.txt` for Fizgig: the base model to pick, the folder for each subject, Isolation or *More than one
-subject*, the *Several captions per picture* tick when it was used, *Check a trigger word* for MOSS and H3,
-and the word to prompt the finished LoRA with (`zwxemwoman`).
+subject*, the *Several captions per picture* tick when it was used, *Check a trigger word* for MOSS,
+and the word to prompt the finished LoRA with (`zwxemwoman` with Isolation, `zwxem` without).
 
 Settled while building it:
 

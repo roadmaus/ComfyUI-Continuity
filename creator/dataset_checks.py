@@ -166,18 +166,42 @@ def _files(doc, facts, gone, changed):
                 flag("blurred", file)
     for check, files in found.items():
         yield _row(check, check in ("gone", "too_short", "short_voice"), files, "h3" if check in _OF_CLIPS else None)
-    if trained and doc["trainer"] == "fizgig" and doc["training"] == "lora" and doc["isolation"]["h3"]:
-        left = [file["id"] for file in doc["files"] if file["kind"] != "image"]
+
+
+def _apart(doc):
+    """What Fizgig's LoRA Isolation will not take, or will do otherwise than meant."""
+    wanted = [model for model in doc["models"] if dataset.wants_isolation(doc, model)]
+    if not wanted:
+        return
+    if len(doc["subjects"]) > dataset.APART_MOST:
+        yield _row("many_people", n=len(doc["subjects"]), most=dataset.APART_MOST)
+    for subject in doc["subjects"]:
+        if not subject["class"]:
+            yield _row("no_class", name=subject["name"])
+        elif dataset.noun(subject) not in dataset.CLASS_WORDS:
+            yield _row("odd_class", name=subject["name"], kind=subject["class"])
+    for model in wanted:
+        for ident, photos in dataset.photos_of(doc, model).items():
+            name = next(one["name"] for one in doc["subjects"] if one["id"] == ident)
+            if not photos:
+                yield _row("no_photos", model=model, name=name)
+            elif len(photos) < dataset.APART_PHOTOS:
+                yield _row("few_photos", files=photos, model=model, name=name, n=len(photos), want=dataset.APART_PHOTOS)
+        nobody = [file["id"] for file in doc["files"] if file["kind"] in dataset.MODEL_TABLE[model]["takes"] and not dataset.who_in(doc, file)]
+        if nobody:
+            yield _row("nobody", files=nobody, model=model)
+        left = [file["id"] for file in doc["files"] if file["kind"] != "image"] if model == "h3" else []
         if left:
-            yield _row("isolation", files=left, model="h3")
+            yield _row("isolation", files=left, model=model)
 
 
 def run(doc, facts, gone=(), changed=()):
     """Everything there is to say about a set, what stops an export first."""
-    rows = [*_subjects(doc), *_files(doc, facts, set(gone), set(changed)), *_captions(doc, facts, set(gone))]
+    rows = [*_subjects(doc), *_apart(doc), *_files(doc, facts, set(gone), set(changed)), *_captions(doc, facts, set(gone))]
     return sorted(rows, key=lambda row: not row["stop"])
 
 
 CHECKS = ("no_word", "same_word", "gone", "too_short", "short_voice", "no_caption", "no_still", "word_qr", "word_real", "word_shape", "near_words",
-          "look_again", "too_long", "unsure", "doubted", "check_words", "whose_voice", "cut", "slow", "blurred", "isolation", "stranger", "not_named", "style_words",
+          "look_again", "too_long", "unsure", "doubted", "check_words", "whose_voice", "cut", "slow", "blurred", "isolation", "many_people", "no_class", "odd_class",
+          "no_photos", "few_photos", "nobody", "stranger", "not_named", "style_words",
           "other_words", "moving_words", "stale")

@@ -22,12 +22,27 @@ PEOPLE = [{"id": "s1", "name": "Mara", "word": "zwxem", "class": "woman"}, {"id"
           {"id": "s3", "name": "Riso", "word": "vorlk", "class": ""}, {"id": "s4", "name": "Teo", "word": "", "class": "unicorn"}]
 CASES = ["{s1} waves. {s1} leaves.", "{s2} and {s4}", " {s3}, {s9} and {S1} ", "nobody", "", "{s1}{s1}", "a {b} {s2}"]
 
+
+
+def together(**more):
+    """Two people, each with a folder, and one picture of both."""
+    texts = (("g1", "{s1} waves"), ("g2", "{s1} and {s2}, then {s2} by Gwelt+, an old man, and gwelt+er"), ("g3", "{s2}"), (None, "gwelt+"))
+    return dataset.clean({"teaches": "people", "models": ["h3", "krea2", "moss"],
+        "subjects": [{"id": "s1", "name": "A", "word": "zwxem", "class": "woman"}, {"id": "s2", "name": "B", "word": "gwelt+", "class": "Old  Man"}],
+        "frames": [{"id": "g1", "subjects": ["s1"]}, {"id": "g2", "subjects": ["s1", "s2"]}, {"id": "g3", "subjects": ["s2"]}],
+        "files": [{"id": f"f{at}", "file": f"{at}.png", "kind": "video" if at == 0 else "image", "frame": frame,
+                   "captions": {"krea2": {"parts": [["who", text]], "by": "hand"}}} for at, (frame, text) in enumerate(texts)], **more})
+
+
+SETS = [together(), together(isolation={"h3": True, "krea2": False}), together(trainer="ai-toolkit"), together(training="full"), together(files=[])]
+
 SCRIPT = """
 const D = await import("./web/creator/datasetdoc.js");
-const [people, cases, filled] = JSON.parse(process.argv[1]);
+const [people, cases, filled, sets, table_] = JSON.parse(process.argv[1]);
 // As the bench has it: made here, the rest filled in by the first save.
 const made = (name, teaches) => ({ ...filled, ...D.blank(name, teaches, filled.models) });
 const out = { read: cases.map((text) => D.captionText([["who", text.slice(0, 3)], ["does", text.slice(3)]], people)) };
+out.trained = sets.map((doc) => table_.map((model) => doc.files.map((file) => D.trainedText(doc, file, model, file.captions.krea2.parts))));
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
 // ---- captions that came with the files
@@ -229,10 +244,15 @@ out.board.removed = [table.frames.length, table.files.some((file) => file.frame)
 console.log(JSON.stringify(out));
 """
 
-out = layout.run(SCRIPT, [PEOPLE, CASES, dataset.clean({})])
+out = layout.run(SCRIPT, [PEOPLE, CASES, dataset.clean({}), SETS, dataset.models()])
 
 for text, got in zip(CASES, out["read"]):
     check(f"what training reads of {text!r}", got, dataset.caption_text([["who", text[:3]], ["does", text[3:]]], PEOPLE))
+
+check("what a file's text will say is the same on both sides", out["trained"], [[[
+    dataset.join_others(dataset.caption_text(file["captions"]["krea2"]["parts"], doc["subjects"]), doc, file, model["id"]) for file in doc["files"]]
+    for model in dataset.models()] for doc in SETS])
+check("and is joined for the second person", "gwelt+man" in out["trained"][0][1][1], True)
 
 who, does, wears = ["who", "{s1} with a bob"], ["does", " strides"], ["wears", " in a grey suit."]
 check("typing keeps the parts", out["typed"], {

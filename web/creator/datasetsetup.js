@@ -155,6 +155,8 @@ export class SetPanel {
     const { bench } = this;
     const { doc } = bench;
     if (doc.trainer !== "fizgig" || doc.training !== "lora" || doc.teaches !== "people") return null;
+    // Fizgig has it greyed out for one person.
+    if (doc.subjects.length < 2) return null;
     return this.section(t("LoRA Isolation"), [
       ...doc.models.map((id) => this.tick(bench.model(id).label, doc.isolation[id], (held, on) => { held.isolation = { ...held.isolation, [id]: on }; })),
       doc.models.some((id) => bench.model(id).takes.includes("audio"))

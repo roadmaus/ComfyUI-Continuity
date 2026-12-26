@@ -6,6 +6,13 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Training sets of several people now fit Fizgig's LoRA Isolation.** In a picture of two of your people, Fizgig joins the trigger
+word to "woman" or "man" only for the person whose folder it is, so the other one trained under a bare word. The export now writes
+that one joined (`zwxem, a woman and gweltman`), and **What training reads** shows it. The bench also says when there are more than
+four people, when Fizgig will not recognise what somebody is, when somebody has few photos or none of their own, and which files
+have nobody named. `READ ME.txt` gave the joined word to prompt with even where Isolation was off, which draws a stranger; it now
+gives the plain one there, and says what else to set. Export a set again to get this.
+
 **A captioned folder can come into a training set without its captions.** After an import that brought captions, **Leave the
 captions out** takes them off again and offers the files for captioning like any others. Later on, select any files and press
 **Remove the captions** in the panel: it takes every model's caption off them, whoever wrote it. Both can be undone, and the

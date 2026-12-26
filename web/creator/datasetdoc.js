@@ -67,6 +67,31 @@ export function captionText(parts, subjects) {
   }).trim();
 }
 
+/** Who LoRA Isolation has a folder for: `dataset.isolated`. `model` is a row of
+ *  the server's table. */
+export function isolated(doc, model) {
+  if (doc.trainer !== "fizgig" || doc.training !== "lora" || doc.teaches !== "people" || !doc.isolation?.[model.id]) return [];
+  const kinds = model.takes.includes("audio") ? ["image"] : ["image", "video"];
+  const owners = new Set(doc.files.filter((file) => kinds.includes(file.kind)).map((file) => whoIn(doc, file)[0]));
+  const held = doc.subjects.filter((subject) => owners.has(subject.id));
+  return held.length > 1 ? held : [];
+}
+
+/** What a file's `.txt` will say: the caption, and with LoRA Isolation everybody
+ *  but the folder's own person joined to what they are (`dataset.join_others`,
+ *  which says why). */
+export function trainedText(doc, file, model, parts) {
+  let text = captionText(parts, doc.subjects);
+  const others = whoIn(doc, file).slice(1);
+  for (const subject of others.length ? isolated(doc, model) : []) {
+    if (!others.includes(subject.id) || !subject.word || !subject.class) continue;
+    const noun = subject.class.trim().split(/\s+/).at(-1).toLowerCase();
+    text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${literal(subject.word)}(?:,?\\s+an?\\s+${literal(noun)})?(?![\\p{L}\\p{N}_])`, "giu"),
+      () => subject.word.replace(/\s+/g, "") + noun);
+  }
+  return text;
+}
+
 /** The caption cut where its subjects are: `[{text}|{subject}]`. A token of
  *  nobody in the set stays text, so it can be seen and deleted. */
 export function pieces(text, subjects) {

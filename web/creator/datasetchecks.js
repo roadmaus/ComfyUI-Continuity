@@ -29,6 +29,12 @@ const SAYS = {
   slow: () => t("Under 24 frames a second, which teaches a stuttering movement."),
   blurred: () => t("The still is blurred. Pick another."),
   isolation: () => t("LoRA Isolation trains photos only on H3: clips and recordings are left out."),
+  many_people: (w) => t("LoRA Isolation takes {most} people at most, and there are {n}.", w),
+  no_class: (w) => t("It is not said what {name} is. LoRA Isolation needs one word, such as woman or man.", w),
+  odd_class: (w) => t("Fizgig does not recognise “{kind}” in captions, so {name} has to be corrected on its Subjects card.", w),
+  no_photos: (w) => t("{name} has no photos of their own, so LoRA Isolation cannot learn them.", w),
+  few_photos: (w) => t("{name} has {n} photos. LoRA Isolation uses {want} for its side-by-side pictures and repeats them when there are fewer.", w),
+  nobody: () => t("Nobody is named in it, so LoRA Isolation has no folder for it."),
   stranger: () => t("The caption names somebody who is not in the file."),
   not_named: () => t("The caption does not name who is in the file."),
   style_words: () => t("The caption names the style. The trigger word should stand for it alone."),
@@ -38,7 +44,7 @@ const SAYS = {
 };
 
 /** About the set, not about any one of its files. */
-const OF_THE_SET = new Set(["no_caption", "isolation"]);
+const OF_THE_SET = new Set(["no_caption", "isolation", "few_photos"]);
 
 /** The sentence for a row of the server's. */
 export const says = (row) => SAYS[row.check]?.(row.with ?? {}) ?? row.check;

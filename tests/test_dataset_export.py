@@ -179,7 +179,33 @@ check("a crop is applied", Image.open(os.path.join(home, "mara", "a-3.png")).siz
 check("a caption is one line", read("mara-and-teo", "h3", "teo", "c.txt"), "gwelt, a man waits. Then leaves.\n")
 check("two people, both words", read("mara-and-teo", "h3", "mara", "b.txt"), "zwxem, a woman and gwelt, a man talk.\n")
 steps = read("mara-and-teo", "h3", "READ ME.txt")
-check("the steps name the folders and the word to prompt with", ["mara/ is zwxem, woman" in steps, "zwxemwoman, gweltman" in steps, "More than one subject" in steps], [True] * 3)
+check("the steps name the folders and the word to prompt with", ["mara/ is zwxem, woman" in steps, "with: zwxem, gwelt." in steps, "More than one subject" in steps], [True] * 3)
+
+# ---- LoRA Isolation ----------------------------------------------------------
+
+photo = lambda ident, frame, text: file(ident, "a.png", kind="image", frame=frame, text=text)
+several = [photo("f1", "g1", "{s1} waves."), photo("f2", "g2", "{s1} and {s2} talk. {s2} laughs at Gwelt, a mango."), photo("f3", "g3", "{s2} waits."),
+           photo("f4", None, "A stranger.")]
+apart = document(several)
+says = lambda doc, at, model="krea2": export.caption(doc, doc["files"][at], model)
+steps_of = lambda doc, model="krea2": export.readme(doc, model, export.plan(doc, {}, model, look))
+check("Fizgig joins only the folder's own person, so the other one is written joined", says(apart, 1),
+      "zwxem, a woman and gweltman talk. gweltman laughs at gweltman, a mango.\n")
+check("somebody alone in their folder is left to Fizgig", (says(apart, 0), says(apart, 2)), ("zwxem, a woman waves.\n", "gwelt, a man waits.\n"))
+check("a trigger that was typed is joined as well", says(document([*several[:1], photo("f2", "g2", "zwxem, a woman and gwelt, a man."), several[2]]), 1),
+      "zwxem, a woman and gweltman.\n")
+plain = "zwxem, a woman and gwelt, a man talk. gwelt laughs at Gwelt, a mango.\n"
+check("nothing is joined where Isolation is not used", [says(document(several, **more), 1, model) for model, more in (
+    ("h3", {}), ("krea2", {"trainer": "ai-toolkit"}), ("krea2", {"training": "full"}), ("krea2", {"isolation": {"krea2": False}}))], [plain] * 4)
+check("nor where only one of them has a folder", says(document(several[:2]), 1), plain)
+told = steps_of(apart)
+check("the steps turn it on, and prompt with the joined words", ["Turn on LoRA Isolation." in told, "with: zwxemwoman, gweltman." in told, "Leave it out" in told, "1.6 times" in told],
+      [True, True, True, False])
+check("one person is prompted with the plain word", ["with: zwxem." in steps_of(document(several[:1])), "Isolation" in steps_of(document(several[:1]))], [True, False])
+kinds = document(several, subjects=[{"id": "s1", "name": "Mara", "word": "zwxem", "class": "young woman"}, {"id": "s2", "name": "Bot", "word": "gwelt", "class": "robot"}])
+check("Fizgig joins the last word of what they are, and is told what it cannot read", ["with: zwxemwoman, gweltrobot." in steps_of(kinds), "type what they are: gwelt is robot." in steps_of(kinds)], [True, True])
+check("two of a kind take longer", "1.6 times" in steps_of(document(several, subjects=[{"id": one, "name": one, "word": word, "class": "man"} for one, word in (("s1", "zwxem"), ("s2", "gwelt"))])), True)
+check("on H3 the version is said", "9.7.6" in steps_of(document(several, isolation={"h3": True}), "h3"), True)
 check("the sources are as they were", {name: os.path.getmtime(resolve(name)) for name in os.listdir(source)}, untouched)
 
 # ---- the pictures models -----------------------------------------------------

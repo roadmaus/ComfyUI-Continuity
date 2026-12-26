@@ -601,6 +601,15 @@ trainer, and a rule for each part of a caption, such as "hair colour every
 time". A changed rule offers only the captions it touches for rewriting; one you
 wrote by hand is never rewritten unless you ask for that file.
 
+**Several people in one LoRA.** Fizgig's LoRA Isolation keeps two to four people
+apart, and the bench offers it once a set has two. Give each of them photos of
+their own, 16 or more with the face in view, and say what they are in one plain
+word such as woman, man or dog. In a picture of two of them, the second is
+written as one word, `gweltman`, because Fizgig joins only the person whose
+folder it is. Prompt the finished LoRA with the words in `READ ME.txt`: joined
+with Isolation, plain without. Leave files with nobody named out of it. On H3
+it trains photos only and needs Fizgig 9.7.6 or newer.
+
 **Clips.** H3 trains on the clip itself, up to its first 124 frames. Krea 2 and
 MOSS-Image train on pictures, so one sharp still stands for the clip, and
 **Pick another still** changes it.
