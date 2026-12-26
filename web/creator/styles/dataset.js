@@ -426,7 +426,7 @@ export const css = `
 .mmc-ds-row.out .mmc-ds-thumb img, .mmc-ds-cell.out .mmc-ds-thumb img, .mmc-ds-tile.out img { opacity: .3; filter: grayscale(1); }
 
 /* --- splitting a sheet, cutting a clip, masking by words -------------------------- */
-.mmc-ds-worder { align-self: flex-start; margin: 14px 10px 0 0; }
+.mmc-ds-worder, .mmc-ds-sifter { align-self: flex-start; margin: 14px 10px 0 0; }
 .mmc-ds-byword { display: flex; flex-wrap: wrap; gap: 6px; }
 .mmc-ds-byword input {
   flex: 1 1 100%; min-width: 0; box-sizing: border-box; padding: 6px 9px; border: 1px solid var(--mmc-line); border-radius: calc(8px * var(--mmc-round));
@@ -474,6 +474,23 @@ export const css = `
 .mmc-ds-cuts { display: flex; flex-direction: column; gap: 4px; max-height: 22vh; overflow: auto; flex: none; }
 .mmc-ds-cutrow { display: flex; align-items: center; gap: 10px; }
 .mmc-ds-cutrow .mmc-ds-tick { min-width: 44px; }
+
+/* --- files that look alike --------------------------------------------------------- */
+.mmc-ds-alike { width: min(1500px, 100%); }
+.mmc-ds-alike [hidden] { display: none; }
+.mmc-ds-twins { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px; }
+.mmc-ds-twin {
+  display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 8px; text-align: left; cursor: pointer; font-family: inherit;
+  border: 2px solid var(--mmc-accent); border-radius: calc(12px * var(--mmc-round)); background: none; color: var(--mmc-text);
+  font-size: calc(12.5px * var(--mmc-type));
+}
+.mmc-ds-twin.out { border-color: var(--mmc-line); }
+.mmc-ds-twin b { color: var(--mmc-strong); white-space: pre; }
+.mmc-ds-twin.out b { color: var(--mmc-dim); font-weight: 500; }
+.mmc-ds-twin small { font-size: calc(11.5px * var(--mmc-type)); color: var(--mmc-dim); }
+.mmc-ds-twinpic { position: relative; height: min(52vh, 460px); overflow: hidden; border-radius: calc(7px * var(--mmc-round)); background: var(--mmc-media-bg); }
+.mmc-ds-twinpic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.mmc-ds-twin.out img { opacity: .45; }
 
 @media (hover: none) { .mmc-ds-carddrop { opacity: 1; } }
 /* The bar is full once there is something to rewrite. How many are captioned is

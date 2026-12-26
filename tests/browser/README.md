@@ -36,6 +36,7 @@ node tests/browser/test-dataset-board.cjs
 node tests/browser/test-dataset-heard.cjs
 node tests/browser/test-dataset-masks.cjs
 node tests/browser/test-dataset-parts.cjs
+node tests/browser/test-dataset-sift.cjs
 ```
 
 On other operating systems, the same scripts work with the equivalent environment

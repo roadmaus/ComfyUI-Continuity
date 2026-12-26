@@ -216,6 +216,8 @@ CASES = {
     "cut": (doc, {"facts": {"f1": {**FACTS, "seen": {**SEEN, "cuts": [2.0]}}}}),
     "slow": (doc, {"facts": {"f1": {**FACTS, "of": {**FACTS["of"], "rate": 15.0}}}}),
     "blurred": (doc, {"facts": {"f1": {**FACTS, "still": {**FACTS["still"], "blurred": True}}}}),
+    **{name: (document(files=[file("f1", kind="image")]), {"measured": {"f1": {"width": 2000, "height": 2000, "sharp": 0.8, "light": 200, "white": 0, "rest": 120, **poor}}})
+       for name, poor in {"small": {"width": 600, "height": 600}, "soft": {"sharp": 0.1}, "dark": {"light": 30}, "burnt": {"white": 0.5, "rest": 230}, "blocky": {"quality": 20}}.items()},
     "isolation": (document(isolation={"h3": True}), {}),
     **{name: (document(models=["krea2"], **more), {}) for name, more in {
         "many_people": {"subjects": [{"id": f"s{n}", "name": str(n), "word": "zwxem", "class": "man"} for n in range(5)]},

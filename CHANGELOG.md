@@ -23,6 +23,11 @@ sheet or a collage; drag their edges, or click one to leave it out. **Cut into p
 shot change, every few seconds, or where you press S. Each part becomes a file of its own with the same people, and nothing is
 cut on the disk.
 
+**Find the look-alikes and the poor pictures in a training set.** **Sort out**, above the list, measures every picture and clip, without
+a model. **Look alike** then shows each group side by side, with the best of it to stay; click the others or press their numbers, and
+Enter leaves them out. Files you want all of are not brought up again. Blurred, small, dark, burnt out and heavily compressed files
+each get a filter, and the list can be put in order by sharpness, size or brightness. Nothing is left out by itself.
+
 **Leave a file out of a training set without removing it.** **Leave out**, or X, keeps the file and its caption in the set, but it
 is not captioned, checked or exported. A picture or a clip that was split is left out the same way.
 

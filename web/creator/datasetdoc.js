@@ -37,7 +37,7 @@ function freshId(prefix, rows) {
  *  everything set per model, which only `dataset.py` knows. A style or an action has one trigger for everything, so it starts with the
  *  subject and the frame every file goes in. */
 export function blank(name, teaches, models) {
-  const doc = { v: 1, name, teaches, models, subjects: [], frames: [], rules: {}, files: [], notes: [] };
+  const doc = { v: 1, name, teaches, models, subjects: [], frames: [], rules: {}, files: [], notes: [], distinct: [] };
   if (teaches === "style" || teaches === "action") frameFor(doc, [addSubject(doc, { name, word: freeWord(doc) })]);
   return doc;
 }
@@ -532,6 +532,43 @@ export function splitFile(doc, fileId, parts, keep = false) {
 export function leaveOut(doc, fileIds, out) {
   for (const file of doc.files) if (fileIds.includes(file.id)) file.out = out;
 }
+
+// ---- files that look alike ----------------------------------------------------
+
+/** What of a picture's size is of use: more than a megapixel is not trained on. */
+const USED = 1024 * 1024;
+
+/** Files that look alike, together, the one to keep first -> `[[file]]`. `pairs`
+ *  are the server's, `numbers(file)` what it measured or null. Every file of a
+ *  group is alike to its first one, and not only to a neighbour: a long burst
+ *  would otherwise be one group whose ends have nothing to do with each other. */
+export function alikeGroups(doc, pairs, numbers) {
+  const near = new Map();
+  for (const [a, b] of pairs) for (const [one, other] of [[a, b], [b, a]]) near.set(one, (near.get(one) ?? new Set()).add(other));
+  // What somebody called good stays, then a clearly larger one, then the sharpest.
+  const worth = (file) => {
+    const { width, height, sharp } = numbers(file);
+    return [Number(file.approved), Math.round(2 * Math.log2(Math.min(width * height, USED))), sharp ?? 0];
+  };
+  const rows = doc.files.filter((file) => near.has(file.id) && !file.out && numbers(file)).map((file) => ({ file, worth: worth(file) }));
+  rows.sort((a, b) => b.worth[0] - a.worth[0] || b.worth[1] - a.worth[1] || b.worth[2] - a.worth[2]);
+  const apart = (a, b) => (doc.distinct ?? []).some((group) => group.includes(a) && group.includes(b));
+  const taken = new Set(), out = [];
+  for (const { file } of rows) {
+    if (taken.has(file.id)) continue;
+    const others = rows.filter((row) => row.file !== file && !taken.has(row.file.id) && near.get(file.id).has(row.file.id) && !apart(file.id, row.file.id));
+    if (!others.length) continue;
+    const group = [file, ...others.map((row) => row.file)];
+    for (const one of group) taken.add(one.id);
+    out.push(group);
+  }
+  const place = new Map(doc.files.map((file, at) => [file.id, at]));
+  const first = (group) => Math.min(...group.map((file) => place.get(file.id)));
+  return out.sort((a, b) => first(a) - first(b));
+}
+
+/** Say that files that look alike are all wanted. */
+export function tellApart(doc, fileIds) { doc.distinct = [...(doc.distinct ?? []), fileIds]; }
 
 /** Put a mask on pictures by its name, or take theirs off with null. */
 export function setMask(doc, fileIds, mask) {

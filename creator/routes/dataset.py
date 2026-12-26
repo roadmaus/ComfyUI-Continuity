@@ -22,6 +22,7 @@ cancelled the way ComfyUI cancels any prompt.
 
 import asyncio
 import base64
+import concurrent.futures
 import functools
 import io
 import json
@@ -34,7 +35,7 @@ from aiohttp import web
 from server import PromptServer
 
 from .. import crop as framing
-from .. import dataset, dataset_checks, dataset_export, dataset_look, dataset_masks, dataset_shots, dataset_write, hear, jobs, media, outputs, refine_local, refine_remote, stagehand, whisper_check
+from .. import dataset, dataset_checks, dataset_export, dataset_look, dataset_masks, dataset_shots, dataset_sift, dataset_write, hear, jobs, media, outputs, refine_local, refine_remote, stagehand, whisper_check
 from ..families import refine
 from ..guard import same_origin
 
@@ -78,12 +79,24 @@ def _changed(held, facts):
     return out
 
 
+def _measured_of(held):
+    """What was measured of the files, where it is still about them."""
+    records, out = dataset_sift.load(dataset_root(), held["id"]), {}
+    for file in held["files"]:
+        try:
+            if file["id"] in records and dataset_sift.fresh(records[file["id"]], file, _stamp(file["file"])):
+                out[file["id"]] = records[file["id"]]
+        except media.MediaError:
+            continue  # gone, and said as that
+    return out
+
+
 def _state(held):
     """What is only known on this side of a document."""
     root = dataset_root()
     facts, gone = dataset.facts(root, held["id"]), _gone(held)
     changed = _changed(held, facts)
-    return {"facts": facts, "gone": gone, "changed": changed, "checks": dataset_checks.run(held, facts, gone, changed, dataset_masks.wrong(root, held))}
+    return {"facts": facts, "gone": gone, "changed": changed, "checks": dataset_checks.run(held, facts, gone, changed, dataset_masks.wrong(root, held), _measured_of(held))}
 
 
 async def _answer(work, *args):
@@ -471,6 +484,57 @@ async def shots(request):
         return dataset_shots.cuts(path, float(trim.get("start") or 0.0), float(trim["end"]) if trim.get("end") else None)
 
     return web.json_response({"answer_id": jobs.answer_later(work, body.get("client_id"), (ValueError, OSError, IndexError))})
+
+
+# ---- sorting out ---------------------------------------------------------------
+
+
+# Files are opened side by side: most of it is decoding, which waits for nobody.
+AT_ONCE = 4
+
+
+def _measure_files(body):
+    """Measure pictures and clips -> `{failed: {file: why}}`. The numbers are kept
+    here, and the browser asks for them with `sift`."""
+    root = dataset_root()
+    held = dataset.load(root, body.get("id"))
+    wanted = body.get("files") if isinstance(body.get("files"), list) else []
+    files = [file for file in held["files"] if file["id"] in wanted and file["kind"] != "audio"]
+    done, failed = {}, {}
+
+    def one(file):
+        try:
+            done[file["id"]] = dataset_sift.measure(file, media.resolve(file["file"]), _stamp(file["file"]))
+        except (media.MediaError, ValueError, OSError, ArithmeticError) as problem:
+            failed[file["id"]] = str(problem)
+
+    with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
+        list(pool.map(one, files))
+    if done:
+        dataset_sift.keep(root, held["id"], done)
+    return {"failed": failed}
+
+
+@PromptServer.instance.routes.post("/continuity/dataset/measure")
+@same_origin
+async def measure(request):
+    """`{id, files}` -> an id, then `{failed}`. On the processor, so it does not
+    wait behind a render."""
+    body = await _body(request)
+    return web.json_response({"answer_id": jobs.answer_later(functools.partial(_measure_files, body), body.get("client_id"), (ValueError, OSError))})
+
+
+@PromptServer.instance.routes.get("/continuity/dataset/sift")
+async def sift(request):
+    """`?id=` -> `{measured: {file: numbers}, pairs: [[file, file]]}`: what is
+    known of the set's files, and which of them look alike."""
+    def read(ident):
+        held = dataset.load(dataset_root(), ident)
+        records = _measured_of(held)
+        return {"measured": {name: {key: value for key, value in record.items() if key not in ("of", "print")} for name, record in records.items()},
+                "pairs": dataset_sift.alike(held["files"], records)}
+
+    return await _answer(read, request.query.get("id", ""))
 
 
 def _matte(body):

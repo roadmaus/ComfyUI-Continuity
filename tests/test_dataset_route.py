@@ -57,4 +57,25 @@ answer = route._check({"backend": "remote", "model": "big", "id": kept["id"], "f
 check("a caption that is not there is not compared", given[0], ({"h3": [["who", "A man"]]}, False, None))
 check("the answer is for the browser to put on the captions", json.dumps(answer), '{"checked": {"h3": {"wrong": {}}}}')
 
+# ---- sorting out: one bad file does not cost the others ---
+
+route.media.MediaError = type("MediaError", (ValueError,), {})
+sift = route.dataset_sift
+two = pkg.dataset.save(root, {"name": "Two", "files": [{"id": name, "file": f"{name}.png", "kind": "image"} for name in ("f1", "f2", "f3")]})
+number = {"width": 9, "height": 9, "sharp": 0.1, "light": 200, "white": 0, "rest": 90, "print": ""}
+
+
+def measured(file, path, stamp):
+    if file["id"] == "f2":
+        raise ValueError("not a picture")
+    return {**number, "of": {"v": sift.VERSION, "stamp": stamp, "trim": None, "crop": None}}
+
+
+sift.measure = measured
+check("a file that cannot be measured is said", route._measure_files({"id": two["id"], "files": ["f1", "f2"]}), {"failed": {"f2": "not a picture"}})
+held = pkg.dataset.load(root, two["id"])
+check("the others are kept", sorted(route._measured_of(held)), ["f1"])
+route.media.stamp = lambda name: (name, 2, 2)
+check("until their source is another one", route._measured_of(held), {})
+
 passed("the bench's requests do not think, and compare the captions there are")

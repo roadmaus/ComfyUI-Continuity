@@ -81,6 +81,7 @@ FILES_MAX = 5000
 SUBJECTS_MAX = 50
 FRAMES_MAX = 300
 NOTES_MAX = 2000
+DISTINCT_MAX = 2000
 PARTS_MAX = 60
 BOARD = 1_000_000.0
 
@@ -285,6 +286,13 @@ def _pinned(value, files, frames):
     return {"frame": value["frame"]} if value.get("frame") in frames else None
 
 
+def _distinct(value, files):
+    """Files that look alike and are all wanted, in the groups somebody said so of."""
+    groups = [[ident for ident in files if ident in {one for one in group if isinstance(one, str)}]
+              for group in (value if isinstance(value, list) else [])[-DISTINCT_MAX:] if isinstance(group, list)]
+    return [group for group in groups if len(group) > 1]
+
+
 def clean(given):
     """A document as it is kept, out of whatever was sent. Raises `ValueError`."""
     if not isinstance(given, dict):
@@ -331,7 +339,7 @@ def clean(given):
             "lengths": {model: _one_of(lengths.get(model), LENGTHS, "one") for model in ("krea2", "moss")},
             "subjects": list(subjects.values()), "frames": list(frames.values()),
             "rules": {part: _line(rules[part], RULE_MAX) for part in PARTS if _line(rules.get(part), RULE_MAX)},
-            "files": list(files.values()), "notes": notes}
+            "files": list(files.values()), "notes": notes, "distinct": _distinct(given.get("distinct"), files)}
 
 
 # ---- who is in a file --------------------------------------------------------

@@ -12,7 +12,7 @@ is the bench's (`web/creator/datasetchecks.js`), which knows the language. A
 
 import re
 
-from . import dataset, dataset_look, dataset_write
+from . import dataset, dataset_look, dataset_sift, dataset_write
 
 # Fizgig refuses a clip under five frames.
 SHORTEST = 5 / 24
@@ -112,7 +112,7 @@ def _captions(doc, facts, gone):
             yield _row(check, check in ("no_caption", "no_still"), files, model)
 
 
-def _files(doc, facts, gone, changed, masks):
+def _files(doc, facts, gone, changed, masks, measured):
     found = {}
 
     def flag(check, file):
@@ -126,6 +126,10 @@ def _files(doc, facts, gone, changed, masks):
             continue
         if file["id"] in masks:
             flag(f"mask_{masks[file['id']]}", file)
+        # Called good, a dark picture is meant to be dark.
+        if file["id"] in measured and not file["approved"]:
+            for fault in dataset_sift.faults(file, measured[file["id"]], doc["size"]):
+                flag(fault, file)
         held = facts.get(file["id"])
         heard = dataset_look.heard(file, held) if trained and not file["mute"] and not file["heard"] and file["id"] not in changed else None
         if held and not held.get("seen"):
@@ -203,15 +207,16 @@ def _apart(doc):
             yield _row("isolation", files=left, model=model)
 
 
-def run(doc, facts, gone=(), changed=(), masks=None):
+def run(doc, facts, gone=(), changed=(), masks=None, measured=None):
     """Everything there is to say about a set, what stops an export first.
-    `masks` is what `dataset_masks.wrong` found."""
+    `masks` is what `dataset_masks.wrong` found, `measured` the records of
+    `dataset_sift` that are still about their files."""
     doc = dataset.training(doc)
-    rows = [*_subjects(doc), *_apart(doc), *_files(doc, facts, set(gone), set(changed), masks or {}), *_captions(doc, facts, set(gone))]
+    rows = [*_subjects(doc), *_apart(doc), *_files(doc, facts, set(gone), set(changed), masks or {}, measured or {}), *_captions(doc, facts, set(gone))]
     return sorted(rows, key=lambda row: not row["stop"])
 
 
 CHECKS = ("no_word", "same_word", "gone", "mask_lost", "mask_blank", "too_short", "short_voice", "no_caption", "no_still", "word_qr", "word_real", "word_shape", "near_words",
           "look_again", "too_long", "unsure", "doubted", "check_words", "whose_voice", "cut", "slow", "blurred", "isolation", "many_people", "no_class", "odd_class",
-          "no_photos", "shared_faces", "few_photos", "nobody", "stranger", "not_named", "style_words",
+          "small", "soft", "dark", "burnt", "blocky", "no_photos", "shared_faces", "few_photos", "nobody", "stranger", "not_named", "style_words",
           "other_words", "moving_words", "stale")

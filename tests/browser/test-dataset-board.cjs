@@ -116,12 +116,12 @@ require('./dataset-pages.cjs')(async ({ tab, make, drop, shot, saved, settle, un
     await page.keyboard.press('ArrowRight');
     assert.equal(await page.locator('.mmc-ds-cell.on').count(), 1);
     assert.equal(await page.locator('.mmc-ds-cell').nth(1).evaluate((node) => node.classList.contains('on')), true);
-    await page.locator('.mmc-ds-top > select').selectOption('does');
+    await page.locator('.mmc-ds-top > select[aria-label="Read for"]').selectOption('does');
     assert.deepEqual(await page.evaluate(() => [...CSS.highlights.get('mmc-ds-part')].map(String)), [' waits.', ' waits.', ' waits.']);
     await shot(page, 'grid');
     await look('List');
     assert.equal(await page.evaluate(() => CSS.highlights.get('mmc-ds-part').size), 3);
-    await page.locator('.mmc-ds-top > select').selectOption('');
+    await page.locator('.mmc-ds-top > select[aria-label="Read for"]').selectOption('');
   });
   await check('two fingers move the board, a pinch and a mouse wheel zoom it at the pointer, and the Hand drags it', async () => {
     await look('Board');

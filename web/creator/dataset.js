@@ -9,6 +9,7 @@
 //   - `datasetedit.js`   masking a picture
 //   - `datasetwords.js`  masking many of them by what is named
 //   - `datasetsplit.js`  a sheet into its panels, a clip into pieces
+//   - `datasetsift.js`   files that look alike, and poor ones
 //   - `datasetsetup.js`  the set: what it teaches, who is in it, its rules
 //   - `datasetrun.js`    looking and captioning, one request after another
 //   - `datasetexport.js` the folder for the trainer
@@ -28,11 +29,12 @@ import { droppedFiles, el, icon, mark, dragsFiles, mountOverlay } from "./dom.js
 import { datasetCall, datasetMask, kindOf, upload } from "./api.js";
 import { openPicker } from "./picker.js";
 import { addCrop, addFace, addFiles, blank, byId, CAPTION_FILE, CAPTION_MAX, captioned, History, importCaption, judge, leaveOut, masksAmong, masksInSet, pairs, pairsInSet, removeFiles, setMask, splitFile, stripCaptions, typeCaption, unjudged, waiting, whoIn } from "./datasetdoc.js";
-import { about } from "./datasetchecks.js";
+import { about, filesWith } from "./datasetchecks.js";
 import { canRead, GridView, leftOut, ListView, READS, thumb } from "./datasetlist.js";
 import { BoardView } from "./datasetboard.js";
 import { EditView } from "./datasetedit.js";
 import { wordsButton } from "./datasetwords.js";
+import { FAULTS, openAlike, ORDERS, Sift, Sifted } from "./datasetsift.js";
 import { FilePanel } from "./datasetpanel.js";
 import { ExportPanel } from "./datasetexport.js";
 import { SetHand } from "./datasethand.js";
@@ -99,6 +101,8 @@ class Dataset {
     this.filter = "all";
     this.editing = null;       // the picture that is being masked, in place of the list
     this.shading = true;       // whether the thumbnails show their masks
+    this.sifted = new Sifted(this); // the numbers of the files as pictures
+    this.order = null;         // what the list is sorted by: a key of `ORDERS`
     this.history = new History();
     this.unsaved = false;
     this.saving = null;
@@ -156,7 +160,17 @@ class Dataset {
     }, [icon("mask", 13), el("span", { text: t("Show masks") })]);
     this.worder = wordsButton(this, () => (this.chosen.size > 1 ? this.doc.files.filter((file) => this.chosen.has(file.id)) : this.visible()));
     this.worder.classList.add("mmc-ds-worder");
-    this.top = el("div", { class: "mmc-ds-top" }, [this.pills, this.worder, this.shader, this.readFor, this.lookers]);
+    this.sifter = el("button", {
+      class: "mmc-ds-small mmc-ds-sifter", title: t("Finds files that look alike, and blurred, small, dark or compressed ones. Nothing is left out by itself."),
+      onclick: () => this.begin(() => new Sift(this)),
+    }, [icon("zoomIn", 13), el("span", { text: t("Sort out") })]);
+    this.twins = el("button", { class: "mmc-ds-small mmc-ds-sifter", title: t("See them side by side, and say which stay"), onclick: () => openAlike(this) },
+      [icon("gallery", 13), el("span")]);
+    this.orderer = el("select", {
+      "aria-label": t("Order"), title: t("The order of the list and the grid. The set itself stays as it is."),
+      onchange: (event) => { this.order = event.target.value || null; event.target.blur(); this.list.root.scrollTop = 0; this.render(); },
+    }, [el("option", { value: "", text: t("As added") }), ...Object.entries(ORDERS).map(([id, [name]]) => el("option", { value: id, text: name() }))]);
+    this.top = el("div", { class: "mmc-ds-top" }, [this.pills, this.twins, this.sifter, this.orderer, this.worder, this.shader, this.readFor, this.lookers]);
     this.main = el("div", { class: "mmc-ds-main" }, [this.top, this.list.root]);
     this.unmount = mountOverlay(this.overlay, () => (this.editing ? this.leaveEdit() : this.close()));
     this.keys = (event) => this.key(event);
@@ -311,6 +325,15 @@ class Dataset {
     this.working = null;
     this.render();
     this.findListener();
+    this.readSift();
+  }
+
+  /** What was measured in an earlier session. Without it the bench is as it is
+   *  before the first time, so a failure is not worth a sentence. */
+  async readSift() {
+    const { sifted } = this;
+    await sifted.read().catch(() => null);
+    if (open === this && this.sifted === sifted && this.doc && sifted.any) this.paintSift();
   }
 
   /** Asked for with every set that is opened: its files may have been put there. */
@@ -341,6 +364,8 @@ class Dataset {
     this.chosen = new Set(doc.files.length ? [doc.files[0].id] : []);
     this.anchor = doc.files[0]?.id ?? null;
     this.filter = "all";
+    this.sifted = new Sifted(this);
+    this.order = null;
     this.unsaved = this.warned = false;
     this.stuck = null;
     keepLast(doc.id);
@@ -500,7 +525,7 @@ class Dataset {
   changed() {
     this.owed = false;
     this.chosen = new Set([...this.chosen].filter((id) => byId(this.doc.files, id)));
-    if (!["all", "none", "look", "news", "bare", "out"].includes(this.filter) && !byId(this.doc.subjects, this.filter)) this.filter = "all";
+    if (!["all", "none", "look", "news", "bare", "out"].includes(this.filter) && !(this.filter in FAULTS) && !byId(this.doc.subjects, this.filter)) this.filter = "all";
     this.render();
   }
 
@@ -546,6 +571,7 @@ class Dataset {
     this.brought = [];
     this.notice = this.error = null;
     this.paintBar();
+    this.paintSift();
     this.paintSay();
     this.panel.paintDoing();
     try {
@@ -560,6 +586,7 @@ class Dataset {
         this.list.flags();
         this.panel.paintDoing();
         this.paintBar();
+        this.paintSift();
         this.paintSay();
       }
     }
@@ -848,12 +875,15 @@ class Dataset {
 
   // ---- what is on screen --------------------------------------------------------------
 
-  visible() {
+  visible() { return this.sifted.sorted(this.filtered(), this.order); }
+
+  filtered() {
     const { doc, filter } = this;
     if (filter === "all") return doc.files;
     if (filter === "none") return this.bare ?? [];
     if (filter === "look") return this.odd ?? [];
     if (filter === "news") return this.news ?? [];
+    if (filter in FAULTS) return this.poor ?? [];
     if (filter === "bare") return doc.files.filter(unmasked);
     if (filter === "out") return doc.files.filter((file) => file.out);
     return doc.files.filter((file) => whoIn(doc, file).includes(filter));
@@ -863,6 +893,9 @@ class Dataset {
   uncaptioned() {
     return this.doc.files.filter((file) => !leftOut(file, this.model()) && !captioned(file, this.doc.shown));
   }
+
+  /** Files with something wrong with them as pictures: a key of `FAULTS`. */
+  faulty(fault) { const ids = filesWith(this.checks, fault); return this.doc.files.filter((file) => ids.has(file.id)); }
 
   /** Files whose caption on screen Stagehand changed and nobody has judged. */
   unjudged() { return unjudged(this.doc, this.doc.shown).map((id) => byId(this.doc.files, id)); }
@@ -874,6 +907,7 @@ class Dataset {
     this.bare = filter === "none" ? this.uncaptioned() : null;
     this.odd = filter === "look" ? this.toLookAt() : null;
     this.news = filter === "news" ? this.unjudged() : null;
+    this.poor = filter in FAULTS ? this.faulty(filter) : null;
     this.list.root.scrollTop = 0;
     this.render();
   }
@@ -932,6 +966,7 @@ class Dataset {
     if (this.filter === "none") this.bare = still(this.bare);
     if (this.filter === "look") this.odd = still(this.odd);
     if (this.filter === "news") this.news = still(this.news);
+    if (this.filter in FAULTS) this.poor = still(this.poor);
     if (this.editing && this.gone.has(this.editing)) this.editing = null;
     if (this.editing && !byId(this.doc.files, this.editing)) this.editing = null;
     if (this.editing) {
@@ -960,11 +995,25 @@ class Dataset {
     if (this.list.root.parentNode !== this.main) this.main.replaceChildren(this.top, this.list.root);
     this.shader.hidden = this.looks === "board" || !this.doc.files.some((file) => file.mask);
     this.worder.hidden = !this.doc.files.some((file) => file.kind === "image");
+    this.paintSift();
     this.shader.setAttribute("aria-pressed", String(this.shading));
     this.readFor.hidden = !canRead || this.looks === "board";
     this.readFor.value = this.reading ?? "";
     for (const button of this.lookers.children) button.setAttribute("aria-pressed", String(button.dataset.look === this.looks));
     if (this.main.parentNode !== this.room || aside.root.parentNode !== this.room) this.room.replaceChildren(this.main, aside.root);
+  }
+
+  /** The buttons for sorting out: only while there is something to measure, to
+   *  compare, or to sort by. */
+  paintSift() {
+    if (!this.doc) return;
+    const groups = this.sifted.groups().length;
+    this.sifter.hidden = !this.sifted.rest().length;
+    this.sifter.disabled = Boolean(this.run);
+    this.twins.hidden = !groups;
+    this.twins.lastChild.textContent = t("Look alike ({n})", { n: groups });
+    this.orderer.hidden = this.looks === "board" || !this.sifted.any;
+    this.orderer.value = this.order ?? "";
   }
 
   /** Show the files a check is about, and select them. */
@@ -1007,6 +1056,8 @@ class Dataset {
       ...(this.filter === "bare" || doc.files.some((file) => file.mask)
         ? [pill("bare", t("Without a mask"), doc.files.filter(unmasked).length)] : []),
       ...(this.filter === "out" || doc.files.some((file) => file.out) ? [pill("out", t("Left out"), doc.files.filter((file) => file.out).length)] : []),
+      ...Object.entries(FAULTS).map(([id, name]) => [id, name, filesWith(this.checks, id).size])
+        .filter(([id, , n]) => n || this.filter === id).map(([id, name, n]) => pill(id, name(), n)),
       ...this.changes(),
       ...this.noted(),
     ];

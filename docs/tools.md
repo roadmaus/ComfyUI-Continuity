@@ -649,6 +649,24 @@ whole one is left out unless you tick **Train on the whole one too**.
 **Leave out**, or X, keeps files in the set without training on them. They are not
 captioned, checked or exported, and **Take in again** brings them back.
 
+**Sort out**, above the list, measures every picture and clip once and finds two
+things. It needs no model, and leaves nothing out by itself.
+
+- **Look alike** shows files that are nearly the same picture side by side: a
+  burst, a smaller copy, one saved again or framed a little closer. The best is
+  set to stay: one you ticked **Good example**, else the larger, else the
+  sharpest. Click a file or press its number to change that, and press Enter to
+  leave the others out. **Keep them all** (A) remembers that you want them all.
+  The arrows skip a group, and Ctrl+Z takes the last answer back. Mirrored copies
+  are not found, nor a clip that begins at another moment.
+- **Blurred, Small, Dark, Burnt out** and **Compressed** are filters, there when a
+  file has the fault. Small is under half the size it trains at: half a megapixel
+  for a picture, half of the set's clip size for a clip. **Good example** on a file
+  silences them.
+
+The list and the grid can then also be ordered by sharpness, size or brightness.
+A file you add or crop later has to be measured too: **Sort out** comes back for it.
+
 **Clips.** H3 trains on the clip itself, up to its first 124 frames. Krea 2 and
 MOSS-Image train on pictures, so one sharp still stands for the clip, and
 **Pick another still** changes it.

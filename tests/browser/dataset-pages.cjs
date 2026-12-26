@@ -18,11 +18,22 @@ const STORE = `
 import base64, io, json, sys, tempfile
 sys.path.insert(0, "tests")
 import layout
-pkg = layout.load("prompting", "crop", "dataset", "dataset_look", "dataset_write", "dataset_checks", "dataset_masks", "dataset_export", "hear")
+pkg = layout.load("prompting", "crop", "dataset", "dataset_look", "dataset_write", "dataset_checks", "dataset_masks", "dataset_export", "dataset_sift", "hear")
 dataset, look = pkg.dataset, pkg.dataset_look
+def sifted(ident):
+    held, records = dataset.load(root, ident), pkg.dataset_sift.load(root, ident)
+    return {one["id"]: records[one["id"]] for one in held["files"] if one["id"] in records and pkg.dataset_sift.fresh(records[one["id"]], one, [1, 1])}
+def drawn(name):
+    # The same letter is the same picture, seen a little otherwise by each number; "soft" is blurred.
+    import numpy as np
+    from PIL import Image, ImageFilter
+    made = Image.fromarray(np.kron(np.random.default_rng(ord(name[0])).integers(0, 256, (12, 16, 3), dtype=np.uint8), np.ones((90, 90, 1), dtype=np.uint8)))
+    at = int(name[1]) * 4
+    made = made.crop((at, at, 1440, 1080)).resize((1440 // (2 if "half" in name else 1), 1080 // (2 if "half" in name else 1)))
+    return made.filter(ImageFilter.GaussianBlur(14)) if "soft" in name else made
 def state(ident):
     facts = dataset.facts(root, ident)
-    return {"facts": facts, "gone": [], "changed": [], "checks": pkg.dataset_checks.run(dataset.load(root, ident), facts, masks=pkg.dataset_masks.wrong(root, dataset.load(root, ident)))}
+    return {"facts": facts, "gone": [], "changed": [], "checks": pkg.dataset_checks.run(dataset.load(root, ident), facts, masks=pkg.dataset_masks.wrong(root, dataset.load(root, ident)), measured=sifted(ident))}
 def seen(file, who):
     person = {"subject": who[0] if who else "", "looks": "", "hair": "red hair", "wears": "", "does": "waits", "where": "", "face": "full"}
     out = {"seen": {"people": [person], "things": [], "happens": [], "cuts": [], "place": "a yard", "background": "", "text": [],
@@ -64,6 +75,19 @@ for line in sys.stdin:
             held = dataset.load(root, given["id"])
             measured = {"seconds": 8.0, "width": 1280, "height": 720, "plain": ".png", "sound": True, "channels": 2, "rate": 48000}
             answer = [200, {"rev": held["rev"], "rows": pkg.dataset_export.plan(held, dataset.facts(root, given["id"]), given["for"], lambda file: measured, given.get("file"))}]
+        elif door == "measure":
+            sift, done, failed = pkg.dataset_sift, {}, {}
+            for one in dataset.load(root, given["id"])["files"]:
+                name = one["file"].split("/")[-1]
+                if one["id"] not in given["files"]: continue
+                if "broken" in name: failed[one["id"]] = "the picture could not be read"; continue
+                made = drawn(name)
+                done[one["id"]] = {"of": {"v": sift.VERSION, "stamp": [1, 1], "trim": one["trim"], "crop": one["crop"]}, "width": made.width, "height": made.height,
+                                   **sift.judge(made), "print": base64.b64encode(sift._print(made)).decode()}
+            sift.keep(root, given["id"], done)
+            answer = [200, {"result": {"failed": failed}}]
+        elif door == "sift":
+            answer = [200, {"measured": sifted(given["id"]), "pairs": pkg.dataset_sift.alike(dataset.load(root, given["id"])["files"], sifted(given["id"]))}]
         elif door == "keep_mask": answer = [200, {"mask": pkg.dataset_masks.keep(root, given["id"], base64.b64decode(given["data"]))}]
         elif door == "mask":
             crop = pkg.crop.parse(json.loads(given["crop"])) if given.get("crop") else None
@@ -85,6 +109,9 @@ for line in sys.stdin:
     print("@@" + json.dumps(answer), flush=True)
 `;
 const store = spawn('python3', ['-u', '-c', STORE], { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] });
+// Without it every question would wait for ever.
+let over = false;
+store.on('exit', () => { if (!over) { console.error('the store has stopped'); process.exit(1); } });
 const waiting = [];
 readline.createInterface({ input: store.stdout }).on('line', (line) => { if (line.startsWith('@@')) waiting.shift()(JSON.parse(line.slice(2))); });
 const ask = (door, given = {}) => new Promise((done) => { waiting.push(done); store.stdin.write(`${JSON.stringify([door, given])}\n`); });
@@ -231,12 +258,14 @@ async function open(work) {
   console.log(results.map((name) => `ok  ${name}`).join('\n'));
   console.log(`${results.length} checks passed`);
   await browser.close();
+  over = true;
   store.stdin.end();
 }
 
 module.exports = (work) => open(work).catch((error) => {
   console.error(results.map((name) => `ok  ${name}`).join('\n'));
   console.error(error);
+  over = true;
   store.kill();
   process.exit(1);
 });

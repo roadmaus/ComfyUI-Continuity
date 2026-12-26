@@ -30,7 +30,7 @@ Out:
 
 - Training. The bench writes a folder and says what to do with it. It starts nothing.
 - Other model families. A model is a table row plus a caption card (§8), so more can follow.
-- Scraping, downloading, deduplicating or upscaling source material.
+- Scraping, downloading or upscaling source material. (Finding near duplicates was out too, until 2026-12-26: §4.3.)
 - Changing the source files. Exports are copies.
 
 ## 2. Decisions
@@ -138,6 +138,7 @@ the library. `<id>` is a slug that never changes; the name can.
 set.json            the document below; written by the browser through the save route
 facts/<file>.json   what was seen and heard; written by the server only
 masks/<name>.png    the masks, see 4.1
+measured.json       the numbers of each file as a picture, see 4.3; written by the server only
 ```
 
 Two files because they have two writers. The browser holds the document and saves it, debounced;
@@ -185,7 +186,8 @@ the server writes facts as each look ends, so a closed tab never loses one.
   "notes": [{"id": "n1", "x": 850, "y": -190, "text": "Not Mara. Keep her a stranger.",
              "on": {"file": "f1", "area": [0.02, 0.28, 0.24, 0.64]},  // or {"frame"}, or null: the set
              "state": "waiting",   // waiting | done
-             "answer": ""}]
+             "answer": ""}],
+  "distinct": [["f1", "f2"]]         // look alike, and all wanted, see 4.3
 }
 ```
 
@@ -244,8 +246,28 @@ the server writes facts as each look ends, so a closed tab never loses one.
 - The trim and cut windows show what H3 trains on: 17n + 5 frames, at most 124.
 - Not built yet: a mask for the still that stands for a clip.
 
-Next, in this order: near duplicates (which changes the last point of 1), quality, crops found
-automatically; then balance, versions, reopening an export, and Stagehand's tools for these.
+### 4.3 Look-alikes and poor pictures
+
+`creator/dataset_sift.py`, `web/creator/datasetsift.js`, `alikeGroups` in `web/creator/datasetdoc.js`. No model.
+
+- `POST dataset/measure {id, files}` answers later with `{failed}`, on the processor. The browser sends 12 files at a time.
+  Records go to `measured.json`, with the source's stamp, the trim and the crop they are about.
+- `GET dataset/sift?id=` answers `{measured, pairs}`, only for records that are still about their file.
+- A record: size, sharpness, the level 95 % of the picture is under, the share of white and the median of the rest, the grid of a
+  JPEG, its quality, and a print (32 × 32 brightness, 4 × 4 colour). A clip has the median over 2 frames a second and 3 prints.
+- Alike: correlation of the prints of at least 0.92 at the best of 25 small shifts, colour within 10 levels, shape within 1.25.
+  Pictures are compared with pictures, clips with clips. Two parts of one source are never a pair; the same part twice is.
+- Groups are made in the browser from files that still train. Each member is alike to the one that is proposed to stay: approved
+  first, then the larger up to a megapixel, then the sharper. Kept files of a group go into `distinct`.
+- Checks `small`, `soft`, `dark`, `burnt`, `blocky`. None stops the export, and none is raised for an approved file. Small is under
+  half a megapixel for a picture, under half of `size` for a clip, and not asked of face crops or of clips at `full`.
+- Sharpness is what a second blur takes from the edges of the sharpest quarter of the picture. `dataset_look.sharpness` depends on
+  what is in the picture and only compares frames of one clip.
+- Calibrated on generated pictures from one install and the 1001 pictures of the preset atlas, where one pair passes the
+  comparison of prints. Not yet tried on photographs or on camera footage.
+
+Next: crops found automatically and masking all but the named people; then balance, versions, reopening an export, and
+Stagehand's tools for these.
 
 ## 5. Server modules and routes
 
@@ -255,6 +277,7 @@ New modules in `creator/`, each importable without ComfyUI where it can be (`tes
 |---|---|---|
 | `dataset.py` | the document: load, save, clean, render a caption, keep facts | `library.py` |
 | `dataset_checks.py` | the checks (§11) | |
+| `dataset_sift.py` | look-alikes and poor pictures (§4.3) | |
 | `dataset_look.py` | one file looked at; the still candidates | `stagehand_review.py`, `castdescribe.py` |
 | `dataset_write.py` | one caption written for one model | `castdescribe.py` |
 | `dataset_export.py` | the folder, the clips, the config text | `bench.py`, `mux.py` |
