@@ -172,6 +172,7 @@ the server writes facts as each look ends, so a closed tab never loses one.
     "still": {"at": 2.42, "by": "stagehand"},
     "heard": null,                 // the person's correction of facts.heard, whole
     "approved": false,             // a good example for the others
+    "out": false,                  // left out: kept, but not captioned, checked or exported
     "mask": "0123456789abcdef01234567",  // pictures only, or null: the whole picture counts
     "captions": {
       "h3": {"parts": [["who", "{s1} with a short dark bob"], ["does", " strides …"]],
@@ -224,8 +225,26 @@ the server writes facts as each look ends, so a closed tab never loses one.
   mask, every other picture and still gets a white one: ai-toolkit gives a file without one no weight in a mixed batch.
 - Checks: `mask_lost` stops the export. `mask_blank` warns where under 1 % is white inside the crop, which Fizgig ignores.
 
-Next, in this order: splitting a picture into panels and cutting a clip into pieces, masks from words for the whole set,
-leaving a file out without removing it; then near duplicates (which changes the last point of 1), quality, crops found
+- By words: `POST dataset/words {id, files, words, but}` is a job (SAM 3 with its own text encoder) that answers
+  `{masks: {file: name}, none, failed}`. Each word is asked for with a count of 20, because core keeps one match otherwise.
+  The browser sends 10 pictures at a time, skips a file whose mask changed meanwhile, and joins all of it into one undo step.
+
+### 4.2 Parts of a file, and files left out
+
+`web/creator/datasetsplit.js`, `web/creator/datasetwords.js`, `creator/dataset_shots.py`.
+
+- A panel is the same file with another `crop`, a piece the same file with another `trim`. No file is written. Parts take the
+  people, the mask and `mute` of the whole one, and no caption. The whole one gets `out: true` unless it is to train too.
+- Panels are found in the browser: bands of one colour across the sheet, else lines where 72 % of a row changes at once,
+  then the same within each part. More than 7 such lines are taken for stripes.
+- `POST dataset/shots {file, trim}` answers later with `{cuts, rate}`, on the processor. A cut is a step between two frames
+  (64 × 36) of at least 16 levels and 3.5 times the median step around it, that the picture does not come back from within 4
+  frames. It is given as the moment between the two frames. Fades are not found.
+- `out` files are in no caption run, check, example or export (`dataset.training`), and stay in the list, dimmed.
+- The trim and cut windows show what H3 trains on: 17n + 5 frames, at most 124.
+- Not built yet: a mask for the still that stands for a clip.
+
+Next, in this order: near duplicates (which changes the last point of 1), quality, crops found
 automatically; then balance, versions, reopening an export, and Stagehand's tools for these.
 
 ## 5. Server modules and routes

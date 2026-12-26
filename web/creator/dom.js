@@ -140,6 +140,8 @@ export const ICONS = {
   // Lucide's `skip-back` and `skip-forward`: the stop before, the next stop.
   skipBack: `<path d="M19 20L9 12l10-8z"/><path d="M5 19V5"/>`,
   skipForward: `<path d="M5 4l10 8-10 8z"/><path d="M19 5v14"/>`,
+  grid: `<rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M12 4v16M4 12h16"/>`,
+  eyeOff: `<path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><path d="M4 20L20 4"/>`,
   scissors: `<circle cx="6" cy="6" r="2.4"/><circle cx="6" cy="18" r="2.4"/><path d="M8 7.4L20 18M8 16.6L20 6"/>`,
   // The framing editor's door: two crop marks, the corner brackets the editor
   // itself draws — so the button and the thing it opens share a shape.

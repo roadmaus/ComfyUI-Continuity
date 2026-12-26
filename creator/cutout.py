@@ -155,7 +155,6 @@ def matte_points(model, image, points):
     import json as _json
 
     import nodes
-    import torch
 
     node = nodes.NODE_CLASS_MAPPINGS.get("SAM3_Detect")
     if node is None:
@@ -175,11 +174,44 @@ def matte_points(model, image, points):
         mask = node.execute(model, image,
                             positive_coords=_json.dumps(positive),
                             negative_coords=_json.dumps(negative) if negative else None)[0]
+    return _feathered(mask)
+
+
+# How many things one word may stand for. Core's text path keeps a single match
+# unless it is told a number, so "person" would mask one person of a group.
+WORD_MOST = 20
+
+
+def matte_words(model, clip, image, words):
+    """The alpha of everything any of `words` names, via SAM3. -> [B, H, W].
+
+    `clip` is the text encoder out of the same checkpoint. A word may be a short
+    phrase; commas and colons mean something to core's parser, so the caller
+    hands in words without them (`plate.words_of`).
+    """
+    import nodes
+
+    node = nodes.NODE_CLASS_MAPPINGS.get("SAM3_Detect")
+    if node is None:
+        raise ValueError(
+            "Finding things by words needs core's 'SAM3_Detect' node, which "
+            "this ComfyUI does not have. Update it, or mask by hand."
+        )
+    with _node_context():
+        asked = clip.encode_from_tokens_scheduled(clip.tokenize(", ".join(f"{word}:{WORD_MOST}" for word in words)))
+        mask = node.execute(model, image, conditioning=asked)[0]
+    return _feathered(mask)
+
+
+def _feathered(mask):
+    """A hard mask with a soft edge."""
+    import torch
+
     mask = mask.to(torch.float32)
 
     # Feather: two passes of a small box blur, radius scaled to the picture so a
     # 4K portrait and a 512 thumbnail soften by the same visible amount.
-    radius = max(1, round(min(width, height) / 400))
+    radius = max(1, round(min(mask.shape[-2:]) / 400))
     kernel = 2 * radius + 1
     soft = mask.unsqueeze(1)
     for _ in range(2):

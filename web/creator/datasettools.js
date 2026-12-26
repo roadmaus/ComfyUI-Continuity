@@ -115,7 +115,7 @@ function fileLine(bench, file) {
   const who = whoIn(doc, file).map((id) => `{${id}}`).join(" ");
   const without = doc.models.filter((id) => bench.model(id).takes.includes(file.kind) && !captioned(file, id));
   return [`${file.id} ${nameOf(file)}: ${KIND[file.kind]}`, file.trim && `${file.trim.start}-${file.trim.end} s`,
-    file.still && `still at ${file.still.at} s`, doc.teaches === "people" && (who || "nobody named"), file.approved && "a good example",
+    file.still && `still at ${file.still.at} s`, doc.teaches === "people" && (who || "nobody named"), file.approved && "a good example", file.out && "left out by the person: not captioned, not trained on",
     without.length && `no caption for ${without.join(", ")}`, bench.gone.has(file.id) && "its file is gone"].filter(Boolean).join(", ");
 }
 

@@ -77,7 +77,7 @@ export function needsHearing(bench, file) {
 /** Whether a file can be captioned: one that is gone waits for its return, and
  *  a recording for somebody to say what is heard in it, the listener or the
  *  person. */
-export const canCaption = (bench, file) => !bench.gone.has(file.id)
+export const canCaption = (bench, file) => !file.out && !bench.gone.has(file.id)
   && (file.kind !== "audio" || Boolean(heardIn(bench, file)) || needsHearing(bench, file));
 const possible = (bench) => bench.doc.files.filter((file) => canCaption(bench, file));
 const takenBy = (bench, file) => bench.doc.models.filter((id) => bench.model(id).takes.includes(file.kind));

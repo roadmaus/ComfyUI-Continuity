@@ -169,7 +169,7 @@ def _as_objects(parts):
 
 def examples(doc, file, model):
     """Up to three captions somebody marked as good, the same kind of file first."""
-    good = [other for other in doc["files"] if other["approved"] and other["id"] != file["id"] and dataset.caption_of(other, model)]
+    good = [other for other in doc["files"] if other["approved"] and not other["out"] and other["id"] != file["id"] and dataset.caption_of(other, model)]
     good.sort(key=lambda other: other["kind"] != file["kind"])
     return [other["captions"][model]["parts"] for other in good[:EXAMPLES]]
 

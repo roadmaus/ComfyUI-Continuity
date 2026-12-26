@@ -35,7 +35,7 @@ def refused(label, work, kind=ValueError, says=""):
 
 def file(at, **more):
     return {"id": f"f{at}", "file": f"clips/{at}.mp4", "kind": "video", "trim": {"start": 1.2, "end": 5.66}, "crop": None,
-            "mute": False, "frame": "g1", "x": 30, "y": 70, "w": 340, "still": None, "heard": None, "approved": False, "face": False, "mask": None,
+            "mute": False, "frame": "g1", "x": 30, "y": 70, "w": 340, "still": None, "heard": None, "approved": False, "out": False, "face": False, "mask": None,
             "captions": {"h3": {"parts": [["who", "{s1} with a short dark bob"], ["does", f" strides past window {at}."]],
                                 "by": "hand"}}, **more}
 
@@ -211,7 +211,7 @@ else:
     jobs.answer_later = lambda work, client, expected: (later.append(work), "answer-1")[1]
 
     async def submit(kind, body, client):
-        queued.append((kind, body["file"]))
+        queued.append((kind, body.get("file")))
         return "prompt-1"
     jobs.submit = submit
     remote = {"id": "mara-and-teo", "file": "f1", "backend": "remote", "model": "qwen", "run": "r1"}
@@ -294,6 +294,12 @@ else:
         cuts, have = [], {"segment": "", "cutout": "birefnet"}
         plate = types.ModuleType("mmcpkg.plate")
         plate.default_models = lambda: have
+        plate.words_of = lambda text: [word.strip() for word in (text or "").split(",") if word.strip()]
+        sought = []
+        def named(image, words, but=(), name=""):
+            sought.append((tuple(image.shape), words, but))
+            return torch.ones(image.shape[:3]) * (0.0 if "unicorn" in words else 1.0)
+        plate.matte_named = named
         plate.cut_panel = lambda panel, models: (cuts.append(panel), (None, torch.tensor([[[0.0, 1.0], [0.5, 0.0]]])))[1]
         sys.modules["mmcpkg.plate"] = pkg.plate = plate
         folders.get_temp_directory = lambda: home
@@ -313,7 +319,35 @@ else:
         route._matte({"id": "mara-and-teo", "file": still["id"], "points": [{"x": 0.25, "y": 3}]})
         check("a click is asked of the picture as it is cropped", (cuts[-1]["crop"], cuts[-1]["points"]), (still["crop"], [{"x": 0.25, "y": 1.0, "include": True}]))
         check("and is a job", (ask("matte", {"id": "mara-and-teo", "file": still["id"]})[1], queued[-1][0]), ({"prompt_id": "prompt-1"}, "dataset_matte"))
+        # By words: many at a time, each kept, and on no picture yet.
+        photo = os.path.join(home, "photo.png")
+        Image.new("RGB", (100, 50), (90, 20, 20)).save(photo)
+        kept_resolve, route.media.resolve = route.media.resolve, lambda name: photo
+        jobs.progress = lambda: (lambda share: None)
+        asked = {"id": "mara-and-teo", "files": [still["id"], "gone"], "words": "person, hair", "but": "hat"}
+        check("words are a job for many files", (ask("words", asked)[1], queued[-1][0] if queued else None), ({"prompt_id": "prompt-1"}, "dataset_words"))
+        found = route._words(asked)
+        check("each picture found gets a mask of its whole self", (list(found["masks"]), found["none"], sought[-1]), ([still["id"]], [], ((1, 50, 100, 3), ["person", "hair"], ["hat"])))
+        check("which is in the set's folder", draw(name=found["masks"][still["id"]]).status, 200)
+        check("and is not in the document", next(one for one in dataset.load(route.dataset_root(), "mara-and-teo")["files"] if one["id"] == still["id"])["mask"], None)
+        check("nothing found is said", route._words({**asked, "words": "unicorn"})["none"], [still["id"]])
+        route._matte({"id": "mara-and-teo", "file": still["id"], "words": "person"})
+        check("one picture is searched as it is cropped", sought[-1][0], (1, 50, 50, 3))
+        have["segment"] = ""
+        for work, given in ((route._words, asked), (route._matte, {**asked, "file": still["id"]})):
+            try:
+                work(given)
+                check("words without SAM are refused", False, True)
+            except ValueError as problem:
+                check("words without SAM are refused, saying what is missing", "SAM 3" in str(problem), True)
+        route.media.resolve = kept_resolve
         ask("save", {"set": {**before, "rev": dataset.load(route.dataset_root(), "mara-and-teo")["rev"]}})
+
+    # ---- the shot changes, which wait on no render
+    spans = []
+    route.dataset_shots.cuts = lambda path, start, end: (spans.append((path, start, end)), {"cuts": [2.5], "rate": 24.0})[1]
+    check("looking for cuts is answered later", ask("shots", {"file": "clips/1.mp4", "trim": {"start": 1, "end": 4}}), (200, {"answer_id": "answer-1"}))
+    check("for the stretch it has", (later.pop()()["cuts"], spans), ([2.5], [("clips/1.mp4", 1.0, 4.0)]))
 
     # ---- the export
     target = tempfile.mkdtemp(prefix="dataset-out-")

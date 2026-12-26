@@ -262,6 +262,8 @@ def _file(ident, row, frames):
             "w": _number(row.get("w"), 40, 4000, 340.0),
             "still": _still(row.get("still")), "heard": _heard(row.get("heard")),
             "approved": row.get("approved") is True,
+            # Still in the set, but in no caption run, check or export.
+            "out": row.get("out") is True,
             # Cropped to one person's face by the bench, for LoRA Isolation.
             "face": row.get("face") is True,
             # Which part of the picture training looks at, by the mask's name.
@@ -378,13 +380,18 @@ def caption_text(parts, subjects):
 # ---- several people in one LoRA ----------------------------------------------
 
 
+def training(doc):
+    """The set without the files somebody left out."""
+    return {**doc, "files": [file for file in doc["files"] if not file["out"]]}
+
+
 def photos_of(doc, model):
     """The files a trainer has a photo from, by the subject whose folder they go
     in: the first one named. A picture model has a still of every clip; H3 keeps
     clips as clips, and LoRA Isolation leaves those out."""
     kinds = ("image",) if "audio" in MODEL_TABLE[model]["takes"] else ("image", "video")
     out = {subject["id"]: [] for subject in doc["subjects"]}
-    for file in doc["files"]:
+    for file in training(doc)["files"]:
         who = who_in(doc, file)
         if who and file["kind"] in kinds:
             out[who[0]].append(file["id"])
@@ -565,8 +572,8 @@ def listing(root):
             held = load(root, ident)
             cover = next((f for f in held["files"] if f["kind"] != "audio"), None)
             out.append({"id": ident, "name": held["name"], "teaches": held["teaches"], "shown": held["shown"],
-                        "files": len(held["files"]),
-                        "captioned": sum(1 for f in held["files"] if caption_of(f, held["shown"])),
+                        "files": len(training(held)["files"]),
+                        "captioned": sum(1 for f in training(held)["files"] if caption_of(f, held["shown"])),
                         "cover": {key: cover[key] for key in ("file", "kind", "trim", "crop")} if cover else None,
                         "changed": os.path.getmtime(os.path.join(folder, FILE))})
         except (ValueError, OSError) as problem:

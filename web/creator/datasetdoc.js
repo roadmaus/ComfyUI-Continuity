@@ -515,6 +515,24 @@ export function addCrop(doc, fileId, crop) {
   return id;
 }
 
+/** Split a file into parts of it, each a file of its own: `{crop}` for a panel of
+ *  a picture, `{trim}` for a piece of a clip -> their ids. The whole one is left
+ *  out, unless it is to train beside them. */
+export function splitFile(doc, fileId, parts, keep = false) {
+  const { file: path, kind, trim, crop, mask, frame, mute } = byId(doc.files, fileId);
+  const ids = addFiles(doc, parts.map((part) => ({ path, kind, trim, crop, mask, ...part })));
+  for (const id of ids) byId(doc.files, id).mute = mute;
+  moveFiles(doc, ids, frame);
+  if (!keep) leaveOut(doc, [fileId], true);
+  return ids;
+}
+
+/** Leave files out of the captions, the checks and the export, or take them in
+ *  again. They stay in the set with everything they have. */
+export function leaveOut(doc, fileIds, out) {
+  for (const file of doc.files) if (fileIds.includes(file.id)) file.out = out;
+}
+
 /** Put a mask on pictures by its name, or take theirs off with null. */
 export function setMask(doc, fileIds, mask) {
   for (const file of doc.files) if (file.kind === "image" && fileIds.includes(file.id)) file.mask = mask;
@@ -629,7 +647,7 @@ export function addFiles(doc, rows) {
   const added = rows.map((row) => {
     const file = { id: freshId("f", doc.files), file: row.path, kind: row.kind, trim: row.trim ?? null,
       crop: row.crop ?? null, mute: false, frame, x: 0, y: 0, w: 340, still: null, heard: null,
-      approved: false, face: row.face === true, mask: row.mask ?? null, captions: {} };
+      approved: false, out: false, face: row.face === true, mask: row.mask ?? null, captions: {} };
     doc.files.push(file);
     return file;
   });

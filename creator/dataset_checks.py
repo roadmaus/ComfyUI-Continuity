@@ -206,6 +206,7 @@ def _apart(doc):
 def run(doc, facts, gone=(), changed=(), masks=None):
     """Everything there is to say about a set, what stops an export first.
     `masks` is what `dataset_masks.wrong` found."""
+    doc = dataset.training(doc)
     rows = [*_subjects(doc), *_apart(doc), *_files(doc, facts, set(gone), set(changed), masks or {}), *_captions(doc, facts, set(gone))]
     return sorted(rows, key=lambda row: not row["stop"])
 

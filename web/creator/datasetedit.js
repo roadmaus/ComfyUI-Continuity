@@ -62,6 +62,7 @@ export class EditView {
     this.adding = true;    // what a click does: add, or take away
     this.size = 60;        // the brush, in pixels of the screen
     this.look = "dim";
+    this.words = "";       // what is looked for by its name
     this.zoom = 1;
     this.pan = [0, 0];
     this.tail = Promise.resolve();
@@ -264,8 +265,9 @@ export class EditView {
     while (this.owing) await this.tail;
   }
 
-  /** Find what is at a point of the framed picture, or the main subject. */
-  async find(point, adding) {
+  /** Find what is at a point of the framed picture, what words name in it, or
+   *  the main subject. */
+  async find(point, adding, words = "") {
     const { at, bench } = this;
     if (!at?.image) return;
     const crop = this.file.crop;
@@ -275,7 +277,7 @@ export class EditView {
     try {
       await bench.save();
       if (bench.unsaved) return;
-      const { path } = await runJob("/continuity/dataset/matte", { id: at.doc.id, file: at.id, points: point ? [point] : [] });
+      const { path } = await runJob("/continuity/dataset/matte", { id: at.doc.id, file: at.id, points: point ? [point] : [], words });
       const found = await picture(viewUrl(path));
       if (bench.doc !== at.doc || !byId(at.doc.files, at.id)) return;
       while (at.loaded) await at.loaded;
@@ -508,6 +510,13 @@ export class EditView {
         el("div", { class: "mmc-ds-doing" }, [
           act(t("Main subject"), t("Finds who or what the picture is of, and adds it to the mask"), () => this.find(null, true), !ready || busy, "wand"),
           act(t("Clear"), t("Takes the mask off: the whole picture counts"), () => this.clear(), !file.mask),
+        ]),
+        el("div", { class: "mmc-ds-byword" }, [
+          el("input", { type: "text", value: this.words, maxlength: "300", spellcheck: "false", placeholder: t("Or name it: hair, dress"), "aria-label": t("What to look for"),
+            oninput: (event) => { this.words = event.target.value; for (const button of this.panel.querySelectorAll("[data-words]")) button.disabled = !ready || busy || !this.words.trim(); },
+            onkeydown: (event) => { if (event.key !== "Escape") event.stopPropagation(); if (event.key === "Enter" && this.words.trim() && ready && !busy) this.find(null, true, this.words); } }),
+          ...[[t("Add"), true], [t("Take away"), false]].map(([label, adding]) => el("button", { class: "mmc-ds-small", "data-words": "", text: label,
+            disabled: !ready || busy || !this.words.trim(), onclick: () => this.find(null, adding, this.words) })),
         ])]),
       el("section", { class: "mmc-ds-part" }, [el("h3", { text: t("By hand") }),
         seg(t("What the pointer does"), Object.entries(HANDS).map(([id, [glyph, name, key]]) => [id, name(), t("{name} ({key})", { name: name(), key }), glyph]), this.hand, (id) => this.take(id)),

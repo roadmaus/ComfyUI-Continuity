@@ -34,7 +34,7 @@ from aiohttp import web
 from server import PromptServer
 
 from .. import crop as framing
-from .. import dataset, dataset_checks, dataset_export, dataset_look, dataset_masks, dataset_write, hear, jobs, media, outputs, refine_local, refine_remote, stagehand, whisper_check
+from .. import dataset, dataset_checks, dataset_export, dataset_look, dataset_masks, dataset_shots, dataset_write, hear, jobs, media, outputs, refine_local, refine_remote, stagehand, whisper_check
 from ..families import refine
 from ..guard import same_origin
 
@@ -384,13 +384,101 @@ async def keep_mask(request):
     return await _answer(keep)
 
 
+# A picture is searched at no more than this: SAM reads it at 1008, and holds
+# one mask for each thing it finds at the size it is given.
+SEARCHED = 2048
+NO_WORDS = "Finding things by words needs a SAM 3 checkpoint in models/checkpoints. The brush works without one"
+
+
+def _named(file, words, but, crop=None):
+    """What words name in a picture, as a grey picture of it as it is framed."""
+    import numpy as np
+    import torch
+    from PIL import Image, ImageOps
+
+    from .. import plate
+
+    with Image.open(media.resolve(file["file"])) as opened:
+        image = framing.pil(ImageOps.exif_transpose(opened), crop).convert("RGB")
+    image.thumbnail((SEARCHED, SEARCHED))
+    pixels = torch.from_numpy(np.asarray(image, dtype=np.float32) / 255.0).unsqueeze(0)
+    return _greyed(plate.matte_named(pixels, words, but))
+
+
+def _greyed(alpha):
+    import numpy as np
+    from PIL import Image
+
+    return Image.fromarray(alpha[0].clamp(0.0, 1.0).mul(255.0).round().to("cpu").numpy().astype(np.uint8), "L")
+
+
+def _asked(body):
+    from .. import plate
+
+    words, but = plate.words_of(body.get("words")), plate.words_of(body.get("but"))
+    if words and not plate.default_models()["segment"]:
+        raise ValueError(NO_WORDS)
+    return words, but
+
+
+def _words(body):
+    """Mask pictures by what words name in them -> `{masks: {file: name}, none:
+    [file], failed: {file: why}}`. The masks are kept but on no picture yet: the
+    browser puts their names in the document, as one step of its undo."""
+    held = dataset.load(dataset_root(), body.get("id"))
+    wanted = body.get("files") if isinstance(body.get("files"), list) else []
+    words, but = _asked(body)
+    if not words:
+        raise ValueError("say what to look for in the pictures")
+    tell, out = jobs.progress(), {"masks": {}, "none": [], "failed": {}}
+    files = [file for file in held["files"] if file["id"] in wanted and file["kind"] == "image"]
+    for at, file in enumerate(files):
+        tell(at / len(files))
+        try:
+            grey = _named(file, words, but)
+        except OSError as problem:
+            out["failed"][file["id"]] = str(problem)
+            continue
+        made = io.BytesIO()
+        grey.save(made, "PNG", compress_level=4)
+        # Less than half sure of every point of it is not found.
+        name = dataset_masks.keep(dataset_root(), held["id"], made.getvalue()) if grey.getextrema()[1] > 127 else None
+        if name:
+            out["masks"][file["id"]] = name
+        else:
+            out["none"].append(file["id"])
+    tell(1.0)
+    return out
+
+
+@PromptServer.instance.routes.post("/continuity/dataset/words")
+@same_origin
+async def words(request):
+    """`{id, files, words, but}` -> a prompt id, then what `_words` answers."""
+    return await _listened("dataset_words", request, "files")
+
+
+@PromptServer.instance.routes.post("/continuity/dataset/shots")
+@same_origin
+async def shots(request):
+    """`{file, trim}` -> an id, then `{cuts: [seconds], rate}`. On the processor,
+    so it does not wait behind a render."""
+    body = await _body(request)
+    trim = body.get("trim") if isinstance(body.get("trim"), dict) else {}
+
+    def work():
+        path = media.resolve(dataset._filename(body.get("file")))
+        return dataset_shots.cuts(path, float(trim.get("start") or 0.0), float(trim["end"]) if trim.get("end") else None)
+
+    return web.json_response({"answer_id": jobs.answer_later(work, body.get("client_id"), (ValueError, OSError, IndexError))})
+
+
 def _matte(body):
-    """What a click on a picture is on, or its main subject where nothing was
-    clicked -> `{path}`: a PNG in ComfyUI's temp folder, white and as opaque as
+    """What a click on a picture is on, what `words` name in it, or its main
+    subject where neither is given -> `{path}`: a PNG in ComfyUI's temp folder, white and as opaque as
     the thing is there, of the picture as it is framed. The set does not change:
     the browser adds it to the mask, or takes it away."""
     import folder_paths
-    import numpy as np
     from PIL import Image
 
     from .. import plate
@@ -400,13 +488,18 @@ def _matte(body):
         raise ValueError("only a picture has a mask")
     points = [{"x": min(1.0, max(0.0, float(one["x"]))), "y": min(1.0, max(0.0, float(one["y"]))), "include": True}
               for one in body.get("points") or [] if isinstance(one, dict) and "x" in one and "y" in one]
+    named, but = _asked(body)
     have = plate.default_models()
     if points and not have["segment"]:
         raise ValueError("Masking by a click needs a SAM 3 checkpoint in models/checkpoints. The brush works without one")
-    if not points and not have["cutout"]:
+    if not points and not named and not have["cutout"]:
         raise ValueError("Finding the main subject needs a BiRefNet model in models/background_removal. The brush works without one")
-    _, alpha = plate.cut_panel({"path": file["file"], "cut": True, "points": points, "crop": file["crop"]}, have)
-    grey = Image.fromarray(alpha[0].clamp(0.0, 1.0).mul(255.0).round().to("cpu").numpy().astype(np.uint8), "L")
+    if named:
+        grey = _named(file, named, but, framing.parse(file["crop"], "a file"))
+        if grey.getextrema()[1] <= 127:
+            raise ValueError(f"nothing in this picture was found for {', '.join(named)}")
+    else:
+        grey = _greyed(plate.cut_panel({"path": file["file"], "cut": True, "points": points, "crop": file["crop"]}, have)[1])
     grey.thumbnail((2048, 2048))
     made = Image.new("RGBA", grey.size, (255, 255, 255, 0))
     made.putalpha(grey)
@@ -420,7 +513,7 @@ def _matte(body):
 @PromptServer.instance.routes.post("/continuity/dataset/matte")
 @same_origin
 async def matte(request):
-    """`{id, file, points: [{x, y}]}` -> a prompt id, then `{path}`."""
+    """`{id, file, points: [{x, y}], words}` -> a prompt id, then `{path}`."""
     return await _listened("dataset_matte", request)
 
 
@@ -476,6 +569,7 @@ jobs.register("dataset_hear", _job(_hear))
 jobs.register("dataset_whisper", _job(_whisper))
 jobs.register("dataset_export", _job(_export))
 jobs.register("dataset_matte", _job(_matte))
+jobs.register("dataset_words", _job(_words))
 for _kind, _run in _WORK.items():
     jobs.register(f"dataset_{_kind}", _job(_run))
 
@@ -543,11 +637,11 @@ async def listener(request):
     return await _answer(find)
 
 
-async def _listened(kind, request):
-    """Always a job, whichever model looks and writes: what listens is in
-    ComfyUI."""
+async def _listened(kind, request, about="file"):
+    """Always a job, whichever model looks and writes: what listens, and what
+    finds, is in ComfyUI."""
     body = await _body(request)
-    if not body.get("id") or not body.get("file"):
+    if not body.get("id") or not body.get(about):
         return web.json_response({"error": "expected a set and a file"}, status=400)
     try:
         return web.json_response({"prompt_id": await jobs.submit(kind, body, body.get("client_id"))})

@@ -295,6 +295,7 @@ export class BoardView {
   dress(file, tile, shown) {
     const { doc, bench } = this;
     tile.root.classList.toggle("dim", !shown.has(file.id));
+    tile.root.classList.toggle("out", file.out === true);
     tile.loose.hidden = doc.teaches !== "people" || Boolean(whoIn(doc, file).length);
     tile.said.hidden = !this.words || Boolean(leftOut(file, bench.model()));
     if (!tile.said.hidden) {

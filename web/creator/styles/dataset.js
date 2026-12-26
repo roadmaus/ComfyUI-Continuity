@@ -332,7 +332,7 @@ export const css = `
 }
 .mmc-ds-reads.empty { font-family: inherit; color: var(--mmc-dim); }
 .mmc-ds-count { margin: 0; font-size: calc(14px * var(--mmc-type)); font-weight: 600; color: var(--mmc-strong); }
-.mmc-ds-remove { align-self: flex-start; color: var(--mmc-dim); }
+.mmc-ds-remove, .mmc-ds-outs { align-self: flex-start; color: var(--mmc-dim); }
 
 .mmc-ds-pop { width: min(300px, 92vw); box-sizing: border-box; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .mmc-ds-field { display: flex; flex-direction: column; gap: 4px; font-size: calc(12px * var(--mmc-type)); color: var(--mmc-dim); }
@@ -417,6 +417,63 @@ export const css = `
 .mmc-ds-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .mmc-ds-carddrop { position: absolute; top: 9px; right: 9px; background: var(--mmc-float); opacity: 0; }
 .mmc-ds-card:hover .mmc-ds-carddrop, .mmc-ds-carddrop:focus-visible, .mmc-ds-carddrop[data-sure] { opacity: 1; }
+
+/* --- files that are left out ------------------------------------------------------ */
+.mmc-ds-isout {
+  position: absolute; left: 6px; top: 6px; padding: 1px 7px; border-radius: calc(8px * var(--mmc-round));
+  background: var(--mmc-scrim-2); color: #fff; font-size: calc(10.5px * var(--mmc-type));
+}
+.mmc-ds-row.out .mmc-ds-thumb img, .mmc-ds-cell.out .mmc-ds-thumb img, .mmc-ds-tile.out img { opacity: .3; filter: grayscale(1); }
+
+/* --- splitting a sheet, cutting a clip, masking by words -------------------------- */
+.mmc-ds-worder { align-self: flex-start; margin: 14px 10px 0 0; }
+.mmc-ds-byword { display: flex; flex-wrap: wrap; gap: 6px; }
+.mmc-ds-byword input {
+  flex: 1 1 100%; min-width: 0; box-sizing: border-box; padding: 6px 9px; border: 1px solid var(--mmc-line); border-radius: calc(8px * var(--mmc-round));
+  background: var(--mmc-surface); color: var(--mmc-text); font: inherit; font-size: calc(12.5px * var(--mmc-type));
+}
+.mmc-ds-split {
+  width: min(1000px, 100%); max-height: 100%; box-sizing: border-box; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; overflow: auto;
+  border: 1px solid var(--mmc-line-2); border-radius: calc(14px * var(--mmc-round)); background: var(--mmc-surface); color: var(--mmc-text);
+}
+.mmc-ds-splithead, .mmc-ds-splitfoot { display: flex; align-items: center; gap: 12px; }
+.mmc-ds-splithead .mmc-close { margin-left: auto; }
+.mmc-ds-splitfoot .mmc-ds-tick { margin-right: auto; }
+.mmc-ds-splitfoot .mmc-add { background: var(--mmc-accent); color: var(--mmc-on-accent); font-weight: 650; }
+.mmc-ds-gridof { display: inline-flex; align-items: center; gap: 6px; }
+.mmc-ds-gridof input {
+  width: 52px; padding: 5px 7px; border: 1px solid var(--mmc-line); border-radius: calc(8px * var(--mmc-round));
+  background: var(--mmc-surface-3); color: var(--mmc-text); font: inherit; font-size: calc(12.5px * var(--mmc-type));
+}
+.mmc-ds-sheet { flex: 0 1 auto; display: flex; justify-content: center; padding: 6px; border-radius: calc(10px * var(--mmc-round)); background: var(--mmc-media-bg); }
+.mmc-ds-sheetin { position: relative; line-height: 0; }
+.mmc-ds-sheetin canvas { max-width: 100%; max-height: 58vh; }
+.mmc-ds-panes { position: absolute; inset: 0; }
+.mmc-ds-pane {
+  position: absolute; box-sizing: border-box; padding: 0; border: 2px solid var(--mmc-accent); background: none; cursor: pointer; font: inherit; line-height: 1;
+}
+.mmc-ds-pane:focus-visible { outline: 2px solid var(--mmc-strong); outline-offset: -4px; }
+.mmc-ds-pane.off { border-color: var(--mmc-line-3); background: rgba(0, 0, 0, .68); }
+.mmc-ds-pane b { position: absolute; left: 6px; top: 6px; padding: 3px 7px; border-radius: 9px; background: var(--mmc-accent); color: var(--mmc-on-accent); font-size: calc(11px * var(--mmc-type)); }
+.mmc-ds-pane.off b { background: var(--mmc-scrim-2); color: #fff; }
+.mmc-ds-side { position: absolute; touch-action: none; }
+.mmc-ds-side.left, .mmc-ds-side.right { top: 0; bottom: 0; width: 10px; cursor: ew-resize; }
+.mmc-ds-side.top, .mmc-ds-side.bottom { left: 0; right: 0; height: 10px; cursor: ns-resize; }
+.mmc-ds-side.left { left: -5px; } .mmc-ds-side.right { right: -5px; }
+.mmc-ds-side.top { top: -5px; } .mmc-ds-side.bottom { bottom: -5px; }
+.mmc-ds-cutstage { display: flex; justify-content: center; border-radius: calc(10px * var(--mmc-round)); background: var(--mmc-media-bg); }
+.mmc-ds-cutstage canvas { max-width: 100%; max-height: 44vh; min-height: 120px; }
+.mmc-ds-cutline { display: flex; align-items: center; gap: 10px; }
+.mmc-ds-cutbar { position: relative; flex: 1; height: 38px; border-radius: calc(8px * var(--mmc-round)); background: var(--mmc-surface-3); cursor: pointer; touch-action: none; }
+.mmc-ds-cutbar span { position: absolute; top: 0; bottom: 0; overflow: hidden; pointer-events: none; }
+.mmc-ds-cutbar span:nth-child(odd) { background: var(--mmc-wash-2); }
+.mmc-ds-cutbar span.off { background: repeating-linear-gradient(45deg, transparent 0 5px, var(--mmc-line) 5px 7px); }
+.mmc-ds-cutbar b { position: absolute; left: 7px; top: 5px; font-weight: 500; color: var(--mmc-dim); font-size: calc(11px * var(--mmc-type)); }
+.mmc-ds-cutmark { position: absolute; top: -3px; bottom: -3px; width: 12px; margin-left: -6px; padding: 0; border: 0; background: linear-gradient(var(--mmc-accent), var(--mmc-accent)) center / 3px 100% no-repeat; cursor: ew-resize; touch-action: none; }
+.mmc-ds-cuthead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--mmc-strong); pointer-events: none; }
+.mmc-ds-cuts { display: flex; flex-direction: column; gap: 4px; max-height: 22vh; overflow: auto; flex: none; }
+.mmc-ds-cutrow { display: flex; align-items: center; gap: 10px; }
+.mmc-ds-cutrow .mmc-ds-tick { min-width: 44px; }
 
 @media (hover: none) { .mmc-ds-carddrop { opacity: 1; } }
 /* The bar is full once there is something to rewrite. How many are captioned is

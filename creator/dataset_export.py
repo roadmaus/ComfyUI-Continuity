@@ -170,6 +170,7 @@ def plan(doc, facts, model, look, only=None):
     """
     if model not in doc["models"]:
         raise ExportError("the set is not for that model")
+    doc = dataset.training(doc)
     folders, taken, rows = _folders(doc), set(), []
     for file in doc["files"]:
         if file["kind"] not in dataset.MODEL_TABLE[model]["takes"]:
@@ -463,6 +464,7 @@ def write(doc, facts, model, root, look, resolve, tell=None, when="", masks=None
     raises where ComfyUI was told to cancel; nothing is swapped in then.
     """
     tell = tell or (lambda share: None)
+    doc = dataset.training(doc)
     rows = plan(doc, facts, model, look)
     files = {file["id"]: file for file in doc["files"]}
     if not rows:

@@ -14,6 +14,21 @@ caption. **Export** writes them the way Fizgig or ai-toolkit finds them, and `RE
 because neither trainer reads one for a clip. Clicking needs a SAM 3 checkpoint and **Main subject** a BiRefNet model; the brush
 needs neither.
 
+**Mask many pictures at once by naming what counts.** **Mask by words**, above the list, takes words such as "person, hair" and
+things to leave out such as "glasses", and masks every picture of the list, or those you selected. It finds everybody in a
+picture, keeps the masks you have, and is one step to undo. The masking view has a field for it too. It needs a SAM 3 checkpoint.
+
+**Split a contact sheet into its panels, and a clip into its shots.** **Split**, in the panel of a picture, finds the panels of a
+sheet or a collage; drag their edges, or click one to leave it out. **Cut into pieces**, in the panel of a clip, cuts it at every
+shot change, every few seconds, or where you press S. Each part becomes a file of its own with the same people, and nothing is
+cut on the disk.
+
+**Leave a file out of a training set without removing it.** **Leave out**, or X, keeps the file and its caption in the set, but it
+is not captioned, checked or exported. A picture or a clip that was split is left out the same way.
+
+**The trim window has keys.** Space plays, the arrows step one frame, or a second with Shift, and I and O set the start and the
+end. On the Dataset bench it also shows how much of a clip MiniMax H3 trains on, and the end snaps to the lengths it takes.
+
 **Crop a picture or a clip that is already in a training set.** **Crop** in the panel changes the part that trains, and **Add as
 another** in the crop window keeps the file as it is and adds that part beside it, with the same people and the same mask.
 

@@ -120,7 +120,7 @@ async function open(work) {
   // What a script turns: `broken` fails every save, `slow` runs before an answer,
   // `wrong(file, times)` is what a comparison doubts, the nth time it is asked;
   // `listener` is whether something can listen, `whisper` the words Whisper hears.
-  const turn = { broken: false, slow: null, asked: [], compared: [], settled: [], clicks: [], found: null, wrong: () => ({}), talk: null, whisper: [], listener: { available: false, missing: [{ file: 'moss-audio-4b/model-00001-of-00003.safetensors', folder: 'audio_encoders', url: 'https://example.com/1' }] } };
+  const turn = { broken: false, slow: null, asked: [], compared: [], settled: [], clicks: [], found: null, sought: [], none: [], cuts: [], sheet: null, film: null, wrong: () => ({}), talk: null, whisper: [], listener: { available: false, missing: [{ file: 'moss-audio-4b/model-00001-of-00003.safetensors', folder: 'audio_encoders', url: 'https://example.com/1' }] } };
   async function tab() {
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
@@ -148,6 +148,18 @@ async function open(work) {
           turn.clicks.push(route.request().postDataJSON());
           return route.fulfill({ contentType: 'application/json', body: '{"result":{"path":"continuity/matte.png [temp]"}}' });
         }
+        if (door === 'words') {
+          // A disc for every file but those in `none`, kept as the server does.
+          const given = route.request().postDataJSON(), masks = {}, none = [];
+          turn.sought.push(given);
+          if (turn.slow) await turn.slow(door, given);
+          for (const file of given.files) {
+            if (turn.none.includes(file)) none.push(file);
+            else masks[file] = (await ask('keep_mask', { id: given.id, data: turn.found.toString('base64') }))[1].mask;
+          }
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { masks, none, failed: {} } }) });
+        }
+        if (door === 'shots') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { cuts: turn.cuts, rate: 24 } }) });
         const given = route.request().postDataJSON() ?? Object.fromEntries(url.searchParams);
         if (door === 'settle') turn.settled.push(given.subject);
         if (door === 'check') { turn.compared.push(given.file); given.wrong = turn.wrong(given.file, turn.compared.filter((id) => id === given.file).length); }
@@ -161,6 +173,8 @@ async function open(work) {
       }
       if (url.pathname === '/continuity/thumb' || url.pathname === '/view') {
         const name = url.searchParams.get('filename') || '';
+        if (turn.sheet && name.includes('sheet')) return route.fulfill({ contentType: 'image/png', body: turn.sheet });
+        if (turn.film && name.endsWith('.mp4') && url.pathname === '/view') return route.fulfill({ contentType: 'video/webm', headers: { 'Accept-Ranges': 'bytes' }, body: turn.film });
         if (name === 'matte.png') return route.fulfill({ contentType: 'image/png', body: turn.found });
         return route.fulfill({ contentType: 'image/webp', body: fs.readFileSync(path.join(atlas, pictures[(name.match(/\d+/)?.[0] ?? 0) % pictures.length])) });
       }

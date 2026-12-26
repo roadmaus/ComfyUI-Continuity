@@ -10,6 +10,8 @@ import { el, icon, placeNear, dismissable } from "./dom.js";
 import { datasetCall, viewUrl } from "./api.js";
 import { openLoupe } from "./loupe.js";
 import { openPicture } from "./picture.js";
+import { openCut, openSplit, trainedOf } from "./datasetsplit.js";
+import { wordsButton } from "./datasetwords.js";
 import { formatTime, openTrim, trimLabel } from "./trim.js";
 import { addSubject, byId, captioned, changeSubject, frameFor, freeWord, partsOf, setWho, shorterFor, trainedText, whoIn } from "./datasetdoc.js";
 import { doubts, says } from "./datasetchecks.js";
@@ -171,7 +173,11 @@ export class FilePanel {
           class: "mmc-ds-small", title: file.kind === "image" ? t("Choose the part of the picture to train on") : t("Choose the part of the clip to train on"),
           onclick: () => this.crop(file),
         }, [icon("crop", 13), el("span", { text: file.crop ? t("Change the crop") : t("Crop") })]),
+        file.kind === "image" ? el("button", {
+          class: "mmc-ds-small", title: t("Make a file of each panel of a contact sheet or a collage"), onclick: () => this.split(file),
+        }, [icon("grid", 13), el("span", { text: t("Split") })]) : this.cutter(file),
       ].filter(Boolean)),
+      file.kind === "audio" && !gone ? el("div", { class: "mmc-ds-doing" }, [this.cutter(file)]) : null,
       gone ? el("p", { class: "mmc-ds-bad", text: t("{file} is no longer in ComfyUI's folders. Its caption is kept.", { file: nameOf(file) }) }) : null,
       this.flags,
       file.kind === "video" && !gone && !bench.model().takes.includes("audio") ? this.still(file) : null,
@@ -197,6 +203,7 @@ export class FilePanel {
         el("span", { text: t("Good example") }),
       ]),
       out ? null : this.section(t("What training reads"), [this.reads, this.comes]),
+      this.outs([file]),
       this.remove([file]),
     ];
   }
@@ -218,8 +225,19 @@ export class FilePanel {
         class: "mmc-ds-small", title: t("The whole picture counts again. It can be undone."),
         onclick: () => this.bench.setMask(files.map((file) => file.id), null),
       }, [icon("mask", 13), el("span", { text: t("Remove the masks of {n} files", { n: files.filter((file) => file.mask).length }) })]) : null,
+      files.some((file) => file.kind === "image") ? wordsButton(this.bench, () => this.chosen()) : null,
+      this.outs(files),
       this.remove(files),
     ];
+  }
+
+  /** Leave files out, or take them in again. */
+  outs(files) {
+    const out = files.every((file) => file.out);
+    return el("button", {
+      class: "mmc-ds-small mmc-ds-outs", title: out ? t("It trains again (X)") : t("Stays in the set with its caption, but does not train (X)"),
+      onclick: () => this.bench.leaveFilesOut(files.map((file) => file.id), !out),
+    }, [icon(out ? "plus" : "eyeOff", 13), el("span", { text: out ? t("Take in again") : files.length === 1 ? t("Leave out") : t("Leave {n} out", { n: files.length }) })]);
   }
 
   remove(files) {
@@ -347,6 +365,25 @@ export class FilePanel {
     bench.addFace(file.id, subject.id, answer.crop);
   }
 
+  cutter(file) {
+    return el("button", {
+      class: "mmc-ds-small", title: t("Make several files of it, at its shot changes or where you say"), onclick: () => this.split(file),
+    }, [icon("scissors", 13), el("span", { text: t("Cut into pieces") })]);
+  }
+
+  /** A sheet into its panels, or a clip into pieces. */
+  async split(file) {
+    const { bench } = this;
+    const { doc } = bench;
+    const answer = await (file.kind === "image" ? openSplit({ path: file.file, crop: file.crop })
+      : openCut({ path: file.file, kind: file.kind, trim: file.trim, trains: this.trains(file) }));
+    if (answer?.parts.length && bench.doc === doc && byId(doc.files, file.id)) bench.split(file.id, answer.parts, answer.keep);
+  }
+
+  /** How many seconds of a stretch train, for H3; nothing for other models, and
+   *  for a recording, which is not held to a number of frames. */
+  trains(file) { return file.kind === "video" && this.bench.doc.models.includes("h3") ? trainedOf : undefined; }
+
   /** Another crop for a file, or another file with it. */
   async crop(file) {
     const { bench } = this;
@@ -362,7 +399,7 @@ export class FilePanel {
   subjectForm(anchor, subject, ids = []) { subjectForm(this.bench, anchor, subject, ids); }
 
   async trim(file) {
-    const answer = await openTrim({ path: file.file, kind: file.kind, trim: file.trim, showTrack: false });
+    const answer = await openTrim({ path: file.file, kind: file.kind, trim: file.trim, showTrack: false, trains: this.trains(file) });
     if (!answer) return;
     this.bench.edit((doc) => { const held = byId(doc.files, file.id); if (held) held.trim = answer.trim ?? null; });
   }

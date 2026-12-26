@@ -625,6 +625,11 @@ neither trainer reads a mask for a clip. In a caption, tell only of what counts.
 Clicking needs a SAM 3 checkpoint in `models/checkpoints` and **Main subject** a
 BiRefNet model in `models/background_removal`.
 
+**Mask by words**, above the list, masks many pictures at once: name what counts,
+such as "person, hair", and what does not, such as "glasses". It goes through the
+pictures you selected, or else those of the list, and leaves the masks you have
+unless you say otherwise. Use plain English words. It needs the SAM 3 checkpoint.
+
 An imported folder brings its masks: `photo-masklabel.png` beside `photo.jpg`, or
 a picture of the same name in a folder `masks`. White counts fully, black hardly.
 The export writes them for the trainer you chose. For ai-toolkit, a picture
@@ -633,6 +638,16 @@ no weight otherwise.
 
 **Crop** in the panel of a picture or a clip chooses the part that trains. **Add
 as another** in that window adds the part as a file of its own.
+
+**Split** makes a file of each panel of a contact sheet or a collage. The panels
+are found by the lines between them; where there are none, give the columns and
+rows. **Cut into pieces** does the same for a clip or a recording: at every shot
+change, every few seconds, or where you press S. Shot changes are found by
+comparing frames, so a fade is not one. The parts start without a caption, and the
+whole one is left out unless you tick **Train on the whole one too**.
+
+**Leave out**, or X, keeps files in the set without training on them. They are not
+captioned, checked or exported, and **Take in again** brings them back.
 
 **Clips.** H3 trains on the clip itself, up to its first 124 frames. Krea 2 and
 MOSS-Image train on pictures, so one sharp still stands for the clip, and

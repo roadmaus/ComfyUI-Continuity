@@ -48,6 +48,7 @@ import json
 import logging
 import math
 import os
+import re
 
 import folder_paths
 
@@ -131,7 +132,7 @@ def _model(name):
     return _keep("cutout", name, lambda: loader.execute(name)[0])
 
 
-def _segment_model(name):
+def _segment_model(name, words=False):
     """The loaded SAM3 checkpoint named by the weights control.
 
     SAM3 is a fused checkpoint — model and text encoder in one file — so it is
@@ -139,7 +140,8 @@ def _segment_model(name):
     (`families/h3/facepass._detector`): `comfy.sd` over models/checkpoints,
     rather than a split loader node. On H3 this *is* the face detector's slot,
     so one download answers both "where is the face" and "what did you click".
-    The text encoder is left unloaded: the point path needs none.
+    The text encoder is left unloaded until somebody asks in words, since the
+    point path needs none; `words` is that, and answers `(model, clip)`.
     """
     name = name or default_models()["segment"]
     if not name:
@@ -154,9 +156,39 @@ def _segment_model(name):
 
         path = folder_paths.get_full_path_or_raise("checkpoints", name)
         return comfy.sd.load_checkpoint_guess_config(
-            path, output_vae=False, output_clip=False)[0]
+            path, output_vae=False, output_clip=words)[:2]
 
-    return _keep("segment", name, load)
+    held = _MODELS["segment"]
+    if words and held["model"] is not None and held["model"][1] is None:
+        # Read again with its text encoder, and never held twice.
+        held["model"] = None
+    model, clip = _keep("segment", name, load)
+    if words and clip is None:
+        held["model"] = None
+        raise ValueError(f"{name} has no text encoder in it, so it cannot be asked for things by name")
+    return (model, clip) if words else model
+
+
+# How many words are looked for at once, and how long one may be.
+WORDS_MOST, WORD_LONG = 8, 60
+
+
+def words_of(text):
+    """What somebody typed -> the things to look for, without what core's prompt
+    parser would read as something else."""
+    parts = re.split(r"[,;\n]+", text if isinstance(text, str) else "")
+    out = [" ".join(re.sub(r"[():]", " ", part).split())[:WORD_LONG].strip() for part in parts]
+    return list(dict.fromkeys(filter(None, out)))[:WORDS_MOST]
+
+
+def matte_named(image, words, but=(), name=""):
+    """The alpha of everything in `image` that `words` name, without what `but`
+    names. -> float tensor [B, H, W]."""
+    model, clip = _segment_model(name, words=True)
+    alpha = cutout.matte_words(model, clip, image, words)
+    if but and float(alpha.max()) > 0:
+        alpha = (alpha - cutout.matte_words(model, clip, image, but)).clamp(0.0, 1.0)
+    return alpha
 
 
 def cut_panel(panel, models):

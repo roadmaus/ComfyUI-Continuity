@@ -114,6 +114,9 @@ class Trim {
     // by `media.load_all`, so this is the one place where that cut can be seen
     // before it happens — and where the segment can be dialled to fit it.
     this.card = Number(options.cardSeconds) > 0 ? Number(options.cardSeconds) : null;
+    // How many seconds of a stretch are trained on, where that is what the clip
+    // is for: H3 takes 5, 22, 39 … 124 frames, and the rest of a trim is lost.
+    this.trains = options.trains ?? null;
     // Inline, the bar is the whole component: no overlay, no foot, and every
     // change reported as it happens rather than held until Use.
     this.inline = !!options.inline;
@@ -164,6 +167,7 @@ class Trim {
     // Behind the selection, so a segment dragged over it still reads as the
     // selection. It starts where the selection starts: the card reads from the
     // in point, not from the head of the file.
+    this.trainSpan = this.trains ? el("div", { class: "mmc-trim-card" }, [el("span")]) : null;
     this.cardSpan = this.card ? el("div", { class: "mmc-trim-card" }, [
       el("span", { text: t("card · {seconds} s", { seconds: this.card.toFixed(2) }) }),
     ]) : null;
@@ -174,7 +178,7 @@ class Trim {
       // Only reached for the bare track: the selection and the handles are
       // grabbable and stop the event where it lands.
       onpointerdown: (event) => this.seek(this.fraction(event) * this.duration),
-    }, [this.wave, this.cardSpan, this.selection, this.playhead, this.startHandle, this.endHandle]);
+    }, [this.wave, this.trainSpan, this.cardSpan, this.selection, this.playhead, this.startHandle, this.endHandle]);
 
     this.readout = el("div", { class: "mmc-trim-read" });
     this.fullButton = el("button", {
@@ -253,6 +257,7 @@ class Trim {
     }, [this.modal]);
 
     this.unmount = mountOverlay(this.overlay, () => this.close(null));
+    document.addEventListener("keydown", this.keys = (event) => this.key(event), true);
     this.paint();
     this.loadWave();
     this.loadHeader();
@@ -440,6 +445,11 @@ class Trim {
    *  can do, and being one frame out is the whole difference between a match
    *  and a cut. */
   snapCard(value) {
+    if (this.trains) {
+      // To the length just under it, or the one just over where that is nearer.
+      const near = [-2, -1, 0, 1, 2].map((by) => this.trains(value + by / 24 - this.start)).filter((long) => long && Math.abs(this.start + long - value) <= 2 / 24);
+      return near.length ? Math.min(this.duration, this.start + near.reduce((a, b) => (Math.abs(this.start + b - value) < Math.abs(this.start + a - value) ? b : a))) : value;
+    }
     if (!this.card) return value;
     const target = this.start + this.card;
     return Math.abs(value - target) <= 2 / 24 ? target : value;
@@ -457,6 +467,23 @@ class Trim {
   }
 
   // ---- playback ------------------------------------------------------------
+
+  /** The window's keys: play with the space bar, step by a frame or a second,
+   *  and set where it starts and ends at the playhead. */
+  key(event) {
+    const { target } = event;
+    if (event.ctrlKey || event.metaKey || event.altKey || !this.duration || !this.alive()
+      || [...document.querySelectorAll(".mmc-overlay")].at(-1) !== this.overlay || target.matches?.("input, textarea, select, [role=slider], .mmc-trim-sel")) return;
+    const now = this.media.currentTime || 0, step = event.shiftKey ? 1 : 1 / 24, key = event.key.toLowerCase();
+    if (key === " " && !target.matches?.("button")) this.togglePlay();
+    else if (key === "i") this.setEdge("start", now);
+    else if (key === "o") this.setEdge("end", now + 1 / 24);
+    else if (key === "arrowleft") this.seek(now - step, { pause: true });
+    else if (key === "arrowright") this.seek(now + step, { pause: true });
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
 
   seek(time, { pause = false } = {}) {
     if (!this.duration) return;
@@ -511,6 +538,13 @@ class Trim {
       // would sit exactly under the selection and read as a drawing artefact.
       this.cardSpan.style.display = this.fits() ? "none" : "";
     }
+    const used = this.trains && this.duration ? this.trains(end - this.start) : null;
+    if (this.trainSpan) {
+      this.trainSpan.hidden = !used || end - this.start - used < 0.05;
+      this.trainSpan.style.left = `${percent(this.start)}%`;
+      this.trainSpan.style.width = `${percent(used ?? 0)}%`;
+      this.trainSpan.firstChild.textContent = t("trains on {seconds} s", { seconds: (used ?? 0).toFixed(1) });
+    }
     const whole = this.isWhole();
     this.fullButton.disabled = whole || !this.duration || undefined;
     if (this.fitButton) this.fitButton.disabled = !this.duration || this.fits() || undefined;
@@ -537,6 +571,7 @@ class Trim {
       // A length that came from the header rather than the player: say so, or the
       // dead picture above looks like a bug rather than a missing codec.
       ...(this.status ? [el("span", { class: "mmc-trim-note", text: this.status })] : []),
+      ...(this.trains ? [el("span", { class: "mmc-trim-note", text: used === null ? t("too short to train on") : t("trains on {seconds} s", { seconds: used.toFixed(1) }) })] : []),
     );
   }
 
@@ -575,6 +610,7 @@ class Trim {
 
   close(result) {
     this.observer?.disconnect();
+    if (this.keys) document.removeEventListener("keydown", this.keys, true);
     if (this.frameTimer) cancelAnimationFrame(this.frameTimer);
     this.media.pause();
     this.media.removeAttribute("src");

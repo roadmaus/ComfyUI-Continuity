@@ -57,6 +57,7 @@ export const shade = (bench, file, gone = false) => (file.mask && !gone && bench
 /** Why a file has no caption for a model (its row in the server's table), or
  *  null when it takes one. */
 export function leftOut(file, model) {
+  if (file.out) return t("Left out: it does not train. Its caption is kept.");
   return model.takes.includes(file.kind) ? null : t("A recording. This model trains on pictures only.");
 }
 
@@ -256,11 +257,12 @@ export class ListView {
 
   face(file, gone) {
     const moment = momentFor(file, this.bench.model());
-    const key = `${gone} ${pictureOf(file, moment)} ${file.mask} ${this.bench.shading}`;
+    const key = `${gone} ${pictureOf(file, moment)} ${file.mask} ${file.out} ${this.bench.shading}`;
     if (this.faces.get(file.id)?.key !== key) this.faces.set(file.id, { key, node: el("div", {
       class: "mmc-ds-thumb", ondblclick: () => this.bench.openMask(file.id),
     }, [thumb(file, gone, moment), ...shade(this.bench, file, gone),
       file.mask ? el("span", { class: "mmc-ds-hasmask", text: t("Mask") }) : null,
+      file.out ? el("span", { class: "mmc-ds-isout", text: t("Left out") }) : null,
       file.kind === "video" ? el("span", { class: "mmc-ds-play" }, [icon("play", 10)]) : null]) });
     return this.faces.get(file.id).node;
   }
@@ -280,7 +282,7 @@ export class ListView {
     const people = doc.teaches === "people"
       ? whoIn(doc, file).map((id) => byId(doc.subjects, id)?.name).filter(Boolean).join(", ") || t("Nobody named") : null;
     const root = el("div", {
-      class: "mmc-ds-row", role: "listitem", tabindex: "-1", "data-file": file.id,
+      class: `mmc-ds-row${file.out ? " out" : ""}`, role: "listitem", tabindex: "-1", "data-file": file.id,
       onpointerdown: (event) => {
         if (event.button !== 0) return;
         const more = event.shiftKey || event.ctrlKey || event.metaKey;
@@ -378,7 +380,7 @@ export class GridView extends ListView {
     const said = el("p", { class: out ? "mmc-ds-out" : "mmc-ds-said", text: out });
     const flag = el("p", { class: "mmc-ds-flag" });
     const root = el("div", {
-      class: "mmc-ds-cell", role: "listitem", tabindex: "-1", "data-file": file.id, title: nameOf(file),
+      class: `mmc-ds-cell${file.out ? " out" : ""}`, role: "listitem", tabindex: "-1", "data-file": file.id, title: nameOf(file),
       onclick: (event) => bench.pick(file.id, { run: event.shiftKey, more: event.ctrlKey || event.metaKey }),
     }, [this.face(file, bench.gone.has(file.id)), said, flag]);
     this.rows.set(file.id, { root, flag, said: out ? null : said });

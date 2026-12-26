@@ -7,6 +7,8 @@
 //   - `datasetboard.js`  the board: the same files as pictures, and the notes
 //   - `datasetpanel.js`  the selected file
 //   - `datasetedit.js`   masking a picture
+//   - `datasetwords.js`  masking many of them by what is named
+//   - `datasetsplit.js`  a sheet into its panels, a clip into pieces
 //   - `datasetsetup.js`  the set: what it teaches, who is in it, its rules
 //   - `datasetrun.js`    looking and captioning, one request after another
 //   - `datasetexport.js` the folder for the trainer
@@ -25,11 +27,12 @@
 import { droppedFiles, el, icon, mark, dragsFiles, mountOverlay } from "./dom.js";
 import { datasetCall, datasetMask, kindOf, upload } from "./api.js";
 import { openPicker } from "./picker.js";
-import { addCrop, addFace, addFiles, blank, byId, CAPTION_FILE, CAPTION_MAX, captioned, History, importCaption, judge, masksAmong, masksInSet, pairs, pairsInSet, removeFiles, setMask, stripCaptions, typeCaption, unjudged, waiting, whoIn } from "./datasetdoc.js";
+import { addCrop, addFace, addFiles, blank, byId, CAPTION_FILE, CAPTION_MAX, captioned, History, importCaption, judge, leaveOut, masksAmong, masksInSet, pairs, pairsInSet, removeFiles, setMask, splitFile, stripCaptions, typeCaption, unjudged, waiting, whoIn } from "./datasetdoc.js";
 import { about } from "./datasetchecks.js";
 import { canRead, GridView, leftOut, ListView, READS, thumb } from "./datasetlist.js";
 import { BoardView } from "./datasetboard.js";
 import { EditView } from "./datasetedit.js";
+import { wordsButton } from "./datasetwords.js";
 import { FilePanel } from "./datasetpanel.js";
 import { ExportPanel } from "./datasetexport.js";
 import { SetHand } from "./datasethand.js";
@@ -67,6 +70,9 @@ export function openDataset(options = {}) {
 const lastSet = () => { try { return localStorage.getItem(LAST); } catch { return null; } };
 const lookLast = () => { try { const held = localStorage.getItem(LOOKED); return held in LOOKS ? held : "list"; } catch { return "list"; } };
 const keepLast = (id) => { try { if (id) localStorage.setItem(LAST, id); else localStorage.removeItem(LAST); } catch { /* private window */ } };
+
+/** A picture that trains whole. */
+const unmasked = (file) => file.kind === "image" && !file.mask && !file.out;
 
 class Dataset {
   constructor(options) {
@@ -148,7 +154,9 @@ class Dataset {
       class: "mmc-ds-filter mmc-ds-shader", title: t("Dim what does not count in every picture that has a mask"),
       onclick: () => { this.shading = !this.shading; this.render(); },
     }, [icon("mask", 13), el("span", { text: t("Show masks") })]);
-    this.top = el("div", { class: "mmc-ds-top" }, [this.pills, this.shader, this.readFor, this.lookers]);
+    this.worder = wordsButton(this, () => (this.chosen.size > 1 ? this.doc.files.filter((file) => this.chosen.has(file.id)) : this.visible()));
+    this.worder.classList.add("mmc-ds-worder");
+    this.top = el("div", { class: "mmc-ds-top" }, [this.pills, this.worder, this.shader, this.readFor, this.lookers]);
     this.main = el("div", { class: "mmc-ds-main" }, [this.top, this.list.root]);
     this.unmount = mountOverlay(this.overlay, () => (this.editing ? this.leaveEdit() : this.close()));
     this.keys = (event) => this.key(event);
@@ -206,6 +214,13 @@ class Dataset {
       return;
     }
     if (at.isContentEditable || !this.doc.files.length) return;
+    if (event.key.toLowerCase() === "x" && !event.ctrlKey && !event.metaKey && !event.altKey && this.chosen.size) {
+      event.preventDefault();
+      event.stopPropagation();
+      const files = this.doc.files.filter((file) => this.chosen.has(file.id));
+      this.leaveFilesOut(files.map((file) => file.id), !files.every((file) => file.out));
+      return;
+    }
     let mine = this.looks === "board" && this.list.key(event);
     if (this.looks === "grid" && !event.ctrlKey && !event.metaKey && !event.altKey) {
       const by = this.list.stride(event.key), rows = this.visible();
@@ -451,7 +466,9 @@ class Dataset {
     if (this.doc !== doc) return;
     if (!(forward ? this.history.redo(this.doc) : this.history.undo(this.doc))) return;
     // A caption that is back is not to be written over by the offer.
-    this.offer = this.offer.filter((id) => byId(this.doc.files, id) && !this.worded(id));
+    this.offer = this.offer.filter((id) => canCaption(this, byId(this.doc.files, id) ?? { out: true }) && !this.worded(id));
+    // It told of what has just been taken back.
+    this.notice = null;
     this.dirty();
     this.changed();
   }
@@ -483,7 +500,7 @@ class Dataset {
   changed() {
     this.owed = false;
     this.chosen = new Set([...this.chosen].filter((id) => byId(this.doc.files, id)));
-    if (!["all", "none", "look", "news", "bare"].includes(this.filter) && !byId(this.doc.subjects, this.filter)) this.filter = "all";
+    if (!["all", "none", "look", "news", "bare", "out"].includes(this.filter) && !byId(this.doc.subjects, this.filter)) this.filter = "all";
     this.render();
   }
 
@@ -549,6 +566,7 @@ class Dataset {
   }
 
   outcome(run) {
+    if (run.outcome) return run.outcome();
     const said = run.checking ? [t("Files compared: {n}.", { n: run.compared })] : [];
     if (run.writes.length) said.push(t("Captions written: {n}.", { n: run.wrote }));
     if (run.compared) said.push(run.doubted.length ? t("Files with a caption that may be wrong: {n}.", { n: run.doubted.length }) : t("Every caption that was compared fits its file."));
@@ -656,6 +674,26 @@ class Dataset {
   }
 
   // ---- masks -------------------------------------------------------------------------
+
+  // ---- parts of a file, and files that stay out ------------------------------------
+
+  /** Split a file: its parts are what is selected then, ready to be captioned. */
+  split(fileId, parts, keep) {
+    let ids = [];
+    this.history.rest();
+    this.edit((doc) => { ids = splitFile(doc, fileId, parts, keep); });
+    this.offer = [...this.offer, ...ids.filter((id) => canCaption(this, byId(this.doc.files, id)))];
+    this.notice = keep ? t("{n} files added.", { n: ids.length }) : t("{n} files added. The whole one is left out.", { n: ids.length });
+    this.gather(ids);
+    this.paintSay();
+  }
+
+  leaveFilesOut(ids, out) {
+    this.history.rest();
+    this.edit((doc) => leaveOut(doc, ids, out));
+    this.offer = this.offer.filter((id) => canCaption(this, byId(this.doc.files, id)));
+    this.paintSay();
+  }
 
   setMask(ids, mask) { this.edit((doc) => setMask(doc, ids, mask)); }
 
@@ -816,7 +854,8 @@ class Dataset {
     if (filter === "none") return this.bare ?? [];
     if (filter === "look") return this.odd ?? [];
     if (filter === "news") return this.news ?? [];
-    if (filter === "bare") return doc.files.filter((file) => file.kind === "image" && !file.mask);
+    if (filter === "bare") return doc.files.filter(unmasked);
+    if (filter === "out") return doc.files.filter((file) => file.out);
     return doc.files.filter((file) => whoIn(doc, file).includes(filter));
   }
 
@@ -920,6 +959,7 @@ class Dataset {
     // back it would lose its place.
     if (this.list.root.parentNode !== this.main) this.main.replaceChildren(this.top, this.list.root);
     this.shader.hidden = this.looks === "board" || !this.doc.files.some((file) => file.mask);
+    this.worder.hidden = !this.doc.files.some((file) => file.kind === "image");
     this.shader.setAttribute("aria-pressed", String(this.shading));
     this.readFor.hidden = !canRead || this.looks === "board";
     this.readFor.value = this.reading ?? "";
@@ -965,7 +1005,8 @@ class Dataset {
       pill("look", t("To look at"), this.toLookAt().length),
       // Only once masks are used: a set without any is not missing them.
       ...(this.filter === "bare" || doc.files.some((file) => file.mask)
-        ? [pill("bare", t("Without a mask"), doc.files.filter((file) => file.kind === "image" && !file.mask).length)] : []),
+        ? [pill("bare", t("Without a mask"), doc.files.filter(unmasked).length)] : []),
+      ...(this.filter === "out" || doc.files.some((file) => file.out) ? [pill("out", t("Left out"), doc.files.filter((file) => file.out).length)] : []),
       ...this.changes(),
       ...this.noted(),
     ];
@@ -1090,7 +1131,7 @@ class Dataset {
       }, [icon("rewind", 13), el("span", { text: t("Rewrite what changed ({n})", { n: files(old) }) })]) : null,
       rest ? el("button", {
         class: "mmc-add mmc-ds-go", title: t("Look at the files without a caption and write one for each model"),
-        text: files(missing(this)) === this.doc.files.length ? t("Caption all") : t("Caption the rest ({n})", { n: rest }),
+        text: files(missing(this)) === this.doc.files.filter((file) => !file.out).length ? t("Caption all") : t("Caption the rest ({n})", { n: rest }),
         onclick: () => this.begin(() => Run.rest(this)),
       }) : null,
     ].filter(Boolean);
