@@ -11,6 +11,10 @@ captions out** takes them off again and offers the files for captioning like any
 **Remove the captions** in the panel: it takes every model's caption off them, whoever wrote it. Both can be undone, and the
 caption files on your disk are not touched.
 
+**Stagehand can watch clips again.** With a clip in the conversation, every message ended in "'str' object is not callable" on
+the Dataset bench, and in "'NoneType' object is not callable" on the other nodes. Pictures alone were not affected, so a
+training set worked until Stagehand looked at its first clip.
+
 ## 3.3
 
 **The preset library works like the gallery.** All five tabs now share one window: what to narrow by down the left, whole

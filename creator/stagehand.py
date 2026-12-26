@@ -392,7 +392,7 @@ def turn(session, model, messages, tools, seen, backend="remote", eject=False, r
 
 
 def _exchange(state, session, model, messages, tools, seen, backend, reasoning, root, ask, held, write, fenced, heard, family=None, film=None,
-              rewound=False, persona=None, room=None, shown=None):
+              rewound=False, persona=None, room=None, captions=None):
     folder = os.path.join(root, session)
     new = not os.path.isdir(folder)
     os.makedirs(folder, exist_ok=True)
@@ -414,7 +414,7 @@ def _exchange(state, session, model, messages, tools, seen, backend, reasoning, 
                 state.memory = stagehand_memory.snapshot(root)
             except OSError:
                 state.memory = []
-        front = prompt(family, state.memory, film, stagehand_personas.find(persona, root), room, shown)
+        front = prompt(family, state.memory, film, stagehand_personas.find(persona, root), room, captions)
         # Again when the tools changed (the render chip takes one out), or the
         # system text did (another family's card, a card edited on disk, or
         # another persona).

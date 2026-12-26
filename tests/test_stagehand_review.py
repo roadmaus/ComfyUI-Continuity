@@ -118,6 +118,19 @@ def blind(model, conversation, tools, **_):
 remote._read = lambda: {"url": "http://two"}
 assert stagehand.sees_video(blind, "m") is False
 
+# A whole exchange with a clip in it, in the piece and on the Dataset bench,
+# whose `shown` names a model and once hid the function that sends a clip.
+for n, bench in enumerate(({}, {"room": "dataset", "shown": "h3"})):
+    sent = []
+
+    def answers(model, conversation, tools, **_):
+        sent.append(conversation)
+        return said("Seen.")
+
+    remote._read = lambda: {"url": "http://one"}
+    stagehand.turn(f"20261226-12000{n}-abcdef", "m", talk, [], 0, root=os.path.join(folder, "talks"), ask=answers, **bench)
+    assert any(p["type"] == "video_url" for p in sent[-1][-1]["content"]), (bench, sent)
+
 # ---- a check ---------------------------------------------------------------------
 
 good = {"asked": [{"what": "an umbrella", "found": "yes", "where": "her hand"}], "same": [], "faults": []}
