@@ -83,7 +83,11 @@ export const api = {
   async fetchApi(url, options) {
     if (url.startsWith('/continuity/families')) return ok(${JSON.stringify(families)});
     if (url.startsWith('/continuity/dataset/') || url.startsWith('/continuity/stagehand')) return fetch(url, options);
-    if (url === '/upload/image') { const file = options.body.get('image'); return ok({ name: file.name, subfolder: options.body.get('subfolder') }); }
+    if (url === '/upload/image') {
+      // The name that goes over the wire, which is not always the File's: core fails on one with a folder in it.
+      const name = /name="image"; filename="([^"]*)"/.exec(await new Response(options.body).text())[1];
+      return name.includes('/') ? new Response('', { status: 500 }) : ok({ name, subfolder: options.body.get('subfolder') });
+    }
     if (url.startsWith('/continuity/assets')) return ok({ assets: globalThis.shelf ?? [], folders: [] });
     if (url.startsWith('/continuity/probe')) return ok({ has_audio: true, duration: 8, width: 64, height: 48 });
     return ok('{}');

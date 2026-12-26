@@ -1251,7 +1251,9 @@ export function kindOf(file, name = file.name) {
  */
 export async function upload(file, subfolder = "") {
   const form = new FormData();
-  form.append("image", file);
+  // By its bare name: a file out of a picked folder is otherwise sent under its
+  // path in that folder, and core answers 500 for a folder it has not made.
+  form.append("image", file, file.name);
   if (subfolder) form.append("subfolder", subfolder);
   const response = await api.fetchApi("/upload/image", { method: "POST", body: form });
   if (!response.ok) throw new Error(t("upload failed ({status})", { status: response.status }));
