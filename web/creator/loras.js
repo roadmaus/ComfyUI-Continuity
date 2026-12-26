@@ -281,7 +281,7 @@ const modeChoices = (family) => [
 
 /** What a pin's tooltip calls the family — video or image, the manifest's
  *  own label. */
-const familyLabel = (id) => t(familyOf(id).label);
+export const familyLabel = (id) => t(familyOf(id).label);
 
 let prefsLanding = null;
 
@@ -389,7 +389,7 @@ function pinLora(entry, family) {
 }
 
 /** Take the pin off; the chip stays in the stack as an ordinary one. */
-function unpinLora(name, family) {
+export function unpinLora(name, family) {
   const prefs = loraPrefsNow();
   if (!prefs) return;
   const wears = { ...prefs.wears };

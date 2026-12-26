@@ -6,6 +6,11 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**A pinned LoRA no longer keeps the node in the timeline view.** Opening the timeline put the family's pinned LoRAs on the whole
+piece, and a LoRA on the whole piece has no place on the shot's face, so the **Timeline** pill went dead and there was no way back.
+A piece of one shot now keeps its pins on the shot, and workflows that were stuck open on the shot again. A pinned LoRA also has a
+pin beside it under **Look** in the timeline, which unpins it there.
+
 **Training sets can have masks.** A mask says which part of a picture training looks at. Double-click a picture on the Dataset
 bench, or press **Mask** in its panel, and click the thing that counts, paint it with the brush, or press **Main subject**. Every
 stroke can be undone, and a mask follows its picture through any crop. **Import a folder** now reads the masks in it, as Fizgig

@@ -8,7 +8,7 @@
 // with the node's, because there is only one editor.
 
 import { api } from "../../../scripts/api.js";
-import { viewUrl, primeSettings, stillUrl } from "./api.js";
+import { viewUrl, primeSettings, stillUrl, loadLoraPrefs, loraPrefsNow } from "./api.js";
 import { openRestyle } from "./restyle.js";
 import { castFamilies } from "./refmod.js";
 import { clearButton } from "./clear.js";
@@ -16,7 +16,7 @@ import { el, icon, mountOverlay } from "./dom.js";
 import { CreatorEditor } from "./editor.js";
 import { t } from "./i18n.js";
 import { settingsHome } from "./slate.js";
-import { claimPins, openLoras, loraBase, pinsFor } from "./loras.js";
+import { claimPins, isPinned, openLoras, loraBase, pinsFor, settlePins, watchPins } from "./loras.js";
 import { openPicker } from "./picker.js";
 import { openPresetLibrary } from "./presetlib.js";
 import { setupPills } from "./setuppill.js";
@@ -461,6 +461,7 @@ export class TimelineBody {
     // ...and again behind the settings, which carry the other half of the
     // rescue: this machine's remembered picks. See `CreatorEditor`.
     primeSettings(() => this.adoptWeights());
+    watchPins(this, "pinsMoved");
     this.render();
   }
 
@@ -689,10 +690,72 @@ export class TimelineBody {
    *  the shot face wears it in full — the lit turbo pill names the file, the
    *  quality picker sets its steps, the weights popover picks it. Counting it
    *  here made throwing turbo on the Creator face flip the node onto the strip
-   *  and hold it there, which read as a face that could not be left. */
+   *  and hold it there, which read as a face that could not be left.
+   *
+   *  A pinned LoRA is not one either, for the same reason: the strip window
+   *  puts the family's pins on the piece's stack the moment it opens, and the
+   *  shot's rail wears the same pins. Nor is a file the lone shot names itself,
+   *  whose copy is the one that renders (`compile.merge_loras`). */
   heldLoras() {
-    const turboFile = this.timeline.turbo?.lora;
-    return (this.timeline.loras ?? []).filter((entry) => entry.name !== turboFile);
+    return (this.timeline.loras ?? []).filter((entry) =>
+      entry.name !== this.timeline.turbo?.lora && !this.onShotFace(entry.name));
+  }
+
+  /** Whether the shot's rail shows this LoRA of the piece's. Only a node with a
+   *  shot face has one: the Timeline node's pins stay on the piece. */
+  onShotFace(name) {
+    if (!this.face) return false;
+    const { segments } = this.timeline;
+    return isPinned(name, S.pieceFamily(this.timeline))
+      || (segments.length === 1 && (segments[0].loras ?? []).some((entry) => entry.name === name));
+  }
+
+  /**
+   * Keep a lone shot's pins on the shot, where its face draws them.
+   *
+   * The copies the strip window left on the piece come off once it is closed.
+   * Left there, one would turn into a piece LoRA the shot face cannot show as
+   * soon as the pin is taken off, and hold the strip open again. Not while the
+   * window is up: it draws the piece's stack, and settles it on every render.
+   *
+   * The shot is settled here and not only by its editor, because a one-shot
+   * piece can be wearing the strip. A mute made there would otherwise miss the
+   * shot's copy, which is the one that renders.
+   *
+   * @returns {boolean} whether the piece changed
+   */
+  settleShotPins() {
+    if (!this.face) return false;
+    if (!loraPrefsNow()) {
+      loadLoraPrefs().then(() => { if (!this.destroyed) this.render(); }).catch(() => {});
+      return false;
+    }
+    const { segments } = this.timeline;
+    if (segments.length !== 1 || S.isClip(segments[0])) return false;
+    let changed = false;
+    if (!this.reel) {
+      const kept = (this.timeline.loras ?? []).filter((entry) =>
+        entry.name === this.timeline.turbo?.lora || !this.onShotFace(entry.name));
+      changed = kept.length !== (this.timeline.loras ?? []).length;
+      if (changed) this.timeline.loras = kept;
+    }
+    return settlePins(segments[0], S.pieceFamily(this.timeline)) || changed;
+  }
+
+  /** A pin's record changed on another face, the strip window included. With
+   *  that window up this runs even where the node itself is not drawn: what it
+   *  mutes is this piece's, and the shot's copy is the one that renders. */
+  pinsMoved() {
+    if (!this.destroyed && (this.reel || this.root.isConnected)) this.render();
+  }
+
+  /** The strip or the bench closed: the face is drawn again, without the pins
+   *  the window put on the piece. */
+  windowClosed(held) {
+    if (this.reel !== held) return;
+    this.reel = null;
+    this.stage.onChange = null;
+    if (!this.destroyed) this.render();
   }
 
   /** The editor this body is currently wearing, if it is wearing one. Named to
@@ -977,7 +1040,7 @@ export class TimelineBody {
       run: () => this.currentRun(),
       openBlockout: (shot = null) => this.openBlockout({ ...bench, shot }),
       opened: (reel) => { held = reel; this.reel = reel; this.stage.onChange = () => reel.staged(); },
-    }).then(() => { if (this.reel === held) { this.reel = null; this.stage.onChange = null; } });
+    }).then(() => this.windowClosed(held));
   }
 
   /** The blockout bench, over the node: the same piece as the strip, staged
@@ -997,7 +1060,7 @@ export class TimelineBody {
       run: () => this.currentRun(),
       openTimeline: () => this.open({ bench: { targets, back } }),
       opened: (bench) => { held = bench; this.reel = bench; this.stage.onChange = () => bench.staged(); },
-    }).then(() => { if (this.reel === held) { this.reel = null; this.stage.onChange = null; } });
+    }).then(() => this.windowClosed(held));
   }
 
   /** What the strip and the bench are lent to queue this node with. */
@@ -1051,6 +1114,7 @@ export class TimelineBody {
   }
 
   render() {
+    if (this.settleShotPins()) this.write(S.serializeTimeline(this.timeline));
     // One shot wears its own editor; anything more wears the strip's summary.
     // Which of them, on every render, off `loneShot` — there is no mode stored
     // anywhere and nothing to get out of step with the piece.

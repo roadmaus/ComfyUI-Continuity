@@ -11,7 +11,7 @@ import { castFamilies, keepAsMod } from "./refmod.js";
 import { dragsFiles, el, icon } from "./dom.js";
 import { CreatorEditor, pickTakes, takesHelp } from "./editor.js";
 import { t } from "./i18n.js";
-import { watchPins, openLoras, loraBase, settlePins } from "./loras.js";
+import { watchPins, openLoras, loraBase, settlePins, isPinned, unpinLora, familyLabel } from "./loras.js";
 import { openPicker } from "./picker.js";
 import { openPresetLibrary, styleCastMember } from "./presetlib.js";
 import * as P from "./presets.js";
@@ -2882,13 +2882,22 @@ export class Reel {
       ...this.canvasRows(),
     ];
     const loras = this.timeline.loras ?? [];
+    const family = S.pieceFamily(this.timeline);
     rows.push(this.irow(t("Look"), el("div", { class: "mmc-reel-loras" }, [
-      ...loras.map((entry) => el("button", {
+      ...loras.flatMap((entry) => [el("button", {
         class: `mmc-reel-lora${S.loraOff?.(entry) || entry.enabled === false ? " off" : ""}`,
         title: t("Click to switch it off or on for every shot"),
         onclick: () => { S.toggleLora(this.timeline, entry.name); this.commit(); },
       }, [el("span", { text: loraBase(entry) }),
-          el("small", { text: entry.enabled === false ? t("off") : String(entry.strength ?? 1) })])),
+          el("small", { text: entry.enabled === false ? t("off") : String(entry.strength ?? 1) })]),
+      // A pin goes back on this stack at every render, so removing the file
+      // here does nothing until the pin itself is off.
+      ...(isPinned(entry.name, family) ? [el("button", {
+        class: "mmc-reel-unpin",
+        title: t("Pinned to {family}. Click to unpin — it stays in this stack as an ordinary LoRA.",
+                 { family: familyLabel(family) }),
+        onclick: () => { unpinLora(entry.name, family); this.commit(); },
+      }, [icon("pin", 13)])] : [])]),
       el("button", { class: "mmc-reel-link", text: loras.length ? t("Edit") : t("Add a LoRA"), onclick: () => this.openLoras() }),
     ])));
     const io = this.io();

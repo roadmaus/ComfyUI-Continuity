@@ -1352,6 +1352,77 @@ try {
   out.errors.push(`loras: ${error.message}`);
 }
 
+// A pin does not hold a lone shot on the strip.
+//
+// The strip window settles the family's pins onto the piece's stack, and a
+// piece LoRA is what makes the node wear the strip. So opening the timeline
+// once on a shot with a pinned LoRA left no way back to the shot.
+try {
+  const { loadLoraPrefs, saveLoraPrefs } = await import("./web/creator/api.js");
+  const all = (root, cls) => {
+    const hits = [];
+    const walk = (n) => {
+      if (String(n.className ?? "").split(" ").includes(cls)) hits.push(n);
+      (n.children ?? []).forEach(walk);
+    };
+    walk(root);
+    return hits;
+  };
+  const click = (node) => node?.listeners?.click?.[0]?.();
+  const settled = async () => { for (let i = 0; i < 6; i += 1) await new Promise((done) => setTimeout(done, 0)); };
+  const prefs = await loadLoraPrefs();
+  const PIN = "styles/pinned.safetensors";
+  const pin = { name: PIN, strength: 0.8 };
+  saveLoraPrefs({ ...prefs, wears: { h3: [pin] } });
+  const blob = (over = {}) => JSON.stringify({
+    version: 2, prompt: "", assets: [], loras: [],
+    segments: [{ prompt: "a lighthouse", assets: [], loras: [], duration_s: 5 }], ...over });
+  const names = (list) => (list ?? []).map((entry) => entry.name);
+  const face = (node) => ({ wears: node.mmcBody.editor ? "shot" : "strip",
+                            piece: names(node.mmcBody.timeline.loras),
+                            shot: names(node.mmcBody.timeline.segments[0]?.loras) });
+
+  // Saved while stuck: the pin is on the piece in the blob.
+  const stuck = fakeNode("MiniMaxH3Creator", "creator_data", blob({ loras: [pin] }));
+  await ext.nodeCreated(stuck);
+  await settled();
+  out.pinnedShot = { stuck: face(stuck) };
+
+  const node = fakeNode("MiniMaxH3Creator", "creator_data", blob());
+  await ext.nodeCreated(node);
+  await settled();
+  const body = node.mmcBody;
+  body.open();
+  await settled();
+  const reel = body.reel;
+  out.pinnedShot.open = { reel: Boolean(reel), onPiece: names(body.timeline.loras), toggle: Boolean(body.pieceView()) };
+  // Muted in the window: the shot's copy is the one that renders.
+  const sheet = document.body.children.at(-1);
+  click(all(sheet, "mmc-reel-lora")[0]);
+  await settled();
+  out.pinnedShot.muted = body.timeline.segments[0].loras.map((entry) => entry.enabled);
+  click(all(sheet, "mmc-reel-lora")[0]);
+  await settled();
+  // Unpinned in the window.
+  click(all(sheet, "mmc-reel-unpin")[0]);
+  await settled();
+  out.pinnedShot.unpinned = { record: names((await loadLoraPrefs()).wears.h3),
+                              buttons: all(sheet, "mmc-reel-unpin").length };
+  body.windowClosed(reel);
+  await settled();
+  out.pinnedShot.closed = face(node);
+  out.pinnedShot.written = names(JSON.parse(body.read()).loras);
+
+  // A LoRA put on the piece by hand still holds the strip.
+  const held = fakeNode("MiniMaxH3Creator", "creator_data", blob({ loras: [{ name: "own.safetensors", strength: 1 }] }));
+  await ext.nodeCreated(held);
+  await settled();
+  out.pinnedShot.held = face(held).wears;
+  saveLoraPrefs({ ...(await loadLoraPrefs()), wears: {} });
+} catch (error) {
+  out.errors.push(`pinned shot: ${error.message} ${error.stack}`);
+}
+
 // Two controls that write through somebody else's callback, and were dead.
 //
 // The render toggle wrote merge flags, which are statements about the seam in
@@ -4063,6 +4134,20 @@ check("...and so does a control", claim.get("aButton"), False)
 
 # The piece-view toggle: the only way to the piece's own controls while the
 # piece is one shot, and the way back once you are there.
+pins = report.get("pinnedShot", {})
+PINNED = ["styles/pinned.safetensors"]
+check("a one-shot piece saved with a pin on the piece opens on the shot",
+      pins.get("stuck"), {"wears": "shot", "piece": [], "shot": PINNED})
+check("the strip window puts the pin on the piece and leaves the way back",
+      pins.get("open"), {"reel": True, "onPiece": PINNED, "toggle": True})
+check("a pin muted in the window is muted on the shot", pins.get("muted"), [False])
+check("a pin comes off in the window",
+      pins.get("unpinned"), {"record": [], "buttons": 0})
+check("closing the window goes back to the shot, which keeps the LoRA",
+      pins.get("closed"), {"wears": "shot", "piece": [], "shot": PINNED})
+check("...and the piece is written without it", pins.get("written"), [])
+check("a LoRA put on the piece by hand still holds the strip", pins.get("held"), "strip")
+
 view = report.get("pieceView", {})
 check("the shot face offers the toggle", view.get("shotFaceOffers"), True)
 check("pinned, one shot wears the strip", view.get("pinnedWears"), "strip")

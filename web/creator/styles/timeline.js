@@ -1156,6 +1156,12 @@ export const css = `
 }
 .mmc-reel-lora small { font-variant-numeric: tabular-nums; font-size: calc(11px * var(--mmc-type)); opacity: .8; }
 .mmc-reel-lora.off { opacity: .45; }
+.mmc-reel-unpin {
+  display: inline-flex; margin-left: -4px; padding: 5px; border: 0; border-radius: calc(7px * var(--mmc-round));
+  background: none; color: var(--mmc-role-voice); cursor: pointer;
+}
+.mmc-reel-unpin:hover { background: var(--mmc-wash); }
+.mmc-reel-unpin svg { fill: none; stroke: currentColor; stroke-width: 2; }
 .mmc-reel-machine { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--mmc-line); font-size: calc(12.5px * var(--mmc-type)); color: var(--mmc-dim); line-height: 1.5; }
 .mmc-reel-compiled { white-space: pre-wrap; font-size: calc(13px * var(--mmc-type)); line-height: 1.55; color: var(--mmc-text); margin: 0; padding: 4px 2px; }
 
