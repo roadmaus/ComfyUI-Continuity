@@ -636,6 +636,12 @@ export function importCaption(doc, fileId, models, text) {
   return took;
 }
 
+/** Take the captions off these files, every model's, whoever wrote them. A file
+ *  without one is no example for the others either. */
+export function stripCaptions(doc, fileIds) {
+  for (const file of doc.files) if (fileIds.includes(file.id)) Object.assign(file, { captions: {}, approved: false });
+}
+
 export function removeFiles(doc, fileIds) {
   const gone = new Set(fileIds);
   doc.files = doc.files.filter((file) => !gone.has(file.id));

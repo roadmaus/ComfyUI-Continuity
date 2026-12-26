@@ -74,6 +74,7 @@ export class FilePanel {
     for (const editor of this.editors) editor.refresh();
     this.read();
     this.paintFlags();
+    this.paintDoing();
   }
 
   chosen() { return this.bench.doc?.files.filter((file) => this.bench.chosen.has(file.id)) ?? []; }
@@ -95,23 +96,29 @@ export class FilePanel {
   /** Captioning what is selected. */
   paintDoing() {
     const { bench } = this;
-    const files = this.chosen().filter((file) => canCaption(bench, file));
+    const chosen = this.chosen(), files = chosen.filter((file) => canCaption(bench, file));
+    // Also off a file that cannot be captioned now, such as one that is gone.
+    const worded = chosen.filter((file) => bench.worded(file.id)).map((file) => file.id);
     const ids = files.map((file) => file.id);
     const busy = Boolean(bench.run);
     const written = files.some((file) => bench.doc.models.some((model) => captioned(file, model)));
     // Those under "What is heard" wait for a run as these do.
     for (const button of this.root.querySelectorAll("[data-listens]")) button.disabled = busy;
-    this.doing.hidden = !files.length;
-    this.doing.replaceChildren(...(files.length ? [
-      el("button", {
+    this.doing.hidden = !files.length && !worded.length;
+    this.doing.replaceChildren(...[
+      files.length ? el("button", {
         class: "mmc-ds-small", disabled: busy, title: t("Writes the captions for every model again, yours too. It can be undone."),
         onclick: () => bench.begin(() => Run.named(bench, ids)),
-      }, [icon("wand", 13), el("span", { text: written ? t("Write again") : t("Write the captions") })]),
+      }, [icon("wand", 13), el("span", { text: written ? t("Write again") : t("Write the captions") })]) : null,
       written && files.some((file) => file.kind !== "audio") ? el("button", {
         class: "mmc-ds-small", disabled: busy, title: t("Look at the file again first, then write the captions"),
         onclick: () => bench.begin(() => Run.named(bench, ids, { look: true })),
       }, [icon("zoomIn", 13), el("span", { text: t("Look again") })]) : null,
-    ].filter(Boolean) : []));
+      worded.length ? el("button", {
+        class: "mmc-ds-small", disabled: busy, title: t("Takes every model's caption off, yours too. It can be undone."),
+        onclick: () => bench.strip(worded),
+      }, [icon("close", 13), el("span", { text: worded.length === 1 ? t("Remove the caption") : t("Remove the captions of {n} files", { n: worded.length }) })]) : null,
+    ].filter(Boolean));
   }
 
   read() {

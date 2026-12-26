@@ -24,7 +24,7 @@
 import { droppedFiles, el, icon, mark, dragsFiles, mountOverlay } from "./dom.js";
 import { datasetCall, kindOf, upload } from "./api.js";
 import { openPicker } from "./picker.js";
-import { addFiles, blank, byId, CAPTION_FILE, CAPTION_MAX, captioned, History, importCaption, judge, pairs, pairsInSet, removeFiles, typeCaption, unjudged, waiting, whoIn } from "./datasetdoc.js";
+import { addFiles, blank, byId, CAPTION_FILE, CAPTION_MAX, captioned, History, importCaption, judge, pairs, pairsInSet, removeFiles, stripCaptions, typeCaption, unjudged, waiting, whoIn } from "./datasetdoc.js";
 import { about } from "./datasetchecks.js";
 import { canRead, GridView, leftOut, ListView, READS, thumb } from "./datasetlist.js";
 import { BoardView } from "./datasetboard.js";
@@ -82,6 +82,7 @@ class Dataset {
     this.trouble = new Map();  // file id -> what went wrong with it in the last run
     this.run = null;
     this.offer = [];           // files just added, to be captioned if asked
+    this.brought = [];         // those of them that came with a caption
     this.fresh = false;        // whether those are the set's first
     this.notice = null;
     this.side = "file";        // which panel is beside the list: "file", "set" or "export"
@@ -300,6 +301,7 @@ class Dataset {
     this.trouble = new Map();
     this.second = new Map();
     this.offer = [];
+    this.brought = [];
     this.fresh = false;
     this.notice = null;
     this.exporter.forget();
@@ -427,6 +429,8 @@ class Dataset {
 
   turn(forward) {
     if (!(forward ? this.history.redo(this.doc) : this.history.undo(this.doc))) return;
+    // A caption that is back is not to be written over by the offer.
+    this.offer = this.offer.filter((id) => byId(this.doc.files, id) && !this.worded(id));
     this.dirty();
     this.changed();
   }
@@ -501,6 +505,7 @@ class Dataset {
     // Made first: which files it is for may be the offer that is cleared here.
     const run = this.run = make();
     this.offer = [];
+    this.brought = [];
     this.notice = this.error = null;
     this.paintBar();
     this.paintSay();
@@ -595,12 +600,36 @@ class Dataset {
     this.chosen = new Set(ids);
     this.anchor = ids[0];
     // Never one that came with a caption: those asked for by name are written over.
-    this.offer = ids.map((id) => byId(this.doc.files, id))
-      .filter((file) => canCaption(this, file) && !this.takers(file).some((model) => captioned(file, model))).map((file) => file.id);
+    this.brought = ids.filter((id) => this.worded(id));
+    this.offer = ids.filter((id) => canCaption(this, byId(this.doc.files, id)) && !this.worded(id));
     this.notice = null;
     this.dirty();
     this.changed();
     this.list.reveal(ids);
+  }
+
+  /** Whether a file has a caption for any model. */
+  worded(id) {
+    const file = byId(this.doc.files, id);
+    return Boolean(file) && this.doc.models.some((model) => captioned(file, model));
+  }
+
+  /** Take the captions off files, for every model. */
+  strip(ids) {
+    for (const id of ids) this.trouble.delete(id);
+    this.history.rest();
+    this.edit((doc) => stripCaptions(doc, ids));
+  }
+
+  /** The files that were just added, without the captions that came with them:
+   *  they are then offered for captioning like any other new file. */
+  leaveOut() {
+    const ids = this.brought.filter((id) => byId(this.doc.files, id));
+    this.offer = [...this.offer, ...ids.filter((id) => canCaption(this, byId(this.doc.files, id)))];
+    this.brought = [];
+    this.notice = null;
+    this.strip(ids);
+    this.paintSay();
   }
 
   /** Bring in files of this computer, `[{file, path}]` or the promise of them. A
@@ -954,6 +983,7 @@ class Dataset {
   paintSay() {
     const act = (label, onclick) => el("button", { class: "mmc-ds-small", text: label, onclick });
     let row = [];
+    const without = this.doc && this.brought.some((id) => this.worded(id)) ? act(t("Leave the captions out"), () => this.leaveOut()) : null;
     const going = this.run && !this.stuck ? [el("span", { class: "mmc-ds-busy", text: this.run.says }),
       this.run.stopped ? null : act(t("Stop"), () => this.run?.stop())] : [];
     if (this.stuck) {
@@ -971,10 +1001,10 @@ class Dataset {
     else if (!this.run && this.offer.length) {
       row = [el("span", { text: this.notice ?? t("{n} files added.", { n: this.offer.length }) }),
         this.fresh ? act(t("Let Stagehand ask about the set"), () => this.hand.askAbout()) : null,
-        act(t("Caption the new files"), () => this.begin(() => Run.named(this, this.offer))),
-        act(t("Later"), () => { this.offer = []; this.notice = null; this.paintSay(); })];
+        act(t("Caption the new files"), () => this.begin(() => Run.named(this, this.offer))), without,
+        act(t("Later"), () => { this.offer = []; this.brought = []; this.notice = null; this.paintSay(); })];
     } else if (!this.run && this.notice) {
-      row = [el("span", { text: this.notice }), act(t("Dismiss"), () => { this.notice = null; this.paintSay(); })];
+      row = [el("span", { text: this.notice }), without, act(t("Dismiss"), () => { this.brought = []; this.notice = null; this.paintSay(); })];
     }
     this.say.replaceChildren(...[...going, ...row].filter(Boolean));
   }

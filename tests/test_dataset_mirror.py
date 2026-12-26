@@ -42,6 +42,14 @@ out.brought = [texts(plain), texts(own), D.importCaption(brought, plain, brought
 out.pairs = [[...D.pairs(["a/1.png", "b/1.png", "c.d.png"], ["a/1.txt", "c.d.png.txt", "1.txt"])],
   D.pairsInSet(brought, ["p/1.txt", "2 (1).caption"]).map(([id, path]) => [id === plain ? 1 : 2, path]), D.pairsInSet(brought, ["p/1.txt", "q/1.txt"])];
 
+// ---- and are taken off again, as one step
+D.byId(brought.files, plain).approved = true;
+const worded = copy(brought), strips = new D.History();
+strips.step(brought, (doc) => D.stripCaptions(doc, [plain]));
+out.stripped = [texts(plain), D.byId(brought.files, plain).approved, texts(own).length];
+strips.undo(brought);
+out.unstripped = JSON.stringify(brought) === JSON.stringify(worded);
+
 // ---- typing keeps the parts
 const parts = [["who", "{s1} with a bob"], ["does", " strides"], ["wears", " in a grey suit."]];
 const typed = (next, from = parts) => D.retext(from, next);
@@ -238,6 +246,8 @@ check("typing keeps the parts", out["typed"], {
     "all": out["typed"]["all"], "none": [], "first": [["who", "Rain."]],
     "swapped": [["who", "{s2} with a bob"], does, wears],
 })
+check("captions are taken off the files asked for, and nothing else", out["stripped"], [[], False, 1])
+check("and an undo puts them back", out["unstripped"], True)
 check("lines are lengths where the set has several; H3's fields are H3's; nothing is written over", out["brought"], [
     [["h3", "One long. Short. More.", []], ["krea2", "One long.", ["Short."]]],
     [["h3", "integrated_multimodal_description: A.\n\noverall_soundscape: B.", []]], False, False])

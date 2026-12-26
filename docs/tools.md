@@ -571,7 +571,10 @@ ai-toolkit reads. It does not train.
    with **Import a folder**, or by dropping the folder: `a.txt` or `a.caption`
    beside `a.png` becomes its caption, for every model of the set that trains on
    the file. Captions dropped on their own go on the files of their name that
-   have none yet. Imported captions count as yours and are not rewritten.
+   have none yet. Imported captions count as yours and are not rewritten. To
+   have the files without them, press **Leave the captions out** when they are
+   in; to take captions off later, select the files and press **Remove the
+   captions**. Undo brings them back.
 2. **Say who is in them.** After the first files, **Let Stagehand ask about the
    set** has Stagehand look at a few, ask what the set should teach and who is
    who, and sort the files. Or do it yourself: select files, tick a name or press **Somebody new**.

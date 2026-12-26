@@ -139,6 +139,18 @@ require('./dataset-pages.cjs')(async ({ tab, make, drop, shot, row, text, saved,
     assert.match(said, /3 files added, 2 with a caption\..*alone\.txt/);
     assert.doesNotMatch(said, /Not added/);
     await shot(page, 'imported');
+    // Without them, and back; then off the files that are selected.
+    const words = async () => { await settle(page); return (await saved('brought')).files.map((file) => Object.keys(file.captions).length); };
+    await page.locator('.mmc-ds-say button', { hasText: 'Leave the captions out' }).click();
+    assert.deepEqual(await words(), [0, 0, 0]);
+    assert.match(await page.locator('.mmc-ds-say').textContent(), /3 files added\..*Caption the new files/);
+    await undo(page);
+    assert.deepEqual(await words(), [3, 3, 0]);
+    assert.match(await page.locator('.mmc-ds-say').textContent(), /1 files added\./);
+    await page.locator('.mmc-ds-panel button', { hasText: 'Remove the captions of 2 files' }).click();
+    assert.deepEqual(await words(), [0, 0, 0]);
+    await undo(page);
+    assert.deepEqual(await words(), [3, 3, 0]);
     turn.asked.length = 0;
     await page.locator('.mmc-ds-say button', { hasText: 'Caption the new files' }).click();
     await page.waitForFunction(() => document.querySelector('.mmc-ds-say').textContent.includes('Captions written: 3.'));

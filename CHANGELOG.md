@@ -4,6 +4,13 @@ Back by request. Every entry opens with a line saying what changed; the
 paragraph under it says how and why, and from 3.0 down that paragraph is kept
 exactly as it was written, wall of text and all.
 
+## Unreleased
+
+**A captioned folder can come into a training set without its captions.** After an import that brought captions, **Leave the
+captions out** takes them off again and offers the files for captioning like any others. Later on, select any files and press
+**Remove the captions** in the panel: it takes every model's caption off them, whoever wrote it. Both can be undone, and the
+caption files on your disk are not touched.
+
 ## 3.3
 
 **The preset library works like the gallery.** All five tabs now share one window: what to narrow by down the left, whole
