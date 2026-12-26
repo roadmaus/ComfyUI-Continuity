@@ -4,7 +4,7 @@ Back by request. Every entry opens with a line saying what changed; the
 paragraph under it says how and why, and from 3.0 down that paragraph is kept
 exactly as it was written, wall of text and all.
 
-## Unreleased
+## 3.3
 
 **The preset library works like the gallery.** All five tabs now share one window: what to narrow by down the left, whole
 pictures in their own shape in the middle, and the one you picked on the right, with everything you can do with it. The left
