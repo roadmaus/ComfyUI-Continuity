@@ -24,7 +24,7 @@
 import { droppedFiles, el, icon, mark, dragsFiles, mountOverlay } from "./dom.js";
 import { datasetCall, kindOf, upload } from "./api.js";
 import { openPicker } from "./picker.js";
-import { addFiles, blank, byId, CAPTION_FILE, CAPTION_MAX, captioned, History, importCaption, judge, pairs, pairsInSet, removeFiles, stripCaptions, typeCaption, unjudged, waiting, whoIn } from "./datasetdoc.js";
+import { addFace, addFiles, blank, byId, CAPTION_FILE, CAPTION_MAX, captioned, History, importCaption, judge, pairs, pairsInSet, removeFiles, stripCaptions, typeCaption, unjudged, waiting, whoIn } from "./datasetdoc.js";
 import { about } from "./datasetchecks.js";
 import { canRead, GridView, leftOut, ListView, READS, thumb } from "./datasetlist.js";
 import { BoardView } from "./datasetboard.js";
@@ -606,6 +606,21 @@ class Dataset {
     this.dirty();
     this.changed();
     this.list.reveal(ids);
+  }
+
+  /** A person's face, cropped out of a picture of the set. The picture stays the
+   *  one selected, so that the next person in it can be cropped too. */
+  addFace(fileId, subjectId, crop) {
+    if (!byId(this.doc?.files ?? [], fileId) || !byId(this.doc.subjects, subjectId)) return;
+    let id;
+    this.history.rest();
+    this.history.step(this.doc, (doc) => { id = addFace(doc, fileId, subjectId, crop); });
+    if (canCaption(this, byId(this.doc.files, id))) this.offer = [...this.offer, id];
+    this.notice = t("A face crop of {name} was added. There are {n} of them now.", { name: byId(this.doc.subjects, subjectId).name,
+      n: this.doc.files.filter((file) => file.face && whoIn(this.doc, file).join() === subjectId).length });
+    this.dirty();
+    this.changed();
+    this.paintSay();
   }
 
   /** Whether a file has a caption for any model. */

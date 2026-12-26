@@ -67,6 +67,8 @@ CLASS_WORDS = ("woman", "man", "girl", "boy", "lady", "guy", "person", "child", 
                "puppy", "kitten", "horse")
 APART_MOST = 4
 APART_PHOTOS = 16
+# What a file is called for Fizgig to take it for a face crop.
+FACE_CROP = "FaceCrop_"
 
 NAME_MAX = 80
 WORD_MAX = 40
@@ -256,6 +258,8 @@ def _file(ident, row, frames):
             "w": _number(row.get("w"), 40, 4000, 340.0),
             "still": _still(row.get("still")), "heard": _heard(row.get("heard")),
             "approved": row.get("approved") is True,
+            # Cropped to one person's face by the bench, for LoRA Isolation.
+            "face": row.get("face") is True,
             "captions": {model: caption for model, caption in kept.items() if caption}}
 
 
@@ -379,6 +383,15 @@ def photos_of(doc, model):
         if who and file["kind"] in kinds:
             out[who[0]].append(file["id"])
     return out
+
+
+def is_face(doc, file):
+    """Whether a picture is a crop of one person's face, made here or by Fizgig's
+    own Image Prep. Those are what its side-by-side pictures are made of first,
+    and as they are; in any other picture it goes for the largest face, which in
+    a picture of two can be the wrong one's."""
+    made = file["face"] or os.path.basename(_PLACE.sub("", file["file"]).replace("\\", "/")).startswith(FACE_CROP)
+    return file["kind"] == "image" and made and len(who_in(doc, file)) == 1
 
 
 def wants_isolation(doc, model):

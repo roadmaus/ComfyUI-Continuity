@@ -183,8 +183,14 @@ def _apart(doc):
     for model in wanted:
         for ident, photos in dataset.photos_of(doc, model).items():
             name = next(one["name"] for one in doc["subjects"] if one["id"] == ident)
+            here = [file for file in doc["files"] if file["id"] in photos]
+            shared = [file["id"] for file in here if len(dataset.who_in(doc, file)) > 1]
+            faces = sum(dataset.is_face(doc, file) for file in here)
             if not photos:
                 yield _row("no_photos", model=model, name=name)
+            elif shared and faces < dataset.APART_PHOTOS:
+                # It fills up from the other photos, the shared ones too.
+                yield _row("shared_faces", files=shared, model=model, name=name, n=faces, want=dataset.APART_PHOTOS)
             elif len(photos) < dataset.APART_PHOTOS:
                 yield _row("few_photos", files=photos, model=model, name=name, n=len(photos), want=dataset.APART_PHOTOS)
         nobody = [file["id"] for file in doc["files"] if file["kind"] in dataset.MODEL_TABLE[model]["takes"] and not dataset.who_in(doc, file)]
@@ -203,5 +209,5 @@ def run(doc, facts, gone=(), changed=()):
 
 CHECKS = ("no_word", "same_word", "gone", "too_short", "short_voice", "no_caption", "no_still", "word_qr", "word_real", "word_shape", "near_words",
           "look_again", "too_long", "unsure", "doubted", "check_words", "whose_voice", "cut", "slow", "blurred", "isolation", "many_people", "no_class", "odd_class",
-          "no_photos", "few_photos", "nobody", "stranger", "not_named", "style_words",
+          "no_photos", "shared_faces", "few_photos", "nobody", "stranger", "not_named", "style_words",
           "other_words", "moving_words", "stale")

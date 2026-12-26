@@ -497,6 +497,15 @@ export function setWho(doc, fileIds, subjectId, on) {
   for (const [frame, files] of groups) settle(doc, files, frame);
 }
 
+/** One person's face out of a picture, as a file of the set of its own: the same
+ *  file on the disk with another crop -> its id. */
+export function addFace(doc, fileId, subjectId, crop) {
+  const { file: path, kind } = byId(doc.files, fileId);
+  const [id] = addFiles(doc, [{ path, kind, crop, face: true }]);
+  setWho(doc, [id], subjectId, true);
+  return id;
+}
+
 /** Put files into a frame there is, by its id, or outside all of them. */
 export function moveFiles(doc, fileIds, frameId) {
   settle(doc, doc.files.filter((file) => fileIds.includes(file.id) && file.frame !== frameId), frameId);
@@ -606,7 +615,7 @@ export function addFiles(doc, rows) {
   const added = rows.map((row) => {
     const file = { id: freshId("f", doc.files), file: row.path, kind: row.kind, trim: row.trim ?? null,
       crop: row.crop ?? null, mute: false, frame, x: 0, y: 0, w: 340, still: null, heard: null,
-      approved: false, captions: {} };
+      approved: false, face: row.face === true, captions: {} };
     doc.files.push(file);
     return file;
   });

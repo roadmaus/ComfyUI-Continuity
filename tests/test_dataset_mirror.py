@@ -173,6 +173,10 @@ out.style = [pair.subjects.map((one) => [one.name, one.class]), D.captionText(pa
 out.states.push(copy(pair), copy(set));
 turned.undo(pair);
 out.unstyled = JSON.stringify(pair) === JSON.stringify(back);
+const face = D.addFace(pair, p2, bob, { x: 0.5, y: 0, w: 0.25, h: 0.25 });
+out.face = [D.byId(pair.files, face).face, D.byId(pair.files, face).file, D.whoIn(pair, D.byId(pair.files, face)).join() === bob, D.whoIn(pair, D.byId(pair.files, p2)).length];
+out.states.push(copy(pair));
+
 
 // ---- what Stagehand changed, until somebody has judged it
 const told = made("Told", "people");
@@ -297,6 +301,7 @@ check("undone and done again without the typing", (out["unrun"], out["rerun"]), 
 check("a shorter caption is typed beside the long one", out["lengths"],
       {"parts": [["who", "one"]], "by": "hand", "shorter": [[], [["who", "short one"]]]})
 check("a style keeps the first subject, and captions name the other", out["style"], [[["Eve", ""]], "zwxem and Bob", True, 1])
+check("a face cropped out is another file of that person alone", out["face"], [True, "b.png", True, 2])
 check("which is one step back", out["unstyled"], True)
 
 check("a first caption replaces nothing", out["first"], False)

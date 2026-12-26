@@ -35,7 +35,7 @@ def refused(label, work, kind=ValueError, says=""):
 
 def file(at, **more):
     return {"id": f"f{at}", "file": f"clips/{at}.mp4", "kind": "video", "trim": {"start": 1.2, "end": 5.66}, "crop": None,
-            "mute": False, "frame": "g1", "x": 30, "y": 70, "w": 340, "still": None, "heard": None, "approved": False,
+            "mute": False, "frame": "g1", "x": 30, "y": 70, "w": 340, "still": None, "heard": None, "approved": False, "face": False,
             "captions": {"h3": {"parts": [["who", "{s1} with a short dark bob"], ["does", f" strides past window {at}."]],
                                 "by": "hand"}}, **more}
 

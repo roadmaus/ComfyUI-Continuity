@@ -219,7 +219,7 @@ CASES = {
         "many_people": {"subjects": [{"id": f"s{n}", "name": str(n), "word": "zwxem", "class": "man"} for n in range(5)]},
         "no_class": {"subjects": [{"id": "s1", "name": "A", "word": "zwxem"}, {"id": "s2", "name": "B", "word": "gwelt", "class": "man"}]},
         "odd_class": {"subjects": [{"id": "s1", "name": "A", "word": "zwxem", "class": "robot"}, {"id": "s2", "name": "B", "word": "gwelt", "class": "man"}]},
-        "no_photos": {}, "few_photos": {}, "nobody": {"files": [file("f1", frame=None)]}}.items()},
+        "no_photos": {}, "few_photos": {}, "shared_faces": {"frames": [{"id": "g1", "name": "Both", "subjects": ["s1", "s2"]}]}, "nobody": {"files": [file("f1", frame=None)]}}.items()},
     "stranger": (document(files=[written("{s1} and gwelt")]), {}),
     "not_named": (document(files=[written("A woman waves")]), {}),
     "style_words": (document(teaches="style", files=[written("{s1}, a watercolour of a boat")]), {}),
@@ -234,6 +234,11 @@ for name, (held, given) in CASES.items():
 APART = {"many_people", "no_class", "odd_class", "no_photos", "few_photos", "nobody", "isolation"}
 check("one person, or no Isolation, is told nothing about it", [APART & {name for name, _ in found(document(models=["krea2"], **more))} for more in (
     {"subjects": [{"id": "s1", "name": "A", "word": "zwxem", "class": "robot"}]}, {"trainer": "ai-toolkit"}, {"isolation": {"krea2": False}})], [set()] * 3)
+crops = [file(f"c{n}", kind="image", face=True) for n in range(16)]
+both = [{"id": "g1", "name": "Mara", "subjects": ["s1"]}, {"id": "g2", "name": "Both", "subjects": ["s1", "s2"]}]
+for count, wanted in ((15, True), (16, False)):
+    check(f"with {count} face crops, shared pictures are {'' if wanted else 'not '}a danger", "shared_faces" in {name for name, _ in found(
+        document(models=["krea2"], frames=both, files=[*crops[:count], file("f1", kind="image", frame="g2")]))}, wanted)
 seen_to = document(files=[written("{s1} waves", approved=True)])
 check("what the person has called good is not in doubt", "unsure" in {row for row, _ in found(seen_to, CASES["unsure"][1]["facts"])}, False)
 good_one = copy.deepcopy(CASES["doubted"][0])

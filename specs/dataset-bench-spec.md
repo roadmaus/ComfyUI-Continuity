@@ -100,7 +100,8 @@ is refused.
 - Isolation needs two people or more, and is greyed out for one. Every folder needs one trigger, so files
   with nobody named have no place in it.
 - Each person gets 16 side-by-side pictures from their own photos, `FaceCrop_` files first, then photos
-  with a face. Fewer photos are used more than once.
+  with a face. Fewer photos are used more than once. In a photo it centres on the largest face, which in one of
+  two people can be the other one's. The bench crops faces out (a file with `face`), and exports them as `FaceCrop_…`.
 - A picture with two of the people goes in either one's folder, with both triggers. A trigger
   never appears in a caption when that person is not in the picture. **Fizgig joins only the trigger of the
   person the folder is of** (`launch.dataset_toml`, `_fuse`), so the other one would train as a bare trigger.
@@ -666,7 +667,7 @@ Warnings:
 - words that were not sure and not confirmed
 - Isolation on for H3 with clips or voices in the set: they will not train
 - Isolation on with two people or more: more than four of them, no class or one Fizgig does not know, a person with
-  no photos of their own or fewer than 16, files with nobody named
+  no photos of their own or fewer than 16, shared photos without 16 face crops, files with nobody named
 - a clip or voice on Krea 2 or MOSS: what stands for it (a still) or that it is left out (a voice)
 - the same place, clothes or background in nearly every file: it will be learned too. Say what to add.
 

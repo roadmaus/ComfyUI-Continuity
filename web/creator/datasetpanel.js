@@ -9,6 +9,7 @@
 import { el, icon, placeNear, dismissable } from "./dom.js";
 import { datasetCall, viewUrl } from "./api.js";
 import { openLoupe } from "./loupe.js";
+import { openPicture } from "./picture.js";
 import { formatTime, openTrim, trimLabel } from "./trim.js";
 import { addSubject, byId, captioned, changeSubject, frameFor, freeWord, partsOf, setWho, shorterFor, trainedText, whoIn } from "./datasetdoc.js";
 import { doubts, says } from "./datasetchecks.js";
@@ -310,7 +311,27 @@ export class FilePanel {
       el("button", {
         class: "mmc-ds-small", onclick: (event) => this.subjectForm(event.currentTarget, null, ids),
       }, [icon("plus", 12), el("span", { text: t("Somebody new") })]),
+      ...(files.length === 1 ? this.faces(files[0]) : []),
     ]);
+  }
+
+  /** A button for each person in a picture, to crop their face out of it. */
+  faces(file) {
+    const { bench } = this;
+    if (file.kind !== "image" || file.face || bench.gone.has(file.id)) return [];
+    return whoIn(bench.doc, file).map((id) => byId(bench.doc.subjects, id)).filter(Boolean).map((subject) => el("button", {
+      class: "mmc-ds-small", title: t("Adds the face alone as another picture of {name}. This one stays as it is.", { name: subject.name }),
+      onclick: () => this.cropFace(file, subject),
+    }, [icon("crop", 13), el("span", { text: t("Crop the face of {name}", { name: subject.name }) })]));
+  }
+
+  async cropFace(file, subject) {
+    const { bench } = this;
+    const { doc } = bench;
+    const answer = await openPicture({ path: file.file, kind: file.kind, crop: file.crop });
+    // The whole picture again is no face, and another set may be open by now.
+    if (!answer?.crop || bench.doc?.id !== doc.id || JSON.stringify(answer.crop) === JSON.stringify(file.crop)) return;
+    bench.addFace(file.id, subject.id, answer.crop);
   }
 
   subjectForm(anchor, subject, ids = []) { subjectForm(this.bench, anchor, subject, ids); }

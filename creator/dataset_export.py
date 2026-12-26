@@ -167,6 +167,8 @@ def plan(doc, facts, model, look, only=None):
         folder = folders.get(who[0], OTHERS) if folders and who else OTHERS if doc["teaches"] == "people" else doc["id"]
         still = file["kind"] == "video" and not dataset_write.takes_sound(model)
         stem = _stem(file, doc["trainer"]) + ("_still" if still else "")
+        if doc["trainer"] == "fizgig" and dataset.is_face(doc, file) and not stem.startswith(dataset.FACE_CROP):
+            stem = dataset.FACE_CROP + stem
         end = MUTE if file["kind"] == "video" and not still and file["mute"] and doc["trainer"] == "fizgig" else ""
         name, n = stem + end, 2
         while (folder, name.lower()) in taken:
@@ -364,6 +366,10 @@ def readme(doc, model, rows):
     names = _folders(doc)
     known = [one for one in doc["subjects"] if doc["teaches"] != "everything" and (not people or names[one["id"]] in used)]
     apart = dataset.isolated(doc, model)
+    # Those who are only in pictures filed under somebody else.
+    here = {row["file"] for row in rows}
+    seen = {ident for file in doc["files"] if file["id"] in here for ident in dataset.who_in(doc, file)}
+    guests = [one for one in doc["subjects"] if people and one["id"] in seen and one not in known]
     out = [doc["name"], "", f"For {'Fizgig' if fizgig else 'ai-toolkit'}, to train {'a LoRA' if lora else 'the whole model'}.", ""]
     steps = [f"Train on {BASE[model]}."]
     if not fizgig:
@@ -385,6 +391,12 @@ def readme(doc, model, rows):
                 steps.append("Some of them are the same kind of person, which takes about 1.6 times the epochs.")
         elif len(known) > 1 and lora:
             steps.append("Leave LoRA Isolation off and choose More than one subject.")
+        for one in guests:
+            steps.append(f"{one['name']} ({one['word']}) has no folder, because every picture of them is filed under somebody else. "
+                         + ("LoRA Isolation does not cover them." if apart
+                            else "LoRA Isolation needs a folder for each person, so it cannot be turned on for them." if dataset.wants_isolation(doc, model)
+                            else "They train from those pictures alone.")
+                         + " Give them pictures of their own and export again to change that.")
         if OTHERS in used:
             steps.append(f"{OTHERS}/ holds the files nobody is named in." + (" Leave it out: LoRA Isolation needs a trigger word for every folder."
                                                                             if apart else ""))
@@ -395,10 +407,10 @@ def readme(doc, model, rows):
     if fizgig and known and model == "moss":
         # H3 reads captions with the tokenizer Krea 2 does.
         steps.append("Run Check a trigger word on the Subjects card. The words were only checked for Krea 2 and MiniMax H3.")
-    if known:
+    if known or guests:
         # Fizgig trains `word, a class` as one word under LoRA Isolation, and
         # only there (spec, §3).
-        words = [dataset.joined(one) if one in apart else one["word"] for one in known]
+        words = [dataset.joined(one) if one in apart else one["word"] for one in [*known, *guests]]
         steps.append("Prompt what comes out of it with: " + ", ".join(words) + ".")
     return "\n".join([*out, *(f"{at}. {step}" for at, step in enumerate(steps, 1))]) + "\n"
 

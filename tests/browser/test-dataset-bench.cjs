@@ -53,6 +53,24 @@ require('./dataset-pages.cjs')(async ({ tab, make, start, drop, shot, row, text,
     assert.equal(file.captions.h3.by, 'hand');
     await shot(page, 'list');
   });
+  await check('a face is cropped out as a picture of that person, and one undo takes it back', async () => {
+    const button = page.locator('.mmc-ds-panel button', { hasText: 'Crop the face of Mara' });
+    await button.click();
+    await page.waitForSelector('.mmc-crop-window');
+    await page.locator('.mmc-crop .mmc-seg-opt', { hasText: '1:1' }).click();
+    await shot(page, 'face');
+    await page.locator('.mmc-crop .mmc-add', { hasText: 'Use' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.mmc-ds-row').length === 5);
+    assert.match(await page.locator('.mmc-ds-say').textContent(), /A face crop of Mara was added\. There are 1/);
+    assert.equal(await button.count(), 1);
+    await settle(page);
+    const { files } = await saved('mara-and-teo');
+    const crop = files.at(-1);
+    assert.deepEqual([crop.face, crop.file, crop.frame], [true, files[0].file, files[0].frame]);
+    assert.ok(crop.crop.w < 1 || crop.crop.h < 1);
+    await undo(page);
+    assert.equal(await page.locator('.mmc-ds-row').count(), 4);
+  });
   await check('typing in the middle keeps the caret where it is', async () => {
     await text(page, 0).click();
     await page.keyboard.press('End');

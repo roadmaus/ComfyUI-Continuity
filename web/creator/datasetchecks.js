@@ -32,7 +32,8 @@ const SAYS = {
   many_people: (w) => t("LoRA Isolation takes {most} people at most, and there are {n}.", w),
   no_class: (w) => t("It is not said what {name} is. LoRA Isolation needs one word, such as woman or man.", w),
   odd_class: (w) => t("Fizgig does not recognise “{kind}” in captions, so {name} has to be corrected on its Subjects card.", w),
-  no_photos: (w) => t("{name} has no photos of their own, so LoRA Isolation cannot learn them.", w),
+  no_photos: (w) => t("{name} has no photos of their own, so LoRA Isolation cannot learn them. Crop their face out of the pictures they share.", w),
+  shared_faces: (w) => t("{name} shares some pictures, and Fizgig may take the wrong face from them for its side-by-side pictures. Crop the face of {name} until there are {want}. There are {n}.", w),
   few_photos: (w) => t("{name} has {n} photos. LoRA Isolation uses {want} for its side-by-side pictures and repeats them when there are fewer.", w),
   nobody: () => t("Nobody is named in it, so LoRA Isolation has no folder for it."),
   stranger: () => t("The caption names somebody who is not in the file."),
@@ -44,7 +45,7 @@ const SAYS = {
 };
 
 /** About the set, not about any one of its files. */
-const OF_THE_SET = new Set(["no_caption", "isolation", "few_photos"]);
+const OF_THE_SET = new Set(["no_caption", "isolation", "few_photos", "shared_faces"]);
 
 /** The sentence for a row of the server's. */
 export const says = (row) => SAYS[row.check]?.(row.with ?? {}) ?? row.check;

@@ -604,7 +604,10 @@ wrote by hand is never rewritten unless you ask for that file.
 **Several people in one LoRA.** Fizgig's LoRA Isolation keeps two to four people
 apart, and the bench offers it once a set has two. Give each of them photos of
 their own, 16 or more with the face in view, and say what they are in one plain
-word such as woman, man or dog. In a picture of two of them, the second is
+word such as woman, man or dog. Where somebody shares pictures, select one and
+press **Crop the face of** their name: it adds the face alone as another picture
+of them. With 16 of those for each person, Fizgig never has to pick a face out
+of a picture of two, where it can take the wrong one. In a picture of two of them, the second is
 written as one word, `gweltman`, because Fizgig joins only the person whose
 folder it is. Prompt the finished LoRA with the words in `READ ME.txt`: joined
 with Isolation, plain without. Leave files with nobody named out of it. On H3

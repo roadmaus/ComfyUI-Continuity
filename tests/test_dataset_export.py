@@ -204,6 +204,13 @@ check("the steps turn it on, and prompt with the joined words", ["Turn on LoRA I
 check("one person is prompted with the plain word", ["with: zwxem." in steps_of(document(several[:1])), "Isolation" in steps_of(document(several[:1]))], [True, False])
 kinds = document(several, subjects=[{"id": "s1", "name": "Mara", "word": "zwxem", "class": "young woman"}, {"id": "s2", "name": "Bot", "word": "gwelt", "class": "robot"}])
 check("Fizgig joins the last word of what they are, and is told what it cannot read", ["with: zwxemwoman, gweltrobot." in steps_of(kinds), "type what they are: gwelt is robot." in steps_of(kinds)], [True, True])
+shared = document([photo("f1", "g1", "{s1} waves."), photo("f2", "g2", "{s1} and {s2} talk.")])
+check("somebody without a folder is not left out of the steps", ["Teo (gwelt) has no folder" in steps_of(shared), "cannot be turned on" in steps_of(shared),
+      "with: zwxem, gwelt." in steps_of(shared)], [True] * 3)
+faced = document([{**photo("f1", "g1", "{s1}."), "face": True}, {**photo("f2", "g1", "{s1}."), "face": True}, {**photo("f3", "g2", "{s1}, {s2}."), "face": True}, photo("f4", "g1", "{s1}.")])
+names = lambda doc: [row["name"] for row in export.plan(doc, {}, "krea2", look)]
+check("a face crop goes by the name Fizgig looks for, one of two people does not", names(faced), ["FaceCrop_a", "FaceCrop_a-2", "a", "a-2"])
+check("and no crop does for ai-toolkit", names({**faced, "trainer": "ai-toolkit"}), ["a", "a-2", "a-3", "a-4"])
 check("two of a kind take longer", "1.6 times" in steps_of(document(several, subjects=[{"id": one, "name": one, "word": word, "class": "man"} for one, word in (("s1", "zwxem"), ("s2", "gwelt"))])), True)
 check("on H3 the version is said", "9.7.6" in steps_of(document(several, isolation={"h3": True}), "h3"), True)
 check("the sources are as they were", {name: os.path.getmtime(resolve(name)) for name in os.listdir(source)}, untouched)

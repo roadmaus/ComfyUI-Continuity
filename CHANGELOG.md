@@ -10,8 +10,10 @@ exactly as it was written, wall of text and all.
 word to "woman" or "man" only for the person whose folder it is, so the other one trained under a bare word. The export now writes
 that one joined (`zwxem, a woman and gweltman`), and **What training reads** shows it. The bench also says when there are more than
 four people, when Fizgig will not recognise what somebody is, when somebody has few photos or none of their own, and which files
-have nobody named. `READ ME.txt` gave the joined word to prompt with even where Isolation was off, which draws a stranger; it now
-gives the plain one there, and says what else to set. Export a set again to get this.
+have nobody named. **Crop the face of** somebody, in the panel of a picture, adds their face alone as another picture of them, for
+people who are mostly in pictures together: Fizgig takes those first, and does not have to guess whose face is meant. `READ ME.txt` gave the joined word to prompt with even where Isolation was off, which draws a stranger; it now
+gives the plain one there, says what else to set, and names those who have no
+folder of their own. Export a set again to get this.
 
 **A captioned folder can come into a training set without its captions.** After an import that brought captions, **Leave the
 captions out** takes them off again and offers the files for captioning like any others. Later on, select any files and press
