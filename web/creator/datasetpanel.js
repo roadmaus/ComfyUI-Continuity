@@ -13,7 +13,7 @@ import { openPicture } from "./picture.js";
 import { formatTime, openTrim, trimLabel } from "./trim.js";
 import { addSubject, byId, captioned, changeSubject, frameFor, freeWord, partsOf, setWho, shorterFor, trainedText, whoIn } from "./datasetdoc.js";
 import { doubts, says } from "./datasetchecks.js";
-import { captionEditor, leftOut, momentFor, nameOf, thumb } from "./datasetlist.js";
+import { captionEditor, leftOut, momentFor, nameOf, shade, thumb } from "./datasetlist.js";
 import { comesTo } from "./datasetexport.js";
 import { heardPart } from "./datasetheard.js";
 import { canCaption, Run } from "./datasetrun.js";
@@ -155,7 +155,7 @@ export class FilePanel {
         : el("button", {
             class: "mmc-ds-big", title: t("Look at it closely"), disabled: gone,
             onclick: () => openLoupe({ source: { path: file.file, kind: file.kind } }),
-          }, [thumb(file, gone, momentFor(file, bench.model()))]),
+          }, [thumb(file, gone, momentFor(file, bench.model())), ...shade(bench, file, gone)]),
       el("div", { class: "mmc-ds-fileline" }, [
         el("span", { class: "mmc-ds-file", text: nameOf(file), title: file.file }),
         file.kind === "image" ? null : el("button", {
@@ -163,6 +163,15 @@ export class FilePanel {
           onclick: () => this.trim(file),
         }, [icon("scissors", 13), el("span", { text: trimLabel(file) })]),
       ]),
+      file.kind === "audio" || gone ? null : el("div", { class: "mmc-ds-doing" }, [
+        file.kind === "image" ? el("button", {
+          class: "mmc-ds-small", title: t("Say which part of the picture training looks at"), onclick: () => bench.openMask(file.id),
+        }, [icon("mask", 13), el("span", { text: file.mask ? t("Edit the mask") : t("Mask") })]) : null,
+        el("button", {
+          class: "mmc-ds-small", title: file.kind === "image" ? t("Choose the part of the picture to train on") : t("Choose the part of the clip to train on"),
+          onclick: () => this.crop(file),
+        }, [icon("crop", 13), el("span", { text: file.crop ? t("Change the crop") : t("Crop") })]),
+      ].filter(Boolean)),
       gone ? el("p", { class: "mmc-ds-bad", text: t("{file} is no longer in ComfyUI's folders. Its caption is kept.", { file: nameOf(file) }) }) : null,
       this.flags,
       file.kind === "video" && !gone && !bench.model().takes.includes("audio") ? this.still(file) : null,
@@ -205,6 +214,10 @@ export class FilePanel {
       el("p", { class: "mmc-ds-count", text: t("{n} files selected", { n: files.length }) }),
       this.who(files),
       this.doing,
+      files.some((file) => file.mask) ? el("button", {
+        class: "mmc-ds-small", title: t("The whole picture counts again. It can be undone."),
+        onclick: () => this.bench.setMask(files.map((file) => file.id), null),
+      }, [icon("mask", 13), el("span", { text: t("Remove the masks of {n} files", { n: files.filter((file) => file.mask).length }) })]) : null,
       this.remove(files),
     ];
   }
@@ -332,6 +345,18 @@ export class FilePanel {
     // The whole picture again is no face, and another set may be open by now.
     if (!answer?.crop || bench.doc?.id !== doc.id || JSON.stringify(answer.crop) === JSON.stringify(file.crop)) return;
     bench.addFace(file.id, subject.id, answer.crop);
+  }
+
+  /** Another crop for a file, or another file with it. */
+  async crop(file) {
+    const { bench } = this;
+    const { doc } = bench;
+    const answer = await openPicture({ path: file.file, kind: file.kind, crop: file.crop, trim: file.trim, another: true });
+    const held = bench.doc === doc ? byId(doc.files, file.id) : null;
+    if (!answer || !held || (!answer.another && JSON.stringify(answer.crop) === JSON.stringify(held.crop))) return;
+    if (answer.another) { bench.addCrop(file.id, answer.crop); return; }
+    // The whole picture again is no longer a crop of a face.
+    bench.edit(() => { held.crop = answer.crop; if (!answer.crop) held.face = false; });
   }
 
   subjectForm(anchor, subject, ids = []) { subjectForm(this.bench, anchor, subject, ids); }

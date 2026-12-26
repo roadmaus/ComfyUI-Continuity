@@ -35,7 +35,7 @@ def refused(label, work, kind=ValueError, says=""):
 
 def file(at, **more):
     return {"id": f"f{at}", "file": f"clips/{at}.mp4", "kind": "video", "trim": {"start": 1.2, "end": 5.66}, "crop": None,
-            "mute": False, "frame": "g1", "x": 30, "y": 70, "w": 340, "still": None, "heard": None, "approved": False, "face": False,
+            "mute": False, "frame": "g1", "x": 30, "y": 70, "w": 340, "still": None, "heard": None, "approved": False, "face": False, "mask": None,
             "captions": {"h3": {"parts": [["who", "{s1} with a short dark bob"], ["does", f" strides past window {at}."]],
                                 "by": "hand"}}, **more}
 
@@ -262,6 +262,58 @@ else:
     route.dataset_look.look = lambda *args: (_ for _ in ()).throw(pkg.prompting.RefineError("closed"))
     check("which is no failure", later.pop()(), {"stopped": True})
     check("and nothing is left to stop", ask("stop", {"run": "r1"})[1], {"stopped": False})
+
+    # ---- the masks
+    try:
+        import io
+
+        import torch
+        from PIL import Image
+    except ImportError:
+        torch = None
+    if torch:
+        def send(of, image):
+            held = io.BytesIO()
+            image.save(held, "PNG")
+
+            async def body():
+                return held.getvalue()
+            request = types.SimpleNamespace(headers={"X-Continuity-Request": "1", "Host": "x"}, query={"id": "mara-and-teo", "of": of}, read=body, method="POST")
+            answer = asyncio.run(route.keep_mask(request))
+            return answer.status, json.loads(answer.text)
+
+        kept_measure, route._measure = route._measure, lambda file: {"width": 200, "height": 100}
+        status, answer = send("clips/1.png", Image.new("L", (100, 50), 255))
+        check("a mask is kept and answers its name", (status, bool(dataset.MASK.fullmatch(answer["mask"]))), (200, True))
+        check("one of another shape is a 400 with a sentence", (send("clips/1.png", Image.new("L", (50, 50), 255))[0], "another shape" in send("clips/1.png", Image.new("L", (50, 50), 255))[1]["error"]), (400, True))
+        route._measure = kept_measure
+        draw = lambda **query: asyncio.run(route.mask(types.SimpleNamespace(query={"id": "mara-and-teo", **query})))
+        check("and is drawn", (draw(name=answer["mask"]).status, draw(name=answer["mask"], crop='{"w": 0.5}', **{"as": "shade"}).content_type), (200, "image/png"))
+        check("what is no mask is a 404, wherever it points", (draw(name="../set").status, draw(name="0" * 24).status), (404, 404))
+
+        cuts, have = [], {"segment": "", "cutout": "birefnet"}
+        plate = types.ModuleType("mmcpkg.plate")
+        plate.default_models = lambda: have
+        plate.cut_panel = lambda panel, models: (cuts.append(panel), (None, torch.tensor([[[0.0, 1.0], [0.5, 0.0]]])))[1]
+        sys.modules["mmcpkg.plate"] = pkg.plate = plate
+        folders.get_temp_directory = lambda: home
+        now = dataset.load(route.dataset_root(), "mara-and-teo")
+        before, still = json.loads(json.dumps(now)), now["files"][0]
+        still.update(kind="image", crop={"x": 0.0, "y": 0.0, "w": 0.5, "h": 1.0})
+        ask("save", {"set": now})
+        for given, says in (({"points": [{"x": 0.5, "y": 0.5}]}, "SAM 3"), ({}, None)):
+            try:
+                path = route._matte({"id": "mara-and-teo", "file": still["id"], **given})["path"]
+                check("the main subject needs no SAM", says, None)
+            except ValueError as problem:
+                check("a click without SAM says what is missing", bool(says) and says in str(problem), True)
+        made = Image.open(os.path.join(home, *path.removesuffix(" [temp]").split("/")))
+        check("what was found is white, and as opaque as it is there", [made.getpixel(at) for at in ((0, 0), (1, 0), (0, 1))], [(255, 255, 255, 0), (255, 255, 255, 255), (255, 255, 255, 128)])
+        have["segment"] = "sam3"
+        route._matte({"id": "mara-and-teo", "file": still["id"], "points": [{"x": 0.25, "y": 3}]})
+        check("a click is asked of the picture as it is cropped", (cuts[-1]["crop"], cuts[-1]["points"]), (still["crop"], [{"x": 0.25, "y": 1.0, "include": True}]))
+        check("and is a job", (ask("matte", {"id": "mara-and-teo", "file": still["id"]})[1], queued[-1][0]), ({"prompt_id": "prompt-1"}, "dataset_matte"))
+        ask("save", {"set": {**before, "rev": dataset.load(route.dataset_root(), "mara-and-teo")["rev"]}})
 
     # ---- the export
     target = tempfile.mkdtemp(prefix="dataset-out-")

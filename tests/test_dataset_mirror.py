@@ -177,6 +177,21 @@ const face = D.addFace(pair, p2, bob, { x: 0.5, y: 0, w: 0.25, h: 0.25 });
 out.face = [D.byId(pair.files, face).face, D.byId(pair.files, face).file, D.whoIn(pair, D.byId(pair.files, face)).join() === bob, D.whoIn(pair, D.byId(pair.files, p2)).length];
 out.states.push(copy(pair));
 
+// ---- masks: on pictures only, carried by a crop, and found among the files
+const clip = D.addFiles(pair, [{ path: "x/9.mp4", kind: "video", trim: { start: 1, end: 3 } }])[0];
+const unmasked = copy(pair), masking = new D.History(), MASK = "0123456789abcdef01234567";
+masking.step(pair, (doc) => D.setMask(doc, [p2, clip], MASK));
+out.masked = [D.byId(pair.files, p2).mask, D.byId(pair.files, clip).mask];
+const part = D.addCrop(pair, p2, { x: 0, y: 0, w: 0.5, h: 0.5 }), cut = D.addCrop(pair, clip, { x: 0, y: 0, w: 0.5, h: 0.5 });
+out.part2 = [D.byId(pair.files, part).mask, D.whoIn(pair, D.byId(pair.files, part)).length, D.byId(pair.files, part).face, D.byId(pair.files, cut).trim.end];
+out.states.push(copy(pair));
+D.removeFiles(pair, [part, cut]);
+masking.undo(pair);
+out.unmasked = JSON.stringify(pair) === JSON.stringify(unmasked);
+D.removeFiles(pair, [clip]);
+const among = D.masksAmong(["s/a.jpg", "s/a-masklabel.png", "s/b.png", "s/c-MASKLABEL.png", "r/mara/d.png", "r/_masks/mara/d.png", "r/masks/e.png", "s/a.png", "o/a-masklabel.png"]);
+out.among = [[...among.of], among.alone];
+out.maskedSet = D.masksInSet({ files: [{ id: "f1", kind: "image", file: "x/a.jpg [input]" }, { id: "f2", kind: "video", file: "x/b.mp4" }] }, ["o/a-masklabel.png", "b-masklabel.png"]);
 
 // ---- what Stagehand changed, until somebody has judged it
 const told = made("Told", "people");
@@ -307,6 +322,12 @@ check("which is one step back", out["unstyled"], True)
 check("a first caption replaces nothing", out["first"], False)
 check("two changes on, what the person last agreed to is remembered", out["was"], [["who", "one"]])
 check("both wait to be judged", out["unjudged"], 2)
+check("a mask goes on a picture and on no clip", out["masked"], ["0123456789abcdef01234567", None])
+check("another part of a file has its mask, its people and its trim", out["part2"], ["0123456789abcdef01234567", 2, False, 3])
+check("and a mask is undone to the letter", out["unmasked"], True)
+check("masks are told from pictures, as either trainer names them", out["among"], [
+    [["s/a.jpg", "s/a-masklabel.png"], ["s/a.png", "s/a-masklabel.png"], ["r/mara/d.png", "r/_masks/mara/d.png"]], ["s/c-MASKLABEL.png", "o/a-masklabel.png"]])
+check("one alone goes on the picture of its name", out["maskedSet"], [["f1", "o/a-masklabel.png"]])
 check("put back is the person's own; kept is as it was written", out["judged"],
       [{"parts": [["who", "one"]], "by": "hand", "from": "x"}, {"parts": [["who", "c"]], "by": "stagehand", "from": "x"}])
 check("typed over, there is nothing left to judge", out["typedOver"], False)

@@ -6,6 +6,7 @@
 //   - `datasetlist.js`   the list and the grid, and the caption editor
 //   - `datasetboard.js`  the board: the same files as pictures, and the notes
 //   - `datasetpanel.js`  the selected file
+//   - `datasetedit.js`   masking a picture
 //   - `datasetsetup.js`  the set: what it teaches, who is in it, its rules
 //   - `datasetrun.js`    looking and captioning, one request after another
 //   - `datasetexport.js` the folder for the trainer
@@ -22,12 +23,13 @@
 // somebody's captions away.
 
 import { droppedFiles, el, icon, mark, dragsFiles, mountOverlay } from "./dom.js";
-import { datasetCall, kindOf, upload } from "./api.js";
+import { datasetCall, datasetMask, kindOf, upload } from "./api.js";
 import { openPicker } from "./picker.js";
-import { addFace, addFiles, blank, byId, CAPTION_FILE, CAPTION_MAX, captioned, History, importCaption, judge, pairs, pairsInSet, removeFiles, stripCaptions, typeCaption, unjudged, waiting, whoIn } from "./datasetdoc.js";
+import { addCrop, addFace, addFiles, blank, byId, CAPTION_FILE, CAPTION_MAX, captioned, History, importCaption, judge, masksAmong, masksInSet, pairs, pairsInSet, removeFiles, setMask, stripCaptions, typeCaption, unjudged, waiting, whoIn } from "./datasetdoc.js";
 import { about } from "./datasetchecks.js";
 import { canRead, GridView, leftOut, ListView, READS, thumb } from "./datasetlist.js";
 import { BoardView } from "./datasetboard.js";
+import { EditView } from "./datasetedit.js";
 import { FilePanel } from "./datasetpanel.js";
 import { ExportPanel } from "./datasetexport.js";
 import { SetHand } from "./datasethand.js";
@@ -89,6 +91,8 @@ class Dataset {
     this.chosen = new Set();
     this.anchor = null;        // where a shift-click's run starts
     this.filter = "all";
+    this.editing = null;       // the picture that is being masked, in place of the list
+    this.shading = true;       // whether the thumbnails show their masks
     this.history = new History();
     this.unsaved = false;
     this.saving = null;
@@ -125,6 +129,7 @@ class Dataset {
     this.looks = lookLast();
     this.reading = null;       // which part the captions are read for: a key of `READS`
     this.panel = new FilePanel(this);
+    this.desk = new EditView(this);
     this.setup = new SetPanel(this);
     this.exporter = new ExportPanel(this);
     this.hand = new SetHand(this);
@@ -139,9 +144,13 @@ class Dataset {
     }, [el("option", { value: "", text: t("Read for…") }), ...Object.entries(READS).map(([id, [, name]]) => el("option", { value: id, text: name() }))]);
     this.lookers = el("div", { class: "mmc-ds-models mmc-ds-looks", role: "group", "aria-label": t("Look at the set as") },
       Object.entries(LOOKS).map(([id, name]) => el("button", { class: "mmc-ds-model", "data-look": id, text: name(), onclick: () => this.lookAs(id) })));
-    this.top = el("div", { class: "mmc-ds-top" }, [this.pills, this.readFor, this.lookers]);
+    this.shader = el("button", {
+      class: "mmc-ds-filter mmc-ds-shader", title: t("Dim what does not count in every picture that has a mask"),
+      onclick: () => { this.shading = !this.shading; this.render(); },
+    }, [icon("mask", 13), el("span", { text: t("Show masks") })]);
+    this.top = el("div", { class: "mmc-ds-top" }, [this.pills, this.shader, this.readFor, this.lookers]);
     this.main = el("div", { class: "mmc-ds-main" }, [this.top, this.list.root]);
-    this.unmount = mountOverlay(this.overlay, () => this.close());
+    this.unmount = mountOverlay(this.overlay, () => (this.editing ? this.leaveEdit() : this.close()));
     this.keys = (event) => this.key(event);
     this.pasted = (event) => this.paste(event);
     this.leaving = (event) => { if (this.unsaved || this.saving) event.preventDefault(); };
@@ -182,6 +191,12 @@ class Dataset {
       event.preventDefault();
       event.stopPropagation();
       this.turn(redo);
+      return;
+    }
+    if (this.editing) {
+      if (!this.desk.key(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
       return;
     }
     if ((event.key === "Delete" || event.key === "Backspace") && !at.isContentEditable) {
@@ -229,6 +244,7 @@ class Dataset {
   }
 
   async settled() {
+    await this.desk.settled();
     if (!this.doc || (!this.unsaved && !this.saving) || this.warned) return true;
     await this.save();
     if (!this.unsaved) return true;
@@ -241,7 +257,7 @@ class Dataset {
 
   async openSets() {
     this.hand.leave();
-    this.doc = null;
+    this.doc = this.editing = null;
     this.sets = null;
     this.stuck = null;
     this.unsaved = this.warned = false;
@@ -293,6 +309,7 @@ class Dataset {
 
   take(answer) {
     this.hand.leave();
+    this.editing = null;
     const doc = this.doc = answer.set;
     this.facts = answer.facts;
     this.checks = answer.checks;
@@ -386,7 +403,7 @@ class Dataset {
     // Before it is sent, so that what is typed meanwhile counts as unsaved.
     this.unsaved = this.warned = false;
     try {
-      const kept = await datasetCall("save", { body: { set: copy } });
+      const kept = await datasetCall("save", { body: { set: copy, masks_from: from } });
       Object.assign(doc, { id: kept.id, rev: kept.rev, name: copy.name });
       this.hand.renamed(from);
       // What was seen stayed with the set this was copied from.
@@ -427,7 +444,11 @@ class Dataset {
     this.pause = setTimeout(() => this.history.rest(), 1500);
   }
 
-  turn(forward) {
+  async turn(forward) {
+    const { doc } = this;
+    // A stroke that is still on its way is the step to take back.
+    await this.desk.settled();
+    if (this.doc !== doc) return;
     if (!(forward ? this.history.redo(this.doc) : this.history.undo(this.doc))) return;
     // A caption that is back is not to be written over by the offer.
     this.offer = this.offer.filter((id) => byId(this.doc.files, id) && !this.worded(id));
@@ -462,7 +483,7 @@ class Dataset {
   changed() {
     this.owed = false;
     this.chosen = new Set([...this.chosen].filter((id) => byId(this.doc.files, id)));
-    if (!["all", "none", "look", "news"].includes(this.filter) && !byId(this.doc.subjects, this.filter)) this.filter = "all";
+    if (!["all", "none", "look", "news", "bare"].includes(this.filter) && !byId(this.doc.subjects, this.filter)) this.filter = "all";
     this.render();
   }
 
@@ -590,6 +611,7 @@ class Dataset {
   /** Put files in the set; a row's `caption` is the one that came with it. */
   land(rows) {
     let ids = [];
+    this.editing = null;
     this.fresh = !this.doc.files.length;
     this.history.rest();
     this.filter = "all";
@@ -620,6 +642,45 @@ class Dataset {
       n: this.doc.files.filter((file) => file.face && whoIn(this.doc, file).join() === subjectId).length });
     this.dirty();
     this.changed();
+    this.paintSay();
+  }
+
+  /** Another part of a file, as another file. */
+  addCrop(fileId, crop) {
+    let id;
+    this.history.rest();
+    this.edit((doc) => { id = addCrop(doc, fileId, crop); });
+    if (canCaption(this, byId(this.doc.files, id))) this.offer = [...this.offer, id];
+    this.notice = t("Added as another file of the set.");
+    this.paintSay();
+  }
+
+  // ---- masks -------------------------------------------------------------------------
+
+  setMask(ids, mask) { this.edit((doc) => setMask(doc, ids, mask)); }
+
+  /** Open a picture to mask it, in place of the list. */
+  openMask(id) {
+    const file = byId(this.doc?.files ?? [], id);
+    if (file?.kind !== "image" || this.gone.has(id)) return;
+    this.editing = id;
+    this.chosen = new Set([id]);
+    this.anchor = id;
+    this.render();
+  }
+
+  leaveEdit() {
+    const id = this.editing;
+    this.editing = null;
+    this.side = "file";
+    this.barOf = null;
+    this.render();
+    if (id) this.list.reveal([id], "center");
+  }
+
+  /** Say what went wrong, on the one line for it. */
+  complain(text) {
+    this.error = text;
     this.paintSay();
   }
 
@@ -654,7 +715,7 @@ class Dataset {
     if (this.working) return;
     const { doc } = this;
     const kinds = ["image", "video", ...(this.hears() ? ["audio"] : [])];
-    const media = [], captions = new Map(), refused = [], landed = [];
+    const media = [], captions = new Map(), refused = [], landed = [], masked = [];
     this.working = t("Reading the files");
     this.paintSay();
     try {
@@ -677,21 +738,47 @@ class Dataset {
       this.paintSay();
       return;
     }
+    const masks = masksAmong(media.filter((row) => kindOf(row.file) === "image").map(({ path }) => path));
+    const drawn = new Map(media.map((row) => [row.path, row.file]));
+    for (const path of [...masks.of.values(), ...masks.alone]) {
+      const at = media.findIndex((row) => row.path === path);
+      if (at >= 0) media.splice(at, 1);
+    }
+    // A mask that will not do leaves its picture without one, and says why.
+    const maskFor = async (path, of) => {
+      try {
+        return (await datasetMask(doc.id, of, drawn.get(path))).mask;
+      } catch (error) {
+        refused.push(`${path.split("/").pop()} (${error.message})`);
+        return null;
+      }
+    };
     const beside = pairs(media.map(({ path }) => path), [...captions.keys()]);
     for (const [at, { file, path }] of media.entries()) {
       this.working = t("Uploading {n} of {of}", { n: at + 1, of: media.length });
       this.paintSay();
       try {
-        landed.push({ ...await upload(file, SUBFOLDER), caption: captions.get(beside.get(path)) });
+        const held = await upload(file, SUBFOLDER);
+        landed.push({ ...held, caption: captions.get(beside.get(path)), mask: masks.of.has(path) ? await maskFor(masks.of.get(path), held.path) : null });
       } catch (error) {
         refused.push(`${file.name} (${error.message})`);
       }
     }
+    // On the pictures the set had before; those that came now have theirs.
+    const own = masksInSet(doc, masks.alone);
+    for (const [id, path] of own) masked.push([id, await maskFor(path, byId(doc.files, id)?.file ?? "")]);
     this.working = null;
     if (this.doc !== doc) return;
+    const lonely = masks.alone.filter((path) => !own.some(([, one]) => one === path));
     this.error = refused.length ? t("Not added: {list}", { list: refused.join(", ") }) : null;
+    const kept = masked.filter(([, mask]) => mask);
+    if (kept.length) this.edit((held) => { for (const [id, mask] of kept) setMask(held, [id], mask); });
     if (landed.length) this.land(landed);
     if (captions.size) this.sayImported(landed, captions, media.length ? [...beside.values()] : this.captionSet(captions));
+    const more = kept.length + landed.filter(({ mask }) => mask).length;
+    const said = [...(more ? [t("Masks put on pictures: {n}.", { n: more })] : []),
+      ...(lonely.length ? [t("Masks without a picture of their name: {list}", { list: lonely.slice(0, 5).join(", ") + (lonely.length > 5 ? " …" : "") })] : [])];
+    if (said.length) this.notice = [this.notice ?? (landed.length ? t("{n} files added.", { n: landed.length }) : null), ...said].filter(Boolean).join(" ");
     this.paintSay();
   }
 
@@ -729,6 +816,7 @@ class Dataset {
     if (filter === "none") return this.bare ?? [];
     if (filter === "look") return this.odd ?? [];
     if (filter === "news") return this.news ?? [];
+    if (filter === "bare") return doc.files.filter((file) => file.kind === "image" && !file.mask);
     return doc.files.filter((file) => whoIn(doc, file).includes(filter));
   }
 
@@ -805,6 +893,13 @@ class Dataset {
     if (this.filter === "none") this.bare = still(this.bare);
     if (this.filter === "look") this.odd = still(this.odd);
     if (this.filter === "news") this.news = still(this.news);
+    if (this.editing && this.gone.has(this.editing)) this.editing = null;
+    if (this.editing && !byId(this.doc.files, this.editing)) this.editing = null;
+    if (this.editing) {
+      if (this.desk.root.parentNode !== this.room) this.room.replaceChildren(this.desk.root);
+      this.desk.render();
+      return;
+    }
     const aside = { set: this.setup, export: this.exporter }[this.side] ?? this.panel;
     if (!this.doc.files.length && this.side === "file") {
       this.room.replaceChildren(el("div", { class: "mmc-ds-start" }, [
@@ -824,6 +919,8 @@ class Dataset {
     // The list stays mounted from one drawing to the next: taken out and put
     // back it would lose its place.
     if (this.list.root.parentNode !== this.main) this.main.replaceChildren(this.top, this.list.root);
+    this.shader.hidden = this.looks === "board" || !this.doc.files.some((file) => file.mask);
+    this.shader.setAttribute("aria-pressed", String(this.shading));
     this.readFor.hidden = !canRead || this.looks === "board";
     this.readFor.value = this.reading ?? "";
     for (const button of this.lookers.children) button.setAttribute("aria-pressed", String(button.dataset.look === this.looks));
@@ -834,6 +931,7 @@ class Dataset {
   gather(ids, model = null) {
     if (model && model !== this.doc.shown) this.show(model);
     this.filter = "all";
+    this.editing = null;
     this.chosen = new Set(ids.filter((id) => byId(this.doc.files, id)));
     this.anchor = [...this.chosen][0] ?? null;
     this.side = "file";
@@ -844,6 +942,7 @@ class Dataset {
 
   /** The panel beside the list: the selected file, or the set. */
   showSide(side) {
+    this.editing = null;
     this.side = side;
     this.barOf = null;
     this.render();
@@ -864,6 +963,9 @@ class Dataset {
         pill(subject.id, subject.name, doc.files.filter((file) => whoIn(doc, file).includes(subject.id)).length)) : []),
       pill("none", t("No caption yet"), this.uncaptioned().length),
       pill("look", t("To look at"), this.toLookAt().length),
+      // Only once masks are used: a set without any is not missing them.
+      ...(this.filter === "bare" || doc.files.some((file) => file.mask)
+        ? [pill("bare", t("Without a mask"), doc.files.filter((file) => file.kind === "image" && !file.mask).length)] : []),
       ...this.changes(),
       ...this.noted(),
     ];

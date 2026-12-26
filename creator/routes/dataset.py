@@ -24,14 +24,17 @@ import asyncio
 import base64
 import functools
 import io
+import json
 import os
+import secrets
 import time
 
 from aiohttp import web
 
 from server import PromptServer
 
-from .. import dataset, dataset_checks, dataset_export, dataset_look, dataset_write, hear, jobs, media, outputs, refine_local, refine_remote, stagehand, whisper_check
+from .. import crop as framing
+from .. import dataset, dataset_checks, dataset_export, dataset_look, dataset_masks, dataset_write, hear, jobs, media, outputs, refine_local, refine_remote, stagehand, whisper_check
 from ..families import refine
 from ..guard import same_origin
 
@@ -80,7 +83,7 @@ def _state(held):
     root = dataset_root()
     facts, gone = dataset.facts(root, held["id"]), _gone(held)
     changed = _changed(held, facts)
-    return {"facts": facts, "gone": gone, "changed": changed, "checks": dataset_checks.run(held, facts, gone, changed)}
+    return {"facts": facts, "gone": gone, "changed": changed, "checks": dataset_checks.run(held, facts, gone, changed, dataset_masks.wrong(root, held))}
 
 
 async def _answer(work, *args):
@@ -116,6 +119,7 @@ async def one(request):
     """`?id=` -> `{set, facts, gone, changed, checks, models}`."""
     def read(ident):
         held = dataset.load(dataset_root(), ident)
+        dataset_masks.sweep(dataset_root(), held)
         return {"set": held, **_state(held), "models": dataset.models()}
 
     return await _answer(read, request.query.get("id", ""))
@@ -124,12 +128,12 @@ async def one(request):
 @PromptServer.instance.routes.post("/continuity/dataset/save")
 @same_origin
 async def save(request):
-    """`{set}` -> `{id, rev, gone, changed, checks}`. A set without an id is a
-    new one."""
+    """`{set, masks_from?}` -> `{id, rev, gone, changed, checks}`. A set without an
+    id is a new one, and `masks_from` the set it is a copy of."""
     body = await _body(request)
 
     def keep():
-        kept = dataset.save(dataset_root(), body.get("set"))
+        kept = dataset.save(dataset_root(), body.get("set"), body.get("masks_from"))
         state = _state(dataset.load(dataset_root(), kept["id"]))
         del state["facts"]
         return {**kept, **state}
@@ -341,6 +345,85 @@ def _write(body, held_open=None):
 _WORK = {"look": _look, "check": _check, "settle": _settle, "write": _write}
 
 
+# ---- the masks ---------------------------------------------------------------
+
+
+@PromptServer.instance.routes.get("/continuity/dataset/mask")
+async def mask(request):
+    """`?id=&name=&as=paint|shade&crop=` -> a PNG to lay on the picture."""
+    asked = request.query
+
+    def draw():
+        source = dataset_masks.path(dataset_root(), asked.get("id", ""), asked.get("name", ""))
+        crop = framing.parse(json.loads(asked["crop"]), "the mask") if asked.get("crop") else None
+        return dataset_masks.drawn(source, asked.get("as", "paint"), crop)
+
+    try:
+        made = await asyncio.get_running_loop().run_in_executor(None, draw)
+    except (ValueError, OSError) as problem:
+        return web.json_response({"error": str(problem)}, status=404)
+    # The name is the content, so what it answers never changes.
+    return web.Response(body=made, content_type="image/png", headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@PromptServer.instance.routes.post("/continuity/dataset/mask")
+@same_origin
+async def keep_mask(request):
+    """`?id=&of=<filename>` and a picture as the body -> `{mask}`, its name, for
+    the browser to put in the document. None for one that is black all over."""
+    data = await request.read()
+
+    def keep():
+        source = {"file": request.query.get("of", ""), "kind": "image"}
+        try:
+            size = _measure(source)
+        except OSError as problem:
+            raise ValueError("the picture this mask is for could not be read") from problem
+        return {"mask": dataset_masks.keep(dataset_root(), request.query.get("id"), data, (size["width"], size["height"]))}
+
+    return await _answer(keep)
+
+
+def _matte(body):
+    """What a click on a picture is on, or its main subject where nothing was
+    clicked -> `{path}`: a PNG in ComfyUI's temp folder, white and as opaque as
+    the thing is there, of the picture as it is framed. The set does not change:
+    the browser adds it to the mask, or takes it away."""
+    import folder_paths
+    import numpy as np
+    from PIL import Image
+
+    from .. import plate
+
+    _, file = _find(body)
+    if file["kind"] != "image":
+        raise ValueError("only a picture has a mask")
+    points = [{"x": min(1.0, max(0.0, float(one["x"]))), "y": min(1.0, max(0.0, float(one["y"]))), "include": True}
+              for one in body.get("points") or [] if isinstance(one, dict) and "x" in one and "y" in one]
+    have = plate.default_models()
+    if points and not have["segment"]:
+        raise ValueError("Masking by a click needs a SAM 3 checkpoint in models/checkpoints. The brush works without one")
+    if not points and not have["cutout"]:
+        raise ValueError("Finding the main subject needs a BiRefNet model in models/background_removal. The brush works without one")
+    _, alpha = plate.cut_panel({"path": file["file"], "cut": True, "points": points, "crop": file["crop"]}, have)
+    grey = Image.fromarray(alpha[0].clamp(0.0, 1.0).mul(255.0).round().to("cpu").numpy().astype(np.uint8), "L")
+    grey.thumbnail((2048, 2048))
+    made = Image.new("RGBA", grey.size, (255, 255, 255, 0))
+    made.putalpha(grey)
+    folder = os.path.join(folder_paths.get_temp_directory(), "continuity")
+    os.makedirs(folder, exist_ok=True)
+    name = f"matte-{secrets.token_hex(8)}.png"
+    made.save(os.path.join(folder, name), compress_level=4)
+    return {"path": f"continuity/{name} [temp]"}
+
+
+@PromptServer.instance.routes.post("/continuity/dataset/matte")
+@same_origin
+async def matte(request):
+    """`{id, file, points: [{x, y}]}` -> a prompt id, then `{path}`."""
+    return await _listened("dataset_matte", request)
+
+
 # ---- the export --------------------------------------------------------------
 
 
@@ -376,7 +459,7 @@ def _export(body):
         raise ValueError(f"the set cannot be exported yet: {', '.join(stops)}")
     root = os.path.join(folder_paths.get_output_directory(), *outputs.DATASETS.split("/"))
     done = dataset_export.write(held, state["facts"], model, root, _measure, lambda name: media.resolve(name), jobs.progress(),
-                                time.strftime("%Y-%m-%d %H:%M"))
+                                time.strftime("%Y-%m-%d %H:%M"), lambda name: dataset_masks.path(dataset_root(), held["id"], name))
     return {**done, "folder": f"{outputs.DATASETS}/{done['folder']}"}
 
 
@@ -392,6 +475,7 @@ def _job(work):
 jobs.register("dataset_hear", _job(_hear))
 jobs.register("dataset_whisper", _job(_whisper))
 jobs.register("dataset_export", _job(_export))
+jobs.register("dataset_matte", _job(_matte))
 for _kind, _run in _WORK.items():
     jobs.register(f"dataset_{_kind}", _job(_run))
 

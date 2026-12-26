@@ -143,6 +143,7 @@ export const ICONS = {
   scissors: `<circle cx="6" cy="6" r="2.4"/><circle cx="6" cy="18" r="2.4"/><path d="M8 7.4L20 18M8 16.6L20 6"/>`,
   // The framing editor's door: two crop marks, the corner brackets the editor
   // itself draws — so the button and the thing it opens share a shape.
+  mask: `<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/><circle cx="12" cy="9.8" r="2.6"/><path d="M6.8 17.5a5.3 5.3 0 0 1 10.4 0"/>`,
   crop: `<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M2 6h14a2 2 0 0 1 2 2v14"/>`,
   // Lucide's `square-pen`, verbatim: the picture editor's door on a chip —
   // crop, turn, mirror, cut out, all behind one press.

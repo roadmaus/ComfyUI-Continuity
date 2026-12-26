@@ -34,6 +34,7 @@ import math
 import os
 import re
 import secrets
+import shutil
 import threading
 import time
 import unicodedata
@@ -42,6 +43,7 @@ from . import crop as framing
 
 FILE = "set.json"
 FACTS = "facts"
+MASKS = "masks"
 REMOVED = ".removed"
 VERSION = 1
 
@@ -85,6 +87,8 @@ BOARD = 1_000_000.0
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
 _KEY = re.compile(r"[a-z]{1,3}[0-9a-z]{1,12}")
 _TOKEN = re.compile(r"\{(s[0-9a-z]{1,12})\}")
+# A mask goes by what is in it (`dataset_masks.py`).
+MASK = re.compile(r"[0-9a-f]{24}")
 _PLACE = re.compile(r" \[(input|output|temp)\]\Z")
 _LOCK = threading.RLock()
 
@@ -260,6 +264,8 @@ def _file(ident, row, frames):
             "approved": row.get("approved") is True,
             # Cropped to one person's face by the bench, for LoRA Isolation.
             "face": row.get("face") is True,
+            # Which part of the picture training looks at, by the mask's name.
+            "mask": row["mask"] if kind == "image" and isinstance(row.get("mask"), str) and MASK.fullmatch(row["mask"]) else None,
             "captions": {model: caption for model, caption in kept.items() if caption}}
 
 
@@ -487,9 +493,21 @@ def load(root, ident):
     return {"id": ident, "rev": rev, **held}
 
 
-def save(root, given):
+def _take_masks(root, ident, source, held):
+    """Bring the masks a copied document names along from the set it was."""
+    for name in {file["mask"] for file in held["files"] if file["mask"]}:
+        here, there = (os.path.join(_folder(root, one), MASKS) for one in (ident, source))
+        try:
+            os.makedirs(here, exist_ok=True)
+            shutil.copyfile(os.path.join(there, f"{name}.png"), os.path.join(here, f"{name}.png"))
+        except OSError:
+            continue  # the checks say which file has lost its mask
+
+
+def save(root, given, masks_from=None):
     """Keep a document -> `{id, rev}`. One without an id is a new set, and gets
-    one from its name. Raises `Conflict` when the set has moved on."""
+    one from its name; a copy of another set says which with `masks_from`.
+    Raises `Conflict` when the set has moved on."""
     held = clean(given)
     with _LOCK:
         ident = given.get("id")
@@ -504,6 +522,8 @@ def save(root, given):
                 except FileExistsError:
                     ident, n = f"{stem}-{n}", n + 1
             rev = 1
+            if masks_from:
+                _take_masks(root, ident, masks_from, held)
         else:
             now = load(root, ident)["rev"]
             if given.get("rev") != now:

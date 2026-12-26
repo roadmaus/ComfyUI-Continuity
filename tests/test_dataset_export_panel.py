@@ -126,7 +126,7 @@ out.after = [panel.going, panel.failed, shut(press(panel, "Write the folder"))];
 click(press(panel, "Write the folder")); await rest();
 fire("execution_error", { prompt_id: "p1", exception_message: "a.mp4 could not be exported" }); await rest();
 out.failed = words(panel.end).includes("a.mp4 could not be exported");
-out.lines = [clip, { ...clip, as: "picture", copied: true }, { ...clip, as: "still" }, { ...clip, as: "voice" }, { problem: "unreadable", why: "x" }].map(comesTo);
+out.lines = [clip, { ...clip, as: "picture", copied: true }, { ...clip, as: "still" }, { ...clip, as: "voice" }, { problem: "unreadable", why: "x" }, { ...clip, as: "picture", copied: true, mask: "own" }].map(comesTo);
 console.log("@@" + JSON.stringify(out));
 process.exit(0);
 """
@@ -171,5 +171,5 @@ check("and can be opened", out["revealed"], ["/continuity/reveal", {"root": "out
 check("Stop interrupts it, which is no failure", (out["halted"], out["after"]), (True, [None, None, False]))
 check("a failure is said", out["failed"], True)
 check("a file's line", out["lines"], ["4.46 s at 24 fps, 107 frames, 640 × 384, with sound", "Copied as it is, 640 × 384", "One still, 640 × 384",
-                                      "4.46 s of sound", "The file could not be read: x"])
+                                      "4.46 s of sound", "The file could not be read: x", "Copied as it is, 640 × 384, with its mask"])
 passed("the export panel says what it will write, and writes it")

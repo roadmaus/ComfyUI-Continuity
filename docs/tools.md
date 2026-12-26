@@ -613,6 +613,27 @@ folder it is. Prompt the finished LoRA with the words in `READ ME.txt`: joined
 with Isolation, plain without. Leave files with nobody named out of it. On H3
 it trains photos only and needs Fizgig 9.7.6 or newer.
 
+**Masks** say which part of a picture training looks at. Double-click a picture,
+or press **Mask** in its panel. A click adds the thing under the pointer and
+Alt-click takes it away; the brush and the eraser do the rest, and **Main
+subject** finds who the picture is of. The first thing you add becomes the mask;
+the first thing you take away leaves everything else. Pinch, or scroll with Ctrl
+or Cmd, to come closer, and drag to move. Keys: C, B and E for click, brush and
+eraser, `[` and `]` for the size, the arrows for the next picture. A mask is made
+for the whole picture, so a crop you change later keeps it. Pictures only:
+neither trainer reads a mask for a clip. In a caption, tell only of what counts.
+Clicking needs a SAM 3 checkpoint in `models/checkpoints` and **Main subject** a
+BiRefNet model in `models/background_removal`.
+
+An imported folder brings its masks: `photo-masklabel.png` beside `photo.jpg`, or
+a picture of the same name in a folder `masks`. White counts fully, black hardly.
+The export writes them for the trainer you chose. For ai-toolkit, a picture
+without one gets a white mask as soon as any has one, because ai-toolkit gives it
+no weight otherwise.
+
+**Crop** in the panel of a picture or a clip chooses the part that trains. **Add
+as another** in that window adds the part as a file of its own.
+
 **Clips.** H3 trains on the clip itself, up to its first 124 frames. Krea 2 and
 MOSS-Image train on pictures, so one sharp still stands for the clip, and
 **Pick another still** changes it.

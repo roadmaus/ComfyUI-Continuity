@@ -15,14 +15,14 @@ const families = execFileSync('python3', ['-c',
   'import sys; sys.path.insert(0, "tests"); import layout; sys.stdout.write(layout.catalog_json())'],
   { cwd: root, encoding: 'utf8' }).replace(/\}[^}]*$/, '}');
 const STORE = `
-import json, sys, tempfile
+import base64, io, json, sys, tempfile
 sys.path.insert(0, "tests")
 import layout
-pkg = layout.load("prompting", "crop", "dataset", "dataset_look", "dataset_write", "dataset_checks", "dataset_export", "hear")
+pkg = layout.load("prompting", "crop", "dataset", "dataset_look", "dataset_write", "dataset_checks", "dataset_masks", "dataset_export", "hear")
 dataset, look = pkg.dataset, pkg.dataset_look
 def state(ident):
     facts = dataset.facts(root, ident)
-    return {"facts": facts, "gone": [], "changed": [], "checks": pkg.dataset_checks.run(dataset.load(root, ident), facts)}
+    return {"facts": facts, "gone": [], "changed": [], "checks": pkg.dataset_checks.run(dataset.load(root, ident), facts, masks=pkg.dataset_masks.wrong(root, dataset.load(root, ident)))}
 def seen(file, who):
     person = {"subject": who[0] if who else "", "looks": "", "hair": "red hair", "wears": "", "does": "waits", "where": "", "face": "full"}
     out = {"seen": {"people": [person], "things": [], "happens": [], "cuts": [], "place": "a yard", "background": "", "text": [],
@@ -47,7 +47,7 @@ for line in sys.stdin:
         if door == "list": answer = [200, {"sets": dataset.listing(root), "models": dataset.models()}]
         elif door == "set": answer = [200, {"set": dataset.load(root, given["id"]), **state(given["id"]), "models": dataset.models()}]
         elif door == "save":
-            kept = dataset.save(root, given["set"])
+            kept = dataset.save(root, given["set"], given.get("masks_from"))
             answer = [200, {**state(kept["id"]), **kept}]
         elif door == "settle": answer = [200, {"result": {"traits": "red hair"}}]
         elif door in ("look", "check", "write", "hear"):
@@ -64,6 +64,18 @@ for line in sys.stdin:
             held = dataset.load(root, given["id"])
             measured = {"seconds": 8.0, "width": 1280, "height": 720, "plain": ".png", "sound": True, "channels": 2, "rate": 48000}
             answer = [200, {"rev": held["rev"], "rows": pkg.dataset_export.plan(held, dataset.facts(root, given["id"]), given["for"], lambda file: measured, given.get("file"))}]
+        elif door == "keep_mask": answer = [200, {"mask": pkg.dataset_masks.keep(root, given["id"], base64.b64decode(given["data"]))}]
+        elif door == "mask":
+            crop = pkg.crop.parse(json.loads(given["crop"])) if given.get("crop") else None
+            answer = [200, base64.b64encode(pkg.dataset_masks.drawn(pkg.dataset_masks.path(root, given["id"], given["name"]), given["as"], crop)).decode()]
+        elif door == "disc":
+            # What a click finds, or a mask to import: a white disc, clear around it or black.
+            from PIL import Image, ImageDraw
+            made = Image.new("RGBA", (given["w"], given["h"]), tuple(given["around"]))
+            x, y, r = given["x"] * given["w"], given["y"] * given["h"], given["r"] * given["w"]
+            ImageDraw.Draw(made).ellipse((x - r, y - r, x + r, y + r), fill=(255, 255, 255, 255))
+            held = io.BytesIO(); made.save(held, "PNG")
+            answer = [200, base64.b64encode(held.getvalue()).decode()]
         elif door == "stop": answer = [200, {"stopped": True}]
         elif door == "remove": answer = [200, dataset.remove(root, given["id"])]
         else: answer = [404, {"error": "no such door: " + door}]
@@ -108,7 +120,7 @@ async function open(work) {
   // What a script turns: `broken` fails every save, `slow` runs before an answer,
   // `wrong(file, times)` is what a comparison doubts, the nth time it is asked;
   // `listener` is whether something can listen, `whisper` the words Whisper hears.
-  const turn = { broken: false, slow: null, asked: [], compared: [], settled: [], wrong: () => ({}), talk: null, whisper: [], listener: { available: false, missing: [{ file: 'moss-audio-4b/model-00001-of-00003.safetensors', folder: 'audio_encoders', url: 'https://example.com/1' }] } };
+  const turn = { broken: false, slow: null, asked: [], compared: [], settled: [], clicks: [], found: null, wrong: () => ({}), talk: null, whisper: [], listener: { available: false, missing: [{ file: 'moss-audio-4b/model-00001-of-00003.safetensors', folder: 'audio_encoders', url: 'https://example.com/1' }] } };
   async function tab() {
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
@@ -125,6 +137,17 @@ async function open(work) {
         if (door === 'listener') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(turn.listener) });
         if (['look', 'write', 'hear', 'whisper'].includes(door)) { const given = route.request().postDataJSON(); turn.asked.push([door, given.file, given.for]); if (turn.slow) await turn.slow(door, given); }
         if (door === 'whisper') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { words: turn.whisper } }) });
+        if (door === 'mask') {
+          const asked = Object.fromEntries(url.searchParams), sent = route.request().postDataBuffer();
+          if (turn.noMasks) return route.fulfill({ status: 400, contentType: 'application/json', body: '{"error":"the disk is full"}' });
+          const [status, body] = sent ? await ask('keep_mask', { ...asked, data: sent.toString('base64') }) : await ask('mask', asked);
+          return sent || status !== 200 ? route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+            : route.fulfill({ contentType: 'image/png', body: Buffer.from(body, 'base64') });
+        }
+        if (door === 'matte') {
+          turn.clicks.push(route.request().postDataJSON());
+          return route.fulfill({ contentType: 'application/json', body: '{"result":{"path":"continuity/matte.png [temp]"}}' });
+        }
         const given = route.request().postDataJSON() ?? Object.fromEntries(url.searchParams);
         if (door === 'settle') turn.settled.push(given.subject);
         if (door === 'check') { turn.compared.push(given.file); given.wrong = turn.wrong(given.file, turn.compared.filter((id) => id === given.file).length); }
@@ -138,6 +161,7 @@ async function open(work) {
       }
       if (url.pathname === '/continuity/thumb' || url.pathname === '/view') {
         const name = url.searchParams.get('filename') || '';
+        if (name === 'matte.png') return route.fulfill({ contentType: 'image/png', body: turn.found });
         return route.fulfill({ contentType: 'image/webp', body: fs.readFileSync(path.join(atlas, pictures[(name.match(/\d+/)?.[0] ?? 0) % pictures.length])) });
       }
       const file = path.join(root, url.pathname.replace('/ext/', ''));

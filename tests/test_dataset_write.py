@@ -202,6 +202,8 @@ CASES = {
     "word_real": (document(subjects=[{"id": "s1", "name": "Marek", "word": "marek"}]), {}),
     "word_shape": (document(subjects=[{"id": "s1", "name": "A", "word": "zora"}]), {}),
     "gone": (doc, {"gone": ["f1"]}),
+    "mask_lost": (doc, {"masks": {"f1": "lost"}}),
+    "mask_blank": (doc, {"masks": {"f1": "blank"}}),
     "look_again": (doc, {"facts": {"f1": FACTS}, "changed": ["f1"]}),
     "too_short": (document(files=[file("f1", trim={"start": 1, "end": 1.1})]), {}),
     "short_voice": (document(files=[file("f1", kind="audio", trim={"start": 1, "end": 1.5})]), {}),

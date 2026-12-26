@@ -112,7 +112,7 @@ def _captions(doc, facts, gone):
             yield _row(check, check in ("no_caption", "no_still"), files, model)
 
 
-def _files(doc, facts, gone, changed):
+def _files(doc, facts, gone, changed, masks):
     found = {}
 
     def flag(check, file):
@@ -124,6 +124,8 @@ def _files(doc, facts, gone, changed):
         if file["id"] in gone:
             flag("gone", file)
             continue
+        if file["id"] in masks:
+            flag(f"mask_{masks[file['id']]}", file)
         held = facts.get(file["id"])
         heard = dataset_look.heard(file, held) if trained and not file["mute"] and not file["heard"] and file["id"] not in changed else None
         if held and not held.get("seen"):
@@ -165,7 +167,7 @@ def _files(doc, facts, gone, changed):
             if pictures and still.get("blurred") and (file["still"] or {}).get("by") != "hand" and dataset_write.still_time(file, held) == still.get("at"):
                 flag("blurred", file)
     for check, files in found.items():
-        yield _row(check, check in ("gone", "too_short", "short_voice"), files, "h3" if check in _OF_CLIPS else None)
+        yield _row(check, check in ("gone", "too_short", "short_voice", "mask_lost"), files, "h3" if check in _OF_CLIPS else None)
 
 
 def _apart(doc):
@@ -201,13 +203,14 @@ def _apart(doc):
             yield _row("isolation", files=left, model=model)
 
 
-def run(doc, facts, gone=(), changed=()):
-    """Everything there is to say about a set, what stops an export first."""
-    rows = [*_subjects(doc), *_apart(doc), *_files(doc, facts, set(gone), set(changed)), *_captions(doc, facts, set(gone))]
+def run(doc, facts, gone=(), changed=(), masks=None):
+    """Everything there is to say about a set, what stops an export first.
+    `masks` is what `dataset_masks.wrong` found."""
+    rows = [*_subjects(doc), *_apart(doc), *_files(doc, facts, set(gone), set(changed), masks or {}), *_captions(doc, facts, set(gone))]
     return sorted(rows, key=lambda row: not row["stop"])
 
 
-CHECKS = ("no_word", "same_word", "gone", "too_short", "short_voice", "no_caption", "no_still", "word_qr", "word_real", "word_shape", "near_words",
+CHECKS = ("no_word", "same_word", "gone", "mask_lost", "mask_blank", "too_short", "short_voice", "no_caption", "no_still", "word_qr", "word_real", "word_shape", "near_words",
           "look_again", "too_long", "unsure", "doubted", "check_words", "whose_voice", "cut", "slow", "blurred", "isolation", "many_people", "no_class", "odd_class",
           "no_photos", "shared_faces", "few_photos", "nobody", "stranger", "not_named", "style_words",
           "other_words", "moving_words", "stale")

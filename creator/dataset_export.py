@@ -26,7 +26,7 @@ import re
 import shutil
 
 from . import crop as framing
-from . import dataset, dataset_look, dataset_write
+from . import dataset, dataset_look, dataset_masks, dataset_write
 from .forge import project
 
 RATE = 24
@@ -37,6 +37,13 @@ SIDE = 32
 CRF = 12
 OTHERS = "others"
 MUTE = "_mute"
+# A picture's mask lies beside it for Fizgig, by this ending, and for ai-toolkit
+# in a folder of its own under the picture's own name. No person's folder can be
+# called that: `dataset._slug` begins with no underscore.
+MASKED = "-masklabel"
+MASKS = "_masks"
+# What a black pixel still counts. Fizgig starts at this; ai-toolkit would take 0.
+FLOOR = 0.1
 # Written as they are when nothing has to be done to them.
 PLAIN = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}
 
@@ -120,6 +127,9 @@ def _stem(file, trainer):
     # Fizgig would train this one without the sound it is meant to have.
     if trainer == "fizgig" and base.lower().endswith(MUTE):
         base += "_"
+    # And this one it would take for the mask of another.
+    if base.lower().endswith(MASKED):
+        base += "_"
     return base
 
 
@@ -129,6 +139,7 @@ def _row(doc, facts, file, model, found):
     if file["kind"] == "image":
         width, height = framing.size((found["width"], found["height"]), framing.parse(file["crop"], "the picture"))
         return {"as": "picture", "width": width, "height": height, "copied": bool(found["plain"]) and not file["crop"],
+                **({"mask": "own"} if file["mask"] else {}),
                 "ext": found["plain"] if found["plain"] and not file["crop"] else ".png"}
     if file["kind"] == "video" and not dataset_write.takes_sound(model):
         at = dataset_write.still_time(file, facts)
@@ -181,6 +192,12 @@ def plan(doc, facts, model, look, only=None):
             rows.append({**row, **_row(doc, facts.get(file["id"]), file, model, look(file))})
         except (ValueError, OSError, ArithmeticError) as problem:
             rows.append({**row, "as": file["kind"], "problem": "unreadable", "why": str(problem)})
+    # Where one picture of a batch has a mask, ai-toolkit gives one without no
+    # weight at all, so each of the others gets one that is white all over.
+    if doc["trainer"] == "ai-toolkit" and any(file["mask"] for file in doc["files"]):
+        for row in rows:
+            if row["as"] in ("picture", "still"):
+                row.setdefault("mask", "white")
     return rows
 
 
@@ -325,6 +342,19 @@ def _voice(path, target, row):
         out.writeframes(samples.T.tobytes())
 
 
+def _mask(source, target, row, file, size):
+    """A picture's mask, at the size the picture was written."""
+    from PIL import Image
+
+    here = (row["width"], row["height"])
+    if row["mask"] == "white":
+        Image.new("L", here, 255).save(target, "PNG")
+        return
+    if not source or not os.path.isfile(source):
+        raise ExportError("its mask is no longer in the set's folder")
+    dataset_masks.framed(source, framing.parse(file["crop"], "the picture"), size).save(target, "PNG")
+
+
 def _write_one(path, target, row, file):
     crop = framing.parse(file["crop"], "the file")
     if row["as"] == "picture":
@@ -342,8 +372,9 @@ def _write_one(path, target, row, file):
 # ---- what is said beside them ------------------------------------------------
 
 
-def config(doc, model, folders):
-    """The part of an ai-toolkit job this bench knows. `folders` are absolute."""
+def config(doc, model, folders, masks=None):
+    """The part of an ai-toolkit job this bench knows. `folders` are absolute, and
+    `masks` says for each where the masks of its pictures are, if it has any."""
     row = AI_TOOLKIT[model]
     # A JSON string is a YAML one, whatever is in the path.
     lines = ["# Paste these two blocks into an ai-toolkit job.", "model:", f"  arch: {json.dumps(row['arch'])}"]
@@ -355,6 +386,8 @@ def config(doc, model, folders):
     for folder in folders:
         lines += [f"  - folder_path: {json.dumps(folder, ensure_ascii=False)}", '    caption_ext: "txt"']
         lines += ["    auto_frame_count: true", f"    fps: {RATE}", "    do_audio: true"] if model == "h3" else ["    resolution: [1024]"]
+        if (masks or {}).get(folder):
+            lines += [f"    mask_path: {json.dumps(masks[folder], ensure_ascii=False)}", f"    mask_min_value: {FLOOR}"]
     return "\n".join(lines) + "\n"
 
 
@@ -407,6 +440,11 @@ def readme(doc, model, rows):
     if fizgig and known and model == "moss":
         # H3 reads captions with the tokenizer Krea 2 does.
         steps.append("Run Check a trigger word on the Subjects card. The words were only checked for Krea 2 and MiniMax H3.")
+    if any(row.get("mask") == "own" for row in rows):
+        steps.append(f"Tick Train on the parts your masks show, and leave How much outside the mask counts at {FLOOR}. "
+                     "A picture without a mask trains whole." if fizgig else
+                     f"The masks are in {MASKS}/ and the blocks name them. mask_min_value is how much a black part still counts. "
+                     "A picture without a mask of its own has a white one, because ai-toolkit would leave it out of a batch where another has one.")
     if known or guests:
         # Fizgig trains `word, a class` as one word under LoRA Isolation, and
         # only there (spec, §3).
@@ -418,10 +456,10 @@ def readme(doc, model, rows):
 # ---- writing it --------------------------------------------------------------
 
 
-def write(doc, facts, model, root, look, resolve, tell=None, when=""):
+def write(doc, facts, model, root, look, resolve, tell=None, when="", masks=None):
     """Write the set for one model under `root` -> what was written.
 
-    `resolve(filename)` is a source's path. `tell(share)` moves the bar, and
+    `resolve(filename)` is a source's path, `masks(name)` a mask's. `tell(share)` moves the bar, and
     raises where ComfyUI was told to cancel; nothing is swapped in then.
     """
     tell = tell or (lambda share: None)
@@ -435,6 +473,9 @@ def write(doc, facts, model, root, look, resolve, tell=None, when=""):
         if not dataset.caption_of(files[row["file"]], model):
             raise ExportError(f"{files[row['file']]['file']} has no caption")
     folders = sorted({row["folder"] for row in rows})
+    fizgig = doc["trainer"] == "fizgig"
+    # The folders ai-toolkit is given masks for.
+    masked = [] if fizgig else sorted({row["folder"] for row in rows if row.get("mask")})
     # Resolved, because an output folder is often a link to another disk.
     home = os.path.realpath(os.path.join(root, doc["id"]))
     target = os.path.join(home, model)
@@ -449,26 +490,34 @@ def write(doc, facts, model, root, look, resolve, tell=None, when=""):
         os.chmod(staging, 0o755)
         for folder in folders:
             os.mkdir(os.path.join(staging, folder))
+        for folder in masked:
+            os.makedirs(os.path.join(staging, MASKS, folder))
         for at, row in enumerate(rows):
             tell(at / len(rows))
             file = files[row["file"]]
             stem = os.path.join(staging, row["folder"], row["name"])
             try:
                 _write_one(resolve(file["file"]), stem + row["ext"], row, file)
+                if row.get("mask"):
+                    beside = f"{stem}{MASKED}.png" if fizgig else os.path.join(staging, MASKS, row["folder"], f"{row['name']}.png")
+                    size = look(file) if row["mask"] == "own" else None
+                    _mask(masks(file["mask"]) if masks and file["mask"] else None, beside, row, file, size and (size["width"], size["height"]))
             except (ValueError, OSError, ArithmeticError) as problem:
                 raise ExportError(f"{file['file']} could not be exported: {problem}") from problem
             text(f"{stem}.txt", caption(doc, file, model, facts.get(file["id"])))
         for folder in folders:
             names = os.listdir(os.path.join(staging, folder))
             here = sum(1 for row in rows if row["folder"] == folder)
-            if len(names) != 2 * here or sum(name.endswith(".txt") for name in names) != here:
+            beside = sum(1 for row in rows if row["folder"] == folder and row.get("mask")) if fizgig else 0
+            if len(names) != 2 * here + beside or sum(name.endswith(".txt") for name in names) != here:
                 raise ExportError(f"{folder} does not hold a caption for each of its files")
         text(os.path.join(staging, "READ ME.txt"), readme(doc, model, rows))
         if doc["trainer"] == "ai-toolkit":
-            text(os.path.join(staging, "ai-toolkit.yaml"), config(doc, model, [os.path.abspath(os.path.join(target, one)) for one in folders]))
+            text(os.path.join(staging, "ai-toolkit.yaml"), config(doc, model, [os.path.abspath(os.path.join(target, one)) for one in folders],
+                                                                 {os.path.abspath(os.path.join(target, one)): os.path.abspath(os.path.join(target, MASKS, one)) for one in masked}))
         text(os.path.join(staging, "dataset.json"), json.dumps({
             "set": doc["id"], "name": doc["name"], "rev": doc["rev"], "model": model, "trainer": doc["trainer"], "when": when,
-            "files": [{**{key: row[key] for key in ("as", "seconds", "frames", "width", "height") if key in row},
+            "files": [{**{key: row[key] for key in ("as", "seconds", "frames", "width", "height", "mask") if key in row},
                        "file": f"{row['folder']}/{row['name']}{row['ext']}", "from": files[row["file"]]["file"],
                        "trim": files[row["file"]]["trim"], "crop": files[row["file"]]["crop"]} for row in rows]},
             ensure_ascii=False, indent=1) + "\n")
@@ -477,4 +526,5 @@ def write(doc, facts, model, root, look, resolve, tell=None, when=""):
     project.swap_folder(home, model, fill)
     tell(1.0)
     counts = {kind: sum(1 for row in rows if row["as"] == kind) for kind in ("picture", "still", "clip", "voice")}
-    return {"path": target, "folder": f"{doc['id']}/{model}", "files": len(rows), "counts": counts}
+    return {"path": target, "folder": f"{doc['id']}/{model}", "files": len(rows), "counts": counts,
+            "masks": sum(row.get("mask") == "own" for row in rows)}

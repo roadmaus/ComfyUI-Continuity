@@ -32,6 +32,7 @@ const SIZES = [["0.25", () => t("About 0.25 megapixels")], ["0.5", () => t("Abou
 
 /** What an export makes of one file, in a line. */
 export function comesTo(row) {
+  if (row.mask === "own" && !row.problem) return t("{what}, with its mask", { what: comesTo({ ...row, mask: null }) });
   if (row.problem) return PROBLEMS[row.problem](row);
   const size = `${row.width} × ${row.height}`;
   if (row.as === "voice") return t("{seconds} s of sound", { seconds: row.seconds.toFixed(2) });
@@ -140,6 +141,7 @@ export class ExportPanel {
       : !rows ? [el("p", { class: "mmc-ds-help mmc-ds-busy", text: t("Reading the files") })]
       : !rows.length ? [el("p", { class: "mmc-ds-help", text: t("Nothing in the set is for this model.") })]
       : [el("p", { class: "mmc-ds-help", text: kinds.map(([name, n]) => name(n)).join(" · ") }),
+        ...this.masks(rows),
         ...[...folders].map(([folder, n]) => el("div", { class: "mmc-ds-folder" }, [el("span", { class: "mmc-ds-word", text: `${folder}/` }), el("span", { text: t("Files: {n}", { n }) })]))]));
 
     const done = this.done?.doc === doc.id ? this.done : null;
@@ -155,6 +157,17 @@ export class ExportPanel {
       done ? el("button", { class: "mmc-ds-small", onclick: () => this.reveal(done) }, [icon("folder", 13), el("span", { text: t("Open folder") })]) : null,
       el("p", { class: "mmc-ds-help", text: t("Copies only. An earlier export for this model is kept in .versions.") }),
     ]).filter(Boolean));
+  }
+
+  /** What becomes of the masks, where the set has any. */
+  masks(rows) {
+    const own = rows.filter((row) => row.mask === "own").length, white = rows.filter((row) => row.mask === "white").length;
+    if (!own) return [];
+    const said = this.bench.doc.trainer === "fizgig"
+      ? t("Each lies beside its picture as -masklabel.png. In Fizgig, tick “Train on the parts your masks show”.")
+      : white ? t("In a folder of their own. {n} pictures without one get a white mask, because ai-toolkit would otherwise skip them beside a picture that has one.", { n: white })
+        : t("In a folder of their own, which ai-toolkit.yaml names.");
+    return [el("p", { class: "mmc-ds-help", text: `${t("Masks: {n}", { n: own })}. ${said}` })];
   }
 
   async go() {

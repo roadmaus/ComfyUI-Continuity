@@ -34,6 +34,7 @@ node tests/browser/test-dataset-captions.cjs
 node tests/browser/test-dataset-stagehand.cjs
 node tests/browser/test-dataset-board.cjs
 node tests/browser/test-dataset-heard.cjs
+node tests/browser/test-dataset-masks.cjs
 ```
 
 On other operating systems, the same scripts work with the equivalent environment

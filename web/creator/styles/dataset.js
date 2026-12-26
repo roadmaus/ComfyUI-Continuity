@@ -84,6 +84,13 @@ export const css = `
   overflow: hidden; border-radius: calc(8px * var(--mmc-round)); background: var(--mmc-media-bg);
 }
 .mmc-ds-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+/* What a mask leaves out is dimmed: the shade has the framed picture's own shape,
+   so it lands on it however the picture is fitted. */
+.mmc-ds-thumb .mmc-ds-shade, .mmc-ds-big .mmc-ds-shade { position: absolute; inset: 0; pointer-events: none; }
+.mmc-ds-hasmask {
+  position: absolute; right: 6px; bottom: 6px; padding: 1px 7px; border-radius: calc(8px * var(--mmc-round));
+  background: var(--mmc-scrim-2); color: #fff; font-size: calc(10.5px * var(--mmc-type));
+}
 .mmc-ds-noface { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: var(--mmc-off); }
 .mmc-ds-play {
   position: absolute; left: 7px; bottom: 7px; display: flex; padding: 4px; border-radius: 50%;
@@ -158,6 +165,32 @@ export const css = `
 }
 .mmc-ds-cell.news .mmc-ds-said { padding-left: 8px; border-left: 2px solid var(--mmc-accent); }
 .mmc-ds-cell .mmc-ds-flag { font-size: calc(11.5px * var(--mmc-type)); }
+
+/* --- masking a picture ------------------------------------------------------------ */
+.mmc-ds-shader { align-items: center; margin: 14px 10px 0 0; }
+.mmc-ds-shader svg { width: 13px; height: 13px; }
+.mmc-ds-desk { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.mmc-ds-stage {
+  position: relative; flex: 1; min-height: 0; margin: 14px 14px 0; overflow: hidden; touch-action: none; cursor: crosshair;
+  border-radius: calc(12px * var(--mmc-round)); background: var(--mmc-media-bg);
+}
+.mmc-ds-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mmc-ds-ring {
+  position: absolute; box-sizing: border-box; border: 1.5px solid #fff; border-radius: 50%; pointer-events: none; mix-blend-mode: difference;
+}
+.mmc-ds-film { flex: none; display: flex; gap: 6px; padding: 10px 14px 14px; overflow-x: auto; overscroll-behavior: contain; }
+.mmc-ds-shot {
+  position: relative; flex: none; width: calc(76px * var(--mmc-type)); height: calc(56px * var(--mmc-type)); padding: 0; overflow: hidden; cursor: pointer;
+  border: 2px solid transparent; border-radius: calc(8px * var(--mmc-round)); background: var(--mmc-media-bg);
+}
+.mmc-ds-shot img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.mmc-ds-shot[aria-selected="true"] { border-color: var(--mmc-accent); }
+.mmc-ds-shot.masked::after {
+  content: ""; position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--mmc-accent); box-shadow: 0 0 0 1.5px rgba(0, 0, 0, .5);
+}
+.mmc-ds-desk .mmc-ds-models { align-self: flex-start; flex-wrap: wrap; }
+.mmc-ds-desk .mmc-ds-model { display: flex; align-items: center; gap: 6px; }
+.mmc-ds-desk .mmc-ds-model svg { width: 13px; height: 13px; }
 
 /* --- the board ------------------------------------------------------------------- */
 .mmc-ds-looks { margin: 11px 24px 0 0; }
@@ -254,7 +287,7 @@ export const css = `
 }
 .mmc-ds-panel > * { flex: none; }
 .mmc-ds-big {
-  display: flex; align-items: center; justify-content: center; width: 100%; height: calc(230px * var(--mmc-type)); padding: 0;
+  position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: calc(230px * var(--mmc-type)); padding: 0;
   overflow: hidden; border: 1px solid var(--mmc-line); border-radius: calc(12px * var(--mmc-round));
   background: var(--mmc-media-bg); cursor: zoom-in;
 }
@@ -393,5 +426,7 @@ export const css = `
 @media (max-width: 900px) {
   .mmc-ds-sets { flex-direction: column; align-items: stretch; }
   .mmc-ds-thumb { width: 96px; height: 72px; }
+  .mmc-ds-desk { flex-direction: column; }
+  .mmc-ds-desk .mmc-ds-panel { width: 100%; max-height: 42%; border-left: 0; border-top: 1px solid var(--mmc-line); }
 }
 `;

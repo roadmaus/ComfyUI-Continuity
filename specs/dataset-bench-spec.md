@@ -137,6 +137,7 @@ the library. `<id>` is a slug that never changes; the name can.
 ```
 set.json            the document below; written by the browser through the save route
 facts/<file>.json   what was seen and heard; written by the server only
+masks/<name>.png    the masks, see 4.1
 ```
 
 Two files because they have two writers. The browser holds the document and saves it, debounced;
@@ -171,6 +172,7 @@ the server writes facts as each look ends, so a closed tab never loses one.
     "still": {"at": 2.42, "by": "stagehand"},
     "heard": null,                 // the person's correction of facts.heard, whole
     "approved": false,             // a good example for the others
+    "mask": "0123456789abcdef01234567",  // pictures only, or null: the whole picture counts
     "captions": {
       "h3": {"parts": [["who", "{s1} with a short dark bob"], ["does", " strides …"]],
              "by": "stagehand",    // stagehand | hand
@@ -202,6 +204,29 @@ the server writes facts as each look ends, so a closed tab never loses one.
 - Names and sizes are clamped on save. Too many files, or a caption that is too long, is refused, never cut. A file it cannot
   read is moved to `set.json.bad`.
 - Paths go through `media.resolve`, so nothing outside ComfyUI's folders can be named.
+
+### 4.1 Masks
+
+`creator/dataset_masks.py`, `web/creator/datasetedit.js`. Agreed 2026-12-26.
+
+- A mask is an 8-bit grey PNG of the whole source picture, upright, before the crop. White counts fully, black as little as
+  the trainer is told (0.1 in both exports). Transparent counts as black. A picture without a mask counts whole.
+- The name is a hash of the content. A mask is never overwritten, so undo only puts a name back. Masks nothing names are
+  deleted when the set is opened, a week after they were made.
+- Pictures only. Fizgig (7711a56) ignores masks for clips and voices, ai-toolkit (0ac1c82) loads them only for pictures.
+- Routes: `POST dataset/mask?id=&of=` keeps one and answers its name; `GET dataset/mask?id=&name=&as=paint|shade&crop=` draws
+  one for the browser; `POST dataset/matte` is a job that answers what a click is on (SAM 3) or the main subject (BiRefNet) as
+  a PNG in ComfyUI's temp folder. The browser combines it with the mask.
+- Import: `<name>-masklabel.*` beside `<name>.*`, or the same name in a folder `masks` or `_masks` in place of the picture's
+  own folder. A mask more than 2 % off its picture's shape is refused with a sentence, and the picture still comes in.
+- Export, Fizgig: `<name>-masklabel.png` beside the picture. A source whose own name ends in `-masklabel` gets another ending.
+- Export, ai-toolkit: `_masks/<folder>/<name>.png`, with `mask_path` and `mask_min_value` in the yaml. Once any picture has a
+  mask, every other picture and still gets a white one: ai-toolkit gives a file without one no weight in a mixed batch.
+- Checks: `mask_lost` stops the export. `mask_blank` warns where under 1 % is white inside the crop, which Fizgig ignores.
+
+Next, in this order: splitting a picture into panels and cutting a clip into pieces, masks from words for the whole set,
+leaving a file out without removing it; then near duplicates (which changes the last point of 1), quality, crops found
+automatically; then balance, versions, reopening an export, and Stagehand's tools for these.
 
 ## 5. Server modules and routes
 

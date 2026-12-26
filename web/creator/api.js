@@ -1774,3 +1774,20 @@ export async function datasetCall(door, { query = null, body = null } = {}) {
   throw Object.assign(new Error(answer?.error || t("the server refused ({status})", { status: response.status })),
     { status: response.status });
 }
+
+/** Where the browser reads a mask of a set: "paint" is white that is as opaque
+ *  as the mask is white, "shade" dims what counts less, framed as its picture. */
+export function maskUrl(id, name, { as = "paint", crop = null } = {}) {
+  const query = new URLSearchParams({ id, name, as, ...(crop ? { crop: JSON.stringify(crop) } : {}) });
+  return api.apiURL(`/continuity/dataset/mask?${query}`);
+}
+
+/** Keep a mask for the picture `of` in a set -> `{mask}`, the name it goes by,
+ *  or null for one that is black all over. */
+export async function datasetMask(id, of, picture) {
+  const response = await api.fetchApi(`/continuity/dataset/mask?${new URLSearchParams({ id, of })}`,
+    { method: "POST", headers: { ...FORM_HEADERS, "Content-Type": "application/octet-stream" }, body: picture });
+  const answer = await response.json().catch(() => null);
+  if (response.ok && answer) return answer;
+  throw new Error(answer?.error || t("the server refused ({status})", { status: response.status }));
+}

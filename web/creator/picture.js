@@ -84,6 +84,8 @@ export function cropLabel(crop) {
  *   playhead saved as a PNG, with the window as set — and the host decides
  *   what becomes of the clip.
  *   Null (a clip, a family that cannot cut) leaves the editor to the framing.
+ * @param {boolean} [options.another]  offer the window as another picture beside
+ *   the one it is taken from: the answer then has `another: true`.
  * @returns {Promise<?{crop:?object, cut?:boolean, points?:Array}>} null if
  *   cancelled; `crop` null for the picture whole; `cut` and `points` only
  *   where `cutout` was offered
@@ -324,6 +326,10 @@ class Picture {
       this.wholeButton,
       el("span", { class: "mmc-trim-spacer" }),
       el("button", { class: "mmc-ghost", text: t("Cancel"), onclick: () => this.close(null) }),
+      ...(options.another ? [el("button", {
+        class: "mmc-ghost", text: t("Add as another"), title: t("Leaves this one as it is, and adds the part in the window beside it"),
+        onclick: () => this.close({ ...this.value(), another: true }),
+      })] : []),
       el("button", { class: "mmc-add", text: t("Use"), onclick: () => this.commit() }),
     ]);
 

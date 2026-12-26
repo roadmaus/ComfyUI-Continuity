@@ -13,7 +13,7 @@
 // which refreshes the other places the same caption is shown.
 
 import { el, icon } from "./dom.js";
-import { viewUrl } from "./api.js";
+import { maskUrl, viewUrl } from "./api.js";
 import { formatTime } from "./trim.js";
 import { says } from "./datasetchecks.js";
 import { byId, compared, partsOf, pieces, rawText, whoIn } from "./datasetdoc.js";
@@ -47,6 +47,12 @@ export function thumb(file, gone, moment = null) {
   image.addEventListener("error", () => image.replaceWith(glyph()));
   return image;
 }
+
+/** What dims a picture where its mask is black, to lie over its thumbnail. */
+export const shade = (bench, file, gone = false) => (file.mask && !gone && bench.shading ? [el("img", {
+  class: "mmc-ds-shade", src: maskUrl(bench.doc.id, file.mask, { as: "shade", crop: file.crop }), alt: "", loading: "lazy", draggable: "false",
+  onerror: (event) => event.target.remove(),
+})] : []);
 
 /** Why a file has no caption for a model (its row in the server's table), or
  *  null when it takes one. */
@@ -250,8 +256,11 @@ export class ListView {
 
   face(file, gone) {
     const moment = momentFor(file, this.bench.model());
-    const key = `${gone} ${pictureOf(file, moment)}`;
-    if (this.faces.get(file.id)?.key !== key) this.faces.set(file.id, { key, node: el("div", { class: "mmc-ds-thumb" }, [thumb(file, gone, moment),
+    const key = `${gone} ${pictureOf(file, moment)} ${file.mask} ${this.bench.shading}`;
+    if (this.faces.get(file.id)?.key !== key) this.faces.set(file.id, { key, node: el("div", {
+      class: "mmc-ds-thumb", ondblclick: () => this.bench.openMask(file.id),
+    }, [thumb(file, gone, moment), ...shade(this.bench, file, gone),
+      file.mask ? el("span", { class: "mmc-ds-hasmask", text: t("Mask") }) : null,
       file.kind === "video" ? el("span", { class: "mmc-ds-play" }, [icon("play", 10)]) : null]) });
     return this.faces.get(file.id).node;
   }

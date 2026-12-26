@@ -402,7 +402,10 @@ and recordings, for MiniMax H3 only, the bench needs MOSS-Audio 4B from
 | `model-00002-of-00003.safetensors` | `audio_encoders/moss-audio-4b` |
 | `model-00003-of-00003.safetensors` | `audio_encoders/moss-audio-4b` |
 
-It needs a recent ComfyUI. Without it everything else works, and you can type in what is heard. See
+It needs a recent ComfyUI. Without it everything else works, and you can type in what is heard.
+
+Masking a picture by a click uses the SAM 3 checkpoint from the cutouts table above, and **Main subject** its BiRefNet. The
+brush needs neither. See
 [tools.md](tools.md#dataset-bench).
 
 ## Splats

@@ -6,6 +6,17 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Training sets can have masks.** A mask says which part of a picture training looks at. Double-click a picture on the Dataset
+bench, or press **Mask** in its panel, and click the thing that counts, paint it with the brush, or press **Main subject**. Every
+stroke can be undone, and a mask follows its picture through any crop. **Import a folder** now reads the masks in it, as Fizgig
+and OneTrainer name them (`photo-masklabel.png`) or in a `masks` folder; before, each came in as one more picture without a
+caption. **Export** writes them the way Fizgig or ai-toolkit finds them, and `READ ME.txt` says what to tick. Clips have no masks,
+because neither trainer reads one for a clip. Clicking needs a SAM 3 checkpoint and **Main subject** a BiRefNet model; the brush
+needs neither.
+
+**Crop a picture or a clip that is already in a training set.** **Crop** in the panel changes the part that trains, and **Add as
+another** in the crop window keeps the file as it is and adds that part beside it, with the same people and the same mask.
+
 **Training sets of several people now fit Fizgig's LoRA Isolation.** In a picture of two of your people, Fizgig joins the trigger
 word to "woman" or "man" only for the person whose folder it is, so the other one trained under a bare word. The export now writes
 that one joined (`zwxem, a woman and gweltman`), and **What training reads** shows it. The bench also says when there are more than
