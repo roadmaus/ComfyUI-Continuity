@@ -20,7 +20,8 @@ const catalog = execFileSync('python3', ['-c',
 const apiStub = "const ok = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });\n"
   + "const CATALOG = " + catalog + ";\n"
   + "export const api = {\n"
-  + "  async fetchApi(url) { return url.startsWith('/continuity/families') ? ok(CATALOG) : ok({}); },\n"
+  + "  async fetchApi(url) { return url.startsWith('/continuity/families') ? ok(CATALOG)\n"
+  + "    : ok(url === '/continuity/stagehand/personas' ? { personas: [], attached: null } : {}); },\n"
   + "  apiURL: (u) => u, getUserData: async () => new Response('{}', { status: 404 }),\n"
   + "  storeUserData: async () => {}, addEventListener() {}, removeEventListener() {},\n"
   + "};\n";

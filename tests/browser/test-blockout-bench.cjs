@@ -103,6 +103,9 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     if (url.origin === ORIGIN && url.pathname === '/continuity/stagehand/memory') {
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ enabled: true, entries: [], used: 0, cap: 1500, families: [] }) });
     }
+    if (url.origin === ORIGIN && url.pathname === '/continuity/stagehand/personas') {
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ personas: [], attached: null }) });
+    }
     if (url.origin === ORIGIN && url.pathname === '/continuity/stagehand/stop') {
       hand.stops.push(JSON.parse(route.request().postData()).session);
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ stopped: true }) });
@@ -868,7 +871,8 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
       box: win.querySelector('.mmc-sh-box').contentEditable === 'false', send: [win.querySelector('.mmc-sh-send').getAttribute('aria-label'), win.querySelector('.mmc-sh-send').disabled],
       note: win.querySelector('.mmc-sh-note').hidden ? '' : win.querySelector('.mmc-sh-note').textContent };
   });
-  const lines = () => page.evaluate(() => [...bench.handWindow.node.querySelector('.mmc-sh-log').children].map((node) =>
+  // A message is read out of the row it shares with its Copy and Edit, and the Retry under the last answer is not a line.
+  const lines = () => page.evaluate(() => [...bench.handWindow.node.querySelector('.mmc-sh-log').children].filter((row) => !row.matches('.mmc-sh-turnbar')).map((row) => row.matches('.mmc-sh-msg') ? row.firstElementChild : row).map((node) =>
     `${node.className.replace('mmc-sh-', '').replace(' mmc-talk-fail', '').replace(' mmc-md', '')}: ${(node.querySelector('summary') ?? node).textContent}${node.querySelectorAll('.mmc-sh-pic').length ? ` [${node.querySelectorAll('.mmc-sh-pic').length}]` : ''}`));
   const locks = () => page.evaluate(() => ({
     working: bench.locked, modal: bench.modal.classList.contains('mmc-agent-working'),
@@ -1026,7 +1030,7 @@ const hand = { script: [], sent: [], stops: [], waiting: [], go() { this.waiting
     assert.deepEqual(await lines(), ['user: Add a crate and make shot 1 longer.', 'working: Working']);
     assert.deepEqual([(await handState()).send, (await handState()).box], [['Stop', false], true]);
     const { session, messages, tools, seen, client_id, ...asked } = hand.sent[0];
-    assert.deepEqual(asked, { backend: 'remote', model: 'Bonsai-27B', device: '', eject: true, family: 'h3' });
+    assert.deepEqual(asked, { backend: 'remote', model: 'Bonsai-27B', device: '', eject: true, family: 'h3', film: 'h3', persona: null, rewound: false });
     // The bench says what it has open: the shot in full and the set on the
     // glass, and nothing of the rest of the film.
     assert.match(messages[0].content, /^Add a crate and make shot 1 longer\.\n\nThe person is on the blockout bench, where shots are staged in 3D\.\nIt has shot 1 open, at 0 s\. The glass shows the set "Kitchen"\. Nothing is selected\. The frame is \d+ by \d+\. The longest shot this film's model renders is 60 s\.\nShot 1: 5 s, staged in 3D on set "Kitchen", has a kept take that a change to the shot releases\. Text: /);
