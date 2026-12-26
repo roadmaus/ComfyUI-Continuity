@@ -82,7 +82,7 @@ require('./dataset-pages.cjs')(async ({ tab, make, start, drop, shot, row, text,
       const names = Object.keys(SET.tools), grouped = Object.values(SET.groups).flat(), index = SET.index.flatMap(([, rows]) => Object.keys(rows));
       return [names.filter((name) => !grouped.includes(name)).sort(), names.filter((name) => !index.includes(name)).concat(index.filter((name) => !names.includes(name)))];
     });
-    assert.deepEqual([loose, unlisted], [['answer_note', 'ask_person', 'find_files', 'load_tools', 'look_at_file', 'read_captions', 'read_personas', 'see_set'], []]);
+    assert.deepEqual([loose, unlisted], [['answer_note', 'ask_person', 'find_files', 'load_tools', 'look_at_file', 'read_captions', 'read_personas', 'review_files', 'see_set'], []]);
   });
 
   await check('"always say her hair colour" is a rule, rewrites only what it must, and is one step back', async () => {
@@ -135,14 +135,14 @@ require('./dataset-pages.cjs')(async ({ tab, make, start, drop, shot, row, text,
 
   await check('the small changes land where they are asked for, and a refusal says why', async () => {
     const [one, all, nobody, none, still] = await say('Fix these.', [
-      ['change_caption', { file: ids[0], model: 'h3', part: 'does', text: 'waits by Mara\'s door' }],
+      ['fix_captions', { fixes: [{ file: ids[0], models: ['h3'], part: 'does', text: 'waits by Mara\'s door' }] }],
       ['replace_words', { find: 'red hair', put: 'auburn hair' }],
-      ['change_caption', { file: ids[0], model: 'h3', part: 'who', text: '{s9zz} waves' }],
+      ['fix_captions', { fixes: [{ file: ids[0], models: ['h3'], part: 'who', text: '{s9zz} waves' }] }],
       ['write_captions', { files: ['missing'] }],
       ['pick_still', { file: ids[0], at: 1 }]]);
     assert.match(one, /now reads:\n\{(s\w+)\} with red hair waits by \{\1\}'s door\./);
     assert.match(all, /^Changed \d captions: h3: /);
-    assert.match(nobody, /^Error: \{s9zz\} is nobody in the set/);
+    assert.match(nobody, /^Error: Fix 1: \{s9zz\} is nobody in the set/);
     assert.equal(none, 'No caption is missing.');
     assert.match(still, /^Error: \w+ is a picture: only a clip has a still/);
     assert.equal(await text(page, 0).textContent(), 'Mara with auburn hair waits by Mara\'s door.');
@@ -151,27 +151,45 @@ require('./dataset-pages.cjs')(async ({ tab, make, start, drop, shot, row, text,
     assert.equal(await text(page, 1).textContent(), 'Mara with dark red hair waits and limps.');
   });
 
-  await check('it words a few captions itself and no more, and cannot write one that is not there', async () => {
-    // The set has three files; the count is what is held here.
+  await check('it goes through what is in doubt a few files at a time, and what it put right stays right', async () => {
     await page.locator('.mmc-sh-box').fill('');
-    await drop(page, Array.from({ length: 5 }, (_, at) => [`w${at}.png`, 'image/png']));
-    await page.waitForFunction(() => document.querySelectorAll('.mmc-ds-row').length === 8);
+    await drop(page, [...Array.from({ length: 5 }, (_, at) => [`w${at}.png`, 'image/png']), ['w5.mp4', 'video/mp4']]);
+    await page.waitForFunction(() => document.querySelectorAll('.mmc-ds-row').length === 9);
     await settle(page);
-    const all = (await saved('mara')).files.map((file) => file.id), bare = all.find((id) => !ids.includes(id));
-    const [none] = await say('Do it yourself.', [['change_caption', { file: bare, model: 'h3', part: 'who', text: 'A stranger' }]]);
-    assert.match(none, /^Error: \w+ has no caption for h3 yet: write_captions writes them/);
-    const [wrote] = await say('Then write them.', [['write_captions', { files: ['missing'] }]]);
-    assert.match(wrote, /^Wrote 15 of 15 captions/);
-    const answers = await say('Word them all.', all.slice(0, 7).map((file) => ['change_caption', { file, model: 'h3', part: 'light', text: 'Warm light' }]));
-    assert.deepEqual(answers.map((one) => one.startsWith('Error')), [false, false, false, false, false, true, true]);
-    assert.match(answers[5], /call write_captions with the files/);
-    const [again] = await say('And this one.', [['change_caption', { file: all[6], model: 'h3', part: 'light', text: 'Warm light' }]]);
-    assert.match(again, /now reads/);
-    turn.wrong = (id, times) => (id === bare && turn.compared.filter((one) => one === id).length === 1 ? { wears: 'a red coat' } : {});
+    const all = (await saved('mara')).files.map((file) => file.id), fresh = all.filter((id) => !ids.includes(id));
+    const [none] = await say('Do it yourself.', [['fix_captions', { fixes: [{ file: fresh[0], models: ['h3'], part: 'who', text: 'A stranger' }] }]]);
+    assert.match(none, /^Error: Fix 1: \w+ has no caption for h3 yet: write_captions writes them/);
+    turn.wrong = () => ({ wears: 'a red coat' });
     turn.compared.length = 0;
-    const [checked] = await say('Are they right?', [['check_files', { files: [bare, all[6]] }]]);
-    assert.match(checked, new RegExp(`^Compared 2 of 2 files\\.\nLooked at again: ${bare}\\. Wrote 3 captions again\\.`));
+    const [wrote] = await say('Then write them.', [['write_captions', { files: ['missing'] }]]);
+    assert.match(wrote, /^Wrote 18 of 18 captions/);
+    assert.match(wrote, new RegExp(`- ${fresh[0]}: wears \\(h3, krea2, moss\\) may be wrong, it looks like: a red coat\\.`));
+    // One request a file, whatever the number of models.
+    assert.deepEqual([...turn.compared].sort(), [...fresh].sort());
+    await say('Go through them.', [['review_files', {}]]);
+    const seen = sent.at(-1).messages.filter((message) => message.role === 'tool').at(-1).content;
+    assert.deepEqual([seen.filter((part) => part.type === 'image_url').length, seen[0].text], [4, '4 files. 2 more in doubt: call review_files again when these are done.']);
+    assert.match(seen[1].text, /h3:\n  who: .*\n[^]*In doubt: wears \(h3, krea2, moss\) may be wrong/);
+    const [many] = await say('All of them.', [['review_files', { files: all }]]);
+    assert.match(many, /^Error: 9 files are too many to see at once/);
+    const [fixed] = await say('Put them right.', [['fix_captions', {
+      fixes: [{ file: fresh[0], part: 'wears', text: 'a red coat' }, { file: fresh[1], models: ['moss'], part: 'wears', text: 'a red coat' }, { file: 'f0', part: 'wears', text: 'x' }],
+      fine: [fresh[2]] }]]);
+    assert.match(fixed, /for MOSS-Image now reads:\n.*a red coat/);
+    assert.match(fixed, new RegExp(`Fine as they stand: ${fresh[2]}\\.\nNot done:\nFix 3: there is no file "f0"`));
+    // The second is still wrong for the two models that were not named.
+    assert.match(fixed, /4 files still in doubt\.$/);
+    let held = (await saved('mara')).files.find((file) => file.id === fresh[0]).captions;
+    assert.deepEqual(Object.values(held).map((one) => [one.fixed.parts, one.checked.wrong]), Array(3).fill([{ wears: 'a red coat' }, {}]));
     turn.wrong = () => ({});
+    const [again] = await say('Write it again.', [['write_captions', { files: [fresh[0]], models: ['h3'] }]]);
+    assert.match(again, /^Wrote 1 of 1 caption/);
+    held = (await saved('mara')).files.find((file) => file.id === fresh[0]).captions;
+    assert.deepEqual(held.h3.fixed.parts, { wears: 'a red coat' });
+    turn.compared.length = 0;
+    const [checked] = await say('Are they right?', [['check_files', { files: fresh.slice(0, 2) }]]);
+    assert.equal(checked, 'Compared 2 of 2 files.\nEverything fits.');
+    assert.deepEqual(turn.compared, fresh.slice(0, 2));
     await page.evaluate(() => document.activeElement?.blur());
     for (const id of all.filter((one) => !ids.includes(one))) {
       await row(page, (await saved('mara')).files.findIndex((file) => file.id === id)).locator('.mmc-ds-meta').click();

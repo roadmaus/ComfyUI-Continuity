@@ -66,18 +66,25 @@ beside them, and you choose whose words to keep.
 looks at a few of them, asks what the set should teach and who is who, gives each person a trigger word known to train
 well, and sorts the files. It writes no captions until you ask for them.
 
-**A new training set asks which models it is for, and what was seen in a file is compared with it.** No model is ticked for
-you any more, since each one is another caption for every file. Before captions are written, a request that sees one file and
-nothing else compares it with the notes made about it. A file that does not fit is looked at once more, and what is still in
-doubt is flagged for you to decide. **Check the captions** does this for sets made before. Somebody seen in three files or more
-is described once, under **Always looks like**, so that every caption starts from the same skin and hair; you can change it.
-The picture that shows who somebody is, is cut down to their head, because a small model described that picture instead of the
-file. In the chat, Stagehand words captions itself in at most five files for one message. More than that is written with a
-request for each file, so a large set no longer fills up its conversation.
+**A new training set asks which models it is for, and describes each person once.** No model is ticked for you any more,
+since each one is another caption for every file. Somebody seen in three files or more is described once, under **Always
+looks like**, so that every caption starts from the same skin and hair; you can change it. The picture that shows who
+somebody is, is cut down to their head, because a small model described that picture instead of the file.
+
+**Captioning a training set is faster, and the captions themselves are checked.** Looking, writing and checking no longer let
+the model think, whatever the Refiner is set to: each is a small question, and there are hundreds in a run. Stagehand's
+conversation still follows that setting. The check now comes last, so you can read the captions while it runs, and stopping
+it costs none. It compares the finished captions with the picture or clip, one request for all the models of a file, and
+marks what does not fit instead of looking and writing again. **Check the captions** does this for sets made before.
+
+**Stagehand goes through doubtful captions a few at a time.** It sees four files at once with their captions and what the
+check doubted, and puts them all right in one go, for every model. What it corrected is remembered with the caption, so
+writing it again later does not bring the mistake back, until you change the trim, the crop or the still. It words captions
+in up to forty files for one message; more than that is written with a request for each file.
 
 **Talk to Stagehand about a training set.** **Stagehand** is on the Dataset bench too. Tell it "always say her hair colour"
 and it makes that a rule and writes again only the captions that have to change. It can read all captions side by side, look
-at a file again, change one phrase in one caption or the same words everywhere, say who is in which files, and correct what
+at a file again, change a phrase in single captions or the same words everywhere, say who is in which files, and correct what
 is heard. Every change is marked in the list with the words that went and the words that came, and you keep it or put it
 back, one at a time or all at once. One message is one step to undo. You can go on typing while it writes: a caption you
 change meanwhile stays yours. Each set has a conversation of its own, which is there again when you open the set. It

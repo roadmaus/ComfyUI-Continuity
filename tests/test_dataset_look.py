@@ -119,33 +119,40 @@ for label, reply, box in (("a head is found", '{"box": [400, 100, 600, 300]}', [
 check("it is cut out with a little around it", look.headshot(face, [0.4, 0.1, 0.6, 0.3]).size, (270, 270))
 check("and never past the edge", look.headshot(face, [0, 0, 0.5, 0.5]).size, (562, 562))
 
-# ---- what was seen, held against the file ------------------------------------
+# ---- the captions, held against the file -------------------------------------
 
 def verdicts(**wrong):
     def one(system, content, schema, tokens):
         asked.append((system, content, schema))
-        return json.dumps({part: {"verdict": "wrong" if part in wrong else "fits", "now": wrong.get(part, "nothing to say")} for part in schema["properties"]})
+        return json.dumps({model: {part: {"verdict": "wrong" if part in wrong.get(model, {}) else "fits", "now": wrong.get(model, {}).get(part, "nothing to say")}
+                                   for part in shape["properties"]} for model, shape in schema["properties"].items()})
     return one
 
-found = look.compare(row, still, facts, verdicts(wears="a black shirt"), PEOPLE)
+SAID = [["who", "{s1} with a bob"], ["wears", ", a grey suit"], ["where", " by a door."], ["words", 'saying "Hello."']]
+found = look.compare(row, still, {"h3": SAID, "krea2": SAID[:2]}, verdicts(h3={"wears": "a black shirt"}), PEOPLE)
 system, content, schema = asked.pop()
-check("it is shown the file and the notes, and nobody's face", [part["type"] for part in content], ["text", "image_url", "text"])
-check("the notes go by part, with who they are about", "wears: Mara: a grey suit" in words(content), True)
-check("a part with nothing in it is not asked about", "look" in schema["properties"], bool(facts["seen"]["look"]))
-check("only what is wrong is kept", found["checked"], {"wrong": {"wears": "a black shirt"}})
-check("and nothing that was seen is changed by it", {key: found[key] for key in facts}, facts)
-look.look(row, still, (1, 2), ask, PEOPLE[:1], doubts=found["checked"]["wrong"])
+check("it is shown the file and the captions, and nobody's face", [part["type"] for part in content], ["text", "image_url", "text"])
+check("one request does for every model", list(schema["properties"]), ["h3", "krea2"])
+check("the captions go by part, with people by name", "who: Mara with a bob\nwears: a grey suit" in words(content), True)
+check("what is said is not asked about, since it hears nothing", list(schema["properties"]["h3"]["properties"]), ["who", "wears", "where"])
+check("the shape is said in words, for a model held to no schema", '"krea2": {"who": {"verdict": "", "now": ""}' in words(content), True)
+check("only what is wrong is kept, by model", found, {"h3": {"wrong": {"wears": "a black shirt"}}, "krea2": {"wrong": {}}})
+taken = {**row, "captions": {"h3": {"checked": found["h3"]}, "krea2": {"checked": {"wrong": {"wears": "", "where": "a yard"}}}, "moss": {}}}
+check("what the captions of a file are doubted for is one list", look.doubted(taken), {"wears": "a black shirt", "where": "a yard"})
+look.look(row, still, (1, 2), ask, PEOPLE[:1], doubts=look.doubted(taken))
 check("the next look hears what was doubted", "- wears: a black shirt" in words(asked.pop()[1]), True)
-check("a new look has not been compared", "checked" in look.look(row, still, (1, 2), ask, PEOPLE[:1]), False)
-asked.pop()
-look.compare(clip, source, look.look(clip, source, (5, 6), ask, PEOPLE), verdicts(), PEOPLE, video=True)
-check("a clip is compared as a clip", [part["type"] for part in asked.pop()[1]].count("video_url"), 1)
-asked.pop()
-try:
-    look.compare(row, still, facts, lambda *_: "{}", PEOPLE)
-    check("no verdict at all is refused", "kept", "refused")
-except refine.RefineError:
-    pass
+for label, models, kinds in (("a clip is compared as a clip, and a picture model's caption with the still", ("h3", "moss"), (1, 1)),
+                             ("without a model that trains on the clip only the still is sent", ("krea2", "moss"), (0, 1)),
+                             ("and without one that trains on pictures no still", ("h3",), (1, 0))):
+    look.compare(clip, source, {model: SAID for model in models}, verdicts(), PEOPLE, video=True, still=2.5)
+    sent = [part["type"] for part in asked.pop()[1]]
+    check(label, (sent.count("video_url"), sent.count("image_url")), kinds)
+for label, reply in (("no verdict at all", "{}"), ("a verdict that is none", '{"h3": {"who": {"verdict": "", "now": ""}}}')):
+    try:
+        look.compare(row, still, {"h3": SAID}, lambda *_: reply, PEOPLE)
+        check(f"{label} is refused", "kept", "refused")
+    except refine.RefineError:
+        pass
 
 one = look.read(json.dumps({"people": [{"subject": "", "hair": "red", "wears": "None specified."}], "camera": "low"}), False, PEOPLE[:1])
 check("one person seen and one named are the same", one["people"][0]["subject"], "s1")

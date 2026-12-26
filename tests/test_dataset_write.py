@@ -163,6 +163,23 @@ check("another still, for the picture models only", [writer.stale(doc, moved, mo
 check("more lengths wanted", stale("krea2", lengths={"krea2": "two"}), True)
 check("one by hand is the person's", writer.stale(doc, {**f1, "captions": {"h3": {**caption, "by": "hand", "from": "x"}}}, "h3", FACTS), False)
 
+# ---- what was put right ------------------------------------------------------
+
+put = dataset.clean({**doc, "files": [{**f1, "captions": {"h3": {**caption, "checked": {"wrong": {"where": "a yard", "mood": "x"}},
+                                                               "fixed": {"parts": {"wears": "a red coat", "light": ""}, "trim": f1["trim"], "crop": None, "still": 2.5}}}}]})
+right = put["files"][0]
+right["captions"]["krea2"] = {**krea, "fixed": right["captions"]["h3"]["fixed"]}
+check("what a comparison found is kept, by the parts there are", right["captions"]["h3"]["checked"], {"wrong": {"where": "a yard"}})
+one = ask(GOOD)
+again = writer.write(put, right, "h3", FACTS, one)
+check("the writer is told what was put right, after the facts", one.asks[0][1].index("wears: a red coat") > one.asks[0][1].index("a grey suit"), True)
+check("and what to leave out", "- light: nothing is said about it" in one.asks[0][1], True)
+check("the caption that replaces it carries it on, and has not been compared", (again["fixed"], "checked" in again), (right["captions"]["h3"]["fixed"], False))
+check("putting a caption right makes nothing stale", writer.stale(put, right, "h3", FACTS), False)
+check("it holds for this trim, crop and still", [bool(writer.corrected({**right, **more}, model, FACTS)) for more, model in (
+    ({}, "krea2"), ({"trim": {"start": 2.0, "end": 5.0}}, "h3"), ({"crop": {"x": 0, "y": 0, "w": 0.5, "h": 1}}, "h3"),
+    ({"still": {"at": 4.0, "by": "hand"}}, "krea2"), ({"still": {"at": 4.0, "by": "hand"}}, "h3"))], [True, False, False, False, True])
+
 # ---- the checks --------------------------------------------------------------
 
 
@@ -193,7 +210,7 @@ CASES = {
     "no_still": (document(files=[written("{s1} waves")]), {}),
     "too_long": (document(files=[file("f1", trim={"start": 1, "end": 9})]), {}),
     "unsure": (doc, {"facts": {"f1": {**FACTS, "seen": {**SEEN, "unsure": ["which is Mara"]}}}}),
-    "doubted": (doc, {"facts": {"f1": {**FACTS, "checked": {"wrong": {"wears": "a red coat"}}}}}),
+    "doubted": (document(files=[file("f1", captions={"h3": {"parts": [["who", "{s1} waves"]], "by": "stagehand", "checked": {"wrong": {"wears": "a red coat"}}}})]), {}),
     "cut": (doc, {"facts": {"f1": {**FACTS, "seen": {**SEEN, "cuts": [2.0]}}}}),
     "slow": (doc, {"facts": {"f1": {**FACTS, "of": {**FACTS["of"], "rate": 15.0}}}}),
     "blurred": (doc, {"facts": {"f1": {**FACTS, "still": {**FACTS["still"], "blurred": True}}}}),
@@ -211,6 +228,9 @@ for name, (held, given) in CASES.items():
     check(f"the check {name}", name in {row for row, _ in found(held, **given)}, True)
 seen_to = document(files=[written("{s1} waves", approved=True)])
 check("what the person has called good is not in doubt", "unsure" in {row for row, _ in found(seen_to, CASES["unsure"][1]["facts"])}, False)
+good_one = copy.deepcopy(CASES["doubted"][0])
+good_one["files"][0]["approved"] = True
+check("nor is what a comparison doubted", "doubted" in {row for row, _ in found(good_one)}, False)
 check("a full fine-tune asks for no trigger word", "no_word" in {row for row, _ in found(document(teaches="everything", subjects=[{"id": "s1", "name": "A"}]))}, False)
 check("what stops an export comes first", [row["stop"] for row in checks.run(doc, {}, ["f1"])][:1], [True])
 

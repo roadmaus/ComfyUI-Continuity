@@ -10,6 +10,12 @@ stale. What is left out of it is as deliberate as what is in: trigger words,
 names and classes are filled in when a caption is rendered, so changing one
 makes nothing stale, and neither does marking a caption as a good example.
 
+**A part that was put right stays right.** Correcting a caption leaves the facts
+as they were, and the next rewrite would bring the mistake back. So the caption
+carries the corrected words (`fixed`), the writer is told them after the facts,
+and they go along to the caption that replaces it. They are not in the basis:
+the caption that has them is right already, and nothing is stale for it.
+
 **The reply is parts by name** (`{"part", "text"}`), because a server can hold a
 model to that shape and cannot hold it to a pair. It is stored as pairs. What a
 small model gets wrong about spaces, commas and full stops is put right here, and
@@ -50,6 +56,17 @@ def still_time(file, facts):
     or the one made when it was looked at."""
     chosen = file.get("still") or (facts or {}).get("still") or {}
     return chosen.get("at")
+
+
+def corrected(file, model, facts):
+    """The parts of a file's caption that were put right by looking at it ->
+    `{part: words}`, while they are about the same stretch, framing and still."""
+    fixed = (file["captions"].get(model) or {}).get("fixed")
+    if not fixed or fixed["trim"] != file["trim"] or fixed["crop"] != file["crop"]:
+        return {}
+    if file["kind"] == "video" and not takes_sound(model) and fixed["still"] != still_time(file, facts):
+        return {}
+    return fixed["parts"]
 
 
 def _notes(doc, file):
@@ -157,8 +174,9 @@ def examples(doc, file, model):
     return [other["captions"][model]["parts"] for other in good[:EXAMPLES]]
 
 
-def message(doc, file, held, shorter=(), now=None, asked=""):
-    """The user's half of the request. `held` is the file's `basis`."""
+def message(doc, file, held, shorter=(), now=None, asked="", right=None):
+    """The user's half of the request. `held` is the file's `basis`, `right`
+    what `corrected` gives."""
     subjects = {one["id"]: one for one in doc["subjects"]}
     who = [subjects[ident] for ident in held["who"]]
     lines = []
@@ -193,6 +211,9 @@ def message(doc, file, held, shorter=(), now=None, asked=""):
         lines += ["", "WHAT IS HEARD", *_told(held["heard"], _NAMES)]
     if held["notes"]:
         lines += ["", "WHAT THE PERSON SAYS ABOUT IT", *(f"- {note}" for note in held["notes"])]
+    if right:
+        lines += ["", "PUT RIGHT BY SOMEBODY WHO LOOKED AT THE FILE. Where anything above says otherwise, this is so:",
+                  *(f"- {part}: {words or 'nothing is said about it'}" for part, words in right.items())]
     if now:
         lines += ["", "THE CAPTION AS IT STANDS", json.dumps({"parts": _as_objects(now)}, ensure_ascii=False)]
     if asked:
@@ -321,14 +342,16 @@ def write(doc, file, model, facts, ask, asked=""):
     shorter = SHORTER[doc["lengths"].get(model, "one")]
     system = "\n\n".join(prompt(name) for name in ("write.txt", f"models/{model}.md", f"teaches/{doc['teaches']}.md"))
     now = (file["captions"].get(model) or {}).get("parts") if asked else None
-    words = message(doc, file, held, shorter, now, asked)
+    right = corrected(file, model, facts)
+    words = message(doc, file, held, shorter, now, asked, right)
     shape, tokens = schema(model, shorter), TOKENS * (1 + len(shorter))
     wrong = ""
     for _ in range(2):
         content = words + (f"\n\nYour last answer could not be used: {wrong}. Write it again." if wrong else "")
         reply = ask(system, [{"type": "text", "text": content}], shape, tokens)
         try:
-            return {**read(reply, doc, held, shorter), "by": "stagehand", "from": fingerprint(held)}
+            return {**read(reply, doc, held, shorter), "by": "stagehand", "from": fingerprint(held),
+                    **({"fixed": file["captions"][model]["fixed"]} if right else {})}
         except ValueError as problem:
             wrong = str(problem)
     raise refine.RefineError(f"the model's caption could not be used: {wrong}")

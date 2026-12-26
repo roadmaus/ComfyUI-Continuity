@@ -6,16 +6,18 @@
 // slip in between two files, and "the rest" is the same run once more over what
 // is missing.
 //
-// **Listens, looks, then writes.** One model after another, so that none is
+// **Listens, looks, writes, then compares.** One model after another, so that none is
 // loaded twice: the listener is let go before the first look. Looking is the slow half and the writing
 // of every model waits for it, so a run stopped half way has the facts, which
-// are never asked for twice.
+// are never asked for twice. Once everybody has been looked at it is settled what
+// each person always looks like, so that every caption says it in the same words.
 //
-// **What was seen is compared with the file** by a request that knows nothing
-// else, before anything is written from it. What does not fit is looked at once
-// more; what does not fit then either is for the person to look at. Then it is
-// settled what each person always looks like, so that every caption says it in
-// the same words.
+// **The captions are compared with their file last**, one request for all of a
+// file's, so that they are there to read while that goes on, and a Stop in the
+// middle of it costs none. What does not fit is marked on the caption and left:
+// the person or Stagehand puts it right. A rewrite from what was seen before is
+// not compared by itself, since a rule goes through a whole set without a
+// picture being opened. One that was in doubt is, or the doubt would be lost.
 //
 // **Everything stays editable.** What a request was sent about is compared with
 // what is there when it comes back: a caption somebody typed in meanwhile is
@@ -53,14 +55,9 @@ export function needsLook(bench, file) {
   return file.kind === "video" && stills && file.still && file.still.at !== facts.still?.at ? "still" : null;
 }
 
-/** Whether what was seen in a file has still to be compared with it. */
-export const needsCheck = (bench, file) => file.kind !== "audio" && Boolean(bench.facts[file.id]?.seen)
-  && !bench.facts[file.id].checked && needsLook(bench, file) !== "file";
-
-/** Files whose captions were written from what nobody compared: those of a set
- *  from before there was a check, or of one that failed. */
-export const unchecked = (bench) => possible(bench).filter((file) => needsCheck(bench, file)
-  && Object.values(file.captions).some((caption) => caption.by === "stagehand")).map((file) => file.id);
+/** Files with a caption of Stagehand's that nobody compared with them. */
+export const unchecked = (bench) => possible(bench).filter((file) => file.kind !== "audio"
+  && bench.doc.models.some((model) => captioned(file, model) && file.captions[model].by === "stagehand" && !file.captions[model].checked)).map((file) => file.id);
 
 /** What is heard in a file: the person's word for it, else the listener's where
  *  that is about this stretch. The server's `dataset_look.heard`. */
@@ -121,13 +118,12 @@ export class Run {
    * @param {Array<[string, string]>} writes  the captions to write
    * @param {string[]} [look]  files to look at again whatever is known of them
    * @param {string[]} [listen]  files to listen to again, the same
-   * @param {string[]} [check]  files to compare with what was seen in them. The
-   *   captions of one that does not fit are written again
+   * @param {string[]} [check]  files to compare with all of their captions
    * @param {string} [asked]  what to change in the captions as they stand
    * @param {string} [step]  the step back these belong to, where a message of
    *   Stagehand's asked for them; one of their own otherwise
    * @param {Function} [told]  `(what, n, model)`, once per stretch of work:
-   *   "looked" at n files, "checked" n of which `redone` were looked at again, "wrote" n captions for a model
+   *   "looked" at n files, "checked" n of which `doubted` do not fit, "wrote" n captions for a model
    */
   constructor(bench, writes, { look = [], listen = [], asked = "", step = null, told = null, check = [] } = {}) {
     this.bench = bench;
@@ -144,7 +140,7 @@ export class Run {
     this.wrote = 0;
     this.kept = 0;
     this.compared = 0;
-    this.redone = [];    // files that did not fit and were looked at again
+    this.doubted = [];   // files with a caption that does not fit
     this.first = false;  // only the first batch of a large set
     this.says = "";
     this.at = null;      // the file it is on
@@ -171,7 +167,7 @@ export class Run {
       { look: look ? files.filter((file) => file.kind !== "audio").map((file) => file.id) : [] });
   }
 
-  /** The run that compares files with what was written down about them. */
+  /** The run that compares files with their captions. */
   static check(bench, ids, more = {}) {
     return new Run(bench, [], { ...more, check: possible(bench).filter((file) => file.kind !== "audio" && ids.includes(file.id)).map((file) => file.id) });
   }
@@ -194,14 +190,21 @@ export class Run {
 
   async go() {
     const { bench, doc } = this;
-    const files = [...new Set([...this.listen, ...this.again, ...this.checks, ...this.writes.map(([id]) => id)])];
-    for (const id of files) bench.trouble.delete(id);
+    const files = [...new Set([...this.listen, ...this.again, ...this.writes.map(([id]) => id)])];
+    for (const id of [...files, ...this.checks]) bench.trouble.delete(id);
     const looks = files.filter((id) => this.again.has(id) || needsLook(bench, byId(doc.files, id)));
     // Only for a model that trains on the sound.
     const sounding = new Set(this.writes.filter(([, model]) => !onStills(bench.model(model))).map(([id]) => id));
     const hears = files.filter((id) => this.listen.has(id) || (sounding.has(id) && needsHearing(bench, byId(doc.files, id))));
-    const views = files.filter((id) => looks.includes(id) || this.checks.has(id) || needsCheck(bench, byId(doc.files, id)));
-    this.left = looks.length + views.length + this.writes.length;
+    // Which captions are compared once they are written, by file.
+    const compares = new Map([...this.checks].map((id) => [id, new Set(takenBy(bench, byId(doc.files, id)))]));
+    for (const [id, model] of this.writes) {
+      const file = byId(doc.files, id), doubted = Object.keys(file.captions[model]?.checked?.wrong ?? {}).length > 0;
+      if (file.kind === "audio" || !(looks.includes(id) || doubted || !captioned(file, model))) continue;
+      if (!compares.has(id)) compares.set(id, new Set());
+      compares.get(id).add(model);
+    }
+    this.left = looks.length + this.writes.length + compares.size;
     this.stood = new Map(doc.files.flatMap((file) => doc.models.map((model) => [`${file.id}/${model}`, this.caption(file.id, model)])));
     const bad = new Set();
     let looked = 0;
@@ -211,26 +214,19 @@ export class Run {
       // A clip can be captioned without its sound. A recording cannot.
       if (!(await this.hear(id, at === hears.length - 1)) && byId(doc.files, id)?.kind === "audio") bad.add(id);
     }
-    for (const [at, id] of views.entries()) {
+    for (const [at, id] of looks.entries()) {
       if (!this.live) break;
-      if (looks.includes(id)) {
-        this.say(t("Looking at {n} of {of}", { n: at + 1, of: views.length }), id);
-        if (await this.look(id, this.again.has(id))) looked += 1; else { bad.add(id); continue; }
-      }
-      if (!this.live) break;
-      this.say(t("Comparing {n} of {of} with what was written down", { n: at + 1, of: views.length }), id);
-      await this.compare(id);
+      this.say(t("Looking at {n} of {of}", { n: at + 1, of: looks.length }), id);
+      if (await this.look(id, this.again.has(id))) looked += 1; else bad.add(id);
     }
     if (looked) this.told?.("looked", looked);
-    if (this.compared) this.told?.("checked", this.compared);
-    if (this.checking) this.rewrite();
     await this.settle();
     let now = null, before = 0;
     const tell = () => { if (this.wrote > before) this.told?.("wrote", this.wrote - before, now); before = this.wrote; };
     for (const [at, [id, model]] of this.writes.entries()) {
       if (!this.live) break;
       if (model !== now) { tell(); now = model; }
-      this.left = this.writes.length - at;
+      this.left = this.writes.length - at + compares.size;
       const file = byId(doc.files, id);
       if (!file || bad.has(id)) continue;
       this.say(t("Writing {n} of {of}, for {model}", { n: at + 1, of: this.writes.length, model: bench.model(model).label }), id);
@@ -245,36 +241,39 @@ export class Run {
       if (this.live) await this.write(id, model);
     }
     tell();
+    // Not the files whose captions could not be written, or that are gone since.
+    const last = [...compares].map(([id, models]) => [id, [...models].filter((model) => captioned(byId(doc.files, id) ?? { captions: {} }, model))])
+      .filter(([id, models]) => models.length && !bad.has(id));
+    for (const [at, [id, models]] of last.entries()) {
+      if (!this.live) break;
+      if (!byId(doc.files, id)) continue;
+      this.left = last.length - at;
+      this.say(t("Comparing {n} of {of} with the captions", { n: at + 1, of: last.length }), id);
+      await this.compare(id, models);
+    }
+    if (this.compared) this.told?.("checked", this.compared);
     this.at = null;
     return this;
   }
 
-  /** Compare what was seen in a file with the file, and look once more where it
-   *  does not fit. A comparison that fails leaves the file as it is. */
-  async compare(id) {
-    const fits = async () => {
-      const answer = await this.ask("check", id);
-      if (!answer) return true;
-      this.bench.facts[id] = answer.facts;
-      this.bench.landed(id);
-      return !Object.keys(answer.facts.checked.wrong).length;
-    };
-    const fit = await fits();
-    if (this.bench.facts[id]?.checked) this.compared += 1;
-    if (fit || !this.live) return;
-    this.left += 2;
-    this.say(t("Looking again at {file}", { file: byId(this.doc.files, id)?.file.split("/").pop() ?? "" }), id);
-    if (!(await this.look(id, true))) return;
-    this.redone.push(id);
-    if (this.live) await fits();
-  }
-
-  /** The captions Stagehand wrote from what did not fit. */
-  rewrite() {
-    for (const id of this.redone) {
-      const file = byId(this.doc.files, id);
-      if (file) this.writes.push(...takenBy(this.bench, file).filter((model) => file.captions[model]?.by === "stagehand").map((model) => [id, model]));
+  /** Compare a file with its captions, and mark on each what does not fit. No
+   *  step to undo: no word of a caption changes. */
+  async compare(id, models) {
+    const { bench, doc } = this;
+    const before = new Map(models.map((model) => [model, this.caption(id, model)]));
+    const answer = await this.ask("check", id, { for: models });
+    if (!answer || !byId(doc.files, id)) return;
+    let wrong = false;
+    for (const [model, checked] of Object.entries(answer.checked)) {
+      // One that was changed meanwhile is not the one that was compared.
+      if (!before.has(model) || this.caption(id, model) !== before.get(model)) continue;
+      byId(doc.files, id).captions[model].checked = checked;
+      wrong ||= Object.keys(checked.wrong).length > 0;
     }
+    this.compared += 1;
+    if (wrong) this.doubted.push(id);
+    bench.dirty();
+    bench.landed(id);
   }
 
   /** Settle what each person always looks like, once: while no caption but this

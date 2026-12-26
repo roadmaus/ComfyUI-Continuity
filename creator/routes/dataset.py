@@ -10,6 +10,11 @@ ten minutes is still about the set as it is by then. What they answer is not
 put into the document here: that has one writer, the browser. Facts are the
 server's own, and are on the disk before they are answered.
 
+**None of these requests thinks**, whatever the refiner is set to. Each is a small
+question with its answer in front of it, there are hundreds of them in a run, and
+a trace on every one is most of the wait. It also costs the schema, which is not
+sent to a model that thinks. Stagehand's own conversation follows the setting.
+
 A server's model answers on the socket and one in ComfyUI is a job on its
 queue, as everywhere (`jobs.py`). `stop` closes a server's connection; a job is
 cancelled the way ComfyUI cancels any prompt.
@@ -160,7 +165,7 @@ def _asker(body, held):
     if body.get("backend") == "remote":
         def ask(system, content, schema, tokens):
             return refine_remote.chat(body["model"], system, content, temperature=TEMPERATURE, max_tokens=budget(tokens),
-                                      prefill="", schema=schema, eject=body.get("eject") is True, held=held)
+                                      prefill="", schema=schema, eject=body.get("eject") is True, reasoning=False, held=held)
         return ask
 
     device = str(body.get("device") or "").strip()
@@ -168,7 +173,7 @@ def _asker(body, held):
     def ask(system, content, schema, tokens):
         words, images = dataset_look.as_turn(content)
         return refine_local.chat(body["model"], system, words, [_tensor(url) for url in images], temperature=TEMPERATURE,
-                                 max_tokens=budget(tokens), prefill="", **({"device": device} if device else {}))
+                                 max_tokens=budget(tokens), prefill="", reasoning=False, **({"device": device} if device else {}))
     return ask
 
 
@@ -239,7 +244,7 @@ def _look(body, held_open=None):
             refine_remote.converse, body["model"], held_open)
         notes = [note for note in held["notes"] if (note["on"] or {}).get("file") == file["id"] and note["text"].strip()]
         found = dataset_look.look(file, path, stamp, ask, subjects, _faces(held, subjects, file["id"], ask), notes, video, body["model"],
-                                  ((before or {}).get("checked") or {}).get("wrong") if dataset_look.fresh(before, file, stamp) else None)
+                                  dataset_look.doubted(file) if dataset_look.fresh(before, file, stamp) else None)
         # A still chosen by hand stands, and the model's choice was another one.
         chosen = file["still"] and file["still"]["by"] == "hand" and file["still"]["at"]
         start, end = dataset_look.window(file, (found["of"].get("seconds")))
@@ -252,16 +257,17 @@ def _look(body, held_open=None):
 
 
 def _check(body, held_open=None):
-    """What was seen in one file compared with it -> `{facts}`, kept already."""
-    root = dataset_root()
+    """The captions of one file compared with it -> `{checked: {model: {wrong}}}`,
+    for the browser to put on them."""
     held, file = _find(body)
-    stamp, known = _stamp(file["file"]), dataset.facts(root, held["id"]).get(file["id"])
-    if file["kind"] == "audio" or not dataset_look.fresh(known, file, stamp):
-        raise ValueError("the file has to be looked at first")
+    if file["kind"] == "audio":
+        raise ValueError("a recording has nothing to look at")
+    wanted = body.get("for") if isinstance(body.get("for"), list) else held["models"]
+    captions = {model: file["captions"][model]["parts"] for model in held["models"] if model in wanted and dataset.caption_of(file, model)}
     video = body.get("backend") == "remote" and file["kind"] == "video" and stagehand.sees_video(
         refine_remote.converse, body["model"], held_open)
-    found = dataset_look.compare(file, media.resolve(file["file"]), known, _asker(body, held_open), held["subjects"], video)
-    return {"facts": dataset.keep_facts(root, held["id"], file["id"], found)}
+    still = dataset_write.still_time(file, dataset.facts(dataset_root(), held["id"]).get(file["id"]))
+    return {"checked": dataset_look.compare(file, media.resolve(file["file"]), captions, _asker(body, held_open), held["subjects"], video, still)}
 
 
 def _settle(body, held_open=None):
@@ -430,8 +436,8 @@ async def look(request):
 @PromptServer.instance.routes.post("/continuity/dataset/check")
 @same_origin
 async def check(request):
-    """`{id, file, run, backend, model, …}` -> an id, then `{facts}`, with what
-    in them is not what the file shows under `checked`."""
+    """`{id, file, for, run, backend, model, …}` -> an id, then `{checked}`, for
+    each model in the list `for` what in its caption is not what the file shows."""
     return await _begin("check", request)
 
 

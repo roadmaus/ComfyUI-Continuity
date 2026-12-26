@@ -69,7 +69,7 @@ export class SetHand {
     const bench = this.desk;
     const say = (text) => hand.told({ kind: "note", text });
     const told = (what, n, model) => say(what === "looked" ? t("Looked at {n} files, one at a time.", { n })
-      : what === "checked" ? t("Compared {n} files with what was written down. Looked at again: {again}.", { n, again: run.redone.length })
+      : what === "checked" ? t("Compared {n} files with their captions. May be wrong: {odd}.", { n, odd: run.doubted.length })
       : t("Wrote {n} captions for {model}.", { n, model: bench.model(model).label }));
     let run;
     const stop = () => { run?.stop(); }, { signal } = hand.abort;

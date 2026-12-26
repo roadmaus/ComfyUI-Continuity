@@ -86,7 +86,7 @@ export class FilePanel {
     const rows = files.length !== 1 ? [] : [
       ...(bench.trouble.has(file.id) ? [bench.trouble.get(file.id)] : []),
       ...bench.problems(file.id).flatMap((row) => (row.check === "unsure" ? bench.facts[file.id]?.seen.unsure ?? [says(row)]
-        : row.check === "doubted" ? doubts(bench.facts[file.id]) : [says(row)])),
+        : row.check === "doubted" ? doubts(file.captions[bench.doc.shown]) : [says(row)])),
     ];
     this.flags.replaceChildren(...rows.map((text) => el("p", { class: "mmc-ds-flag", text })));
     this.flags.hidden = !rows.length;

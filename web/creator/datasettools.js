@@ -19,18 +19,22 @@
 
 import { attachedPicture, clipPart, MOST_PICTURES, SHARED_TOOLS, textArg as text } from "./stagehand.js";
 import {
-  addSubject, answerNote, byId, captioned, captionText, changeSubject, frameFor, freeWord, landCaption, moveFiles, PARTS, partsOf,
-  rawText, replaceWords, setTeaches, shorterFor, tokened, waiting, whoIn, withPart,
+  addSubject, answerNote, byId, captioned, captionText, changeSubject, fixCaption, frameFor, freeWord, moveFiles, PARTS, partsOf,
+  rawText, replaceWords, setTeaches, settleDoubts, shorterFor, tokened, waiting, whoIn,
 } from "./datasetdoc.js";
-import { doubts, filesWith, says } from "./datasetchecks.js";
+import { filesWith, says } from "./datasetchecks.js";
 import { canCaption, heardIn, missing, outdated, unchecked } from "./datasetrun.js";
 import { t } from "./i18n.js";
 
 /** How many files a tool's answer lists, and how many characters of captions. */
 const MOST_FILES = 80, MOST_WORDS = 24000;
-/** In how many files `change_caption` words a caption for one message. More is
+/** How many files `review_files` shows at once. A request carries six pictures
+ *  of the tools' (`stagehand.PICTURES_KEPT`) and drops the oldest three at a
+ *  time, so four are all there whatever was looked at before. */
+const MOST_REVIEWED = 4;
+/** In how many files `fix_captions` words a caption for one message. More is
  *  work for `write_captions`, which gives every file a request of its own. */
-const MOST_WORDED = 5;
+const MOST_WORDED = 40;
 const TOKEN = /\{(s[0-9a-z]{1,12})\}/g;
 const TEACHES = ["people", "style", "action", "everything"];
 const LENGTHS = ["long", "medium", "short"];
@@ -214,11 +218,38 @@ function factsText(bench, file) {
     heard ? `What is heard${file.heard ? ", as the person corrected it" : ""}: ${compact(heard)}` : ""].filter(Boolean).join("\n");
 }
 
+/** The files with a caption that a comparison found wrong, whichever model it
+ *  is for, in the set's order. */
+const inDoubt = (bench) => { const ids = filesWith(bench.checks, "doubted"); return bench.doc.files.filter((file) => ids.has(file.id)); };
+
+/** What is doubted in a file's captions: a part once, with the models it is
+ *  wrong for. */
+function doubtLines(bench, file) {
+  const rows = new Map();
+  for (const model of bench.doc.models) {
+    for (const [part, now] of Object.entries(file.captions[model]?.checked?.wrong ?? {})) {
+      const row = rows.get(part) ?? { models: [], now: "" };
+      row.models.push(model);
+      row.now ||= now;
+      rows.set(part, row);
+    }
+  }
+  return [...rows].map(([part, { models, now }]) => `${part} (${models.join(", ")}) may be wrong${now ? `, it looks like: ${now}` : ""}.`);
+}
+
 /** The files that need a look, each with why. */
 function oddOnes(bench, files) {
+  const doubted = new Set(inDoubt(bench));
   const odd = files.map((file) => [file, [bench.trouble.get(file.id),
-    ...bench.problems(file.id).flatMap((row) => (row.check === "doubted" ? doubts(bench.facts[file.id]) : [says(row)]))].filter(Boolean)]).filter(([, found]) => found.length);
+    ...bench.problems(file.id).filter((row) => row.check !== "doubted").map(says), ...(doubted.has(file) ? doubtLines(bench, file) : [])].filter(Boolean)]).filter(([, found]) => found.length);
   return odd.length ? `These need a look:\n${odd.slice(0, 40).map(([file, found]) => `- ${file.id}: ${found.join(" ")}`).join("\n")}${odd.length > 40 ? `\n${odd.length - 40} more.` : ""}` : "";
+}
+
+/** The stretch of a clip that is trained on: what is past the first 124 frames
+ *  never is (`dataset_look.window`). */
+function trained(file) {
+  const start = file.trim?.start ?? 0;
+  return { start, end: Math.min(file.trim?.end ?? Infinity, start + 124 / 24) };
 }
 
 // ---- the tools --------------------------------------------------------------------
@@ -285,15 +316,49 @@ Returns:
       if (bench.gone.has(file.id)) throw new Error(`the file of ${file.id} is no longer in ComfyUI's folders`);
       let shown;
       if (file.kind === "video") {
-        // What is past the first 124 frames is never trained on (`dataset_look.window`).
-        const start = file.trim?.start ?? 0, end = Math.min(file.trim?.end ?? Infinity, start + 124 / 24);
-        shown = clipPart({ file: file.file, trim: { start, end } }, file.id);
+        shown = clipPart({ file: file.file, trim: trained(file) }, file.id);
       } else {
         const url = await attachedPicture({ file: file.file, clip: false, crop: file.crop }, true);
         if (!url) throw new Error(`the file of ${file.id} could not be read`);
         shown = { type: "image_url", image_url: { url } };
       }
       return [{ type: "text", text: [`${fileLine(bench, file)}.`, args.ask ? `You wanted to find out: ${text(args, "ask", "", 400)}` : "", factsText(bench, file)].filter(Boolean).join("\n") }, shown];
+    },
+    run: (hand, draft, args, parts) => parts,
+  },
+
+  review_files: {
+    doc: `See up to ${MOST_REVIEWED} files at once, each as a small picture with its captions for every model and what a comparison doubted in them. The quick way to go through captions: look at these, put them all right with one fix_captions, then review the next. A clip is four frames in order; look_at_file shows one file larger, or a clip in motion.
+
+Args:
+    files (list[str], optional): Up to ${MOST_REVIEWED} file ids. Left out, the next files with a caption that a comparison doubted.
+
+Returns:
+    list: For each file its captions, what is doubted, and the picture. Then how many in doubt are left.`,
+    properties: { files: strings },
+    ready: async (hand, args) => {
+      const host = hand.bench(), bench = host.desk;
+      await host.save();
+      const { doc } = bench;
+      const named = Array.isArray(args.files) ? args.files.length > 0 : Boolean(args.files);
+      const all = named ? filesIn(doc, args.files) : inDoubt(bench);
+      if (!all.length) return "No caption is in doubt.";
+      if (named && all.length > MOST_REVIEWED) throw new Error(`${all.length} files are too many to see at once: name up to ${MOST_REVIEWED}, and the next after that`);
+      const files = all.slice(0, MOST_REVIEWED), doubted = new Set(inDoubt(bench));
+      const shown = await Promise.all(files.map((file) => (file.kind === "audio" || bench.gone.has(file.id) ? null
+        : attachedPicture({ file: file.file, clip: file.kind === "video", crop: file.crop, trim: file.kind === "video" ? trained(file) : null }, true))));
+      const left = all.length - files.length;
+      const parts = [{ type: "text", text: `${plural(files.length, "file")}.${left ? ` ${left} more in doubt: call review_files again when these are done.` : ""}` }];
+      for (const [at, file] of files.entries()) {
+        const captions = doc.models.filter((model) => captioned(file, model)).map((model) => {
+          const noted = marks(bench, file, model);
+          return `${model}${noted ? ` (${noted})` : ""}:\n${partsOf(file, model).map(([part, words]) => `  ${part}: ${words.trim()}`).join("\n")}`;
+        });
+        parts.push({ type: "text", text: [`${fileLine(bench, file)}.`, ...captions, doubted.has(file) ? `In doubt: ${doubtLines(bench, file).join(" ")}` : "",
+          shown[at] ? "The file:" : "There is no picture of it."].filter(Boolean).join("\n") });
+        if (shown[at]) parts.push({ type: "image_url", image_url: { url: shown[at] } });
+      }
+      return parts;
     },
     run: (hand, draft, args, parts) => parts,
   },
@@ -326,7 +391,7 @@ Returns:
   },
 
   write_captions: {
-    doc: `Write captions, or write them again, for some files or all. Each is written from what was seen in the file, the set's rules and what a model wants; a file nobody looked at is looked at first, and what was seen is compared with the file. Every file and every caption is a request of its own, so any number can be asked for in one call. It takes a while, and each caption is there as soon as it is written. The person sees every change marked and can put it back. Use it for more than a word or a phrase; change_caption and replace_words need no writing.
+    doc: `Write captions, or write them again, for some files or all. Each is written from what was seen in the file, the set's rules and what a model wants; a file nobody looked at is looked at first, and its new captions are compared with it at the end. What does not fit is marked and named in the answer, for you to go through with review_files. Every file and every caption is a request of its own, so any number can be asked for in one call. It takes a while, and each caption is there as soon as it is written. The person sees every change marked and can put it back. Use it for more than a word or a phrase; fix_captions and replace_words need no writing.
 
 What should hold for the whole set is a rule: make it with set_rule first, then write with files ["changed"]. asked is for a change to these files alone, and is forgotten afterwards.
 
@@ -373,13 +438,13 @@ Returns:
   },
 
   check_files: {
-    doc: `Have files compared with what was written down about them, each by a request that sees that file and nothing else. One that does not fit is looked at again and its captions are written again, but not those the person wrote by hand. write_captions does this for every new file by itself: use it when captions are doubted, instead of looking at many files yourself.
+    doc: `Have files compared with their captions, each by a request that sees that file and nothing else. What does not fit is marked, and no caption is changed: go through those with review_files. write_captions does this for new captions by itself, so use it for captions nobody compared, or when the person doubts them.
 
 Args:
-    files (list[str]): File ids, or one of these alone: "unchecked" (every file nobody compared yet), "all".
+    files (list[str]): File ids, or one of these alone: "unchecked" (every file with a caption nobody compared yet), "all".
 
 Returns:
-    str: How many were compared and looked at again, and the files that still need a look.`,
+    str: How many were compared, and the files that need a look.`,
     properties: { files: strings },
     required: ["files"],
     ready: async (hand, args) => {
@@ -388,58 +453,82 @@ Returns:
       await host.save();
       const { doc } = bench;
       const files = (Array.isArray(args.files) && args.files.length === 1 ? args.files[0] : args.files) === "unchecked" ? unchecked(bench) : filesIn(doc, args.files).map((file) => file.id);
-      const usable = files.filter((id) => byId(doc.files, id).kind !== "audio" && canCaption(bench, byId(doc.files, id)));
+      const usable = files.map((id) => byId(doc.files, id)).filter((file) => file.kind !== "audio" && canCaption(bench, file) && doc.models.some((model) => captioned(file, model))).map((file) => file.id);
       if (!usable.length) return "There is nothing to compare.";
       const run = await host.write([], { hand, check: usable });
       return [
         `Compared ${run.compared} of ${plural(usable.length, "file")}${run.stopped ? ": it was stopped before the end" : ""}.${bench.error ? ` ${bench.error}` : ""}`,
-        run.redone.length ? `Looked at again: ${run.redone.join(", ")}. Wrote ${plural(run.wrote, "caption")} again.` : "Everything fits.",
+        run.doubted.length || !run.compared ? "" : "Everything fits.",
         oddOnes(bench, usable.map((id) => byId(doc.files, id)).filter(Boolean)),
       ].filter(Boolean).join("\n");
     },
     run: (hand, draft, args, said) => said,
   },
 
-  change_caption: {
-    doc: `Say one part of one caption in other words. The rest of the caption stays as it is. For a correction in a few files: it cannot write a caption that is not there, and works in ${MOST_WORDED} files for one message. write_captions is for everything larger.
+  fix_captions: {
+    doc: `Put captions right, as many as you like in one call. Each fix says one part of one file's caption in other words, and the rest stays as it is. The words are kept as what the file shows, so writing the caption again later does not bring the mistake back. Look at a file before you correct what is in it. For something that is so in every file, use set_rule or replace_words. It cannot write a caption that is not there, and works in ${MOST_WORDED} files for one message.
 
 Args:
-    file (str): The file's id.
-    model (str): h3, krea2 or moss.
-    part (str): look, who, does, wears, where, cam, light, sound or words. A part it does not have yet is added in its place.
-    text (str): The part's words, without the comma or full stop around them, subjects as their token {s1}. "" takes the part out.
-    length (str, optional): "medium" or "short" for one of the shorter captions, where the set has them. Default "long".
+    fixes (list, optional): Each an object with:
+        file (str): The file's id.
+        part (str): look, who, does, wears, where, cam, light, sound or words. A part the caption does not have yet is added in its place.
+        text (str): The part's words, without the comma or full stop around them, subjects as their token {s1}. "" takes the part out.
+        models (list[str], optional): h3, krea2, moss. Left out, every caption of the file. Name them where the captions should differ: h3 is about a whole clip, krea2 and moss about one still of it.
+    fine (list[str], optional): Ids of files you looked at whose captions are right as they stand, though a comparison doubted them.
 
 Returns:
-    str: The caption as it now stands.`,
-    properties: { file: str, model: str, part: partName, text: str, length: { type: "string", enum: LENGTHS } },
-    required: ["file", "model", "part", "text"],
+    str: What each caption now reads, and which fixes were refused and why.`,
+    properties: {
+      fixes: { type: "array", items: { type: "object", properties: { file: str, part: partName, text: str, models: strings }, required: ["file", "part", "text"] } },
+      fine: strings,
+    },
     ready: async (hand, args) => {
       const host = hand.bench(), bench = host.desk, { doc } = bench;
-      const file = fileIn(doc, args.file), [model] = modelsIn(bench, text(args, "model")), part = partIn(args.part);
-      if (!bench.model(model).takes.includes(file.kind)) throw new Error(`${file.id} is a ${KIND[file.kind]}, which has no caption for ${model}`);
-      const length = args.length ?? "long";
-      const at = length === "long" ? 0 : shorterFor(doc, model).indexOf(length) + 1;
-      if (length !== "long" && !at) throw new Error(`the set has no ${length} captions for ${model}`);
-      if (!captioned(file, model)) throw new Error(`${file.id} has no caption for ${model} yet: write_captions writes them, for as many files as you name`);
-      if (!host.worded.has(file.id) && host.worded.size >= MOST_WORDED) throw new Error(`you have worded captions of ${MOST_WORDED} files yourself for this message. For more, call write_captions with the files and what to change in asked, replace_words for the same words everywhere, or set_rule for what should always hold`);
-      host.worded.add(file.id);
-      const words = captionWords(doc, text(args, "text"));
-      if (part === "words" && words.trim() && !/["“”]/.test(words)) throw new Error("what is said goes in quotation marks: saying \"…\"");
+      const given = args.fixes === undefined || args.fixes === null ? [] : Array.isArray(args.fixes) ? args.fixes : [args.fixes];
+      const fine = args.fine === undefined || args.fine === null || (Array.isArray(args.fine) && !args.fine.length) ? [] : filesIn(doc, args.fine);
+      if (!given.length && !fine.length) throw new Error("nothing to do: give fixes, or the files that are fine");
+      const fixes = [], refused = [];
+      // One that cannot be made does not hold up the others.
+      for (const [at, one] of given.entries()) {
+        try {
+          const file = fileIn(doc, one?.file), part = partIn(one.part);
+          const named = Array.isArray(one.models) ? one.models.length > 0 : Boolean(one.models);
+          const models = modelsIn(bench, one.models).filter((model) => {
+            const why = !bench.model(model).takes.includes(file.kind) ? `${file.id} is a ${KIND[file.kind]}, which has no caption for ${model}`
+              : !captioned(file, model) ? `${file.id} has no caption for ${model} yet: write_captions writes them, for as many files as you name`
+              // What is heard has no place in a caption for pictures.
+              : ["sound", "words"].includes(part) && !bench.model(model).takes.includes("audio") ? `a caption for ${model} has no part ${part}` : "";
+            if (why && named) throw new Error(why);
+            return !why;
+          });
+          if (!models.length) throw new Error(`${file.id} has no caption with a part ${part} to change: write_captions writes captions, for as many files as you name`);
+          const words = captionWords(doc, text(one, "text"));
+          if (part === "words" && words.trim() && !/["“”]/.test(words)) throw new Error("what is said goes in quotation marks: saying \"…\"");
+          if (!host.worded.has(file.id) && host.worded.size >= MOST_WORDED) throw new Error(`you have worded captions of ${MOST_WORDED} files yourself for this message. For more, call write_captions with the files and what to change in asked, replace_words for the same words everywhere, or set_rule for what should always be so`);
+          host.worded.add(file.id);
+          fixes.push({ file, part, models, words });
+        } catch (problem) {
+          refused.push(`Fix ${at + 1}: ${problem.message}`);
+        }
+      }
+      if (!fixes.length && !fine.length) throw new Error(refused.join("\n"));
       host.edit((draft) => {
-        const held = byId(draft.files, file.id).captions[model];
-        const next = structuredClone(held);
-        if (at) {
-          next.shorter = [...(held.shorter ?? [])];
-          while (next.shorter.length < at) next.shorter.push([]);
-          next.shorter[at - 1] = withPart(next.shorter[at - 1], part, words);
-        } else next.parts = withPart(held.parts, part, words);
-        landCaption(draft, file.id, model, next);
+        for (const { file, part, models, words } of fixes) for (const model of models) fixCaption(draft, file.id, model, part, words);
+        for (const file of fine) settleDoubts(draft, file.id);
       });
       await host.save();
-      const now = byId(doc.files, file.id);
-      const found = bench.checks.filter((row) => row.model === model && row.files?.includes(file.id) && !["no_caption", "stale"].includes(row.check));
-      return `${file.id} for ${bench.model(model).label} now reads:\n${rawText(partsOf(now, model, at))}${found.length ? `\n${found.map(says).join(" ")}` : ""}`;
+      const changed = new Map();
+      for (const { file, models } of fixes) changed.set(file.id, new Set([...(changed.get(file.id) ?? []), ...models]));
+      const lines = [];
+      for (const [id, models] of changed) {
+        for (const model of models) {
+          const found = bench.checks.filter((row) => row.model === model && row.files?.includes(id) && !["no_caption", "stale", "doubted"].includes(row.check));
+          lines.push(`${id} for ${bench.model(model).label} now reads:\n${rawText(partsOf(byId(doc.files, id), model))}${found.length ? `\n${found.map(says).join(" ")}` : ""}`);
+        }
+      }
+      const left = inDoubt(bench).length;
+      return [...lines, fine.length ? `Fine as they stand: ${listed(fine)}.` : "", refused.length ? `Not done:\n${refused.join("\n")}` : "",
+        left ? `${plural(left, "file")} still in doubt.` : ""].filter(Boolean).join("\n");
     },
     run: (hand, draft, args, said) => said,
   },
@@ -709,10 +798,11 @@ const STATUS = {
   see_set: () => t("reading the training set"),
   read_captions: () => t("reading the captions"),
   look_at_file: () => t("looking at a file"),
+  review_files: () => t("going through captions"),
   find_files: () => t("looking for files"),
   write_captions: () => t("writing captions"),
   check_files: () => t("comparing files with their captions"),
-  change_caption: () => t("changing a caption"),
+  fix_captions: () => t("putting captions right"),
   replace_words: () => t("changing the wording"),
   set_rule: () => t("changing a rule"),
   set_subject: () => t("changing who is in the set"),
@@ -727,10 +817,11 @@ const LINES = {
   see_set: () => t("Read the training set"),
   read_captions: () => t("Read the captions"),
   look_at_file: (args) => t("Looked at {what}", { what: args.file ?? "" }),
+  review_files: () => t("Went through files and their captions"),
   find_files: (args) => t("Looked for files: {words}", { words: args.words ?? "" }),
   write_captions: (args, said) => t("Captions written: {n}.", { n: /^Wrote (\d+)/.exec(said)?.[1] ?? 0 }),
   check_files: (args, said) => t("Files compared: {n}.", { n: /^Compared (\d+)/.exec(said)?.[1] ?? 0 }),
-  change_caption: (args) => t("Changed the caption of {file}", { file: args.file ?? "" }),
+  fix_captions: (args) => t("Put captions right: {n} files", { n: new Set([...[args.fixes ?? []].flat().map((one) => one?.file), ...[args.fine ?? []].flat()]).size }),
   replace_words: (args) => t("“{find}” is “{put}” now", { find: args.find ?? "", put: args.put ?? "" }),
   set_rule: (args) => (args.text ? t("Rule: {text}", { text: args.text }) : t("Took a rule away")),
   set_subject: (args) => t("Changed who is in the set: {name}", { name: args.name ?? args.subject ?? "" }),
@@ -774,7 +865,7 @@ export const SET = {
   status: (name, args) => STATUS[name]?.(args ?? {}),
   line: (name, args, said) => LINES[name]?.(args ?? {}, said ?? ""),
   tools: { load_tools, ...SET_TOOLS, ask_person: { ...ask_person, doc: ASK_DOC }, read_personas, ...MEMORY },
-  core: ["load_tools", "see_set", "read_captions", "look_at_file", "find_files", "write_captions", "check_files", "change_caption", "replace_words", "set_rule",
+  core: ["load_tools", "see_set", "read_captions", "look_at_file", "review_files", "find_files", "write_captions", "check_files", "fix_captions", "replace_words", "set_rule",
     "answer_note", "ask_person", ...Object.keys(MEMORY)],
   index: [
     ["The set", {
@@ -786,6 +877,7 @@ export const SET = {
     }],
     ["Files", {
       look_at_file: "look at a picture or a clip of the set again",
+      review_files: "see a few files at once with their captions and what is in doubt",
       find_files: "find files by what is in them",
       pick_still: "choose the moment that stands for a clip where a model trains on pictures",
       set_heard: "correct the words, voices, sounds or music of a file",
@@ -793,8 +885,8 @@ export const SET = {
     ["Captions", {
       read_captions: "read captions, or one part of all of them side by side",
       write_captions: "write captions, or write them again with a change",
-      check_files: "have files compared with what was written down about them, and put right",
-      change_caption: "say one part of one caption in other words",
+      check_files: "have files compared with their captions, and what does not fit marked",
+      fix_captions: "put parts of captions right, many at once",
       replace_words: "put the same words in place of others in every caption",
     }],
     ["Other", {
@@ -808,7 +900,7 @@ export const SET = {
     }],
   ],
   groups: {
-    captions: ["write_captions", "check_files", "change_caption", "replace_words"],
+    captions: ["write_captions", "check_files", "fix_captions", "replace_words"],
     set: ["set_rule", "set_subject", "set_teaches", "move_files", "pick_still", "set_heard"],
     memory: Object.keys(MEMORY),
   },

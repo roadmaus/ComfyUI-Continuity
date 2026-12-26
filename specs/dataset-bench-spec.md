@@ -250,11 +250,11 @@ With `eject` on, send it only with the last request of a run.
 
 ```
 look ──► facts.seen ─┐
-hear ──► facts.heard ┼─► write (per model) ─► parts ─► checks
+hear ──► facts.heard ┼─► write (per model) ─► parts ─► compare (per file) ─► checks
 notes, rules, examples ┘
 ```
 
-Listening goes over the whole set first, then the looks, then the writing. With both models in
+Listening goes over the whole set first, then the looks, then the writing, then the comparing. With both models in
 ComfyUI that swaps weights twice instead of twice a file.
 
 ### 6.1 Look
@@ -346,6 +346,28 @@ changed* does those files only. A caption written by hand is never rewritten by 
 
 For large sets (more than 30 files): write 20 varied ones first, stop, and ask the person to look
 through them. Those they keep become the examples for the rest.
+
+### 6.5 Compare
+
+After the writing, one request per file holds its captions for all models against the file (`check.txt`), with a verdict
+on each part. It compares captions and not facts, because a mistake can also be made in the writing. H3's caption is held
+against the clip, a picture model's against the still. The result is kept on the caption as
+`checked: {"wrong": {part: what is shown instead}}`; an empty `wrong` means it was compared and fits. A new caption
+has no `checked`, and typing over one removes it.
+
+- A run compares the captions of files it looked at, captions that were missing, and captions that were in doubt before
+  they were rewritten. A rewrite after a changed rule opens no pictures; *Check the captions* offers those.
+- Nothing is looked at or written again because of a doubt. It is marked for the person or Stagehand (§10.2), and
+  *Look again* tells the model what was doubted.
+- A comparison is no step to undo.
+
+**Corrections** are kept on the caption as `fixed: {parts, trim, crop, still}`. The writer is told them after the facts,
+and they carry over to the caption that replaces it while trim, crop and, for a picture model, the still are the same.
+They are not part of `from`, so a correction makes nothing stale.
+
+**No thinking** in look, still, head, settle, write and compare: `reasoning=False`, whatever the refiner is set to. It also
+keeps the JSON schema, which is not sent when a model thinks. Requests run one at a time, since a local server often
+handles only one.
 
 ## 7. The listener: MOSS-Audio 4B
 
@@ -547,9 +569,11 @@ and answers with what now stands there.
 | `see_set` | subjects, rules, frames, counts, checks | reads |
 | `read_captions(files?, part?, model?)` | captions, or one part of all of them side by side | reads |
 | `look_at_file(file, ask?)` | shows the picture or clip again | reads |
+| `review_files(files?)` | up to four files with a picture, their captions and what is in doubt; the next ones in doubt when no files are named | reads |
 | `find_files(words)` | files whose facts or captions match | reads |
 | `write_captions(files, models?, asked)` | runs §6.4, looking and listening where facts are missing | captions |
-| `change_caption(file, model, part, text, length?)` | one part of one caption; the long one unless `length` says otherwise | captions |
+| `check_files(files)` | runs §6.5 on captions nobody compared, or that are doubted | captions |
+| `fix_captions(fixes, fine?)` | many corrections in one call, each one part of a file's caption for all or some models; `fine` clears a mistaken doubt. 40 files a message | captions |
 | `replace_words(find, put, models?)` | the same words everywhere | captions |
 | `set_rule(part, text)` | a rule; says how many captions are now stale | set |
 | `set_subject(…)`, `set_teaches(…)` | trigger, class, name, face; what the set teaches | set |

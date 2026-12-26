@@ -14,10 +14,12 @@ picks the one that shows the most and says what is seen in it.
 frames of a trim, so a clip is shown up to there and no further. A caption
 about a tenth second that never reaches the training would teach a lie.
 
-**What was seen is compared with the file once more** (`compare`), by the same
-model with nothing else in front of it. It is asked for a verdict on each part:
-asked what is wrong, a small model always finds something. What it doubts is
-looked at again, and what it still doubts then is for the person.
+**The captions are compared with the file** (`compare`), once they are written, by
+the same model with nothing else in front of it. The captions and not the facts,
+because a mistake can also be made in the writing, and one request does for all
+the models of a file. It is asked for a verdict on each part: asked what is
+wrong, a small model always finds something. What it doubts is marked on the
+caption, for the person or Stagehand, and told to the next look.
 
 **A face is a head and nothing around it** (`head`). Shown the whole picture a
 face comes from, a small model described that picture instead of the file.
@@ -30,7 +32,7 @@ ComfyUI is given the same as numbered pictures (`as_turn`).
 import os
 import re
 
-from . import crop as framing
+from . import crop as framing, dataset
 from .families import refine
 
 VERSION = 1
@@ -39,12 +41,14 @@ LONGEST = 124 / 24
 # Text and small faces have to be readable; a still candidate only has to be
 # told from the five others.
 PICTURE_EDGE, STILL_EDGE, FACE_EDGE = 1536, 768, 512
+# A comparison looks for what anybody would see at once.
+CHECK_EDGE = 1024
 STILLS, SAMPLE_RATE, SHARP_EDGE = 6, 4, 320
 # A pick below this share of the clip's sharpest frame is said to be blurred.
 BLURRED = 0.5
 MOST_FACES = 4
 MOST_AREAS = 6
-TOKENS, STILL_TOKENS, CHECK_TOKENS, HEAD_TOKENS = 3000, 700, 1500, 200
+TOKENS, STILL_TOKENS, CHECK_TOKENS, HEAD_TOKENS = 3000, 700, 2000, 200
 # How much is kept around a head, as a share of its size.
 AROUND = 0.25
 TEXT_MAX, LIST_MAX = 1200, 24
@@ -261,10 +265,19 @@ def _clip(file, start, end, crop, video):
             *_clips().parts(url, video)]
 
 
+def doubted(file):
+    """What the comparisons found wrong in a file's captions, by part."""
+    out = {}
+    for caption in (file.get("captions") or {}).values():
+        for part, now in ((caption.get("checked") or {}).get("wrong") or {}).items():
+            out[part] = out.get(part) or now
+    return out
+
+
 def _doubts(wrong):
     if not wrong:
         return []
-    return [_says("Somebody compared earlier notes on this file with it and doubted these parts. They may be mistaken too, so look for yourself:\n"
+    return [_says("Somebody compared earlier captions of this file with it and doubted these parts. They may be mistaken too, so look for yourself:\n"
                   + "\n".join(f"- {part}: {now or 'not what is shown'}" for part, now in wrong.items()))]
 
 
@@ -273,7 +286,7 @@ def look(file, path, stamp, ask, subjects=(), faces=None, notes=(), video=False,
 
     `file` is the document's row, `path` its source. `subjects` are the ones it
     is said to show, `faces` their pictures by id, `notes` the document's notes
-    on it, `doubts` what `compare` found wrong the last time. Raises `refine.RefineError`
+    on it, `doubts` what `compare` found wrong in its captions. Raises `refine.RefineError`
     for a reply that cannot be used and `ValueError` for a file that cannot.
     """
     crop = framing.parse(file.get("crop"), "the file")
@@ -328,40 +341,64 @@ def look_at_still(file, path, facts, at, ask, subjects=()):
 # ---- comparing ---------------------------------------------------------------
 
 
-def claims(seen, subjects=()):
-    """What was written down about a file, by the parts of a caption it ends up
-    in. A part nothing was said about is left out."""
-    names = {one["id"]: one["name"] for one in subjects}
-    people = [(names.get(row["subject"]) or "somebody", row) for row in seen["people"]]
-
-    def each(*keys):
-        rows = [(who, ", ".join(row[key] for key in keys if row.get(key))) for who, row in people]
-        return [f"{who}: {said}" for who, said in rows if said]
-
-    camera = seen.get("camera") or {}
-    out = {"who": each("looks", "hair"), "does": [*each("does"), *(row["what"] for row in seen.get("happens") or [])], "wears": each("wears"),
-           "where": [*each("where"), seen.get("place"), seen.get("background"), ", ".join(seen.get("things") or [])],
-           "cam": [camera.get(key) for key in ("framing", "angle", "move")], "light": [seen.get("light")], "look": [seen.get("look")]}
-    said = {part: "; ".join(filter(None, rows)) for part, rows in out.items()}
-    return {part: text for part, text in said.items() if text}
+# The model that compares is given no sound.
+_UNSEEN = ("sound", "words")
 
 
-def compare(file, path, facts, ask, subjects=(), video=False):
-    """What was seen in a file held against the file -> the facts with
-    `checked`, `{"wrong": {part: what is shown instead}}`."""
+def claims(parts, subjects=()):
+    """What a caption says, by part, with people by name."""
+    names = {one["id"]: one["name"] or "somebody" for one in subjects}
+    out = {}
+    for part, text in parts:
+        if part in _UNSEEN:
+            continue
+        said = re.sub(r"\{(s[0-9a-z]+)\}", lambda met: names.get(met.group(1), "somebody"), text).strip(" ,.;:")
+        if said:
+            out[part] = f"{out[part]}; {said}" if part in out else said
+    return out
+
+
+def compare(file, path, captions, ask, subjects=(), video=False, still=None):
+    """Captions held against their file. `captions` is `{model: parts}`, `still`
+    the moment that stands for a clip where a model trains on pictures ->
+    `{model: {"wrong": {part: what is shown instead}}}`."""
     crop = framing.parse(file.get("crop"), "the file")
-    said = claims(facts["seen"], subjects)
+    said = {model: claims(parts, subjects) for model, parts in captions.items()}
+    said = {model: parts for model, parts in said.items() if parts}
+    if not said:
+        raise ValueError("there is no caption to compare with the file")
     if file["kind"] == "video":
-        content = _clip(file, *window(file, facts["of"].get("seconds")), crop, video)
+        # A picture model's caption is about one still, and is not wrong for
+        # leaving out the rest of the clip.
+        stills = [model for model in said if still is not None and "audio" not in dataset.MODEL_TABLE[model]["takes"]]
+        moving = [model for model in said if model not in stills]
+        content = []
+        if moving:
+            content += _clip(file, *window(file, _source(path)[0]), crop, video)
+            content.append(_says(f"The clip is what {' and '.join(moving)} is about."))
+        if stills:
+            content += [_says(f"One still of the clip, which is all that {' and '.join(stills)} is about:"),
+                        _part(frame_at(path, still, crop), CHECK_EDGE)]
     else:
-        content = [_says("The picture:"), _part(_open(path, crop), PICTURE_EDGE)]
-    content.append(_says("The notes:\n" + "\n".join(f"{part}: {text}" for part, text in said.items())))
+        content = [_says("The picture:"), _part(_open(path, crop), CHECK_EDGE)]
+    # The shape in words too: the model in ComfyUI is held to no schema.
+    shape = "{" + ", ".join(f'"{model}": {{' + ", ".join(f'"{part}": {{"verdict": "", "now": ""}}' for part in parts) + "}"
+                            for model, parts in said.items()) + "}"
+    content.append(_says("\n\n".join(f"Caption {model}:\n" + "\n".join(f"{part}: {text}" for part, text in parts.items())
+                                     for model, parts in said.items())
+                         + f"\n\nAnswer in this shape, with every verdict filled in:\n{shape}"))
     verdict = _object(verdict={"type": "string", "enum": ["fits", "wrong"]}, now=_S)
-    data = refine.json_object(ask(prompt("check.txt"), content, _object(**{part: verdict for part in said}), CHECK_TOKENS))
-    rows = {part: data[part] for part in said if isinstance(data.get(part), dict)}
-    if not rows:
-        raise refine.RefineError("the model gave no verdict on what was seen")
-    return {**facts, "checked": {"wrong": {part: _text(row.get("now")) for part, row in rows.items() if row.get("verdict") == "wrong"}}}
+    data = refine.json_object(ask(prompt("check.txt"), content,
+                                  _object(**{model: _object(**{part: verdict for part in parts}) for model, parts in said.items()}), CHECK_TOKENS))
+    out = {}
+    for model, parts in said.items():
+        given = data.get(model) if isinstance(data.get(model), dict) else {}
+        rows = {part: given[part] for part in parts if isinstance(given.get(part), dict) and given[part].get("verdict") in ("fits", "wrong")}
+        if rows:
+            out[model] = {"wrong": {part: _text(row.get("now")) for part, row in rows.items() if row["verdict"] == "wrong"}}
+    if not out:
+        raise refine.RefineError("the model gave no verdict on the captions")
+    return out
 
 
 # ---- the reply ---------------------------------------------------------------

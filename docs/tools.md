@@ -580,10 +580,15 @@ ai-toolkit reads. It does not train.
 3. **Press Caption all.** Every file is looked at once and gets a caption for
    each model, by the model you chose for [Refine](the-node.md#refine). You can
    stop and go on later. More than 30 files begin with a first batch of 20: tick
-   **Good example** on the best and the rest are written like them.
+   **Good example** on the best and the rest are written like them. At the end
+   the new captions are compared with their files, and the ones that may be
+   wrong are marked. You can already read and edit while that runs. None of this
+   lets the model think, whatever the Refiner is set to, because that would make
+   a large set take far longer.
 4. **Go through them.** Type in any caption, or press **Stagehand** and say what
-   should be different. What Stagehand changed is marked until you keep it or
-   put it back.
+   should be different. Ask it to go through the doubtful ones and it looks at
+   four files at a time and corrects their captions. What Stagehand changed is
+   marked until you keep it or put it back.
 5. **Export.** The panel shows what will be written and what still stands in the
    way. The folder goes to `output/continuity/datasets`, with the steps for the
    trainer in `READ ME.txt`.

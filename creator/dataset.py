@@ -169,6 +169,26 @@ def _parts(value):
     return out
 
 
+def _by_part(value):
+    """Words by the part of a caption they are about."""
+    given = value if isinstance(value, dict) else {}
+    return {part: given[part][:CAPTION_MAX] for part in PARTS if isinstance(given.get(part), str)}
+
+
+def _fixed(value):
+    """The parts of a caption that were put right after a look at the file, with
+    the stretch, the framing and the still they were right about."""
+    if not isinstance(value, dict) or not _by_part(value.get("parts")):
+        return None
+    try:
+        window = framing.parse(value.get("crop"), "a corrected caption")
+    except framing.CropError as problem:
+        raise ValueError(str(problem)) from None
+    at = value.get("still")
+    return {"parts": _by_part(value["parts"]), "trim": _trim(value.get("trim")), "crop": framing.to_dict(window) if window else None,
+            "still": _number(at, 0, BOARD, 0.0) if isinstance(at, (int, float)) else None}
+
+
 def _caption(value):
     if not isinstance(value, dict):
         return None
@@ -179,6 +199,11 @@ def _caption(value):
         out["was"] = _parts(value["was"])
     if isinstance(value.get("from"), str):
         out["from"] = value["from"][:64]
+    if isinstance(value.get("checked"), dict):
+        out["checked"] = {"wrong": _by_part(value["checked"].get("wrong"))}
+    fixed = _fixed(value.get("fixed"))
+    if fixed:
+        out["fixed"] = fixed
     return out if out["parts"] or out.get("shorter") or "was" in out else None
 
 

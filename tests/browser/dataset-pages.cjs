@@ -56,7 +56,7 @@ for line in sys.stdin:
             before = dataset.facts(root, given["id"]).get(file["id"]) or {}
             kept = {key: before[key] for key in ("listened", "heard") if key in before}
             if door == "look": result = {"facts": dataset.keep_facts(root, given["id"], file["id"], {**seen(file, dataset.who_in(held, file)), **kept})}
-            elif door == "check": result = {"facts": dataset.keep_facts(root, given["id"], file["id"], {**before, "checked": {"wrong": given["wrong"]}})}
+            elif door == "check": result = {"checked": {model: {"wrong": given["wrong"]} for model in given["for"]}}
             elif door == "hear": result = {"facts": dataset.keep_facts(root, given["id"], file["id"], {**before, **heard(file)})}
             else: result = {"caption": pkg.dataset_write.write(held, file, given["for"], dataset.facts(root, given["id"]).get(file["id"]), scripted(held, file, given.get("asked") or ""), given.get("asked") or "")}
             answer = [200, {"result": result}]

@@ -523,8 +523,9 @@ class Dataset {
   }
 
   outcome(run) {
-    const said = run.checking ? [t("Files compared with what was written down: {n}. Looked at again: {again}.", { n: run.compared, again: run.redone.length })] : [];
+    const said = run.checking ? [t("Files compared: {n}.", { n: run.compared })] : [];
     if (run.writes.length) said.push(t("Captions written: {n}.", { n: run.wrote }));
+    if (run.compared) said.push(run.doubted.length ? t("Files with a caption that may be wrong: {n}.", { n: run.doubted.length }) : t("Every caption that was compared fits its file."));
     if (this.trouble.size) said.push(t("Files that need a look: {n}.", { n: this.trouble.size }));
     if (run.first && !run.stopped) {
       said.push(t("This was a first batch. Look it through and tick “Good example” on the best ones: the rest are written like them."));
@@ -934,7 +935,7 @@ class Dataset {
     const rest = files(missing(this)), old = outdated(this), bare = unchecked(this);
     return [
       bare.length ? el("button", {
-        class: "mmc-ds-small", title: t("Compare what was written down about these files with the files. One that does not fit is looked at again and captioned again. Captions you wrote stay."),
+        class: "mmc-ds-small", title: t("Compare these files with their captions, and mark what does not fit. No caption is changed."),
         onclick: () => this.begin(() => Run.check(this, unchecked(this))),
       }, [icon("zoomIn", 13), el("span", { text: t("Check the captions ({n})", { n: bare.length }) })]) : null,
       old.length ? el("button", {

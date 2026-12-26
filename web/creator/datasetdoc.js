@@ -155,8 +155,11 @@ export function typeCaption(doc, fileId, model, text, at = 0) {
     while (next.shorter.length < at) next.shorter.push([]);
     next.shorter[at - 1] = parts;
   }
-  // Typed over, a change of Stagehand's is the person's caption now.
+  // Typed over, a change of Stagehand's is the person's caption now, and what
+  // was found or put right in the old words is not about these.
   if (!at) delete next.was;
+  delete next.checked;
+  delete next.fixed;
   if (!next.shorter?.some((one) => one.length)) delete next.shorter;
   if (next.parts.length || next.shorter) file.captions[model] = next; else delete file.captions[model];
 }
@@ -188,7 +191,11 @@ export function judge(doc, fileIds, model, keep) {
   for (const file of doc.files) {
     const caption = file.captions[model];
     if (!caption?.was || !fileIds.includes(file.id)) continue;
-    if (!keep) Object.assign(caption, { parts: caption.was, by: "hand" });
+    if (!keep) {
+      Object.assign(caption, { parts: caption.was, by: "hand" });
+      delete caption.checked;
+      delete caption.fixed;
+    }
     delete caption.was;
   }
 }
@@ -277,6 +284,38 @@ export function withPart(parts, part, words) {
   return out;
 }
 
+// ---- what a comparison found -------------------------------------------------
+//
+// `checked` is on a caption that was compared with its file, with what is shown
+// instead for each part that is wrong. A caption written again is a new one and
+// has not been compared. `fixed` holds the parts that were put right after a
+// look at the file: the writer is told them when it writes this caption again,
+// for as long as the trim, the crop and the still are the same.
+
+/** Say one part of a caption as the file shows it, in every length that has the
+ *  part, or in the long one -> whether there was a caption to change. */
+export function fixCaption(doc, fileId, model, part, words) {
+  const file = byId(doc.files, fileId);
+  const held = file.captions[model];
+  if (!held) return false;
+  const next = structuredClone(held);
+  next.parts = withPart(held.parts, part, words);
+  if (held.shorter) next.shorter = held.shorter.map((parts) => (parts.some(([name]) => name === part) ? withPart(parts, part, words) : parts));
+  const of = { trim: file.trim ?? null, crop: file.crop ?? null, still: file.still?.at ?? null };
+  const about = ({ trim, crop, still }) => JSON.stringify([trim, crop, still]);
+  const before = held.fixed && about(held.fixed) === about(of) ? held.fixed.parts : {};
+  next.fixed = structuredClone({ ...of, parts: { ...before, [part]: words.replace(/\s+/g, " ").trim() } });
+  if (next.checked) delete next.checked.wrong[part];
+  landCaption(doc, fileId, model, next);
+  return true;
+}
+
+/** Take back what a comparison doubted in a file: somebody looked, and the
+ *  captions are right. */
+export function settleDoubts(doc, fileId) {
+  for (const caption of Object.values(byId(doc.files, fileId).captions)) if (caption.checked) caption.checked.wrong = {};
+}
+
 /** The same words everywhere: `find` replaced by `put` in these files' captions
  *  for these models, the shorter ones too -> `[file id, model]` of each changed.
  *  Whole words, in either case; one that began with a capital keeps it. */
@@ -291,7 +330,8 @@ export function replaceWords(doc, fileIds, models, find, put) {
     for (const model of models) {
       const held = file.captions[model];
       if (!held) continue;
-      const next = { ...held, parts: swap(held.parts), ...(held.shorter ? { shorter: held.shorter.map(swap) } : {}) };
+      const next = { ...held, parts: swap(held.parts), ...(held.shorter ? { shorter: held.shorter.map(swap) } : {}),
+        ...(held.fixed ? { fixed: { ...held.fixed, parts: Object.fromEntries(swap(Object.entries(held.fixed.parts))) } } : {}) };
       if (JSON.stringify([next.parts, next.shorter]) === JSON.stringify([held.parts, held.shorter])) continue;
       landCaption(doc, file.id, model, next);
       done.push([file.id, model]);

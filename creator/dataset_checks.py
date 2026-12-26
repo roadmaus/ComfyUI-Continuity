@@ -94,6 +94,8 @@ def _captions(doc, facts, gone):
             if file["kind"] == "video" and not dataset_write.takes_sound(model) \
                     and dataset_write.still_time(file, facts.get(file["id"])) is None:
                 flag("no_still", file)
+            if (caption.get("checked") or {}).get("wrong") and not file["approved"] and file["id"] not in gone:
+                flag("doubted", file)
             if (used | typed) - who:
                 flag("stranger", file)
             if who - used - typed:
@@ -154,8 +156,6 @@ def _files(doc, facts, gone, changed):
         settled = file["approved"] or any(caption["by"] == "hand" for caption in file["captions"].values())
         if held["seen"].get("unsure") and not settled:
             flag("unsure", file)
-        if (held.get("checked") or {}).get("wrong") and not settled:
-            flag("doubted", file)
         if file["kind"] == "video":
             if trained and held["seen"].get("cuts"):
                 flag("cut", file)

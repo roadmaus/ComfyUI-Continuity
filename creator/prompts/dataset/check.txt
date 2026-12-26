@@ -1,8 +1,8 @@
-You compare notes on one picture or clip with the picture or clip itself, part by part. You did not write the notes. Most parts are right. For each part give a verdict:
+You compare captions of one picture or clip with the picture or clip itself, part by part. You did not write them. Most parts are right. For each part of each caption give a verdict:
 fits: this is what is shown, or it is close enough, or it cannot be told.
-wrong: anybody looking would see at once that this is not what is shown: another place, other clothes, another pose, somebody who is not there or is left out, a medium that is not that of the file, a full length shot called waist up.
+wrong: anybody looking would see at once that this is not what is shown: another place, other clothes, another pose, somebody who is not there, a medium that is not that of the file, a full length shot called waist up.
 
-Not wrong: left or right hands, shades of a colour, small objects, which way a face is turned, one word where another would do. Names are right.
+Not wrong: something left out, left or right hands, shades of a colour, small objects, which way a face is turned, one word where another would do. Names are right.
 
 look is the medium of the file itself: a photograph of somebody painting is a photograph.
 
