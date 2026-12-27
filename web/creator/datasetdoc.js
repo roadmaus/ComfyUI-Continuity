@@ -15,7 +15,9 @@
 // it to the part it was typed in, so a correction in the middle of the clothes
 // is still clothes afterwards.
 
-export const PARTS = ["look", "who", "does", "wears", "where", "cam", "light", "sound", "words"];
+/** `whole` is a caption as a model writes it, in one piece; the others are the
+ *  parts of one that came apart, and of what is heard. */
+export const PARTS = ["whole", "look", "who", "does", "wears", "where", "cam", "light", "sound", "words"];
 
 /** Trigger words known to train well: made up, no two with the same first
  *  letter, none a beginning of another (spec, §3). */
@@ -37,7 +39,7 @@ function freshId(prefix, rows) {
  *  everything set per model, which only `dataset.py` knows. A style or an action has one trigger for everything, so it starts with the
  *  subject and the frame every file goes in. */
 export function blank(name, teaches, models) {
-  const doc = { v: 1, name, teaches, models, subjects: [], frames: [], rules: {}, files: [], notes: [], distinct: [] };
+  const doc = { v: 1, name, teaches, models, subjects: [], frames: [], rules: {}, asks: {}, files: [], notes: [], distinct: [] };
   if (teaches === "style" || teaches === "action") frameFor(doc, [addSubject(doc, { name, word: freeWord(doc) })]);
   return doc;
 }
@@ -57,12 +59,16 @@ const article = (noun) => (/^(?!uni|use|eu|one)[aeiou]/i.test(noun) ? "an" : "a"
 /** What training reads: `dataset.caption_text`, for the screen. */
 export function captionText(parts, subjects) {
   const met = new Set();
-  return rawText(parts).replace(TOKEN, (token, id) => {
+  const text = rawText(parts);
+  return text.replace(TOKEN, (token, id, at) => {
     const subject = byId(subjects, id);
     if (!subject) return token;
     const word = subject.word || subject.name || "";
     if (met.has(id) || !subject.class) return word;
     met.add(id);
+    // The caption may go on to say what they are: "zwxem, a young woman in a coat".
+    const noun = literal(subject.class.trim().split(/\s+/).at(-1));
+    if (new RegExp(`^,\\s+an?\\s+(?:[^\\s,.;:]+\\s+){0,3}${noun}(?![\\p{L}\\p{N}_])`, "iu").test(text.slice(at + token.length))) return word;
     return `${word}, ${article(subject.class)} ${subject.class}`;
   }).trim();
 }
@@ -329,7 +335,8 @@ export function fixCaption(doc, fileId, model, part, words) {
   const of = { trim: file.trim ?? null, crop: file.crop ?? null, still: file.still?.at ?? null };
   const about = ({ trim, crop, still }) => JSON.stringify([trim, crop, still]);
   const before = held.fixed && about(held.fixed) === about(of) ? held.fixed.parts : {};
-  next.fixed = structuredClone({ ...of, parts: { ...before, [part]: words.replace(/\s+/g, " ").trim() } });
+  // The whole of one said anew is this caption, and no correction for the next.
+  if (part !== "whole") next.fixed = structuredClone({ ...of, parts: { ...before, [part]: words.replace(/\s+/g, " ").trim() } });
   if (next.checked) delete next.checked.wrong[part];
   landCaption(doc, fileId, model, next);
   return true;

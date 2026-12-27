@@ -32,7 +32,7 @@ check("it is not in the export", [one["file"] for one in rows], ["f1", "f3"])
 check("nor does its mask ask for others", [one.get("mask") for one in rows], [None, None])
 found = pkg.dataset_checks.run(doc, {}, gone=["f2"], masks={"f2": "lost"})
 check("nothing is said of it, though it is gone", [one for one in found if "f2" in (one.get("files") or [])], [])
-check("and it is no example", pkg.dataset_write.examples(doc, doc["files"][2], "krea2"), [[["who", "A cat."]]])
+check("and it is no example", pkg.dataset_write.examples(doc, doc["files"][2], "krea2"), ["A cat."])
 
 # ---- where one shot ends
 try:

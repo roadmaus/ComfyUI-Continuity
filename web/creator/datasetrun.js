@@ -6,18 +6,14 @@
 // slip in between two files, and "the rest" is the same run once more over what
 // is missing.
 //
-// **Listens, looks, writes, then compares.** One model after another, so that none is
-// loaded twice: the listener is let go before the first look. Looking is the slow half and the writing
-// of every model waits for it, so a run stopped half way has the facts, which
-// are never asked for twice. Once everybody has been looked at it is settled what
-// each person always looks like, so that every caption says it in the same words.
+// **Listens, measures, then writes.** One model after another, so that none is
+// loaded twice: the listener is let go before the first caption. Measuring is
+// done by code and finds the still of a clip and its cuts. Each caption is then a
+// request of its own that sees the file (`creator/dataset_write.py`).
 //
-// **The captions are compared with their file last**, one request for all of a
-// file's, so that they are there to read while that goes on, and a Stop in the
-// middle of it costs none. What does not fit is marked on the caption and left:
-// the person or Stagehand puts it right. A rewrite from what was seen before is
-// not compared by itself, since a rule goes through a whole set without a
-// picture being opened. One that was in doubt is, or the doubt would be lost.
+// **Captions are compared with their file only when asked to** (`Run.check`).
+// What does not fit is marked on the caption and left: the person or Stagehand
+// puts it right.
 //
 // **Everything stays editable.** What a request was sent about is compared with
 // what is there when it comes back: a caption somebody typed in meanwhile is
@@ -37,22 +33,16 @@ const LARGE = 30, FIRST = 20;
 /** This many failures one after another are not about the files. */
 const GIVE_UP = 3;
 
-/** In how many files somebody has to be seen before it can be settled what they
- *  always look like (`dataset_write.FEWEST`). */
-const FEWEST = 3;
-
 const same = (a, b) => JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b ?? {}).sort());
 /** A picture model trains on one still of a clip. */
 const onStills = (model) => !model.takes.includes("audio");
 
-/** What has to be looked at before a file can be captioned: "file", "still",
- *  or null. The server's `dataset_look.fresh`, for what changed since a save. */
+/** Whether a file has to be measured before it can be captioned. The server's
+ *  `dataset_look.fresh`, for what changed since a save. */
 export function needsLook(bench, file) {
-  if (file.kind === "audio") return null;
-  const facts = bench.facts[file.id];
-  if (!facts?.seen || bench.replaced.has(file.id) || !same(facts.of.trim, file.trim) || !same(facts.of.crop, file.crop)) return "file";
-  const stills = bench.doc.models.some((id) => onStills(bench.model(id)));
-  return file.kind === "video" && stills && file.still && file.still.at !== facts.still?.at ? "still" : null;
+  if (file.kind === "audio") return false;
+  const of = bench.facts[file.id]?.of;
+  return !of || bench.replaced.has(file.id) || !same(of.trim, file.trim) || !same(of.crop, file.crop);
 }
 
 /** Files with a caption of Stagehand's that nobody compared with them. */
@@ -90,7 +80,7 @@ export const missing = (bench) => possible(bench).flatMap((file) =>
 export function outdated(bench) {
   return possible(bench).flatMap((file) => takenBy(bench, file).filter((model) =>
     file.captions[model]?.by === "stagehand"
-    && (needsLook(bench, file) === "file" || filesWith(bench.checks, "stale", model).has(file.id))).map((model) => [file.id, model]));
+    && (needsLook(bench, file) || filesWith(bench.checks, "stale", model).has(file.id))).map((model) => [file.id, model]));
 }
 
 /** Some of every frame and kind, so that the first batch shows the whole set. */
@@ -116,25 +106,24 @@ export class Run {
   /**
    * @param {object} bench
    * @param {Array<[string, string]>} writes  the captions to write
-   * @param {string[]} [look]  files to look at again whatever is known of them
+   * @param {boolean} [revise]  correct the captions as they stand against their files, and do not write them anew
    * @param {string[]} [listen]  files to listen to again, the same
    * @param {string[]} [check]  files to compare with all of their captions
    * @param {string} [asked]  what to change in the captions as they stand
    * @param {string} [step]  the step back these belong to, where a message of
    *   Stagehand's asked for them; one of their own otherwise
    * @param {Function} [told]  `(what, n, model)`, once per stretch of work:
-   *   "looked" at n files, "checked" n of which `doubted` do not fit, "wrote" n captions for a model
+   *   "checked" n of which `doubted` do not fit, "wrote" n captions for a model
    */
-  constructor(bench, writes, { look = [], listen = [], asked = "", step = null, told = null, check = [] } = {}) {
+  constructor(bench, writes, { revise = false, listen = [], asked = "", step = null, told = null, check = [] } = {}) {
     this.bench = bench;
     this.doc = bench.doc;
     this.writes = writes;
-    this.again = new Set(look);
     this.listen = new Set(listen);
     this.checks = new Set(check);
     this.checking = check.length > 0;
     this.id = `run/${Math.random().toString(36).slice(2)}`;
-    Object.assign(this, { asked, told, step: step ?? this.id });
+    Object.assign(this, { asked, revise, told, step: step ?? this.id });
     this.stopped = false;
     this.failed = 0;     // one after another
     this.wrote = 0;
@@ -161,10 +150,10 @@ export class Run {
 
   /** The run for files named by the person: their captions are written again,
    *  by hand or not. */
-  static named(bench, ids, { look = false } = {}) {
+  static named(bench, ids, { revise = false } = {}) {
     const files = possible(bench).filter((file) => ids.includes(file.id));
     return new Run(bench, files.flatMap((file) => takenBy(bench, file).map((model) => [file.id, model])),
-      { look: look ? files.filter((file) => file.kind !== "audio").map((file) => file.id) : [] });
+      { revise });
   }
 
   /** The run that compares files with their captions. */
@@ -190,24 +179,16 @@ export class Run {
 
   async go() {
     const { bench, doc } = this;
-    const files = [...new Set([...this.listen, ...this.again, ...this.writes.map(([id]) => id)])];
+    const files = [...new Set([...this.listen, ...this.writes.map(([id]) => id)])];
     for (const id of [...files, ...this.checks]) bench.trouble.delete(id);
-    const looks = files.filter((id) => this.again.has(id) || needsLook(bench, byId(doc.files, id)));
+    const looks = files.filter((id) => needsLook(bench, byId(doc.files, id)));
     // Only for a model that trains on the sound.
     const sounding = new Set(this.writes.filter(([, model]) => !onStills(bench.model(model))).map(([id]) => id));
     const hears = files.filter((id) => this.listen.has(id) || (sounding.has(id) && needsHearing(bench, byId(doc.files, id))));
-    // Which captions are compared once they are written, by file.
     const compares = new Map([...this.checks].map((id) => [id, new Set(takenBy(bench, byId(doc.files, id)))]));
-    for (const [id, model] of this.writes) {
-      const file = byId(doc.files, id), doubted = Object.keys(file.captions[model]?.checked?.wrong ?? {}).length > 0;
-      if (file.kind === "audio" || !(looks.includes(id) || doubted || !captioned(file, model))) continue;
-      if (!compares.has(id)) compares.set(id, new Set());
-      compares.get(id).add(model);
-    }
     this.left = looks.length + this.writes.length + compares.size;
     this.stood = new Map(doc.files.flatMap((file) => doc.models.map((model) => [`${file.id}/${model}`, this.caption(file.id, model)])));
     const bad = new Set();
-    let looked = 0;
     for (const [at, id] of hears.entries()) {
       if (!this.live) break;
       this.say(t("Listening to {n} of {of}", { n: at + 1, of: hears.length }), id);
@@ -216,11 +197,9 @@ export class Run {
     }
     for (const [at, id] of looks.entries()) {
       if (!this.live) break;
-      this.say(t("Looking at {n} of {of}", { n: at + 1, of: looks.length }), id);
-      if (await this.look(id, this.again.has(id))) looked += 1; else bad.add(id);
+      this.say(t("Measuring {n} of {of}", { n: at + 1, of: looks.length }), id);
+      if (!(await this.look(id))) bad.add(id);
     }
-    if (looked) this.told?.("looked", looked);
-    await this.settle();
     let now = null, before = 0;
     const tell = () => { if (this.wrote > before) this.told?.("wrote", this.wrote - before, now); before = this.wrote; };
     for (const [at, [id, model]] of this.writes.entries()) {
@@ -230,7 +209,7 @@ export class Run {
       const file = byId(doc.files, id);
       if (!file || bad.has(id)) continue;
       this.say(t("Writing {n} of {of}, for {model}", { n: at + 1, of: this.writes.length, model: bench.model(model).label }), id);
-      // The trim or the still may have been changed since the looks.
+      // The trim or the crop may have been changed since.
       if (needsLook(bench, file) && !(await this.look(id))) { bad.add(id); continue; }
       if (file.kind === "audio" && !heardIn(bench, file)) {
         if (!bench.trouble.has(id)) bench.trouble.set(id, t("Nothing was heard in this recording. Type in what is said."));
@@ -274,25 +253,6 @@ export class Run {
     if (wrong) this.doubted.push(id);
     bench.dirty();
     bench.landed(id);
-  }
-
-  /** Settle what each person always looks like, once: while no caption but this
-   *  run's own is about them, since it makes the others stale. */
-  async settle() {
-    const { bench, doc } = this;
-    if (doc.teaches !== "people") return;
-    const mine = new Set(this.writes.map(([id]) => id));
-    for (const { id, name } of doc.subjects.filter((one) => typeof one.traits !== "string")) {
-      const files = doc.files.filter((file) => whoIn(doc, file).includes(id));
-      const seen = files.filter((file) => bench.facts[file.id]?.seen?.people?.some((row) => row.subject === id && (row.looks || row.hair)));
-      const others = files.some((file) => !mine.has(file.id) && Object.values(file.captions).some((caption) => caption.by === "stagehand"));
-      if (!this.live || others || seen.length < FEWEST || !files.some((file) => mine.has(file.id))) continue;
-      this.left += 1;
-      this.say(t("Settling what {name} always looks like", { name }));
-      const answer = await this.ask("settle", null, { subject: id });
-      if (!answer || typeof byId(doc.subjects, id)?.traits === "string") continue;
-      this.land((held) => { byId(held.subjects, id).traits = answer.traits; });
-    }
   }
 
   async ask(door, id, more = {}) {
@@ -342,10 +302,10 @@ export class Run {
     return true;
   }
 
-  async look(id, again = false) {
+  async look(id) {
     const { bench, doc } = this;
     const still = JSON.stringify(byId(doc.files, id)?.still ?? null);
-    const answer = await this.ask("look", id, { again });
+    const answer = await this.ask("look", id);
     if (!answer) return false;
     bench.facts[id] = answer.facts;
     bench.replaced.delete(id);
@@ -364,7 +324,7 @@ export class Run {
     // whose turn had not come yet is as much the person's.
     const mine = () => this.caption(id, model) !== this.stood.get(`${id}/${model}`);
     if (mine()) { this.keep(id); return; }
-    const answer = await this.ask("write", id, { for: model, ...(this.asked ? { asked: this.asked } : {}) });
+    const answer = await this.ask("write", id, { for: model, ...(this.asked ? { asked: this.asked } : {}), ...(this.revise ? { revise: true } : {}) });
     if (!answer || !byId(doc.files, id)) return;
     if (mine()) this.keep(id);
     else {

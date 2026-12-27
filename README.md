@@ -213,6 +213,7 @@ This pack is glue. The work underneath it belongs to other people:
 - [ComfyUI-MultiGPU](https://github.com/roadmaus/ComfyUI-MultiGPU) by pollockjj, in the fork this pack keeps working since the original was archived - the device chip on the weights popover
 - [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) by city96 - loads the `.gguf` files the weights popover offers
 - [ComfyUI#15416](https://github.com/Comfy-Org/ComfyUI/issues/15416) by matlowai - the fix behind H3 single-frame stills
+- [Fizgig](https://github.com/shootthesound/Fizgig) by shootthesound - the Dataset bench's caption instructions, and the way it captions (Apache-2.0)
 - [ComfyUI-Fizgig-H3-Still](https://github.com/shootthesound/ComfyUI-Fizgig-H3-Still) by shootthesound - the one-frame latent and the grouped decode MiniMax H3 Still reimplements (MIT)
 - [ComfyUI-MiniMaxH3_LatentUpscaler](https://github.com/Tr1dae/ComfyUI-MiniMaxH3_LatentUpscaler) by Tr1dae - pioneered the two-pass upscale our refine pass reimplements
 - [Minimax_h3_latent_Upscaler](https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler) by LBH-123-AI - the trained latent upscaler behind the refine's "trained" road; the network is re-implemented here, the weights are theirs (Apache-2.0)

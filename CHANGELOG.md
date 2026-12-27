@@ -6,6 +6,17 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Training captions are written the way Fizgig writes them.** The Dataset bench had a model fill in a long form about each file
+and then wrote every caption from the form, without the picture. Now each caption is one request with the picture in it, a short
+instruction and a plain sentence as the answer, with the instructions of Fizgig's own captioner. A model that can watch video gets
+the clip as it will be exported, through a server that takes video or as Qwen3.5 in ComfyUI; any other gets eight frames of the
+same stretch. The trigger word goes in front, and what is heard goes behind, word for word. A clip for H3 is listened to
+first, and the model is told what was heard, so it knows who is speaking and about what. **The set** has the instruction for
+each model, to choose and to reword, and **Revise** corrects the captions that are there against their files. Captions are no
+longer compared with their files after every run, nobody's looks are settled for them, and **Read for** is offered only where a
+caption still comes in parts. Captions Stagehand wrote before show up under **Rewrite what changed**; until you press it they stay
+as they are. With several people in a clip, you now say who speaks.
+
 **A pinned LoRA no longer keeps the node in the timeline view.** Opening the timeline put the family's pinned LoRAs on the whole
 piece, and a LoRA on the whole piece has no place on the shot's face, so the **Timeline** pill went dead and there was no way back.
 A piece of one shot now keeps its pins on the shot, and workflows that were stuck open on the shot again. A pinned LoRA also has a

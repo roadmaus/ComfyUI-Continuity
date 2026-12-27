@@ -89,8 +89,7 @@ export class FilePanel {
     const [file] = files;
     const rows = files.length !== 1 ? [] : [
       ...(bench.trouble.has(file.id) ? [bench.trouble.get(file.id)] : []),
-      ...bench.problems(file.id).flatMap((row) => (row.check === "unsure" ? bench.facts[file.id]?.seen.unsure ?? [says(row)]
-        : row.check === "doubted" ? doubts(file.captions[bench.doc.shown]) : [says(row)])),
+      ...bench.problems(file.id).flatMap((row) => (row.check === "doubted" ? doubts(file.captions[bench.doc.shown]) : [says(row)])),
     ];
     this.flags.replaceChildren(...rows.map((text) => el("p", { class: "mmc-ds-flag", text })));
     this.flags.hidden = !rows.length;
@@ -114,9 +113,9 @@ export class FilePanel {
         onclick: () => bench.begin(() => Run.named(bench, ids)),
       }, [icon("wand", 13), el("span", { text: written ? t("Write again") : t("Write the captions") })]) : null,
       written && files.some((file) => file.kind !== "audio") ? el("button", {
-        class: "mmc-ds-small", disabled: busy, title: t("Look at the file again first, then write the captions"),
-        onclick: () => bench.begin(() => Run.named(bench, ids, { look: true })),
-      }, [icon("zoomIn", 13), el("span", { text: t("Look again") })]) : null,
+        class: "mmc-ds-small", disabled: busy, title: t("Compares each caption with its file, corrects what is wrong and keeps the rest, yours too. It can be undone."),
+        onclick: () => bench.begin(() => Run.named(bench, ids, { revise: true })),
+      }, [icon("zoomIn", 13), el("span", { text: t("Revise") })]) : null,
       worded.length ? el("button", {
         class: "mmc-ds-small", disabled: busy, title: t("Takes every model's caption off, yours too. It can be undone."),
         onclick: () => bench.strip(worded),
@@ -182,11 +181,7 @@ export class FilePanel {
       this.flags,
       file.kind === "video" && !gone && !bench.model().takes.includes("audio") ? this.still(file) : null,
       this.who([file]),
-      out ? el("p", { class: "mmc-ds-out", text: out }) : this.section(t("Caption"), [
-        this.editors[0].root,
-        ...shorter.flatMap((length, at) => [el("h4", { text: LENGTHS[length]() }), this.editors[at + 1].root]),
-        this.names(), this.doing,
-      ]),
+      // Before the caption, which is written knowing it.
       file.kind !== "image" && !file.mute && bench.model().takes.includes("audio") ? this.section(t("What is heard"), this.heard(file)) : null,
       file.kind === "video" && bench.model().takes.includes("audio") ? el("label", { class: "mmc-ds-tick" }, [
         el("input", {
@@ -195,6 +190,11 @@ export class FilePanel {
         }),
         el("span", { text: t("Train without its sound") }),
       ]) : null,
+      out ? el("p", { class: "mmc-ds-out", text: out }) : this.section(t("Caption"), [
+        this.editors[0].root,
+        ...shorter.flatMap((length, at) => [el("h4", { text: LENGTHS[length]() }), this.editors[at + 1].root]),
+        this.names(), this.doing,
+      ]),
       out ? null : el("label", { class: "mmc-ds-tick", title: t("The captions of other files are written like the ones ticked here") }, [
         el("input", {
           type: "checkbox", checked: file.approved,
@@ -259,9 +259,8 @@ export class FilePanel {
     const look = bench.facts[file.id]?.still;
     return this.section(t("The still that stands for this clip"), [
       el("p", { class: "mmc-ds-help", text: file.still
-        ? look && look.at !== file.still.at ? t("At {time}. The caption is for the one before: write it again.", { time: formatTime(file.still.at) })
-          : t("At {time}.", { time: formatTime(file.still.at) })
-        : t("Chosen when the clip is looked at, or by you now.") }),
+        ? t("At {time}.", { time: formatTime(file.still.at) })
+        : t("The sharpest one, once the clip is captioned, or the one you pick now.") }),
       el("button", {
         class: "mmc-ds-small", onclick: (event) => this.stillPicker(event.currentTarget, file, look?.choices ?? [], pick),
       }, [icon("image", 13), el("span", { text: t("Pick another still") })]),

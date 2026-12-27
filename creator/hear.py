@@ -19,8 +19,8 @@ once without. A sentence that is not in both is not `sure`, and the bench asks
 the person. That finds what the model wavers on, not what it gets wrong the
 same way twice.
 
-**Whose voice it is** is not asked of a model that sees nothing. `matched` lays
-the times over when each mouth moves, which the look wrote down.
+**Whose voice it is** is not asked of a model that sees nothing. Whoever is alone
+in the file is the one who speaks, and among several the person says who.
 
 Times are in seconds of the source file, like a still's.
 """
@@ -37,9 +37,6 @@ FILES = tuple(f"model-0000{n}-of-00003.safetensors" for n in (1, 2, 3))
 URL = "https://huggingface.co/OpenMOSS-Team/MOSS-Audio-4B-Instruct/resolve/main/"
 # The rest of a long recording is not trained on.
 LONGEST = 30.0
-# A second person whose mouth moves for this share of the first's could be the
-# one who speaks as well.
-ALIKE = 0.7
 MOST, TEXT_MAX = 60, 600
 _NOTHING = re.compile(r"\W*(?:none|nothing|n/?a|no|no (?:music|speech|sounds?|one speaks|other sounds?)|there (?:is|are) no\b.*|no, there\b.*|.*\b(?:with )?no other sounds\b.*)\W*", re.I | re.S)
 # A sentence as the model times it. What stands in brackets itself, `[Music]`, is not said.
@@ -195,23 +192,14 @@ def voiced(sound, spoken, rate, answers, asked):
 # ---- whose voice -------------------------------------------------------------
 
 
-def matched(heard, seen, start=0.0):
-    """What is heard, with `who` on every stretch of speech: the id of the
-    person whose mouth moves in it most. `unclear` where nobody's does, or two
-    people's about equally, and somebody in the file has a name. `start` is
-    where the clip begins: mouths are timed from there."""
-    people = [(one.get("subject") or "", one.get("mouth_moves") or []) for one in (seen or {}).get("people") or []]
-    named = any(subject for subject, _ in people)
-
-    def whose(row):
-        first, last = row["start"] - start, row["end"] - start
-        moved = sorted(((sum(max(0.0, min(last, b) - max(first, a)) for a, b in spans), subject) for subject, spans in people), reverse=True)
-        if not moved or moved[0][0] <= 0 or (len(moved) > 1 and moved[1][0] >= ALIKE * moved[0][0]):
-            return {"who": "", **({"unclear": True} if named else {})}
-        return {"who": moved[0][1]}
+def matched(heard, who):
+    """What is heard, with `who` on every stretch of speech: whoever is alone in
+    the file, out of the ids of those who are in it. Where several are it is
+    `unclear`, and for the person to say."""
+    whose = {"who": who[0] if len(who) == 1 else "", **({"unclear": True} if len(who) > 1 else {})}
 
     def told(rows):
-        return [{**{key: value for key, value in row.items() if key not in ("who", "unclear")}, **whose(row)} for row in rows]
+        return [{**{key: value for key, value in row.items() if key not in ("who", "unclear")}, **whose} for row in rows]
 
     return {**heard, "words": told(heard["words"]), "voices": told(heard["voices"])}
 

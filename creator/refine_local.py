@@ -320,8 +320,18 @@ def converse(name, system, turns, images=(), **options):
     return chat(name, system, "", images, prefill="", turns=turns, **options)
 
 
+# What core takes a batch of frames to be, unless it is told.
+VIDEO_RATE = 24
+
+
+def sees_video(name, device=""):
+    """Whether this model is shown a clip as video. Core does that for Qwen3.5;
+    its Qwen3-VL takes pictures only and would drop a video without a word."""
+    return hasattr(load(name, device=device).tokenizer, "video_embeds")
+
+
 def chat(name, system, message, images=(), temperature=0.7, seed=-1, max_tokens=None,
-         prefill=refine.PREFILL, device="", reasoning=None, turns=None, heard=None):
+         prefill=refine.PREFILL, device="", reasoning=None, turns=None, heard=None, videos=()):
     """One generation -> the assistant's raw content string.
 
     The returned string carries the prefill back, because that is what the
@@ -342,6 +352,10 @@ def chat(name, system, message, images=(), temperature=0.7, seed=-1, max_tokens=
     back is the answer with the trace taken off. Readers find the brace
     themselves (`refine.json_object`), as they do on the remote path.
 
+    `videos` are batches of frames, `VIDEO_RATE` a second, for a model that
+    `sees_video`. A prompt that brings its own template has to hold their
+    placeholders, one for each pair of frames core picks, so core writes them.
+
     `heard(text)`, where given, is told everything written so far, trace and
     all, a few times a second while it is written (`_listening`).
     """
@@ -353,8 +367,9 @@ def chat(name, system, message, images=(), temperature=0.7, seed=-1, max_tokens=
         prefill = ""
 
     prompt = (refine.chatml_turns(system, turns, think=think) if turns is not None
-              else refine.chatml(system, message, images=len(images), prefill=prefill, think=think))
-    tokens = clip.tokenize(prompt, images=list(images))
+              else refine.chatml(system, message, images=len(images), prefill=prefill, think=think,
+                                 video="".join(clip.tokenizer.video_embeds(frames, VIDEO_RATE)[0] for frames in videos)))
+    tokens = clip.tokenize(prompt, images=list(images), **({"videos": list(videos)} if videos else {}))
 
     # Its own clause below, not an `isinstance` inside one: ComfyUI's interrupt
     # derives from `BaseException`, so `except Exception` never sees it.

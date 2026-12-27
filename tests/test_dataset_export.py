@@ -10,6 +10,8 @@ that cannot be mixed up, the captions, and what each trainer is told.
 Needs PyAV, Pillow and torch, and skips itself without them.
 """
 
+import base64
+import io
 import json
 import os
 import sys
@@ -256,6 +258,26 @@ check("a picture holds still", (still.count("N/A"), "waits. The camera is static
 write(talk)
 check("its job leaves the path to the trainer", ["\n  name_or_path" in read("mara-and-teo", "h3", "ai-toolkit.yaml"), "auto_frame_count: true" in read("mara-and-teo", "h3", "ai-toolkit.yaml")],
       [False, True])
+
+# ---- what a model watches is what is written ---------------------------------
+
+
+def lights(source):
+    with av.open(source) as container:
+        stream = container.streams.video[0]
+        pictures = [frame.to_ndarray(format="rgb24") for frame in container.decode(stream)]
+        return stream.average_rate, pictures[0].shape[:2], np.array([picture.mean() for picture in pictures]), len(container.streams.audio)
+
+
+row = file("f1", "a.mp4", trim={"start": 0.5, "end": 2.6}, crop={"x": 0, "y": 0, "w": 0.5, "h": 1})
+one, shot = document([row]), os.path.join(out, "one.mp4")
+planned = export.plan(one, {}, "h3", look)[0]
+export._write_one(os.path.join(source, "a.mp4"), shot, planned, one["files"][0])
+url = export.watched(one, one["files"][0], os.path.join(source, "a.mp4"))
+(rate, size, seen, voices), (rate_out, size_out, written, _) = lights(io.BytesIO(base64.b64decode(url.split(",")[1]))), lights(shot)
+check("the same frames, rate and framing, without the sound", (rate, size, len(seen), voices), (rate_out, size_out, len(written), 0))
+check("and they are the same moments", bool(np.abs(seen - written).max() < 3), True)
+check("one that cannot be exported is not watched", export.watched(one, document([file("f1", "tiny.mp4")])["files"][0], os.path.join(source, "tiny.mp4")), None)
 
 # ---- what cannot be written --------------------------------------------------
 

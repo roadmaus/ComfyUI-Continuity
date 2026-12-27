@@ -41,6 +41,8 @@ from ..guard import same_origin
 
 # Cooler than a rewrite: a set wants the same words for the same things.
 TEMPERATURE = 0.2
+# Fizgig's, for the captions themselves.
+CAPTION_TEMPERATURE = 0.5
 
 # run id -> the connection its request waits on.
 _running = {}
@@ -172,7 +174,31 @@ def _tensor(url):
     return refine_local.to_tensor(Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))), dataset_look.PICTURE_EDGE)
 
 
-def _asker(body, held):
+def _batch(url):
+    """A clip out of a request as the frames ComfyUI's model takes. No larger
+    than a frame is shown at anyway: 124 of them are held at once."""
+    import av
+    import numpy as np
+    import torch
+
+    with av.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))) as container:
+        frames = [np.asarray(dataset_look._held(frame.to_image(), dataset_look.FRAME_PIXELS)) for frame in container.decode(video=0)]
+    return torch.from_numpy(np.stack(frames)).float() / 255.0
+
+
+def _watched(body, held, file, held_open):
+    """The clip as it would be exported, where the model of this request can
+    watch one, else None."""
+    if file["kind"] != "video":
+        return None
+    if body.get("backend") == "remote":
+        sees = stagehand.sees_video(refine_remote.converse, body["model"], held_open)
+    else:
+        sees = refine_local.sees_video(body["model"], str(body.get("device") or "").strip())
+    return dataset_export.watched(held, file, media.resolve(file["file"])) if sees else None
+
+
+def _asker(body, held, temperature=TEMPERATURE):
     """`ask(system, content, schema, tokens)` for the backend a request names."""
     def budget(tokens):
         # Ours, or the refiner's where that is more: an answer that is cut off
@@ -181,16 +207,17 @@ def _asker(body, held):
 
     if body.get("backend") == "remote":
         def ask(system, content, schema, tokens):
-            return refine_remote.chat(body["model"], system, content, temperature=TEMPERATURE, max_tokens=budget(tokens),
+            return refine_remote.chat(body["model"], system, content, temperature=temperature, max_tokens=budget(tokens),
                                       prefill="", schema=schema, eject=body.get("eject") is True, reasoning=False, held=held)
         return ask
 
     device = str(body.get("device") or "").strip()
 
     def ask(system, content, schema, tokens):
-        words, images = dataset_look.as_turn(content)
-        return refine_local.chat(body["model"], system, words, [_tensor(url) for url in images], temperature=TEMPERATURE,
-                                 max_tokens=budget(tokens), prefill="", reasoning=False, **({"device": device} if device else {}))
+        words, images, videos = dataset_look.as_turn(content)
+        return refine_local.chat(body["model"], system, words, [_tensor(url) for url in images], temperature=temperature,
+                                 max_tokens=budget(tokens), prefill="", reasoning=False, **({"device": device} if device else {}),
+                                 **({"videos": [_batch(url) for url in videos]} if videos else {}))
     return ask
 
 
@@ -242,34 +269,14 @@ def _faces(held, subjects, besides, ask):
 
 
 def _look(body, held_open=None):
-    """One file looked at, or only its still where the rest of what was seen
-    still holds -> `{facts}`, kept already."""
+    """One picture or clip measured, without a model -> `{facts}`, kept already."""
     root = dataset_root()
     held, file = _find(body)
     if file["kind"] == "audio":
         raise ValueError("a recording has nothing to look at")
-    ask = _asker(body, held_open)
-    who = dataset.who_in(held, file) if held["teaches"] == "people" else []
-    subjects = [one for one in held["subjects"] if one["id"] in who]
-    path, stamp = media.resolve(file["file"]), _stamp(file["file"])
-    before = dataset.facts(root, held["id"]).get(file["id"])
-    at = (file["still"] or {}).get("at")
-    if body.get("again") is not True and file["kind"] == "video" and at is not None and dataset_look.fresh(before, file, stamp):
-        found = dataset_look.look_at_still(file, path, before, at, ask, subjects)
-    else:
-        video = body.get("backend") == "remote" and file["kind"] == "video" and stagehand.sees_video(
-            refine_remote.converse, body["model"], held_open)
-        notes = [note for note in held["notes"] if (note["on"] or {}).get("file") == file["id"] and note["text"].strip()]
-        found = dataset_look.look(file, path, stamp, ask, subjects, _faces(held, subjects, file["id"], ask), notes, video, body["model"],
-                                  dataset_look.doubted(file) if dataset_look.fresh(before, file, stamp) else None)
-        # A still chosen by hand stands, and the model's choice was another one.
-        chosen = file["still"] and file["still"]["by"] == "hand" and file["still"]["at"]
-        start, end = dataset_look.window(file, (found["of"].get("seconds")))
-        if chosen and start <= chosen < max(end, (file["trim"] or {}).get("end") or end) and chosen != found["still"]["at"]:
-            found = dataset_look.look_at_still(file, path, found, chosen, ask, subjects)
-        found.update({key: before[key] for key in ("heard", "listened", "heads") if before and before.get(key)})
-        if found.get("heard"):
-            found["heard"] = hear.matched(found["heard"], found["seen"], start)
+    before = dataset.facts(root, held["id"]).get(file["id"]) or {}
+    found = dataset_look.measure(file, media.resolve(file["file"]), _stamp(file["file"]))
+    found.update({key: before[key] for key in ("heard", "listened", "heads") if before.get(key)})
     return {"facts": dataset.keep_facts(root, held["id"], file["id"], found)}
 
 
@@ -281,20 +288,10 @@ def _check(body, held_open=None):
         raise ValueError("a recording has nothing to look at")
     wanted = body.get("for") if isinstance(body.get("for"), list) else held["models"]
     captions = {model: file["captions"][model]["parts"] for model in held["models"] if model in wanted and dataset.caption_of(file, model)}
-    video = body.get("backend") == "remote" and file["kind"] == "video" and stagehand.sees_video(
-        refine_remote.converse, body["model"], held_open)
+    # Only a caption about the whole clip is compared with it.
+    video = _watched(body, held, file, held_open) if any(dataset_write.takes_sound(model) for model in captions) else None
     still = dataset_write.still_time(file, dataset.facts(dataset_root(), held["id"]).get(file["id"]))
     return {"checked": dataset_look.compare(file, media.resolve(file["file"]), captions, _asker(body, held_open), held["subjects"], video, still)}
-
-
-def _settle(body, held_open=None):
-    """What somebody of the set always looks like -> `{traits}`, for the browser
-    to put in the document."""
-    held = dataset.load(dataset_root(), body.get("id"))
-    subject = next((one for one in held["subjects"] if one["id"] == body.get("subject")), None)
-    if subject is None:
-        raise dataset.Missing("that person is no longer in the set")
-    return {"traits": dataset_write.settle(held, subject, dataset.facts(dataset_root(), held["id"]), _asker(body, held_open))}
 
 
 def _stretch(file):
@@ -331,7 +328,7 @@ def _hear(body):
     found.pop("heard", None)
     found["listened"] = {"stamp": stamp, "trim": file["trim"], "sound": heard is not None}
     if heard is not None:
-        found["heard"] = hear.matched(heard, found["seen"] if dataset_look.fresh(found, file, stamp) else None, start)
+        found["heard"] = hear.matched(heard, dataset.who_in(held, file) if held["teaches"] == "people" else [])
     return {"facts": dataset.keep_facts(root, held["id"], file["id"], found)}
 
 
@@ -347,15 +344,21 @@ def _write(body, held_open=None):
         if not dataset_look.heard(file, facts, stamp):
             raise ValueError("nothing is known of what is heard in this recording: let it be listened to, or type it in")
     elif not dataset_look.fresh(facts, file, stamp):
-        raise ValueError("the file has to be looked at first")
-    if file["kind"] == "video" and not dataset_write.takes_sound(model) \
-            and dataset_write.still_time(file, facts) != (facts.get("still") or {}).get("at"):
-        raise ValueError("the still has to be looked at first")
-    asked = " ".join(str(body.get("asked") or "").split())[:2000]
-    return {"caption": dataset_write.write(held, file, model, facts, _asker(body, held_open), asked)}
+        raise ValueError("the file has to be measured first")
+    asked, ask = " ".join(str(body.get("asked") or "").split())[:2000], _asker(body, held_open, CAPTION_TEMPERATURE)
+    shown, frames = (), 0
+    if file["kind"] != "audio":
+        who = dataset.who_in(held, file) if held["teaches"] == "people" else []
+        # Somebody alone needs no telling apart.
+        subjects = [one for one in held["subjects"] if one["id"] in who] if len(who) > 1 else []
+        notes = [note for note in held["notes"] if (note["on"] or {}).get("file") == file["id"] and note["text"].strip()]
+        still = dataset_write.still_time(file, facts) if file["kind"] == "video" and not dataset_write.takes_sound(model) else None
+        shown, frames = dataset_look.shown(file, media.resolve(file["file"]), still, subjects, _faces(held, subjects, file["id"], _asker(body, held_open)), notes,
+                                         _watched(body, held, file, held_open) if still is None else None)
+    return {"caption": dataset_write.write(held, file, model, facts, ask, shown, frames, asked, body.get("revise") is True)}
 
 
-_WORK = {"look": _look, "check": _check, "settle": _settle, "write": _write}
+_WORK = {"look": _look, "check": _check, "write": _write}
 
 
 # ---- the masks ---------------------------------------------------------------
@@ -643,7 +646,7 @@ async def _begin(kind, request):
     body = await _body(request)
     remote = body.get("backend") == "remote"
     refused = stagehand.refusal("remote" if remote else "local", body.get("model"))
-    if refused or not body.get("id") or not body.get("subject" if kind == "settle" else "file"):
+    if refused or not body.get("id") or not body.get("file"):
         return web.json_response({"error": refused or "expected a set and a file"}, status=400)
     if not remote:
         try:
@@ -681,13 +684,6 @@ async def check(request):
     """`{id, file, for, run, backend, model, …}` -> an id, then `{checked}`, for
     each model in the list `for` what in its caption is not what the file shows."""
     return await _begin("check", request)
-
-
-@PromptServer.instance.routes.post("/continuity/dataset/settle")
-@same_origin
-async def settle(request):
-    """`{id, subject, run, backend, model, …}` -> an id, then `{traits}`."""
-    return await _begin("settle", request)
 
 
 @PromptServer.instance.routes.get("/continuity/dataset/listener")

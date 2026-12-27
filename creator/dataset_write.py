@@ -1,50 +1,47 @@
-"""One caption, for one file and one model, written from the facts.
+"""One caption, for one file and one model, written while looking at the file.
 
-Spec: `specs/dataset-bench-spec.md`, §6.4 and §8. No picture goes out from
-here: what is in the file was seen once (`dataset_look`), and this puts it into
-the words one model wants.
+Spec: `specs/dataset-bench-spec.md`, §6. It is done as Fizgig does it: the
+picture, or eight frames of a clip, goes out with one short instruction
+(`dataset_instruct`), and what comes back is the caption, in plain sentences. An
+earlier version had a model fill in a form about each file and wrote every
+caption from the form. What the form got wrong or had no field for was in every
+caption, and whoever wrote them could not see it.
+
+**The reply is prose and is kept as one part, `whole`.** Asked for the parts of a
+caption as JSON, a small model spends itself on the shape.
+
+**Trigger words are put in by code.** Somebody alone in a file is what the
+caption begins with, so their token goes in front of it, as Fizgig puts the
+trigger word there. Where several have a token the model has to say who is who:
+it is told their names, shown their faces, and each name becomes its token.
+
+**What is heard is put in by code too**, behind what the model saw, in the form
+Fizgig's own tools write: who speaks and how, then `saying "…"`. Nobody rewords
+what was said, and a recording needs no model at all. The model is told what was
+heard all the same, to see the clip by: that somebody is speaking and not
+yawning, or what the two are arguing about.
 
 **`basis` is everything a caption depends on**, and its hash is stored with the
 caption as `from`. When the hash of today's basis is another one the caption is
-stale. What is left out of it is as deliberate as what is in: trigger words,
-names and classes are filled in when a caption is rendered, so changing one
-makes nothing stale, and neither does marking a caption as a good example.
-
-**A part that was put right stays right.** Correcting a caption leaves the facts
-as they were, and the next rewrite would bring the mistake back. So the caption
-carries the corrected words (`fixed`), the writer is told them after the facts,
-and they go along to the caption that replaces it. They are not in the basis:
-the caption that has them is right already, and nothing is stale for it.
-
-**The reply is parts by name** (`{"part", "text"}`), because a server can hold a
-model to that shape and cannot hold it to a pair. It is stored as pairs. What a
-small model gets wrong about spaces, commas and full stops is put right here, and
-so is a name written where its token belongs. A token of somebody who is not in
-the file is a question asked once more with the reason.
-
-**Nothing in a prompt can pass for a fact.** The prompts had a worked example at
-first, and a 2B model dressed everybody in its grey suit. They show the shape of
-a reply and no words that could end up in one, and the name of a subject is told
-only where a rule or a note uses it.
+stale. Trigger words, names and classes are not in it: they are filled in when a
+caption is rendered, so changing one makes nothing stale. Neither does marking a
+caption as a good example.
 """
 
 import hashlib
 import json
 import re
 
-from . import dataset
-from .dataset_look import heard as heard_in, noted, prompt
+from . import dataset, dataset_instruct
+from .dataset_look import heard as heard_in, noted
 from .families import refine
 
-TOKENS = 2500
+# Fizgig stops a caption at 120 to 240 tokens, in the middle of a word if need
+# be. Here the instruction says how long, and this only ends a model that runs on.
+TOKENS = 800
 EXAMPLES = 3
 SHORTER = {"one": (), "two": ("short",), "three": ("medium", "short")}
-_LENGTHS = {"medium": "medium: only who, does, wears and where, in one or two sentences",
-            "short": "short: one line, who and what they do"}
-# A picture model never hears about these.
 _HEARD_PARTS = ("sound", "words")
-# These say something new rather than going on with the sentence before.
-_APART = ("cam", "light", "look", "sound")
 
 
 def takes_sound(model):
@@ -53,9 +50,16 @@ def takes_sound(model):
 
 def still_time(file, facts):
     """Where in a clip the still that stands for it is: the document's choice,
-    or the one made when it was looked at."""
+    or the one made when the clip was measured."""
     chosen = file.get("still") or (facts or {}).get("still") or {}
     return chosen.get("at")
+
+
+def instruction(doc, model):
+    """What the set asks for in a caption for this model."""
+    asks = doc["asks"].get(model) or {}
+    return dataset_instruct.text(asks.get("task") or dataset_instruct.usual(doc["teaches"], model), asks.get("text") or "",
+                                 doc["rules"].get("does", "") if doc["teaches"] == "action" else "")
 
 
 def corrected(file, model, facts):
@@ -80,11 +84,11 @@ def _notes(doc, file):
 
 
 def _whose(heard, who, recording):
-    """What is heard as the writer is told it: a voice goes by the token of
-    somebody who is in the file, or by none. A recording of one person is that
-    person's. Whether the listener was sure is for the person, not the caption.
-    A time that has been through the browser comes back as 0 where it was 0.0,
-    and is the same time: every one is a float here."""
+    """What is heard, with the token of whoever speaks where they are in the file.
+    A recording of one person is that person's. Whether the listener was sure is
+    for the person, not the caption. A time that has been through the browser
+    comes back as 0 where it was 0.0, and is the same time: every one is a float
+    here."""
     def plain(row):
         return {key: float(value) if key in ("start", "end") and isinstance(value, (int, float)) else value for key, value in row.items()}
 
@@ -100,33 +104,23 @@ def _whose(heard, who, recording):
 
 
 def basis(doc, file, model, facts):
-    """What a caption says something about -> plain data."""
-    seen = dict((facts or {}).get("seen") or {})
-    clip, moving = file["kind"] == "video", takes_sound(model)
-    if doc["teaches"] == "style":
-        seen.pop("look", None)
-    out = {"for": model, "teaches": doc["teaches"], "kind": file["kind"], "who": dataset.who_in(doc, file),
-           "rules": {part: rule for part, rule in doc["rules"].items() if moving or part not in _HEARD_PARTS},
-           "notes": _notes(doc, file)}
-    looks = {one["id"]: one["traits"] for one in doc["subjects"] if one["id"] in out["who"] and one.get("traits")}
-    if looks and doc["teaches"] == "people":
-        # Left out where there are none, so that a set from before has the hash it had.
-        out["traits"] = looks
-    if clip and not moving:
-        # One still stands for the clip. What people look like holds for it;
-        # what they do, and where they are by then, is the still's own.
-        out["still"] = facts["still"]["shows"]
-        seen.pop("happens", None)
-        seen.pop("cuts", None)
-        seen["people"] = [{key: row[key] for key in ("subject", "looks", "hair", "wears") if key in row} for row in seen["people"]]
-        seen["camera"] = {key: value for key, value in seen["camera"].items() if key == "angle"}
-    elif moving and not file["mute"]:
+    """What a caption depends on -> plain data."""
+    who, recording = dataset.who_in(doc, file), file["kind"] == "audio"
+    out = {"for": model, "kind": file["kind"], "who": who}
+    if takes_sound(model) and not file["mute"] and file["kind"] != "image":
         heard = heard_in(file, facts)
         if heard:
-            out["heard"] = _whose(heard, out["who"], file["kind"] == "audio")
-    if file["kind"] != "audio":
-        seen.pop("unsure", None)
-        out["seen"] = seen
+            out["heard"] = _whose(heard, who, recording)
+    if recording:
+        return out
+    out.update(teaches=doc["teaches"], asks=instruction(doc, model), crop=file["crop"], notes=_notes(doc, file),
+               # Sound is put in by code, and no rule reaches it.
+               rules={part: rule for part, rule in doc["rules"].items() if part not in _HEARD_PARTS})
+    looks = {one["id"]: one["traits"] for one in doc["subjects"] if one["id"] in who and one.get("traits")}
+    if looks and doc["teaches"] == "people":
+        out["traits"] = looks
+    if file["kind"] == "video":
+        out.update({"trim": file["trim"]} if takes_sound(model) else {"still": still_time(file, facts)})
     return out
 
 
@@ -134,262 +128,196 @@ def fingerprint(basis_):
     return hashlib.sha256(json.dumps(basis_, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
+# ---- names and tokens --------------------------------------------------------
+
+
+def _called(subject):
+    return subject["name"] or f"Person {subject['id'][1:]}"
+
+
+def _noun(subject):
+    return f"{dataset._article(subject['class'])} {subject['class']}" if subject["class"] else ""
+
+
+def _alone(doc, held):
+    """The one subject a caption begins with, or None: in a set of people whoever
+    is alone in the file, in the others what the trigger word stands for."""
+    subjects = [one for one in doc["subjects"] if one["id"] in held["who"]]
+    return subjects[0] if subjects and (len(subjects) == 1 or doc["teaches"] != "people") else None
+
+
+def plain(parts, doc, held):
+    """A caption as the model may read it: no tokens, and nothing of what is
+    heard, which it cannot check."""
+    text = "".join(words for part, words in parts if part not in _HEARD_PARTS).strip()
+    alone = _alone(doc, held)
+    for subject in doc["subjects"]:
+        token = f"{{{subject['id']}}}"
+        if subject is alone:
+            text = re.sub(rf"^{re.escape(token)},\s*", "", text)
+            text = text.replace(token, f"the {subject['class'] or 'subject'}")
+        else:
+            text = text.replace(token, _called(subject))
+    return text[:1].upper() + text[1:]
+
+
+def tokened(text, doc, held):
+    """The model's sentence with a token for everybody who has one."""
+    text = re.sub(r"[{}]", "", text)
+    subjects = [one for one in doc["subjects"] if one["id"] in held["who"]]
+    alone = _alone(doc, held)
+    if doc["teaches"] == "people":
+        # The longest first: Ann is also in Ann Marie.
+        for one in sorted(subjects, key=lambda one: -len(_called(one))):
+            text = re.sub(rf"(?<!\w){re.escape(_called(one))}(?!\w)", f"{{{one['id']}}}", text)
+    if alone and not text.startswith(f"{{{alone['id']}}}"):
+        # "zwxem, a woman in a red coat". `dataset.caption_text` does not say
+        # what she is again where the caption goes on to say it.
+        text = f"{{{alone['id']}}}, " + re.sub(r"^(?:A|An|The)(?=\s)", lambda met: met.group().lower(), text)
+    return text
+
+
 # ---- the request -------------------------------------------------------------
-
-
-def _told(value, names):
-    """Facts as lines a small model can read, without the fields that are empty."""
-    out = []
-    for key, held in value.items():
-        if held in ("", [], {}, None):
-            continue
-        name = names.get(key, key)
-        if isinstance(held, dict):
-            held = "; ".join(f"{names.get(k, k)}: {v}" for k, v in held.items() if v not in ("", [], None))
-            if not held:
-                continue
-        elif isinstance(held, list):
-            rows = [("; ".join(f"{names.get(k, k)}: {json.dumps(v) if isinstance(v, list) else v}"
-                               for k, v in row.items() if v not in ("", [], None))
-                     if isinstance(row, dict) else str(row)) for row in held]
-            out.append(f"{name}:")
-            out += [f"- {row}" for row in rows if row]
-            continue
-        out.append(f"{name}: {held}")
-    return out
-
-
-_NAMES = {"what": "what happens", "at": "at second", "text": "writing", "on": "written on", "look": "medium and look",
-          "mouth_moves": "mouth moves, seconds", "subject": "token", "who": "spoken by"}
-
-
-def _as_objects(parts):
-    return [{"part": part, "text": text} for part, text in parts]
 
 
 def examples(doc, file, model):
     """Up to three captions somebody marked as good, the same kind of file first."""
     good = [other for other in doc["files"] if other["approved"] and not other["out"] and other["id"] != file["id"] and dataset.caption_of(other, model)]
     good.sort(key=lambda other: other["kind"] != file["kind"])
-    return [other["captions"][model]["parts"] for other in good[:EXAMPLES]]
+    return [plain(other["captions"][model]["parts"], doc, {"who": dataset.who_in(doc, other)}) for other in good[:EXAMPLES]]
 
 
-def message(doc, file, held, shorter=(), now=None, asked="", right=None):
-    """The user's half of the request. `held` is the file's `basis`, `right`
-    what `corrected` gives."""
-    subjects = {one["id"]: one for one in doc["subjects"]}
-    who = [subjects[ident] for ident in held["who"]]
-    lines = []
-    if held["rules"]:
-        lines += ["THE SET'S RULES", *(f"- {part}: {rule}" for part, rule in held["rules"].items()), ""]
-    for at, parts in enumerate(examples(doc, file, held["for"]), 1):
-        lines += [f"A GOOD CAPTION FROM THIS SET ({at}). Its wording and order are the example, not what it says or its tokens.",
-                  json.dumps({"parts": _as_objects(parts)}, ensure_ascii=False), ""]
-    lines.append("THE FILE")
-    lines.append({"image": "A picture.", "video": "One still of a clip." if "still" in held else "A clip.", "audio": "A recording."}[file["kind"]])
-    if doc["teaches"] == "people":
-        spoken = " ".join([*held["rules"].values(), *held["notes"], asked])
-        for one in who:
-            named = one["name"] and re.search(rf"(?<!\w){re.escape(one['name'])}(?!\w)", spoken)
-            lines.append(f"In it: {{{one['id']}}}" + (f", a {one['class']}." if one["class"] else ".")
-                         + (f" {one['name']} means {{{one['id']}}}." if named else ""))
-        lines += [f"What {{{ident}}} always looks like, as far as it can be seen here: {looks}." for ident, looks in held.get("traits", {}).items()]
-        if not who:
-            lines.append("Nobody in it has a token. Use none.")
-    elif who:
-        lines.append(f"The set's token: {{{who[0]['id']}}}")
-    if "still" in held:
-        lines += ["", "WHAT IS SEEN IN THE STILL", held["still"], "",
-                  "MORE ABOUT THE SAME THINGS, from the whole clip. Where it disagrees with the still, the still is right."]
-    elif "seen" in held:
-        lines += ["", "WHAT IS SEEN"]
-    if "seen" in held:
-        seen = {**held["seen"], "people": [{**row, "subject": f"{{{row['subject']}}}" if row["subject"] in held["who"] else "none"}
-                                           for row in held["seen"]["people"]]}
-        lines += _told(seen, _NAMES)
+def message(doc, file, held, asks, frames=0, now="", asked="", right=None):
+    """The words that go out behind the pictures: the instruction, and whatever
+    this set and this file add to it."""
+    lines = [dataset_instruct.VIDEO] if frames == "video" else [dataset_instruct.FRAMES.format(n=frames)] if frames > 1 else []
+    lines.append(asks)
+    subjects = [one for one in doc["subjects"] if one["id"] in held["who"]] if doc["teaches"] == "people" else []
+    alone = _alone(doc, held)
+    if len(subjects) > 1:
+        lines.append("In it are " + " and ".join(_called(one) + (f", {_noun(one)}" if one["class"] else "") for one in subjects)
+                     + ". Call them by these names, every one of them, and nobody else by a name.")
+    elif subjects and alone["class"]:
+        lines.append(f"The subject is {_noun(alone)}. Begin the caption with it.")
+    for one in subjects:
+        if one["id"] in held.get("traits", {}):
+            lines.append(f"In words every caption uses, as far as it can be seen here, {_called(one) if len(subjects) > 1 else 'the subject'} has: {held['traits'][one['id']]}.")
     if "heard" in held:
-        lines += ["", "WHAT IS HEARD", *_told(held["heard"], _NAMES)]
+        heard = "".join(words for _, words in spoken(held["heard"]))
+        if heard:
+            lines.append(dataset_instruct.HEARD.format(heard=plain([["whole", heard]], doc, held)))
+    if held["rules"]:
+        lines.append("Every caption of this set follows these rules:\n" + "\n".join(f"- {part}: {rule}" for part, rule in held["rules"].items()))
     if held["notes"]:
-        lines += ["", "WHAT THE PERSON SAYS ABOUT IT", *(f"- {note}" for note in held["notes"])]
+        lines.append("The person who made the set says:\n" + "\n".join(f"- {note}" for note in held["notes"]))
+    good = examples(doc, file, held["for"])
+    if good:
+        lines.append("Captions of other files, for their wording and order only. What they show is not in this file:\n" + "\n".join(f"- {one}" for one in good))
     if right:
-        lines += ["", "PUT RIGHT BY SOMEBODY WHO LOOKED AT THE FILE. Where anything above says otherwise, this is so:",
-                  *(f"- {part}: {words or 'nothing is said about it'}" for part, words in right.items())]
-    if now:
-        lines += ["", "THE CAPTION AS IT STANDS", json.dumps({"parts": _as_objects(now)}, ensure_ascii=False)]
+        lines.append("Somebody looked at this file and says of it:\n" + "\n".join(f"- {part}: {words or 'say nothing about it'}" for part, words in right.items()))
     if asked:
-        lines += ["", "CHANGE IT LIKE THIS, and leave the rest as it is", asked]
-    lines.append("")
-    if shorter:
-        lines.append(f"Write the caption in full as parts. Then write it {len(shorter)} more time{'s' if len(shorter) > 1 else ''}, "
-                     "shorter, in shorter, a list of such lists of parts, in this order: "
-                     + "; ".join(_LENGTHS[one] for one in shorter) + ".")
-    else:
-        lines.append("Write the caption.")
-    if doc["teaches"] == "people" and who:
-        # Said last as well: a small model copies "a man with ..." out of the notes.
-        lines.append("It calls " + " and ".join(f"the {one['class'] or 'person'} {{{one['id']}}}" for one in who) + ", in the part who.")
-    return "\n".join(lines)
+        lines.append(f'This is the caption now: "{now}"\nChange it like this and leave the rest in the same words: {asked}\nReply with the changed caption only.')
+    elif now:
+        lines.append(dataset_instruct.REVISE.format(caption=now))
+    return "\n\n".join(lines)
 
 
-def schema(model, shorter=()):
-    names = [part for part in dataset.PARTS if takes_sound(model) or part not in _HEARD_PARTS]
-    parts = {"type": "array", "minItems": 1, "maxItems": 20,
-             "items": {"type": "object", "required": ["part", "text"],
-                       "properties": {"part": {"type": "string", "enum": names}, "text": {"type": "string"}}}}
-    fields = {"parts": parts}
-    if shorter:
-        fields["shorter"] = {"type": "array", "minItems": len(shorter), "maxItems": len(shorter), "items": parts}
-    return {"type": "object", "properties": fields, "required": list(fields)}
+# ---- what is heard -----------------------------------------------------------
 
 
-# ---- the reply ---------------------------------------------------------------
+def _sentence(text):
+    text = " ".join(str(text).split())
+    return text if not text or text[-1] in '.!?"”' else f"{text}."
 
 
-def joined(rows):
-    """Parts from a reply as they are stored: one space between words, none
-    before a comma, no full stop twice, and one at the end."""
-    out, before = [], ""
-    for part, text in rows:
-        text = re.sub(r"\s+", " ", text)
-        text = re.sub(r" ([,.;:!?])(?!\.)", r"\1", text)
-        text = re.sub(r"(?<!\.)\.\.(?!\.)", ".", text)
-        if part in _APART and before.strip() and before.rstrip()[-1] not in ".,;:!?" and text.strip() and text.strip()[0] not in ".,;:!?":
-            text = f"{'.' if text.strip()[0].isupper() else ','} {text.strip()}"
-        elif before.strip() and re.match(r"[\w{]", text) and re.search(r"[\w}]$", before):
-            # Written as a list and not as one sentence: neither side left room.
-            text = f", {text}"
-        if not before:
-            text = text.lstrip()
-        elif before.endswith(" "):
-            text = text.lstrip()
-        elif text and text[0] not in " ,.;:!?)”’'":
-            text = f" {text}"
-        if out and text[:1] and text[0] in ",.;:!?":
-            before = out[-1][1] = before.rstrip()
-            if before[-1:] in (".", ",") and text[0] in ".,":
-                text = text[1:]
-        if text.strip():
-            out.append([part, text])
-            before = text
-    if out:
-        out[-1][1] = re.sub(r"[\s,;:]+$", "", out[-1][1])
-        if out[-1][1][-1:] not in ('.', '!', '?', '"', "”"):
-            out[-1][1] += "."
+def _voice(said):
+    said = " ".join(str(said or "").split()).strip(" .,")
+    if not said:
+        return ""
+    return f", with the voice of {said}" if re.match(r"an?\s", said, re.I) else f", {said}"
+
+
+def spoken(heard, recording=False):
+    """What is heard, as parts to go behind the rest of a caption."""
+    voices, out, before = list(heard.get("voices") or []), [], None
+    words = [row for row in heard.get("words") or [] if str(row.get("text") or "").strip()]
+
+    def voice_of(row):
+        def shared(one):
+            if row.get("start") is None or one.get("start") is None:
+                return 0.0
+            return min(row.get("end") or 0.0, one.get("end") or 0.0) - max(row["start"], one["start"])
+        same = [one for one in voices if one.get("who") == row.get("who")]
+        best = max(same, key=shared, default=None)
+        return best if best is not None and (shared(best) > 0 or len(same) == 1) else None
+
+    verb, told = "speaking" if recording else "speaks", []
+    for row in words:
+        voice = voice_of(row)
+        quote = " ".join(str(row["text"]).replace('"', "'").split())
+        by = (row.get("who"), (voice or {}).get("voice"))
+        if out and by == before:
+            out[-1][1] += f' "{quote}"'
+            continue
+        out.append(["sound", f" {row.get('who') or 'A voice'} {verb}{_voice(by[1])},"])
+        out.append(["words", f' saying "{quote}"'])
+        before = by
+        told.append(voice)
+    for voice in voices:
+        if not any(voice is one for one in told) and not words:
+            out.append(["sound", f" {voice.get('who') or 'A voice'} {verb}{_voice(voice.get('voice'))}."])
+    for part in out:
+        if part[0] == "words" and part[1][-2:-1] not in (".", "!", "?"):
+            part[1] += "."
+    out += [["sound", f" {_sentence(row['what'])}"] for row in heard.get("sounds") or [] if str(row.get("what") or "").strip()]
+    if str(heard.get("music") or "").strip():
+        out.append(["sound", f" Music: {_sentence(heard['music'])}"])
+    if out and recording:
+        out[0][1] = out[0][1].lstrip()
     return out
 
 
-def _tokened(parts, subjects):
-    """A name written out, turned into the token it stands for."""
-    for subject in subjects:
-        if subject["name"]:
-            name = re.compile(rf"(?<!\w){re.escape(subject['name'])}(?!\w)")
-            parts = [[part, name.sub(f"{{{subject['id']}}}", text)] for part, text in parts]
-    return parts
+# ---- writing -----------------------------------------------------------------
 
 
-def _rows(value, sounds):
-    rows = []
-    for item in value if isinstance(value, list) else []:
-        if isinstance(item, dict):
-            item = (item.get("part"), item.get("text"))
-        if not isinstance(item, (list, tuple)) or len(item) != 2 or not isinstance(item[1], str):
-            raise ValueError("every part is an object with part and text")
-        if item[0] not in dataset.PARTS:
-            raise ValueError(f"there is no part called {item[0]!r}")
-        if sounds or item[0] not in _HEARD_PARTS:
-            rows.append(item)
-    return rows
-
-
-def read(reply, doc, held, shorter=()):
-    """The reply -> `{parts, shorter?}`. Raises `ValueError` with a reason the
-    model can act on."""
-    try:
-        data = refine.json_object(reply)
-    except refine.RefineError as problem:
-        raise ValueError(str(problem)) from None
-    # A sound part with nothing heard is made up, whatever the model says.
-    sounds = "heard" in held
-    captions = [joined(_rows(data.get("parts"), sounds))]
-    rest = data.get("shorter") if isinstance(data.get("shorter"), list) else []
-    captions += [joined(_rows(one, sounds)) for one in rest[:len(shorter)]]
-    if len(captions) != 1 + len(shorter):
-        raise ValueError(f"shorter has to hold {len(shorter)} captions")
-    if doc["teaches"] == "people":
-        captions = [_tokened(parts, [one for one in doc["subjects"] if one["id"] in held["who"]]) for parts in captions]
-    for parts in captions:
-        text = "".join(words for _, words in parts)
-        if not text.strip(" ."):
-            raise ValueError("a caption is empty")
-        if "..." in text or "…" in text:
-            raise ValueError("the dots of the shape were copied: write what the notes say in their place")
-        used = set(dataset.tokens(text))
-        wrong = sorted(used - set(held["who"]))
-        if wrong or re.search(r"\{(?!s[0-9a-z]+\})", text):
-            raise ValueError("the caption uses a token that is not in this file"
-                             + (f": {', '.join('{' + one + '}' for one in wrong)}" if wrong else ""))
-        for ident in held["who"]:
-            if ident not in used:
-                raise ValueError(f"the caption does not use the token {{{ident}}}, which is in the file")
-    return {"parts": captions[0], **({"shorter": captions[1:]} if shorter else {})}
-
-
-def write(doc, file, model, facts, ask, asked=""):
-    """One caption, as it is stored. `ask(system, content, schema, tokens)` is
-    the backend. Raises `refine.RefineError` when the second reply is no good
-    either."""
+def write(doc, file, model, facts, ask, shown=(), frames=0, asked="", revise=False):
+    """One caption, as it is stored. `shown` is the file as content parts and
+    `frames` how many pictures of a clip are in it, or "video" (`dataset_look.shown`),
+    `ask(system, content, schema, tokens)` the backend. `asked` is a change to
+    the caption as it stands; `revise` has it corrected against the file."""
     held = basis(doc, file, model, facts)
-    shorter = SHORTER[doc["lengths"].get(model, "one")]
-    system = "\n\n".join(prompt(name) for name in ("write.txt", f"models/{model}.md", f"teaches/{doc['teaches']}.md"))
-    now = (file["captions"].get(model) or {}).get("parts") if asked else None
+    heard = spoken(held["heard"], file["kind"] == "audio") if "heard" in held else []
+    done = {"by": "stagehand", "from": fingerprint(held)}
+    if file["kind"] == "audio":
+        if not heard:
+            raise refine.RefineError("nothing is known of what is heard in this recording")
+        return {"parts": heard, **done}
+    before = file["captions"].get(model) or {}
     right = corrected(file, model, facts)
-    words = message(doc, file, held, shorter, now, asked, right)
-    shape, tokens = schema(model, shorter), TOKENS * (1 + len(shorter))
-    wrong = ""
-    for _ in range(2):
-        content = words + (f"\n\nYour last answer could not be used: {wrong}. Write it again." if wrong else "")
-        reply = ask(system, [{"type": "text", "text": content}], shape, tokens)
-        try:
-            return {**read(reply, doc, held, shorter), "by": "stagehand", "from": fingerprint(held),
-                    **({"fixed": file["captions"][model]["fixed"]} if right else {})}
-        except ValueError as problem:
-            wrong = str(problem)
-    raise refine.RefineError(f"the model's caption could not be used: {wrong}")
-
-
-# ---- what somebody always looks like ------------------------------------------
-
-_TRAITS = ("age", "build", "skin", "hair", "facial_hair", "face")
-TRAIT_TOKENS = 600
-# Below this many files there is nothing to settle, and more than this many
-# say the same again.
-FEWEST, MOST = 3, 40
-
-
-def described(doc, facts, ident):
-    """How somebody was described in each file they were seen in, the files
-    spread over the set where there are many."""
-    rows = []
-    for file in doc["files"]:
-        if ident in dataset.who_in(doc, file):
-            for row in ((facts.get(file["id"]) or {}).get("seen") or {}).get("people", []):
-                said = "; ".join(filter(None, (row.get("looks"), row.get("hair")))) if row.get("subject") == ident else ""
-                if said:
-                    rows.append(said)
-    return rows if len(rows) <= MOST else [rows[at * len(rows) // MOST] for at in range(MOST)]
-
-
-def settle(doc, subject, facts, ask):
-    """One description of somebody for every caption, out of all that was seen
-    of them -> a line, "" where the files say nothing they agree on."""
-    rows = described(doc, facts, subject["id"])
-    if len(rows) < FEWEST:
-        raise ValueError(f"somebody has to be seen in {FEWEST} files before it can be said what they always look like")
-    words = (f"The {subject['class']}" if subject["class"] else "The person") + ", in " + f"{len(rows)} files:\n" + "\n".join(f"- {row}" for row in rows)
-    shape = {"type": "object", "properties": {name: {"type": "string"} for name in _TRAITS}, "required": list(_TRAITS)}
-    data = refine.json_object(ask(prompt("traits.txt"), [{"type": "text", "text": words}], shape, TRAIT_TOKENS))
-    said = [" ".join(data[name].split()).rstrip(".,;") for name in _TRAITS if isinstance(data.get(name), str)]
-    return ", ".join(one for one in said if one)[:dataset.RULE_MAX]
+    wanted = [(instruction(doc, model), before.get("parts") or [])]
+    kept = before.get("shorter") or []
+    wanted += [(dataset_instruct.TASKS[dataset_instruct.LENGTHS[length] if doc["teaches"] != "style" else "style"]
+                + (" Use one short sentence." if doc["teaches"] == "style" and length == "short" else ""), kept[at] if at < len(kept) else [])
+               for at, length in enumerate(SHORTER[doc["lengths"].get(model, "one")])]
+    captions = []
+    for asks, parts in wanted:
+        now = plain(parts, doc, held) if asked or revise else ""
+        words = message(doc, file, held, asks, frames, now, asked if now else "", right)
+        if asked and not now:
+            words += f"\n\nThe person also asks: {asked}"
+        reason = ""
+        for _ in range(2):
+            text = dataset_instruct.tidy(ask("", [*shown, {"type": "text", "text": words + reason}], None, TOKENS))
+            text = tokened(text, doc, held) if text else ""
+            missing = [one for one in doc["subjects"] if one["id"] in held["who"] and one["id"] not in dataset.tokens(text)] if doc["teaches"] == "people" else []
+            if text and not missing:
+                break
+            reason = "\n\nThe caption has to name " + " and ".join(_called(one) for one in missing) + "." if text else ""
+        if not text:
+            raise refine.RefineError("the model wrote no caption")
+        # One that still leaves somebody out is kept: the checks say so on the file.
+        captions.append([["whole", _sentence(text)], *heard])
+    return {"parts": captions[0], **({"shorter": captions[1:]} if captions[1:] else {}), **done, **({"fixed": before["fixed"]} if right else {})}
 
 
 # ---- what still holds --------------------------------------------------------
@@ -401,12 +329,8 @@ def stale(doc, file, model, facts):
     caption = file["captions"].get(model)
     if not caption or caption["by"] != "stagehand":
         return False
-    if not (heard_in(file, facts) if file["kind"] == "audio" else (facts or {}).get("seen")):
+    if file["kind"] == "audio" and not heard_in(file, facts):
         return False
-    if file["kind"] == "video" and not takes_sound(model):
-        if not facts.get("still") or still_time(file, facts) != facts["still"]["at"]:
-            return True
     if len(caption.get("shorter") or []) < len(SHORTER[doc["lengths"].get(model, "one")]):
         return True
     return caption.get("from") != fingerprint(basis(doc, file, model, facts))
-

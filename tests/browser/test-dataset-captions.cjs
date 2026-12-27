@@ -10,7 +10,7 @@ const path = require('node:path');
 require('./dataset-pages.cjs')(async ({ tab, make, drop, shot, row, text, saved, settle, undo, turn, check }) => {
   const page = await tab();
   // ---- captioning, with a scripted model over the real store, writer and checks
-  await check('one press looks at every file once and writes a caption for each model', async () => {
+  await check('one press measures every file once and writes a caption for each model', async () => {
     await make(page, 'Run');
     await drop(page, [['a1.png', 'image/png'], ['b2.mp4', 'video/mp4'], ['c3.png', 'image/png'], ['d4.png', 'image/png'],
       ['e1.mp4', 'video/mp4'], ['e2.png', 'image/png'], ['e3.mp4', 'video/mp4'], ['e4.png', 'image/png'], ['e6.png', 'image/png'], ['e7.mp4', 'video/mp4']]);
@@ -26,22 +26,11 @@ require('./dataset-pages.cjs')(async ({ tab, make, drop, shot, row, text, saved,
     assert.equal(turn.asked.findLastIndex(([door]) => door === 'look') < turn.asked.findIndex(([door]) => door === 'write'), true);
     assert.equal(await text(page, 0).textContent(), 'Mara with red hair waits.');
     const held = await saved('run');
-    // Each was compared with its captions, once, and she was described once.
-    assert.deepEqual([[...turn.compared].sort(), turn.settled, held.subjects[0].traits],
-      [held.files.map((file) => file.id).sort(), [held.subjects[0].id], 'red hair']);
+    // Nothing is compared unless it is asked for, and nobody is described.
+    assert.deepEqual([turn.compared, held.subjects[0].traits], [[], null]);
     assert.deepEqual(held.files[1].still, { at: 2, by: 'stagehand' });
     assert.equal(await page.locator('.mmc-ds-go').count(), 0);
     await shot(page, 'captioned');
-  });
-  await check('what could not be told is on the file, until the person calls it good', async () => {
-    assert.match(await row(page, 3).locator('.mmc-ds-flag').textContent(), /could not be told/);
-    await page.locator('.mmc-ds-filter', { hasText: 'To look at' }).click();
-    assert.equal(await page.locator('.mmc-ds-row').count(), 1);
-    await row(page, 0).locator('.mmc-ds-meta').click();
-    assert.match(await page.locator('.mmc-ds-found').textContent(), /Is the hair red/);
-    await page.locator('.mmc-ds-panel .mmc-ds-tick', { hasText: 'Good example' }).click();
-    await page.waitForFunction(() => document.querySelector('.mmc-ds-found').hidden);
-    await page.locator('.mmc-ds-filter', { hasText: 'All' }).click();
   });
   await check('a new trigger word asks nothing of the model; a rule makes captions stale', async () => {
     turn.asked.length = 0;
@@ -111,8 +100,8 @@ require('./dataset-pages.cjs')(async ({ tab, make, drop, shot, row, text, saved,
     turn.asked.length = 0;
     await page.locator('.mmc-ds-panel button', { hasText: 'Write again' }).click();
     await page.waitForFunction(() => document.querySelector('.mmc-ds-say').textContent.includes('Captions written: 3.'));
-    assert.equal(turn.asked[0][0], 'look');
-    assert.equal(turn.settled.length, 1);
+    // Another still is another picture to caption, and nothing to measure.
+    assert.equal(turn.asked[0][0], 'write');
     assert.equal(await page.locator('.mmc-ds-panel .mmc-ds-text').count(), 3);
     assert.equal((await page.locator('.mmc-ds-reads').textContent()).split('\n').length, 3);
     await shot(page, 'lengths');
@@ -181,35 +170,38 @@ require('./dataset-pages.cjs')(async ({ tab, make, drop, shot, row, text, saved,
     await page.locator('.mmc-ds-cardopen', { hasText: 'Run' }).click();
     await page.waitForSelector('.mmc-ds-row');
   });
-  await check('a caption that does not fit its file is marked and left, and the next look puts it right or not', async () => {
-    const [first, second] = (await saved('run')).files.filter((file) => file.kind === 'image').map((file) => file.id);
-    // One fits after it was looked at again, the other never does.
-    turn.wrong = (id, times) => (id === first && times === 1 ? { wears: 'a red coat' } : id === second ? { where: 'a grey wall' } : {});
-    turn.asked.length = turn.compared.length = 0;
+  await check('Revise has the captions of every model corrected', async () => {
+    const at = (await saved('run')).files.findIndex((file) => file.kind === 'image');
+    turn.asked.length = 0;
     await page.evaluate(() => document.activeElement?.blur());
     await page.locator('.mmc-ds-model', { hasText: 'H3' }).click();
-    for (const id of [first, second, first]) {
-      const at = (await saved('run')).files.findIndex((file) => file.id === id);
-      await row(page, at).locator('.mmc-ds-meta').click();
-      await page.locator('.mmc-ds-panel button', { hasText: 'Look again' }).click();
-      await page.waitForFunction(() => document.querySelector('.mmc-ds-say').textContent.includes('Captions written'));
-      await settle(page);
-    }
-    const looks = (id) => turn.asked.filter(([door, file]) => door === 'look' && file === id).length;
-    assert.deepEqual([looks(first), looks(second), turn.compared], [2, 1, [first, second, first]]);
-    let held = (await saved('run')).files;
-    const wrong = (id) => Object.values(held.find((file) => file.id === id).captions).map((caption) => Object.keys(caption.checked.wrong).length);
-    assert.deepEqual([wrong(first), wrong(second)], [[0, 0, 0], [1, 1, 1]]);
-    await row(page, held.findIndex((file) => file.id === second)).locator('.mmc-ds-meta').click();
-    assert.match(await page.locator('.mmc-ds-found').textContent(), /Where may be wrong\. It looks like: a grey wall/);
-    await shot(page, 'doubted');
-    // Typed over, it is another caption than the one that was in doubt.
-    await text(page, held.findIndex((file) => file.id === second)).click();
-    await page.keyboard.press('End');
-    await page.keyboard.type(' Typed.');
+    await row(page, at).locator('.mmc-ds-meta').click();
+    await page.locator('.mmc-ds-panel button', { hasText: 'Revise' }).click();
+    await page.waitForFunction(() => document.querySelector('.mmc-ds-say').textContent.includes('Captions written: 3.'));
     await settle(page);
-    held = (await saved('run')).files;
-    assert.equal('checked' in held.find((file) => file.id === second).captions.h3, false);
-    turn.wrong = () => ({});
+    const { id } = (await saved('run')).files[at];
+    assert.deepEqual(turn.asked, ['h3', 'krea2', 'moss'].map((model) => ['write', id, model, true]));
+  });
+  await check('how captions are asked for is chosen for each model, and can be reworded', async () => {
+    const asks = async () => { await settle(page); return (await saved('run')).asks; };
+    const box = page.locator('.mmc-ds-setup .mmc-ds-asks'), pick = page.locator('.mmc-ds-setup select[aria-label="How captions are asked for"]');
+    await page.locator('.mmc-bn-bar button', { hasText: 'The set' }).click();
+    assert.equal(await pick.inputValue(), 'training');
+    assert.match(await box.inputValue(), /^Write one factual training caption/);
+    await pick.selectOption('short');
+    assert.match(await box.inputValue(), /^Write one short factual caption/);
+    assert.deepEqual(await asks(), { h3: { task: 'short' } });
+    await box.fill('Say what is there.');
+    await pick.focus();
+    assert.deepEqual(await asks(), { h3: { task: 'short', text: 'Say what is there.' } });
+    await page.waitForFunction(() => document.querySelector('.mmc-ds-jobs').textContent.includes('Rewrite what changed'));
+    await shot(page, 'asks');
+    await page.locator('.mmc-ds-model', { hasText: 'MOSS' }).click();
+    assert.equal(await pick.inputValue(), 'exhaustive');
+    await page.locator('.mmc-ds-model', { hasText: 'H3' }).click();
+    await page.locator('.mmc-ds-setup button', { hasText: 'Back to the original instruction' }).click();
+    assert.match(await box.inputValue(), /^Write one short factual caption/);
+    await pick.selectOption('training');
+    assert.deepEqual(await asks(), {});
   });
 });

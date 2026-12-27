@@ -201,13 +201,14 @@ else:
               ask(door, {"id": "mara-and-teo"}, headers={"Content-Type": "text/plain", "Host": "x"})[0], 415)
 
     # ---- the model's doors: ids go in, and the set is read off the disk
-    seen = {"seen": {"people": [], "things": ["a chair"], "place": "", "background": "", "text": [], "camera": {}, "light": "", "look": "", "unsure": []},
-            "of": {"stamp": [1, 1], "trim": {"start": 1.2, "end": 5.66}, "crop": None}, "still": {"at": 2.0, "shows": "A chair."}}
+    seen = {"v": 2, "of": {"stamp": [1, 1], "trim": {"start": 1.2, "end": 5.66}, "crop": None}, "cuts": [], "still": {"at": 2.0, "choices": [2.0]}}
     looked, later, queued = [], [], []
-    route.dataset_look.look = lambda *args: (looked.append(args), dict(seen))[1]
-    route.dataset_look.look_at_still = lambda file, path, facts, at, *rest: {**facts, "still": {"at": at, "shows": "A door."}}
+    route.dataset_look.measure = lambda file, path, stamp: (looked.append(file["id"]), {**seen, "of": {**seen["of"], "stamp": stamp}})[1]
+    showed = []
+    route.dataset_look.shown = lambda file, path, still, subjects, faces, notes, video: (showed.append((file["id"], still, [one["id"] for one in subjects], video)), ([], "video" if video else 0))[1]
+    route.dataset_export.watched = lambda doc, file, path: "the clip"
     route.stagehand.sees_video = lambda *args: True
-    route.refine_remote.chat = lambda model, system, content, **rest: (queued.append(rest), '{"parts": [{"part": "who", "text": "{s1} waits."}]}')[1]
+    route.refine_remote.chat = lambda model, system, content, **rest: (queued.append({**rest, "system": system}), "A woman waits.")[1]
     jobs.answer_later = lambda work, client, expected: (later.append(work), "answer-1")[1]
 
     async def submit(kind, body, client):
@@ -217,18 +218,20 @@ else:
     remote = {"id": "mara-and-teo", "file": "f1", "backend": "remote", "model": "qwen", "run": "r1"}
     check("no model chosen is said at once", (ask("look", {**remote, "model": ""})[0], "No model" in ask("look", {**remote, "model": ""})[1]["error"]), (400, True))
     check("a server is answered on the socket", ask("look", remote), (200, {"answer_id": "answer-1"}))
-    check("what was seen is kept before it is answered", (later.pop()()["facts"], dataset.facts(route.dataset_root(), "mara-and-teo")["f1"]), (seen, seen))
-    check("with the people of its frame", ([one["id"] for one in looked[0][4]], looked[0][7]), (["s1"], True))
+    check("what was measured is kept before it is answered", (later.pop()()["facts"], dataset.facts(route.dataset_root(), "mara-and-teo")["f1"]), (seen, seen))
+    check("and nothing was asked of the model for it", queued, [])
     ask("write", {**remote, "for": "h3", "max_tokens": 9000, "eject": True})
     caption = later.pop()()["caption"]
-    check("a caption is answered, not put in the set", (caption["parts"], caption["by"]), ([["who", "{s1} waits."]], "stagehand"))
+    check("a caption is answered, not put in the set", (caption["parts"], caption["by"]), ([["whole", "{s1}, a woman waits."]], "stagehand"))
+    check("it is asked for as Fizgig asks: no system prompt, no shape, warmer", [queued[-1][key] for key in ("system", "schema", "temperature")], ["", None, 0.5])
+    check("somebody alone needs nobody's face, and a model that can watches the clip", showed, [("f1", None, [], "the clip")])
     check("the larger reply length, and the model let go", (queued[-1]["max_tokens"], queued[-1]["eject"]), (9000, True))
     ask("write", {**remote, "for": "h3", "file": "f2"})
     try:
         later.pop()()
-        FAILURES.append("a file nobody looked at was captioned")
+        FAILURES.append("a file nobody measured was captioned")
     except ValueError as problem:
-        check("a file has to be looked at first", "looked at first" in str(problem), True)
+        check("a file has to be measured first", "measured first" in str(problem), True)
     check("a model in ComfyUI is a job", (ask("look", {**remote, "backend": "local"})[1], queued[-1]), ({"prompt_id": "prompt-1"}, ("dataset_look", "f1")))
 
     # ---- listening: always a job, and it keeps what was seen
@@ -241,8 +244,8 @@ else:
     check("Whisper is a job too", (ask("whisper", {"id": "mara-and-teo", "file": "f1"})[1], queued[-1]), ({"prompt_id": "prompt-1"}, ("dataset_whisper", "f1")))
     check("listening is a job", (ask("hear", {"id": "mara-and-teo", "file": "f1"})[1], queued[-1]), ({"prompt_id": "prompt-1"}, ("dataset_hear", "f1")))
     got = route._hear({"id": "mara-and-teo", "file": "f1"})["facts"]
-    check("the trim is listened to, and what was seen stays", (heard, got["seen"], got["listened"]["sound"], let_go),
-          ([("clips/1.mp4", 1.2, 5.66)], seen["seen"], True, []))
+    check("the trim is listened to, and what was measured stays", (heard, got["still"], got["listened"]["sound"], let_go),
+          ([("clips/1.mp4", 1.2, 5.66)], seen["still"], True, []))
     check("and it is what the set holds", dataset.facts(route.dataset_root(), "mara-and-teo")["f1"]["heard"]["words"][0]["text"], "We land at six.")
     route.hear.listen = lambda *args: None
     quiet = route._hear({"id": "mara-and-teo", "file": "f1", "last": True})["facts"]
@@ -251,15 +254,16 @@ else:
     now = dataset.load(route.dataset_root(), "mara-and-teo")
     now["files"][1].update(still={"at": 3.0, "by": "hand"}, captions={"krea2": caption})
     ask("save", {"set": now})
-    ask("look", remote)
-    check("another still is all that is looked at again", (later.pop()()["facts"]["still"], len(looked)), ({"at": 3.0, "shows": "A door."}, 1))
+    ask("write", {**remote, "for": "krea2"})
+    later.pop()()
+    check("a picture model is shown the still the person picked", showed[-1], ("f1", 3.0, [], None))
     stamps["clips/1.mp4"] = 2
     status, answer = ask("set", query={"id": "mara-and-teo"})
     check("a file replaced since is said to be another", (answer["changed"], "look_again" in [row["check"] for row in answer["checks"]]), (["f1"], True))
-    ask("look", remote)
+    ask("check", remote)
     held_open = route._running["r1"]
     check("a run is stopped by closing its connection", (ask("stop", {"run": "r1"})[1], held_open.closed), ({"stopped": True}, True))
-    route.dataset_look.look = lambda *args: (_ for _ in ()).throw(pkg.prompting.RefineError("closed"))
+    route.dataset_look.compare = lambda *args: (_ for _ in ()).throw(pkg.prompting.RefineError("closed"))
     check("which is no failure", later.pop()(), {"stopped": True})
     check("and nothing is left to stop", ask("stop", {"run": "r1"})[1], {"stopped": False})
 

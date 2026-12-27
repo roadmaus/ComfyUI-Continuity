@@ -35,14 +35,14 @@ Out:
 
 ## 2. Decisions
 
-1. **One look per file, then text.** The model sees each file once and what it saw is stored
-   as facts. Captions are written from the facts. Changing a rule or a trigger word never
-   needs another look.
+1. **Every caption is written with the file in front of the model**, in one request with one short
+   instruction, as Fizgig does it (2026-12-27, §6). Until then a file was looked at once and captions
+   were written from what had been noted, and they were worse. A changed trigger word still needs no
+   request; a changed rule needs one with the picture for each caption.
 2. **One request per file.** A set is never captioned in one long conversation: files bleed
    into each other and the context fills with pictures. The chat steers; it does not carry
    the set.
-3. **Each model has its own caption for each file.** They want different things (§8). All of
-   them are written from the same facts.
+3. **Each model has its own caption for each file.** They want different things (§8).
 4. **Krea 2 and MOSS-Image train on pictures only.** Each clip is represented there by one
    still, and that caption describes only the still. Stagehand picks the still; the person
    can pick another.
@@ -327,126 +327,35 @@ With `eject` on, send it only with the last request of a run.
 
 ## 6. From a file to a caption
 
+Changed on 2026-12-27 to what Fizgig's captioner does (`src/fizgig/krea2/caption_text.py`, `scripts/batch_caption.py`,
+read at `b1d698e`). Sections elsewhere that speak of facts about what is seen, of parts, or of a comparison after each run
+describe the version before.
+
 ```
-look ──► facts.seen ─┐
-hear ──► facts.heard ┼─► write (per model) ─► parts ─► compare (per file) ─► checks
-notes, rules, examples ┘
-```
-
-Listening goes over the whole set first, then the looks, then the writing, then the comparing. With both models in
-ComfyUI that swaps weights twice instead of twice a file.
-
-### 6.1 Look
-
-What is shown is what Stagehand is shown today. `stagehand_review._shown` already does it for one
-result: a video part where the server plays video (`stagehand.sees_video`), timed frames where it
-does not, a picture otherwise. Move it somewhere both can import. Differences here:
-
-- A clip is shown from the start of its trim for 5.17 s at most, the 124 frames H3 trains on. The still
-  comes from the same stretch, unless the person picks another moment.
-- Pictures go at a long edge of 1536, so text and small faces can be read. Apply the crop.
-- After the clip come the **still candidates** (§6.3), numbered.
-- In a people set, each subject's `face` picture comes with its name, so a person in a *Together*
-  frame can be told apart. A file in one subject's frame says who to expect.
-- Notes on the file go in. From phase 5, a note on an area also sends that area as a picture beside the words.
-
-The reply follows a JSON schema (`response_format` on a server; asked for in words in ComfyUI and
-read as `castdescribe.read` reads it):
-
-```jsonc
-{
-  "people": [{"subject": "s1",      // or "" for anybody else
-              "looks": "", "hair": "", "wears": "", "does": "",
-              "where": "left, in front", "face": "full | profile | turned | hidden",
-              "mouth_moves": [[0.4, 1.9]]}],
-  "things": [""],                   // what matters that is not a person
-  "happens": [{"at": 0.0, "what": ""}],   // clips: in order, one change each
-  "cuts": [3.1],                    // clips: a cut inside the trim
-  "place": "", "background": "",
-  "text": [{"words": "", "on": "", "lettering": ""}],
-  "camera": {"framing": "", "angle": "", "move": ""},
-  "light": "", "look": "",          // look: medium, palette, finish
-  "still": {"pick": 2, "shows": "what is seen in that one still"},
-  "unsure": [""]
-}
+measure (code) ─► still, cuts, length ─┐
+picture, clip or frames + instruction ─┴─► a sentence ─► trigger word in front, what is heard behind
 ```
 
-`look.txt` asks for what is visible, in plain words. No guesses at jobs, relations, feelings or
-story: "a white coat over blue scrubs", not "a doctor". What it cannot tell goes in `unsure` and
-flags the file.
-
-Stored with the file's `media.stamp`, trim, crop, the model's name and whether it saw video or
-frames. A changed file or trim makes the facts stale; the file says "Look again".
-
-### 6.2 Hear
-
-Only files with a sound track, not muted, and only when `h3` is among the set's models. See §7.
-Then code, not the model, matches voices to people: a voice belongs to the person whose
-`mouth_moves` overlaps it most. When no one or two people overlap about equally, the file is flagged
-and Stagehand asks.
-
-### 6.3 The still
-
-1. Sample the trim at 4 frames a second at a small size. Score each by the variance of its
-   Laplacian (numpy, no new dependency).
-2. Cut the trim into six equal parts and keep the sharpest frame of each.
-3. Show those six in the look request. The model picks the one that best shows the subject's face
-   and what is going on, and describes that one still in `still.shows`.
-4. If the pick scores below half of the clip's best frame, flag it as blurred.
-
-*Pick another still* shows the six, plus a slider over the trim for any other moment. A new still
-needs one more look at that picture only. `still.at` counts from the start of the source file, not of the trim.
-
-The still's caption must not say what cannot be seen in it. "Strides past the windows, talking"
-becomes "mid-stride beside the windows, mouth open".
-
-### 6.4 Write
-
-One text-only request per file and model. It is given, in this order: `write.txt`; the model's card
-(§8); the card for what the set teaches (§9); the set's rules; the subjects; two or three approved
-captions of the same model; this file's facts and what is heard (the person's correction where there
-is one); its notes, its frame's and the set's; and, for a rewrite, the caption as it stands and what
-was asked.
-
-It answers `{"parts": [{"part": "who", "text": "…"}, …], "shorter": [[{"part": "who", "text": "…"}]]}`, the
-shorter ones in the same form. Objects, because servers hold a schema of pairs badly; they are stored as pairs.
-The prompt shows the shape of a reply without a worked example: a small model copies an example's clothes and
-places into captions. A subject's name that comes back is turned into its token. Code then checks that every part is
-known, that the tokens are subjects that are in the file, and that the text reads as one caption (no
-doubled spaces or stops). A reply that fails is asked again once with the reason, then said on the
-file.
-
-`from` is a hash of what the caption says something about: the model and what the set teaches, the
-rules, this file's facts and what is heard, its notes, and the ids of its subjects. Left out on purpose:
-the previous caption, the subjects' names, trigger words and classes (they are filled in when the caption
-is rendered, §4), and the approved examples (or marking one *Good example* would make the whole set
-stale). When the hash no longer matches, the caption is **stale**: shown with a dot, and *Rewrite what
-changed* does those files only. A caption written by hand is never rewritten by a run unless the person asks for that file by name.
-
-For large sets (more than 30 files): write 20 varied ones first, stop, and ask the person to look
-through them. Those they keep become the examples for the rest.
-
-### 6.5 Compare
-
-After the writing, one request per file holds its captions for all models against the file (`check.txt`), with a verdict
-on each part. It compares captions and not facts, because a mistake can also be made in the writing. H3's caption is held
-against the clip, a picture model's against the still. The result is kept on the caption as
-`checked: {"wrong": {part: what is shown instead}}`; an empty `wrong` means it was compared and fits. A new caption
-has no `checked`, and typing over one removes it.
-
-- A run compares the captions of files it looked at, captions that were missing, and captions that were in doubt before
-  they were rewritten. A rewrite after a changed rule opens no pictures; *Check the captions* offers those.
-- Nothing is looked at or written again because of a doubt. It is marked for the person or Stagehand (§10.2), and
-  *Look again* tells the model what was doubted.
-- A comparison is no step to undo.
-
-**Corrections** are kept on the caption as `fixed: {parts, trim, crop, still}`. The writer is told them after the facts,
-and they carry over to the caption that replaces it while trim, crop and, for a picture model, the still are the same.
-They are not part of `from`, so a correction makes nothing stale.
-
-**No thinking** in look, still, head, settle, write and compare: `reasoning=False`, whatever the refiner is set to. It also
-keeps the JSON schema, which is not sent when a model thinks. Requests run one at a time, since a local server often
-handles only one.
+- **Measure** (`dataset_look.measure`). No model. Six sharp frames spread over a clip, the sharpest of which is its still; its
+  cuts, length and rate. Facts are `{v: 2, of, still, cuts}` beside `heard`.
+- **Show** (`dataset_look.shown`). A picture at a megapixel at most. A clip as video where the model can watch
+  one: `dataset_export.watched` makes it with the exporter's own cut (24 fps, 17n+5 frames, crop), at most 1 MP, without sound. A
+  server's model is tested once (`stagehand.sees_video`); in ComfyUI core takes video for Qwen3.5 only
+  (`refine_local.sees_video`), samples it at 2 fps and shares 0.79 MP between the frames. Otherwise eight frames, evenly spread
+  over the same stretch, a quarter of a megapixel each at least. A picture model gets the still. Several named people come with their faces.
+- **Ask** (`dataset_instruct`, `dataset_write.message`). No system prompt, no schema, no thinking, temperature 0.5. The
+  instruction is Fizgig's, by what the set teaches; MOSS-Image gets the exhaustive one. `asks` in the document holds another
+  choice or wording for each model. Rules, notes, *Always looks like*, good examples and corrections are added behind it.
+- **The answer** is prose, kept as one part, `whole`. A preamble is taken off. The token of whoever is alone in the file goes in
+  front; `caption_text` does not add the class where the caption goes on to say it. Of several people the model is told the
+  names, and each name becomes a token. A name left out is asked for once more; then the caption is kept and `not_named` says so.
+- **What is heard** is added by code as the parts `sound` and `words`: `… speaks, with the voice of …, saying "…"`. A recording
+  is captioned without a model. For a clip the model is also told what was heard (`dataset_instruct.HEARD`), to understand
+  what it sees, and is asked to leave it out of the caption.
+- **Shorter captions** are requests of their own, with the detailed and the short instruction.
+- **Revise** hands the caption over with Fizgig's wording for it. A change asked for in chat does the same with the change.
+- **Compare** (`check.txt`) runs only when Stagehand's `check_files` is called. A correction of `whole` is not kept in `fixed`.
+- **Stale** goes by a hash of what was asked: instruction, rules, notes, who is in it, trim, crop, still, what is heard.
 
 ## 7. The listener: MOSS-Audio 4B
 

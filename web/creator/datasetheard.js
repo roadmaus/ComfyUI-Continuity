@@ -97,7 +97,7 @@ export function heardPart(bench, file, again, state) {
   if (!any && !state.adding) {
     parts.push(el("p", { class: "mmc-ds-help", text: known?.sound === false ? t("There is no sound in this file.")
       : known && listener?.available ? t("Nothing was heard in it.")
-        : listener?.available ? t("Not listened to yet. That happens when its caption is written.")
+        : listener?.available ? t("Not listened to yet. That happens before its caption is written.")
           : t("Type in what is said and heard, so that the caption can say it.") }));
   }
   for (const kind of Object.keys(KINDS)) {

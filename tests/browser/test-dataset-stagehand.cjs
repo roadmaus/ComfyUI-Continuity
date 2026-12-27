@@ -66,7 +66,7 @@ require('./dataset-pages.cjs')(async ({ tab, make, start, drop, shot, row, text,
     await page.locator('.mmc-ds-hand').click();
     await page.waitForSelector('.mmc-sh');
     assert.equal(await page.locator('.mmc-ds-hand').getAttribute('aria-pressed'), 'true');
-    const [set, one] = await say('What is this?', [['see_set', {}], ['read_captions', { part: 'who' }]]);
+    const [set, one] = await say('What is this?', [['see_set', {}], ['read_captions', { part: 'whole' }]]);
     assert.match(set, /^The set "Mara"\. It teaches people, as a LoRA trained with Fizgig/);
     assert.match(set, /\{s\w+\} Mara: trigger word zwxem, class woman/);
     assert.equal(one.split('\n').length, 4);
@@ -135,9 +135,9 @@ require('./dataset-pages.cjs')(async ({ tab, make, start, drop, shot, row, text,
 
   await check('the small changes land where they are asked for, and a refusal says why', async () => {
     const [one, all, nobody, none, still] = await say('Fix these.', [
-      ['fix_captions', { fixes: [{ file: ids[0], models: ['h3'], part: 'does', text: 'waits by Mara\'s door' }] }],
+      ['fix_captions', { fixes: [{ file: ids[0], models: ['h3'], part: 'whole', text: 'Mara with red hair waits by Mara\'s door' }] }],
       ['replace_words', { find: 'red hair', put: 'auburn hair' }],
-      ['fix_captions', { fixes: [{ file: ids[0], models: ['h3'], part: 'who', text: '{s9zz} waves' }] }],
+      ['fix_captions', { fixes: [{ file: ids[0], models: ['h3'], part: 'whole', text: '{s9zz} waves' }] }],
       ['write_captions', { files: ['missing'] }],
       ['pick_still', { file: ids[0], at: 1 }]]);
     assert.match(one, /now reads:\n\{(s\w+)\} with red hair waits by \{\1\}'s door\./);
@@ -151,7 +151,7 @@ require('./dataset-pages.cjs')(async ({ tab, make, start, drop, shot, row, text,
     assert.equal(await text(page, 1).textContent(), 'Mara with dark red hair waits and limps.');
   });
 
-  await check('it goes through what is in doubt a few files at a time, and what it put right stays right', async () => {
+  await check('it goes through what is in doubt a few files at a time', async () => {
     await page.locator('.mmc-sh-box').fill('');
     await drop(page, [...Array.from({ length: 5 }, (_, at) => [`w${at}.png`, 'image/png']), ['w5.mp4', 'video/mp4']]);
     await page.waitForFunction(() => document.querySelectorAll('.mmc-ds-row').length === 9);
@@ -159,33 +159,35 @@ require('./dataset-pages.cjs')(async ({ tab, make, start, drop, shot, row, text,
     const all = (await saved('mara')).files.map((file) => file.id), fresh = all.filter((id) => !ids.includes(id));
     const [none] = await say('Do it yourself.', [['fix_captions', { fixes: [{ file: fresh[0], models: ['h3'], part: 'who', text: 'A stranger' }] }]]);
     assert.match(none, /^Error: Fix 1: \w+ has no caption for h3 yet: write_captions writes them/);
-    turn.wrong = () => ({ wears: 'a red coat' });
     turn.compared.length = 0;
     const [wrote] = await say('Then write them.', [['write_captions', { files: ['missing'] }]]);
     assert.match(wrote, /^Wrote 18 of 18 captions/);
-    assert.match(wrote, new RegExp(`- ${fresh[0]}: wears \\(h3, krea2, moss\\) may be wrong, it looks like: a red coat\\.`));
+    assert.deepEqual(turn.compared, []);
+    turn.wrong = () => ({ whole: 'a red coat' });
+    const [doubted] = await say('Check them.', [['check_files', { files: fresh }]]);
+    assert.match(doubted, new RegExp(`- ${fresh[0]}: whole \\(h3, krea2, moss\\) may be wrong, it looks like: a red coat\\.`));
     // One request a file, whatever the number of models.
     assert.deepEqual([...turn.compared].sort(), [...fresh].sort());
     await say('Go through them.', [['review_files', {}]]);
     const seen = sent.at(-1).messages.filter((message) => message.role === 'tool').at(-1).content;
     assert.deepEqual([seen.filter((part) => part.type === 'image_url').length, seen[0].text], [4, '4 files. 2 more in doubt: call review_files again when these are done.']);
-    assert.match(seen[1].text, /h3:\n  who: .*\n[^]*In doubt: wears \(h3, krea2, moss\) may be wrong/);
+    assert.match(seen[1].text, /h3:\n  whole: .*\n[^]*In doubt: whole \(h3, krea2, moss\) may be wrong/);
     const [many] = await say('All of them.', [['review_files', { files: all }]]);
     assert.match(many, /^Error: 9 files are too many to see at once/);
     const [fixed] = await say('Put them right.', [['fix_captions', {
-      fixes: [{ file: fresh[0], part: 'wears', text: 'a red coat' }, { file: fresh[1], models: ['moss'], part: 'wears', text: 'a red coat' }, { file: 'f0', part: 'wears', text: 'x' }],
+      fixes: [{ file: fresh[0], part: 'whole', text: 'A stranger in a red coat' }, { file: fresh[1], models: ['moss'], part: 'whole', text: 'A stranger in a red coat' }, { file: 'f0', part: 'whole', text: 'x' },
+        { file: fresh[3], part: 'wears', text: 'a red coat' }],
       fine: [fresh[2]] }]]);
     assert.match(fixed, /for MOSS-Image now reads:\n.*a red coat/);
     assert.match(fixed, new RegExp(`Fine as they stand: ${fresh[2]}\\.\nNot done:\nFix 3: there is no file "f0"`));
+    assert.match(fixed, /Fix 4: .* is in one piece/);
     // The second is still wrong for the two models that were not named.
     assert.match(fixed, /4 files still in doubt\.$/);
-    let held = (await saved('mara')).files.find((file) => file.id === fresh[0]).captions;
-    assert.deepEqual(Object.values(held).map((one) => [one.fixed.parts, one.checked.wrong]), Array(3).fill([{ wears: 'a red coat' }, {}]));
+    const held = (await saved('mara')).files.find((file) => file.id === fresh[0]).captions;
+    assert.deepEqual(Object.values(held).map((one) => ['fixed' in one, one.checked.wrong]), Array(3).fill([false, {}]));
     turn.wrong = () => ({});
     const [again] = await say('Write it again.', [['write_captions', { files: [fresh[0]], models: ['h3'] }]]);
     assert.match(again, /^Wrote 1 of 1 caption/);
-    held = (await saved('mara')).files.find((file) => file.id === fresh[0]).captions;
-    assert.deepEqual(held.h3.fixed.parts, { wears: 'a red coat' });
     turn.compared.length = 0;
     const [checked] = await say('Are they right?', [['check_files', { files: fresh.slice(0, 2) }]]);
     assert.equal(checked, 'Compared 2 of 2 files.\nEverything fits.');

@@ -6,6 +6,8 @@ Not wrong: something left out, left or right hands, shades of a colour, small ob
 
 look is the medium of the file itself: a photograph of somebody painting is a photograph.
 
-For a wrong part, now says in a few plain words what is shown instead. For one that fits, leave now empty. A strip with a time counter may be under a clip: it is not part of it.
+whole is a caption in one piece. It is wrong when any one thing it says is wrong by the measure above, and now names that thing and what is shown instead.
+
+For a wrong part, now says in a few plain words what is shown instead. For one that fits, leave now empty. A strip with a time counter may be under the frames of a clip: it is not part of it.
 
 Answer with one JSON object and nothing else.

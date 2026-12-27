@@ -362,6 +362,7 @@ export const css = `
 .mmc-ds-setup textarea { resize: none; field-sizing: content; min-height: 2.4em; line-height: 1.45; }
 .mmc-ds-setup textarea:focus-visible, .mmc-ds-setup select:focus-visible { outline: 2px solid var(--mmc-accent); outline-offset: 1px; }
 .mmc-ds-rule { display: grid; grid-template-columns: calc(68px * var(--mmc-type)) 1fr; gap: 8px; align-items: start; font-size: calc(12.5px * var(--mmc-type)); color: var(--mmc-dim); }
+.mmc-ds-asks { width: 100%; resize: vertical; }
 .mmc-ds-rule > span { padding-top: 8px; }
 .mmc-ds-subject { display: flex; align-items: center; gap: 10px; }
 .mmc-ds-subject > div { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: calc(13px * var(--mmc-type)); }

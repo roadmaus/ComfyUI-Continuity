@@ -119,7 +119,6 @@ def _files(doc, facts, gone, changed, masks, measured):
         found.setdefault(check, []).append(file["id"])
 
     trained = "h3" in doc["models"]
-    pictures = any(not dataset_write.takes_sound(model) for model in doc["models"])
     for file in doc["files"]:
         if file["id"] in gone:
             flag("gone", file)
@@ -132,7 +131,7 @@ def _files(doc, facts, gone, changed, masks, measured):
                 flag(fault, file)
         held = facts.get(file["id"])
         heard = dataset_look.heard(file, held) if trained and not file["mute"] and not file["heard"] and file["id"] not in changed else None
-        if held and not held.get("seen"):
+        if held and not held.get("of"):
             # Only listened to so far.
             held = None
         if held and (file["id"] in changed or not dataset_look.fresh(held, file)):
@@ -158,18 +157,11 @@ def _files(doc, facts, gone, changed, masks, measured):
             flag("whose_voice", file)
         if not held:
             continue
-        # Called good, or written by hand: somebody has looked.
-        settled = file["approved"] or any(caption["by"] == "hand" for caption in file["captions"].values())
-        if held["seen"].get("unsure") and not settled:
-            flag("unsure", file)
         if file["kind"] == "video":
-            if trained and held["seen"].get("cuts"):
+            if trained and held.get("cuts"):
                 flag("cut", file)
             if trained and 0 < (held["of"].get("rate") or 0) < SLOWEST:
                 flag("slow", file)
-            still = held.get("still") or {}
-            if pictures and still.get("blurred") and (file["still"] or {}).get("by") != "hand" and dataset_write.still_time(file, held) == still.get("at"):
-                flag("blurred", file)
     for check, files in found.items():
         yield _row(check, check in ("gone", "too_short", "short_voice", "mask_lost"), files, "h3" if check in _OF_CLIPS else None)
 
@@ -217,6 +209,6 @@ def run(doc, facts, gone=(), changed=(), masks=None, measured=None):
 
 
 CHECKS = ("no_word", "same_word", "gone", "mask_lost", "mask_blank", "too_short", "short_voice", "no_caption", "no_still", "word_qr", "word_real", "word_shape", "near_words",
-          "look_again", "too_long", "unsure", "doubted", "check_words", "whose_voice", "cut", "slow", "blurred", "isolation", "many_people", "no_class", "odd_class",
+          "look_again", "too_long", "doubted", "check_words", "whose_voice", "cut", "slow", "isolation", "many_people", "no_class", "odd_class",
           "small", "soft", "dark", "burnt", "blocky", "no_photos", "shared_faces", "few_photos", "nobody", "stranger", "not_named", "style_words",
           "other_words", "moving_words", "stale")

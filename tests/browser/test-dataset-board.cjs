@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const sent = [];
 let script = [];
 
-require('./dataset-pages.cjs')(async ({ tab, make, drop, shot, saved, settle, undo, turn, check }) => {
+require('./dataset-pages.cjs')(async ({ tab, make, start, ask, drop, shot, saved, settle, undo, turn, check }) => {
   turn.talk = (door, body) => {
     if (door === '/keep') return { session: body.session };
     if (door === '/talks') return { talks: [] };
@@ -116,7 +116,17 @@ require('./dataset-pages.cjs')(async ({ tab, make, drop, shot, saved, settle, un
     await page.keyboard.press('ArrowRight');
     assert.equal(await page.locator('.mmc-ds-cell.on').count(), 1);
     assert.equal(await page.locator('.mmc-ds-cell').nth(1).evaluate((node) => node.classList.contains('on')), true);
-    await page.locator('.mmc-ds-top > select[aria-label="Read for"]').selectOption('does');
+    // A caption in one piece has nothing to read for; one that came apart does.
+    const reads = page.locator('.mmc-ds-top > select[aria-label="Read for"]');
+    assert.equal(await reads.isVisible(), false);
+    await settle(page);
+    const held = await saved('mara');
+    for (const file of held.files) if (file.captions[held.shown]) file.captions[held.shown].parts = [['who', 'Mara'], ['does', ' waits.']];
+    assert.equal((await ask('save', { set: held }))[0], 200);
+    await page.reload();
+    await start(page);
+    await page.waitForSelector('.mmc-ds-cell');
+    await reads.selectOption('does');
     assert.deepEqual(await page.evaluate(() => [...CSS.highlights.get('mmc-ds-part')].map(String)), [' waits.', ' waits.', ' waits.']);
     await shot(page, 'grid');
     await look('List');
@@ -135,6 +145,8 @@ require('./dataset-pages.cjs')(async ({ tab, make, drop, shot, saved, settle, un
     }, [given, on]);
     const rest = () => page.waitForTimeout(250);
     const near = (got, want) => assert.equal(got.every((one, at) => Math.abs(one - want[at]) < 0.01), true, `${got} is not ${want}`);
+    // The first drawing after the reload fits the board to its files.
+    await rest();
     const [x, y, z] = await where();
     await scroll({ deltaX: 30, deltaY: 12, wheelDeltaX: -90, wheelDeltaY: -36 });
     await scroll({ deltaX: 0, deltaY: 40, wheelDeltaY: -120 });

@@ -536,7 +536,9 @@ def messages(system, message, images=()):
                    + [{"type": "text", "text": message}])
     else:
         content = message
-    return [{"role": "system", "content": system},
+    # Without one the turn goes alone: an empty system prompt is still one, and
+    # some templates put their own in its place only where there is none.
+    return [*([{"role": "system", "content": system}] if system else []),
             {"role": "user", "content": content}]
 
 

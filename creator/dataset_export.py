@@ -19,22 +19,26 @@ out short.
 both be captioned by `a.txt`, and one of them would train on the other's words.
 """
 
+import base64
 import json
 import math
 import os
 import re
 import shutil
+import tempfile
 
 from . import crop as framing
 from . import dataset, dataset_look, dataset_masks, dataset_write
 from .forge import project
 
-RATE = 24
-STEP, LEAST, MOST = 17, 5, 124
+RATE = dataset_look.RATE
 # The shortest recording Fizgig takes: 22 frames' worth of time.
 LEAST_VOICE = 22
 SIDE = 32
 CRF = 12
+# A clip that is only watched: in megapixels at the most, since a model looks at
+# less, and packed closer, since it goes out in a request.
+WATCHED, WATCHED_CRF = 1.0, 18
 OTHERS = "others"
 MUTE = "_mute"
 # A picture's mask lies beside it for Fizgig, by this ending, and for ai-toolkit
@@ -63,10 +67,7 @@ class ExportError(ValueError):
 # ---- what a file comes to ----------------------------------------------------
 
 
-def legal(count):
-    """The most frames of `count` a clip may keep, or 0."""
-    count = min(int(count), MOST)
-    return (count - LEAST) // STEP * STEP + LEAST if count >= LEAST else 0
+legal = dataset_look.legal
 
 
 def fitted(width, height, size):
@@ -255,6 +256,8 @@ def fields(doc, file, caption, facts):
             if told and re.match(r"\s*,?\s*saying\b", text):
                 told[-1] = told[-1].rstrip(" ,")
             told.append(_QUOTED.sub(said, text))
+        elif part == "sound" and heard.get("music") and text.startswith(" Music: "):
+            continue  # it has a field of its own
         elif part == "sound" and not (at + 1 < len(parts) and parts[at + 1][0] == "words"):
             around.append(text)
         else:
@@ -265,7 +268,8 @@ def fields(doc, file, caption, facts):
     if not moving and "camera" not in words.lower():
         words += " The camera is static."
     if doc["teaches"] != "style":
-        look = "".join(text for part, text in parts if part == "look") or ((facts or {}).get("seen") or {}).get("look") or ""
+        # A caption in one piece does not say apart what medium it is of.
+        look = "".join(text for part, text in parts if part == "look") or doc["rules"].get("look") or ((facts or {}).get("seen") or {}).get("look") or ""
         words = f"{_kind(look)}. {words}"
     sounds = _line(dataset.caption_text([["sound", text] for text in around], doc["subjects"])).lstrip(" ,.;")
     music = _line(str(heard.get("music") or ""))
@@ -299,7 +303,7 @@ def _picture(path, target, row, crop):
         framing.pil(ImageOps.exif_transpose(opened), crop).convert("RGB").save(target, "PNG")
 
 
-def _clip(path, target, row, crop):
+def _clip(path, target, row, crop, crf=CRF):
     """One clip as Fizgig takes it. The row's `frames` is put right when the
     source held fewer than its header said."""
     import av
@@ -311,7 +315,7 @@ def _clip(path, target, row, crop):
         spec = {"path": path, "start": row["start"], "duration": frames / RATE, "width": row["width"], "height": row["height"],
                 "sound": row["sound"], "crop": framing.to_dict(crop) if crop else None,
                 **({"rate": 48000, "channels": row["channels"]} if row["sound"] else {})}
-        mux.write(target, [{"clip": spec}], RATE, CRF)
+        mux.write(target, [{"clip": spec}], RATE, crf)
         with av.open(target) as container:
             stream = container.streams.video[0]
             made, rate, size = sum(1 for _ in container.decode(stream)), stream.average_rate, (stream.width, stream.height)
@@ -320,6 +324,26 @@ def _clip(path, target, row, crop):
             return
         frames = legal(min(made, frames - 1))
     raise ExportError("fewer than 5 frames of it could be read")
+
+
+def watched(doc, file, path):
+    """A clip as it will be exported, for a model that watches it -> a
+    `data:video/mp4` URL, or None for one that cannot be exported. Without its
+    sound: what is heard is not the model's to say."""
+    row = _row(doc, None, file, "h3", measure(path, "video"))
+    if row.get("problem"):
+        return None
+    if row["width"] * row["height"] > WATCHED * 1024 * 1024:
+        row["width"], row["height"] = fitted(row["width"], row["height"], WATCHED)
+    row["sound"] = False
+    with tempfile.TemporaryDirectory() as folder:
+        target = os.path.join(folder, "clip.mp4")
+        try:
+            _clip(path, target, row, framing.parse(file["crop"], "the clip"), WATCHED_CRF)
+        except ExportError:
+            return None
+        with open(target, "rb") as handle:
+            return "data:video/mp4;base64," + base64.b64encode(handle.read()).decode("ascii")
 
 
 def _voice(path, target, row):

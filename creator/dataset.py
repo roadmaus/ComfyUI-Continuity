@@ -40,6 +40,7 @@ import time
 import unicodedata
 
 from . import crop as framing
+from . import dataset_instruct
 
 FILE = "set.json"
 FACTS = "facts"
@@ -61,7 +62,9 @@ MODEL_TABLE = {"h3": {"label": "MiniMax H3", "takes": KINDS},
                "krea2": {"label": "Krea 2", "takes": ("image", "video")},
                "moss": {"label": "MOSS-Image", "takes": ("image", "video")}}
 MODELS = tuple(MODEL_TABLE)
-PARTS = ("look", "who", "does", "wears", "where", "cam", "light", "sound", "words")
+# `whole` is a caption as a model writes it, in one piece. The others are the parts
+# of one that came apart, and of what is heard.
+PARTS = ("whole", "look", "who", "does", "wears", "where", "cam", "light", "sound", "words")
 WRITERS = ("stagehand", "hand")
 # Fizgig's LoRA Isolation: what it can read a subject to be from the captions,
 # how many it takes, and how many photos of each it sets beside a stranger.
@@ -75,6 +78,7 @@ FACE_CROP = "FaceCrop_"
 NAME_MAX = 80
 WORD_MAX = 40
 RULE_MAX = 600
+ASK_MAX = 4000
 NOTE_MAX = 2000
 CAPTION_MAX = 12000
 FILES_MAX = 5000
@@ -159,7 +163,9 @@ def _filename(value):
 def models():
     """The table as the bench reads it. A picture model takes a clip as well: one
     still stands for it (spec, §2)."""
-    return [{"id": ident, "label": row["label"], "takes": list(row["takes"])} for ident, row in MODEL_TABLE.items()]
+    return [{"id": ident, "label": row["label"], "takes": list(row["takes"]),
+             "usual": {teaches: dataset_instruct.usual(teaches, ident) for teaches in TEACHES}, "tasks": dataset_instruct.TASKS}
+            for ident, row in MODEL_TABLE.items()]
 
 
 # ---- the parts of a document -------------------------------------------------
@@ -286,6 +292,14 @@ def _pinned(value, files, frames):
     return {"frame": value["frame"]} if value.get("frame") in frames else None
 
 
+def _ask(value):
+    """How captions for one model are asked for: a task of `dataset_instruct`,
+    and the person's own words for it where they changed it."""
+    given = value if isinstance(value, dict) else {}
+    task, own = _one_of(given.get("task"), tuple(dataset_instruct.TASKS), ""), _line(given.get("text"), ASK_MAX)
+    return {**({"task": task} if task else {}), **({"text": own} if own else {})}
+
+
 def _distinct(value, files):
     """Files that look alike and are all wanted, in the groups somebody said so of."""
     groups = [[ident for ident in files if ident in {one for one in group if isinstance(one, str)}]
@@ -326,6 +340,7 @@ def clean(given):
     isolation = given.get("isolation") if isinstance(given.get("isolation"), dict) else {}
     lengths = given.get("lengths") if isinstance(given.get("lengths"), dict) else {}
     rules = given.get("rules") if isinstance(given.get("rules"), dict) else {}
+    asks = given.get("asks") if isinstance(given.get("asks"), dict) else {}
     return {"v": VERSION, "name": _line(given.get("name"), NAME_MAX) or "Untitled set",
             "teaches": _one_of(given.get("teaches"), TEACHES, "people"),
             "training": _one_of(given.get("training"), TRAININGS, "lora"),
@@ -338,7 +353,9 @@ def clean(given):
                           for model in MODELS},
             "lengths": {model: _one_of(lengths.get(model), LENGTHS, "one") for model in ("krea2", "moss")},
             "subjects": list(subjects.values()), "frames": list(frames.values()),
-            "rules": {part: _line(rules[part], RULE_MAX) for part in PARTS if _line(rules.get(part), RULE_MAX)},
+            # How captions are asked for, where it is not the usual way.
+            "asks": {model: row for model in MODELS if (row := _ask(asks.get(model)))},
+            "rules": {part: _line(rules[part], RULE_MAX) for part in PARTS if part != "whole" and _line(rules.get(part), RULE_MAX)},
             "files": list(files.values()), "notes": notes, "distinct": _distinct(given.get("distinct"), files)}
 
 
@@ -367,7 +384,8 @@ def _article(noun):
 
 def caption_text(parts, subjects):
     """The caption as one line of text. A subject is `word, a class` where it
-    is first named and the word alone after that. One without a trigger word yet
+    is first named and the word alone after that, or where the caption goes on to
+    say what they are ("zwxem, a young woman in a coat"). One without a trigger word yet
     goes by name, so that the line can still be read."""
     known = {subject["id"]: subject for subject in subjects}
     met = set()
@@ -380,9 +398,12 @@ def caption_text(parts, subjects):
         if subject["id"] in met or not subject.get("class"):
             return word
         met.add(subject["id"])
+        if re.match(rf",\s+an?\s+(?:[^\s,.;:]+\s+){{0,3}}{re.escape(noun(subject))}(?!\w)", text[match.end():], re.I):
+            return word
         return f"{word}, {_article(subject['class'])} {subject['class']}"
 
-    return _TOKEN.sub(named, "".join(text for _, text in parts)).strip()
+    text = "".join(words for _, words in parts)
+    return _TOKEN.sub(named, text).strip()
 
 
 # ---- several people in one LoRA ----------------------------------------------

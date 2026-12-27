@@ -28,7 +28,7 @@
 import { droppedFiles, el, icon, mark, dragsFiles, mountOverlay } from "./dom.js";
 import { datasetCall, datasetMask, kindOf, upload } from "./api.js";
 import { openPicker } from "./picker.js";
-import { addCrop, addFace, addFiles, blank, byId, CAPTION_FILE, CAPTION_MAX, captioned, History, importCaption, judge, leaveOut, masksAmong, masksInSet, pairs, pairsInSet, removeFiles, setMask, splitFile, stripCaptions, typeCaption, unjudged, waiting, whoIn } from "./datasetdoc.js";
+import { addCrop, addFace, addFiles, blank, byId, CAPTION_FILE, CAPTION_MAX, captioned, History, importCaption, judge, leaveOut, masksAmong, masksInSet, pairs, pairsInSet, partsOf, removeFiles, setMask, splitFile, stripCaptions, typeCaption, unjudged, waiting, whoIn } from "./datasetdoc.js";
 import { about, filesWith } from "./datasetchecks.js";
 import { canRead, GridView, leftOut, ListView, READS, thumb } from "./datasetlist.js";
 import { BoardView } from "./datasetboard.js";
@@ -38,7 +38,7 @@ import { FAULTS, openAlike, ORDERS, Sift, Sifted } from "./datasetsift.js";
 import { FilePanel } from "./datasetpanel.js";
 import { ExportPanel } from "./datasetexport.js";
 import { SetHand } from "./datasethand.js";
-import { canCaption, missing, outdated, Run, unchecked } from "./datasetrun.js";
+import { canCaption, missing, outdated, Run } from "./datasetrun.js";
 import { SetPanel, TEACHES } from "./datasetsetup.js";
 import { t } from "./i18n.js";
 
@@ -997,7 +997,10 @@ class Dataset {
     this.worder.hidden = !this.doc.files.some((file) => file.kind === "image");
     this.paintSift();
     this.shader.setAttribute("aria-pressed", String(this.shading));
-    this.readFor.hidden = !canRead || this.looks === "board";
+    // Only for what some caption holds apart: one in a single piece has no parts.
+    const apart = new Set(this.doc.files.flatMap((file) => partsOf(file, this.doc.shown).map(([part]) => part)));
+    for (const option of this.readFor.options) option.hidden = Boolean(option.value) && !READS[option.value][0].some((part) => apart.has(part));
+    this.readFor.hidden = !canRead || this.looks === "board" || [...this.readFor.options].every((option) => !option.value || option.hidden);
     this.readFor.value = this.reading ?? "";
     for (const button of this.lookers.children) button.setAttribute("aria-pressed", String(button.dataset.look === this.looks));
     if (this.main.parentNode !== this.room || aside.root.parentNode !== this.room) this.room.replaceChildren(this.main, aside.root);
@@ -1170,12 +1173,8 @@ class Dataset {
   work() {
     if (this.run) return [];
     const files = (writes) => new Set(writes.map(([id]) => id)).size;
-    const rest = files(missing(this)), old = outdated(this), bare = unchecked(this);
+    const rest = files(missing(this)), old = outdated(this);
     return [
-      bare.length ? el("button", {
-        class: "mmc-ds-small", title: t("Compare these files with their captions, and mark what does not fit. No caption is changed."),
-        onclick: () => this.begin(() => Run.check(this, unchecked(this))),
-      }, [icon("zoomIn", 13), el("span", { text: t("Check the captions ({n})", { n: bare.length }) })]) : null,
       old.length ? el("button", {
         class: "mmc-ds-small", title: t("Only captions Stagehand wrote. Yours stay as they are."),
         onclick: () => this.begin(() => new Run(this, outdated(this))),

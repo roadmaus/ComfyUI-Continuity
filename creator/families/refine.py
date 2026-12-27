@@ -333,13 +333,16 @@ VISION_BLOCK = "<|vision_start|><|image_pad|><|vision_end|>"
 PREFILL = "{"
 
 
-def chatml(system, message, images=0, prefill=PREFILL, think=False):
+def chatml(system, message, images=0, prefill=PREFILL, think=False, video=""):
     """system + user + an assistant turn already begun, as one Qwen prompt.
 
     `images` vision blocks are placed at the head of the user turn, in the order
     the images are passed alongside it — the tokenizer binds the Nth
     `<|image_pad|>` to the Nth image, and the glossary in `message` names them in
     that same order.
+
+    `video` is what stands for the videos, behind the pictures: the tokenizer
+    writes it (`refine_local.chat`), since it knows which frames it takes.
 
     The empty `<think>` block is Qwen3's convention for "answer without
     reasoning". It has to be written by hand here for the same reason the turns
@@ -351,8 +354,8 @@ def chatml(system, message, images=0, prefill=PREFILL, think=False):
     trace would go. See `reasoning`.
     """
     turns = (
-        "<|im_start|>system\n" + system + "<|im_end|>\n"
-        "<|im_start|>user\n" + VISION_BLOCK * int(images) + message + "<|im_end|>\n"
+        ("<|im_start|>system\n" + system + "<|im_end|>\n" if system else "") +
+        "<|im_start|>user\n" + VISION_BLOCK * int(images) + video + message + "<|im_end|>\n"
         "<|im_start|>assistant\n"
     )
     if think:

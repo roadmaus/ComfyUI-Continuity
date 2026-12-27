@@ -1,4 +1,4 @@
-"""One file of a training set looked at: what is sent, the still, the reply.
+"""One file of a training set: what a model is shown of it, the still, comparing.
 
     python3 tests/test_dataset_look.py
 
@@ -7,6 +7,8 @@ made on the spot, one sharp frame in every second of blur, and the suite skips
 without PyAV and Pillow. `media` is stood in for, as in the review's suite.
 """
 
+import base64
+import io
 import json
 import os
 import sys
@@ -29,7 +31,7 @@ media.resolve = lambda filename: filename
 media.stream_rotation = lambda container, stream: 0
 media.turned = lambda array, rotation: array
 sys.modules["mmcpkg.media"] = pkg.media = media
-layout.load("stagehand_clip", "dataset", "dataset_look")
+layout.load("stagehand_clip", "dataset", "dataset_shots", "dataset_look")
 look, refine = pkg.dataset_look, pkg.prompting
 
 folder = tempfile.mkdtemp(prefix="dataset-look-")
@@ -47,65 +49,67 @@ with av.open(source, "w") as out:
 Image.fromarray(sharp).save(still)
 
 PEOPLE = [{"id": "s1", "name": "Mara", "class": "woman"}, {"id": "s2", "name": "Teo", "class": "man"}]
-GOOD = {"people": [{"subject": "s1", "looks": "about thirty", "hair": "a short dark bob", "wears": "a grey suit", "does": "strides",
-                    "where": "centre", "face": "profile", "mouth_moves": [[0.4, 1.9], [3, 2], "x"]},
-                   {"subject": "s1", "looks": "somebody else"}, {"subject": "s9", "looks": ""}],
-        "things": ["a rolled paper"], "happens": [{"at": 0.5, "what": "she crosses the room"}], "cuts": [], "place": "an office",
-        "background": "tall windows", "text": [], "camera": {"framing": "full length", "angle": "side view", "move": "static"},
-        "light": "warm", "look": "colour photograph", "still": {"pick": 2, "shows": "Mid-stride beside a window."}, "unsure": []}
 asked = []
-
-
-def ask(system, content, schema, tokens):
-    asked.append((system, content, schema))
-    return json.dumps(GOOD if "people" in schema["properties"] else {"shows": "Standing at the door."})
 
 
 def words(content):
     return "\n".join(part["text"] for part in content if part["type"] == "text")
 
 
+def sizes(content):
+    out = []
+    for part in content:
+        if part["type"] == "image_url":
+            out.append(Image.open(io.BytesIO(base64.b64decode(part["image_url"]["url"].split(",", 1)[1]))).size)
+    return out
+
+
 # ---- a clip ------------------------------------------------------------------
 
 clip = {"file": source, "kind": "video", "trim": {"start": 1.0, "end": 7.5}, "crop": None}
-face = Image.new("RGB", (900, 900))
-facts = look.look(clip, source, (5, 6), ask, PEOPLE, {"s1": face}, [{"text": "Not Teo.", "on": {"file": "f1", "area": [0, 0.7, 0.2, 0.3], "at": 2.0}}], video=True, model="qwen")
-system, content, schema = asked.pop()
-kinds = [part["type"] for part in content]
-check("a server that sees video gets the clip, a face, six stills and the marked part", (kinds.count("video_url"), kinds.count("image_url")), (1, 8))
-check("who to expect is said by id", "s1 is Mara, a woman; s2 is Teo, a man" in words(content), True)
-check("and so is what the person noted, and where", "About the lower left part of the picture: Not Teo." in words(content), True)
-check("no further than training goes", "The clip, 5.2 s" in words(content), True)
+facts = look.measure(clip, source, (5, 6))
 choices = facts["still"]["choices"]
 check("the stills are in order, one from each sixth", (len(choices), choices == sorted(choices)), (6, True))
 check("and every sharp frame among them", {1.5, 2.5, 3.5, 4.5, 5.5} <= set(choices), True)
-check("the pick is one of them", (facts["still"]["at"], facts["still"]["blurred"]), (facts["still"]["choices"][1], False))
-check("what is seen in it is kept apart", (facts["still"]["shows"], "still" in facts["seen"]), ("Mid-stride beside a window.", False))
-check("two rows for one person are not both hers", [row["subject"] for row in facts["seen"]["people"]], ["s1", ""])
-check("a stretch that ends before it starts is none", facts["seen"]["people"][0]["mouth_moves"], [[0.4, 1.9]])
+check("the one that stands for the clip is a sharp one", facts["still"]["at"] in {1.5, 2.5, 3.5, 4.5, 5.5}, True)
 check("the clip's own length and rate are kept", (facts["of"]["seconds"], facts["of"]["rate"]), (8.0, 24.0))
+try:
+    look.measure({**clip, "trim": {"start": 9.0, "end": 10.0}}, source, (5, 6))
+    check("a trim behind the end is refused", "measured", "refused")
+except ValueError:
+    pass
 
-look.look(clip, source, (5, 6), ask, video=False)
-content = asked.pop()[1]
-check("one that does not gets frames", [part["type"] for part in content].count("image_url"), look._clips().FRAMES + look.STILLS)
-text, images = look.as_turn(content)
-check("the model in ComfyUI is told which picture is which",
-      (f"Picture {len(images)}: Still 6" in text, text.startswith("Picture 1: Nobody in this file")), (True, True))
-
-again = look.look_at_still(clip, source, facts, 2.0, ask)
-content = asked.pop()[1]
-check("another still is one more picture", [part["type"] for part in content].count("image_url"), 1)
-check("only the still changes", ({**again, "still": None}, again["still"]["at"], again["still"]["shows"]),
-      ({**facts, "still": None}, 2.0, "Standing at the door."))
-check("and a flat one is said to be blurred", again["still"]["blurred"], True)
+content, count = look.shown(clip, source)
+check("a clip is eight frames and nothing else", ([part["type"] for part in content], count), (["image_url"] * 8, 8))
+check("which share a megapixel, a quarter each at the least", sizes(content)[0], (640, 360))
+moments = [at for at, _, _ in look._clips().pictures(source, 1.0, 1.0 + look.LONGEST, 24)]
+check("no further than training goes", 5.0 < moments[-1] < look.LONGEST, True)
+check("one that is short has as many as there are", len(look.frames(source, 1.0, 1.1)) <= 3, True)
+face = Image.new("RGB", (900, 900))
+content, count = look.shown(clip, source, None, PEOPLE, {"s1": face}, [{"text": "Not Teo.", "on": {"file": "f1", "area": [0, 0.7, 0.2, 0.3], "at": 2.0}}])
+check("faces and a marked part come first, each with what it is", [part["type"] for part in content][:5], ["text", "image_url", "text", "image_url", "text"])
+check("a face by name", ("This is Mara, from another file" in words(content), "Teo, from" in words(content)), (True, False))
+text, images, videos = look.as_turn(content)
+check("the model in ComfyUI is told which picture is which", (len(images), "Picture 3: The clip to caption" in text), (10, True))
+content, count = look.shown(clip, source, video="data:clip")
+check("a model that can watch gets the clip instead", (content, count), ([{"type": "video_url", "video_url": {"url": "data:clip"}}], "video"))
+content, _ = look.shown(clip, source, None, PEOPLE, {"s1": face}, video="data:clip")
+text, images, videos = look.as_turn(content)
+check("in ComfyUI it stands behind the pictures", (len(images), videos, text.splitlines()[-1]), (1, ["data:clip"], "The video: The file to caption:"))
+check("the stretch ends where the export ends it", [look.exported({"trim": {"start": 1.0, "end": end}}, 8.0) for end in (7.5, 3.0, 1.1)],
+      [(1.0, 1.0 + 124 / 24), (1.0, 1.0 + 39 / 24), (1.0, 1.1)])
+content, count = look.shown(clip, source, 2.5)
+check("for a picture model it is the one still", (sizes(content), count), ([(640, 360)], 0))
 
 # ---- a picture ---------------------------------------------------------------
 
 row = {"file": still, "kind": "image", "trim": None, "crop": {"x": 0, "y": 0, "w": 0.5, "h": 1}}
-facts = look.look(row, still, (1, 2), ask, PEOPLE[:1])
-schema = asked.pop()[2]
-check("a picture is not asked about time", [key for key in ("happens", "cuts", "still") if key in schema["properties"]], [])
-check("nor answered about it", (facts["as"], "happens" in facts["seen"], "still" in facts), ("picture", False, False))
+content, count = look.shown(row, still)
+check("a picture is itself, as it is framed", (sizes(content), count), ([(320, 360)], 0))
+check("a lone picture is not numbered", look.as_turn([*content, {"type": "text", "text": "Write."}])[0], "Write.")
+check("a large one goes at a megapixel", [side // 8 for side in look._held(Image.new("RGB", (4096, 4096)), look.PIXELS).size], [128, 128])
+facts = look.measure(row, still, (1, 2))
+check("nothing is measured of a picture but which it is", facts, {"v": 2, "of": {"stamp": [1, 2], "trim": None, "crop": row["crop"]}})
 check("facts hold until the crop, the trim or the file is another",
       [look.fresh(facts, row, (1, 2)), look.fresh(facts, {**row, "crop": None}), look.fresh(facts, row, (9, 2)), look.fresh(None, row)],
       [True, False, False, False])
@@ -137,14 +141,10 @@ check("the captions go by part, with people by name", "who: Mara with a bob\nwea
 check("what is said is not asked about, since it hears nothing", list(schema["properties"]["h3"]["properties"]), ["who", "wears", "where"])
 check("the shape is said in words, for a model held to no schema", '"krea2": {"who": {"verdict": "", "now": ""}' in words(content), True)
 check("only what is wrong is kept, by model", found, {"h3": {"wrong": {"wears": "a black shirt"}}, "krea2": {"wrong": {}}})
-taken = {**row, "captions": {"h3": {"checked": found["h3"]}, "krea2": {"checked": {"wrong": {"wears": "", "where": "a yard"}}}, "moss": {}}}
-check("what the captions of a file are doubted for is one list", look.doubted(taken), {"wears": "a black shirt", "where": "a yard"})
-look.look(row, still, (1, 2), ask, PEOPLE[:1], doubts=look.doubted(taken))
-check("the next look hears what was doubted", "- wears: a black shirt" in words(asked.pop()[1]), True)
 for label, models, kinds in (("a clip is compared as a clip, and a picture model's caption with the still", ("h3", "moss"), (1, 1)),
                              ("without a model that trains on the clip only the still is sent", ("krea2", "moss"), (0, 1)),
                              ("and without one that trains on pictures no still", ("h3",), (1, 0))):
-    look.compare(clip, source, {model: SAID for model in models}, verdicts(), PEOPLE, video=True, still=2.5)
+    look.compare(clip, source, {model: SAID for model in models}, verdicts(), PEOPLE, video="data:clip", still=2.5)
     sent = [part["type"] for part in asked.pop()[1]]
     check(label, (sent.count("video_url"), sent.count("image_url")), kinds)
 for label, reply in (("no verdict at all", "{}"), ("a verdict that is none", '{"h3": {"who": {"verdict": "", "now": ""}}}')):
@@ -154,14 +154,4 @@ for label, reply in (("no verdict at all", "{}"), ("a verdict that is none", '{"
     except refine.RefineError:
         pass
 
-one = look.read(json.dumps({"people": [{"subject": "", "hair": "red", "wears": "None specified."}], "camera": "low"}), False, PEOPLE[:1])
-check("one person seen and one named are the same", one["people"][0]["subject"], "s1")
-check("a field filled with nothing is empty", one["people"][0]["wears"], "")
-for label, reply in (("prose", "A woman walks."), ("an empty object", "{}"), ("the wrong shapes", '{"people": "Mara", "things": {}}')):
-    try:
-        look.read(reply, True)
-        check(f"{label} is refused", "read", "refused")
-    except refine.RefineError:
-        pass
-
-passed("a file is looked at once, and what was seen is kept")
+passed("a file is shown as Fizgig shows it, and measured by code")

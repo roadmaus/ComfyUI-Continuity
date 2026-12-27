@@ -70,15 +70,13 @@ check("and none is not described", (hear.scored(list(range(80)), 10, late, asked
 # ---- whose voice -------------------------------------------------------------
 
 
-def whose(*people, start=10.0):
-    seen = {"people": [{"subject": subject, "mouth_moves": spans} for subject, spans in people]}
-    return [(row["who"], row.get("unclear", False)) for row in hear.matched(found, seen, start)["voices"]]
+def whose(*who):
+    return [(row["who"], row.get("unclear", False)) for row in hear.matched(found, list(who))["voices"]]
 
 
-check("the one whose mouth moves", whose(("s1", [[0.4, 1.8]]), ("s2", [[2.0, 2.6]])), [("s1", False), ("s2", False)])
-check("two alike, or nobody", whose(("s1", [[0.4, 1.8]]), ("s2", [[0.5, 1.8]])), [("", True), ("", True)])
-check("a stranger speaks", whose(("s1", []), ("", [[0.0, 3.0]])), [("", False), ("", False)])
-check("nobody has a name, nothing to ask", whose(("", [])), [("", False), ("", False)])
+check("whoever is alone in the file speaks", whose("s1"), [("s1", False), ("s1", False)])
+check("among several the person has to say who", whose("s1", "s2"), [("", True), ("", True)])
+check("nobody has a name, nothing to ask", whose(), [("", False), ("", False)])
 
 # ---- the stretch, and the files ----------------------------------------------
 

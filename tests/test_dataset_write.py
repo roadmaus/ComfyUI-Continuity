@@ -1,11 +1,10 @@
-"""A caption written from facts, and what makes one stale.
+"""A caption written from its file, and what makes one stale.
 
     python3 tests/test_dataset_write.py
 
 No model and no pictures: `ask` is a list of replies. What is held is what the
-model is told for each model and kind of set, that a reply it got wrong is
-asked for once more with the reason, that what it gets wrong about spaces is
-put right, and which changes make a caption stale. The checks run on the same
+model is told for each model and kind of set, how trigger words and what is heard
+get into what it answers, and which changes make a caption stale. The checks run on the same
 set, since staleness is one of them.
 """
 
@@ -16,7 +15,7 @@ import re
 import layout
 from harness import FAILURES, check, passed
 
-pkg = layout.load("prompting", "crop", "dataset", "dataset_look", "dataset_write", "dataset_checks")
+pkg = layout.load("prompting", "crop", "dataset", "dataset_instruct", "dataset_look", "dataset_write", "dataset_checks")
 dataset, writer, checks, refine = pkg.dataset, pkg.dataset_write, pkg.dataset_checks, pkg.prompting
 
 
@@ -32,115 +31,126 @@ def document(**more):
                           "files": [file("f1"), file("f2")], **more})
 
 
-SEEN = {"people": [{"subject": "s1", "looks": "", "hair": "a short dark bob", "wears": "a grey suit", "does": "strides left to right",
-                    "where": "centre", "face": "profile", "mouth_moves": [[0.4, 1.9]]}],
-        "things": [], "happens": [{"at": 0.5, "what": "she raises a paper"}], "cuts": [], "place": "an office", "background": "windows",
-        "text": [], "camera": {"framing": "full length", "angle": "side view", "move": "tracks with her"}, "light": "warm",
-        "look": "colour photograph", "unsure": []}
-FACTS = {"seen": SEEN, "of": {"trim": {"start": 1.0, "end": 5.0}, "crop": None, "seconds": 8.0, "rate": 24.0},
-         "still": {"at": 2.5, "shows": "Mid-stride beside a window.", "blurred": False}}
-
-
-def reply(*parts, **more):
-    return json.dumps({"parts": [{"part": part, "text": text} for part, text in parts], **more})
-
-
-GOOD = reply(("who", "{s1} with a short dark bob "), ("does", ", mid-stride ,"), ("where", "beside a  window.."), ("light", ". Warm light. "))
+FACTS = {"v": 2, "of": {"stamp": [1, 1], "trim": {"start": 1.0, "end": 5.0}, "crop": None, "seconds": 8.0, "rate": 24.0}, "cuts": [], "still": {"at": 2.5, "choices": [2.5]}}
+instruct = pkg.dataset_instruct
 
 
 def ask(*replies):
     asks = []
 
     def one(system, content, schema, tokens):
-        asks.append((system, content[0]["text"], schema))
-        return replies[len(asks) - 1]
+        asks.append((system, content, schema))
+        return replies[min(len(asks), len(replies)) - 1]
     one.asks = asks
+    one.told = lambda at=0: asks[at][1][-1]["text"]
     return one
+
+
+def written_as(reply, held=None, model="krea2", facts=FACTS, **more):
+    held = held or doc
+    made = writer.write(held, held["files"][0], model, facts, ask(reply), **more)
+    return dataset.caption_text(made["parts"], held["subjects"])
 
 
 doc = document()
 f1 = doc["files"][0]
+PICTURE = {"type": "image_url", "image_url": {"url": "data:,"}}
 
-# ---- what each model is told -------------------------------------------------
+# ---- what is asked -----------------------------------------------------------
 
-one = ask(GOOD)
-caption = writer.write(doc, f1, "h3", FACTS, one)
-system, told, schema = one.asks[0]
-check("spaces and stops are put right", "".join(text for _, text in caption["parts"]), "{s1} with a short dark bob, mid-stride, beside a window. Warm light.")
-check("H3 is told what happens and what the camera does", ("she raises a paper" in told, "tracks with her" in told), (True, True))
-check("who is in it goes by token, and no name is told", ("In it: {s1}, a woman." in told, "Mara" in told), (True, False))
-noted = document(notes=[{"id": "n1", "text": "Mara is left-handed.", "on": None}])
-check("unless somebody uses it", "Mara means {s1}." in writer.message(noted, f1, writer.basis(noted, f1, "h3", FACTS)), True)
-check("the prompt is the model's and the set's", ("MiniMax H3" in system, "teaches the model people" in system), (True, True))
-one = ask(GOOD)
-krea = writer.write(doc, f1, "krea2", FACTS, one)
-told, schema = one.asks[0][1:]
-check("a picture model is told of the still alone", ("Mid-stride beside a window." in told, "raises a paper" in told, "tracks" in told, "left to right" in told),
-      (True, False, False, False))
-check("and has no part for sound", "sound" in json.dumps(schema), False)
-one = ask(reply(("who", "{s1} waves.")))
-writer.write(document(teaches="style"), f1, "moss", FACTS, one)
-check("a style set is not told how it is made", "colour photograph" in one.asks[0][1], False)
-three = document(lengths={"moss": "three"})
-one = ask(reply(("who", "{s1} waves."), shorter=[[{"part": "who", "text": "{s1} waves"}]] * 2))
-check("three lengths are three captions", len(writer.write(three, f1, "moss", FACTS, one)["shorter"]), 2)
-heard = document(files=[file("f1", heard={"words": [{"text": "We land at six."}]}), file("f2", mute=True, heard={"music": "a waltz"})])
-check("what is heard is told, unless it is muted", ["heard" in writer.basis(heard, row, "h3", FACTS) for row in heard["files"]], [True, False])
-HEARD = lambda **row: {"listened": {"trim": {"start": 1.0, "end": 5.0}}, "heard": {"words": [{"text": "We land at six.", "who": "s1", **row}], "voices": []}}
-known = {**FACTS, **HEARD(sure=False)}
-check("the writer is told whose words they are, and not that they are in doubt", writer.basis(doc, f1, "h3", known)["heard"]["words"], [{"text": "We land at six.", "who": "{s1}"}])
-check("a new trim is not what was listened to", "heard" in writer.basis(doc, {**f1, "trim": {"start": 2.0, "end": 5.0}}, "h3", known), False)
-voice = document(files=[file("f1", kind="audio")])
-one = ask(reply(("sound", "{s1} says in a low voice"), ("words", ", saying \"We land at six.\"")))
-spoken = writer.write(voice, voice["files"][0], "h3", {key: known[key] for key in ("listened", "heard")}, one)
-check("a recording is written from what is heard alone", ("WHAT IS SEEN" in one.asks[0][1], "spoken by: {s1}" in one.asks[0][1], [part for part, _ in spoken["parts"]]),
-      (False, True, ["sound", "words"]))
+one = ask("This image shows a woman in a red coat.")
+caption = writer.write(doc, f1, "h3", FACTS, one, [PICTURE] * 8, 8)
+system, content, schema = one.asks[0]
+check("one request, with the file in it and no form to fill in", (len(one.asks), system, content[:8], schema), (1, "", [PICTURE] * 8, None))
+check("a clip is said to be one", one.told().startswith("These 8 pictures are frames from one video clip"), True)
+one_clip = ask("A woman waits.")
+writer.write(doc, f1, "h3", FACTS, one_clip, [PICTURE], "video")
+check("a clip that is watched is said to be one, not frames", (one_clip.told().startswith("This is one video clip"), "frames" in one_clip.told()), (True, False))
+check("the instruction is Fizgig's, word for word", instruct.TASKS["training"] in one.told(), True)
+check("somebody alone is what it begins with, and no name is told", ("The subject is a woman." in one.told(), "Mara" in one.told()), (True, False))
+check("it is kept in one piece, behind the token and without a preamble", caption["parts"], [["whole", "{s1}, a woman in a red coat."]])
+krea = writer.write(doc, f1, "krea2", FACTS, ask("A woman waits."), [PICTURE])
+check("each set and model has a usual way", [instruct.usual(*pair) for pair in (("people", "krea2"), ("people", "moss"), ("style", "moss"), ("action", "h3"), ("everything", "h3"))],
+      ["training", "exhaustive", "style", "concept", "everything"])
+jump = document(teaches="action", rules={"does": "jumps over a chair."})
+check("an action is asked for in its own words", writer.instruction(jump, "h3").startswith("Every image in this set shows jumps over a chair. Write"), True)
+own = document(asks={"krea2": {"task": "short"}, "moss": {"text": "Say  what is there."}, "h3": {"task": "poem"}})
+check("the person's choice and words are kept, and nothing that is no task", own["asks"], {"krea2": {"task": "short"}, "moss": {"text": "Say what is there."}})
+check("and are what is sent", (writer.instruction(own, "krea2") == instruct.TASKS["short"], writer.instruction(own, "moss")), (True, "Say what is there."))
+ruled = document(rules={"who": "Hair every time.", "sound": "Rain."}, notes=[{"id": "n1", "text": "At night.", "on": None}])
+told = writer.message(ruled, f1, writer.basis(ruled, f1, "h3", FACTS), "Write.")
+check("rules and notes go along, but none for what is heard", ("- who: Hair every time." in told, "- At night." in told, "Rain" in told), (True, True, False))
 good = copy.deepcopy(doc)
-good["files"][1].update(approved=True, captions={"h3": {"parts": [["who", "{s1} at a desk"]], "by": "hand"}})
-check("a good example goes along", "{s1} at a desk" in writer.message(good, f1, writer.basis(good, f1, "h3", FACTS)), True)
+good["files"][1].update(approved=True, captions={"h3": {"parts": [["whole", "{s1}, a woman at a desk. {s1} waits."], ["words", ' saying "Hello."']], "by": "hand"}})
+check("a good example goes along without tokens or speech", writer.examples(good, f1, "h3"), ["A woman at a desk. the woman waits."])
 
-# ---- what somebody always looks like -----------------------------------------
+# ---- what comes back ---------------------------------------------------------
 
-plain = writer.basis(doc, f1, "h3", FACTS)
-check("nothing settled is nothing in what a caption hangs on", "traits" in plain, False)
-settled = copy.deepcopy(doc)
-settled["subjects"][0]["traits"], settled["subjects"][1]["traits"] = "pale skin, short dark hair", "tanned skin"
-held = writer.basis(settled, f1, "h3", FACTS)
-check("only those in the file", held["traits"], {"s1": "pale skin, short dark hair"})
-check("the writer is told, by token", "What {s1} always looks like, as far as it can be seen here: pale skin, short dark hair." in writer.message(settled, f1, held), True)
-check("a caption from before it was settled is stale", writer.fingerprint(held) == writer.fingerprint(plain), False)
-crowd = document(files=[file(f"c{at}") for at in range(100)])
-many = {f"c{at}": {"seen": {"people": [{"subject": "s1", "looks": f"look {at}", "hair": ""}, {"subject": "", "looks": "a stranger"}]}} for at in range(100)}
-rows = writer.described(crowd, many, "s1")
-check("a large set is told of in part, spread over it, and of nobody else", (len(rows), rows[0], rows[-1]), (40, "look 0", "look 97"))
-one = ask(json.dumps({"age": "", "skin": "pale skin.", "hair": " short dark hair"}))
-check("it is one line of what was agreed on", writer.settle(crowd, crowd["subjects"][0], many, one), "pale skin, short dark hair")
+for label, reply, want in (
+        ("a preamble", "In this image, we see a woman waiting.", "zwxem, a woman waiting."), ("a label and quotes", 'Caption: "A woman waits."', "zwxem, a woman waits."),
+        ("what she is, said with more", "A young tall woman waits", "zwxem, a young tall woman waits."), ("another word for her", "Someone waits.", "zwxem, a woman, Someone waits."),
+        ("her name, which the notes may use", "Mara waits.", "zwxem, a woman waits."), ("braces", "{s2} A woman waits.", "zwxem, a woman, s2 A woman waits.")):
+    check(label, written_as(reply), want)
+check("a style's trigger word leads", written_as("A boat on a lake.", document(teaches="style", subjects=[{"id": "s1", "name": "Ink", "word": "zwxem"}])), "zwxem, a boat on a lake.")
+check("nobody in it, no token", written_as("A dog runs.", document(files=[file("f1", frame=None)])), "A dog runs.")
+both = document(frames=[{"id": "g1", "name": "Both", "subjects": ["s1", "s2"]}])
+one = ask("A woman and Teo wait.", "Mara stands beside Teo.")
+pair = writer.write(both, both["files"][0], "krea2", FACTS, one, [PICTURE])
+check("several are told by name", "In it are Mara, a woman and Teo, a man." in one.told(), True)
+check("somebody left out is asked for once more", (len(one.asks), "has to name Mara." in one.told(1)), (2, True))
+check("and each name is a token", (pair["parts"], dataset.caption_text(pair["parts"], both["subjects"])), ([["whole", "{s1} stands beside {s2}."]], "zwxem, a woman stands beside gwelt, a man."))
+one = ask("Two people wait.")
+check("left out twice it is kept, and the checks say so", (writer.write(both, both["files"][0], "krea2", FACTS, one)["parts"][0][1], len(one.asks)), ("Two people wait.", 2))
 try:
-    writer.settle(doc, doc["subjects"][0], {"f1": FACTS}, ask())
-    FAILURES.append("one file was enough to settle somebody's looks")
-except ValueError:
-    pass
-check("none, an empty one and one there is are three things", [one["traits"] for one in dataset.clean({"subjects": [{"id": "s1"}, {"id": "s2", "traits": ""}, {"id": "s3", "traits": "pale  skin"}]})["subjects"]],
-      [None, "", "pale skin"])
-
-# ---- a reply that is wrong ---------------------------------------------------
-
-for label, bad, reason in (
-        ("the dots of the shape", reply(("who", "{s1} with ...")), "were copied"), ("no token", reply(("who", "A woman waves")), "does not use the token {s1}"),
-        ("a stranger's token", reply(("who", "{s1} and {s2}")), "not in this file: {s2}"), ("an unknown part", reply(("mood", "{s1} sad")), "no part called"),
-        ("prose", "She waves.", "JSON")):
-    one = ask(bad, GOOD)
-    check(f"{label} is asked for once more", writer.write(doc, f1, "h3", FACTS, one)["by"], "stagehand")
-    check(f"{label}: with the reason", reason in one.asks[1][1], True)
-try:
-    writer.write(doc, f1, "h3", FACTS, ask("no", "no"))
-    FAILURES.append("two bad replies were kept")
+    writer.write(doc, f1, "h3", FACTS, ask(" "))
+    FAILURES.append("an empty reply was kept")
 except refine.RefineError:
     pass
-named = writer.write(doc, f1, "h3", FACTS, ask(reply(("who", "Mara with a bob"), ("cam", "side view"), ("light", "Warm light"))))
-check("a name becomes its token, and what stands apart is set apart", dataset.caption_text(named["parts"], []), "{s1} with a bob, side view. Warm light.")
-made_up = writer.write(doc, f1, "h3", FACTS, ask(reply(("who", "{s1} waves."), ("words", 'saying "Hello."'))))
-check("words nobody heard are left out", made_up["parts"], [["who", "{s1} waves."]])
+three = document(lengths={"moss": "three"})
+one = ask("A woman waits.")
+check("three lengths are three requests", (len(writer.write(three, f1, "moss", FACTS, one)["shorter"]), len(one.asks), instruct.TASKS["short"] in one.told(2)), (2, 3, True))
+
+# ---- a caption changed or corrected ------------------------------------------
+
+standing = {**f1, "captions": {"h3": {"parts": [["whole", "{s1}, a woman in a red coat."], ["sound", " Rain."]], "by": "stagehand"}}}
+one = ask("A woman in a blue coat.")
+revised = writer.write(doc, standing, "h3", FACTS, one, [PICTURE], revise=True)
+check("revising hands the caption over as it reads", 'correct it: "A woman in a red coat."' in one.told(), True)
+check("and the answer takes its place", revised["parts"][0][1], "{s1}, a woman in a blue coat.")
+one = ask("A woman limps.")
+writer.write(doc, standing, "h3", FACTS, one, [PICTURE], asked="say that she limps")
+check("a change is asked for in the caption as it stands", ('now: "A woman in a red coat."' in one.told(), "say that she limps" in one.told()), (True, True))
+one = ask("A woman limps.")
+writer.write(doc, f1, "h3", FACTS, one, [PICTURE], asked="say that she limps")
+check("or beside the instruction where there is none", "The person also asks: say that she limps" in one.told(), True)
+
+# ---- what is heard -----------------------------------------------------------
+
+heard = document(files=[file("f1", heard={"words": [{"text": "We land at six."}]}), file("f2", mute=True, heard={"music": "a waltz"})])
+check("what is heard is told, unless it is muted", ["heard" in writer.basis(heard, row, "h3", FACTS) for row in heard["files"]], [True, False])
+check("and never for a picture model", "heard" in writer.basis(heard, heard["files"][0], "krea2", FACTS), False)
+HEARD = lambda **row: {"listened": {"trim": {"start": 1.0, "end": 5.0}}, "heard": {"words": [{"text": "We land at six.", "who": "s1", "start": 1.0, "end": 2.0, **row}],
+                                                                                   "voices": [{"voice": "a woman, low and calm", "who": "s1", "start": 1.0, "end": 2.0}], "sounds": [{"what": "Heels on a floor"}], "music": "a waltz"}}
+known = {**FACTS, **HEARD(sure=False)}
+check("the writer is not told that they are in doubt", "sure" in writer.basis(doc, f1, "h3", known)["heard"]["words"][0], False)
+check("a new trim is not what was listened to", "heard" in writer.basis(doc, {**f1, "trim": {"start": 2.0, "end": 5.0}}, "h3", known), False)
+one = ask("A woman lands a plane.")
+said = writer.write(doc, f1, "h3", known, one, [PICTURE] * 8, 8)
+check("it is put behind the caption by code, word for word", dataset.caption_text(said["parts"], doc["subjects"]),
+      'zwxem, a woman lands a plane. zwxem speaks, with the voice of a woman, low and calm, saying "We land at six.". Heels on a floor. Music: a waltz.'.replace('six.".', 'six."'))
+check("the model is told it, with nobody's token, to see the clip by",
+      ('The woman speaks, with the voice of a woman, low and calm, saying "We land at six."' in one.told(), "Heels on a floor." in one.told(), "Do not quote" in one.told(), "{s1}" in one.told()),
+      (True, True, True, False))
+deaf = [ask("A woman."), ask("A woman."), ask("A woman.")]
+writer.write(doc, f1, "h3", FACTS, deaf[0], [PICTURE] * 8, 8)
+writer.write(doc, {**f1, "mute": True}, "h3", known, deaf[1], [PICTURE] * 8, 8)
+writer.write(doc, f1, "krea2", known, deaf[2], [PICTURE])
+check("and nothing where nobody listened, the clip is muted or the model trains on a still", ["is heard in it" in row.told() for row in deaf], [False] * 3)
+voice = document(files=[file("f1", kind="audio")])
+silent = ask()
+spoken = writer.write(voice, voice["files"][0], "h3", {key: known[key] for key in ("listened", "heard")}, silent)
+check("a recording needs no model", (silent.asks, dataset.caption_text(spoken["parts"][:2], voice["subjects"])),
+      ([], 'zwxem, a woman speaking, with the voice of a woman, low and calm, saying "We land at six."'))
 
 # ---- what makes a caption stale ----------------------------------------------
 
@@ -152,12 +162,13 @@ check("nothing changed", (stale(), stale("krea2")), (False, False))
 check("a new trigger word, name or class", stale(subjects=other), False)
 check("a good example", writer.stale({**doc, "files": good["files"]}, {**f1, "approved": True}, "h3", FACTS), False)
 check("a rule", stale(rules={"who": "Hair every time."}), True)
-check("a rule about sound, for a picture model", (stale(rules={"sound": "Rain."}), stale("krea2", rules={"sound": "Rain."})), (True, False))
+check("a rule about sound, which code puts in", (stale(rules={"sound": "Rain."}), stale("krea2", rules={"sound": "Rain."})), (False, False))
+check("another way of asking, for its model only", (stale(asks={"h3": {"task": "short"}}), stale("krea2", asks={"h3": {"task": "short"}})), (True, False))
 check("a note", stale(notes=[{"on": None, "text": "At night."}]), True)
 check("a note on a part of the file says which", pkg.dataset_write._notes({"notes": [{"on": {"file": "f1", "area": [0, 0, 0.3, 0.3]}, "text": "Not Mara."}]}, {"id": "f1", "frame": None}),
       ["About the upper left part of the picture: Not Mara."])
 check("who is in it", stale(frames=[{"id": "g1", "subjects": ["s1", "s2"]}]), True)
-check("other facts", stale(facts={**FACTS, "seen": {**SEEN, "light": "blue"}}), True)
+check("something heard since", stale(facts=known), True)
 moved = {**f1, "still": {"at": 4.0, "by": "hand"}}
 check("another still, for the picture models only", [writer.stale(doc, moved, model, FACTS) for model in ("h3", "krea2")], [False, True])
 check("more lengths wanted", stale("krea2", lengths={"krea2": "two"}), True)
@@ -170,10 +181,9 @@ put = dataset.clean({**doc, "files": [{**f1, "captions": {"h3": {**caption, "che
 right = put["files"][0]
 right["captions"]["krea2"] = {**krea, "fixed": right["captions"]["h3"]["fixed"]}
 check("what a comparison found is kept, by the parts there are", right["captions"]["h3"]["checked"], {"wrong": {"where": "a yard"}})
-one = ask(GOOD)
+one = ask("A woman waits.")
 again = writer.write(put, right, "h3", FACTS, one)
-check("the writer is told what was put right, after the facts", one.asks[0][1].index("wears: a red coat") > one.asks[0][1].index("a grey suit"), True)
-check("and what to leave out", "- light: nothing is said about it" in one.asks[0][1], True)
+check("the writer is told what was put right, and what to leave out", ("- wears: a red coat" in one.told(), "- light: say nothing about it" in one.told()), (True, True))
 check("the caption that replaces it carries it on, and has not been compared", (again["fixed"], "checked" in again), (right["captions"]["h3"]["fixed"], False))
 check("putting a caption right makes nothing stale", writer.stale(put, right, "h3", FACTS), False)
 check("it holds for this trim, crop and still", [bool(writer.corrected({**right, **more}, model, FACTS)) for more, model in (
@@ -211,11 +221,9 @@ CASES = {
     "whose_voice": (doc, {"facts": {"f1": {**FACTS, **HEARD(unclear=True)}}}),
     "no_still": (document(files=[written("{s1} waves")]), {}),
     "too_long": (document(files=[file("f1", trim={"start": 1, "end": 9})]), {}),
-    "unsure": (doc, {"facts": {"f1": {**FACTS, "seen": {**SEEN, "unsure": ["which is Mara"]}}}}),
     "doubted": (document(files=[file("f1", captions={"h3": {"parts": [["who", "{s1} waves"]], "by": "stagehand", "checked": {"wrong": {"wears": "a red coat"}}}})]), {}),
-    "cut": (doc, {"facts": {"f1": {**FACTS, "seen": {**SEEN, "cuts": [2.0]}}}}),
+    "cut": (doc, {"facts": {"f1": {**FACTS, "cuts": [2.0]}}}),
     "slow": (doc, {"facts": {"f1": {**FACTS, "of": {**FACTS["of"], "rate": 15.0}}}}),
-    "blurred": (doc, {"facts": {"f1": {**FACTS, "still": {**FACTS["still"], "blurred": True}}}}),
     **{name: (document(files=[file("f1", kind="image")]), {"measured": {"f1": {"width": 2000, "height": 2000, "sharp": 0.8, "light": 200, "white": 0, "rest": 120, **poor}}})
        for name, poor in {"small": {"width": 600, "height": 600}, "soft": {"sharp": 0.1}, "dark": {"light": 30}, "burnt": {"white": 0.5, "rest": 230}, "blocky": {"quality": 20}}.items()},
     "isolation": (document(isolation={"h3": True}), {}),
@@ -243,11 +251,9 @@ both = [{"id": "g1", "name": "Mara", "subjects": ["s1"]}, {"id": "g2", "name": "
 for count, wanted in ((15, True), (16, False)):
     check(f"with {count} face crops, shared pictures are {'' if wanted else 'not '}a danger", "shared_faces" in {name for name, _ in found(
         document(models=["krea2"], frames=both, files=[*crops[:count], file("f1", kind="image", frame="g2")]))}, wanted)
-seen_to = document(files=[written("{s1} waves", approved=True)])
-check("what the person has called good is not in doubt", "unsure" in {row for row, _ in found(seen_to, CASES["unsure"][1]["facts"])}, False)
 good_one = copy.deepcopy(CASES["doubted"][0])
 good_one["files"][0]["approved"] = True
-check("nor is what a comparison doubted", "doubted" in {row for row, _ in found(good_one)}, False)
+check("what the person has called good is not in doubt", "doubted" in {row for row, _ in found(good_one)}, False)
 check("a full fine-tune asks for no trigger word", "no_word" in {row for row, _ in found(document(teaches="everything", subjects=[{"id": "s1", "name": "A"}]))}, False)
 check("what stops an export comes first", [row["stop"] for row in checks.run(doc, {}, ["f1"])][:1], [True])
 
@@ -255,4 +261,4 @@ with open(layout.js("datasetchecks.js"), encoding="utf-8") as handle:
     table = handle.read()
 check("the bench has a sentence for each", [name for name in checks.CHECKS if not re.search(rf"^  {name}:", table, re.M)], [])
 
-passed("captions are written from the facts, and go stale with them")
+passed("captions are written from their files, and go stale with what they were asked for")

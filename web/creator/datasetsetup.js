@@ -21,6 +21,7 @@ export const TEACHES = {
 };
 
 export const PART_NAMES = {
+  whole: () => t("The caption"),
   look: () => t("Look"), who: () => t("Who"), does: () => t("Doing"), wears: () => t("Wearing"), where: () => t("Where"),
   cam: () => t("Camera"), light: () => t("Light"), sound: () => t("Sound"), words: () => t("Words"),
 };
@@ -30,6 +31,15 @@ export const PART_NAMES = {
 const LENGTHS = { krea2: ["one", "two"], moss: ["one", "three"] };
 const LENGTH_NAMES = {
   one: () => t("One caption for each picture"), two: () => t("Two: long and short"), three: () => t("Three: long, medium and short"),
+};
+
+/** What a caption can be asked for as: `creator/dataset_instruct.py`. */
+const TASK_NAMES = {
+  training: () => t("Training caption: a person"), object: () => t("Training caption: a thing"),
+  short: () => t("Short: a person"), object_short: () => t("Short: a thing"),
+  detailed: () => t("Detailed: a person"), object_detailed: () => t("Detailed: a thing"),
+  exhaustive: () => t("Everything visible: a person"), object_exhaustive: () => t("Everything visible: a thing"),
+  concept: () => t("An action, a pose or an effect"), style: () => t("Contents only, for a style"), everything: () => t("Everything, with the medium"),
 };
 
 export class SetPanel {
@@ -55,6 +65,7 @@ export class SetPanel {
         el("p", { class: "mmc-ds-help", text: TEACHES[doc.teaches].says() }),
       ]),
       doc.teaches === "everything" ? null : this.people,
+      this.asks(),
       this.rules(),
       this.section(t("Captions for"), bench.models.map((model) => {
         const on = doc.models.includes(model.id);
@@ -128,14 +139,42 @@ export class SetPanel {
     ].filter(Boolean));
   }
 
+  /** The instruction the captions of the model on screen are written with. */
+  asks() {
+    const { bench } = this;
+    const { doc } = bench;
+    const model = bench.model(), usual = model.usual[doc.teaches], now = doc.asks?.[model.id] ?? {};
+    const task = now.task ?? usual, shipped = model.tasks[task];
+    const put = (held, next) => {
+      held.asks = { ...held.asks, [model.id]: next };
+      if (!next.task && !next.text) delete held.asks[model.id];
+    };
+    return this.section(t("How captions are asked for"), [
+      el("p", { class: "mmc-ds-help", text: t("For {model}. It is sent with every picture, and the answer is the caption.", { model: model.label }) }),
+      this.choice(Object.entries(TASK_NAMES).filter(([id]) => model.tasks[id]).map(([id, name]) => [id, name()]), task,
+        (held, id) => put(held, id === usual ? {} : { task: id }), t("How captions are asked for")),
+      el("textarea", {
+        class: "mmc-ds-asks", rows: "7", maxlength: "4000", spellcheck: "false", "aria-label": t("The instruction"), text: now.text ?? shipped,
+        onkeydown: (event) => { if (event.key !== "Escape") event.stopPropagation(); },
+        onchange: (event) => {
+          const text = event.target.value.replace(/\s+/g, " ").trim(), own = text && text !== shipped.replace(/\s+/g, " ").trim();
+          this.quiet = true;
+          bench.edit((held) => put(held, { ...(task === usual ? {} : { task }), ...(own ? { text } : {}) }));
+          this.quiet = false;
+        },
+      }),
+      now.text ? el("button", { class: "mmc-ds-small", onclick: () => bench.edit((held) => put(held, task === usual ? {} : { task })) },
+        [icon("rewind", 13), el("span", { text: t("Back to the original instruction") })]) : null,
+    ]);
+  }
+
   rules() {
     const { bench } = this;
-    const sounds = bench.doc.models.some((id) => bench.model(id).takes.includes("audio"));
     return this.section(t("Every caption says"), [
       el("p", { class: "mmc-ds-help", text: bench.doc.teaches === "action"
         ? t("Under Doing, write the action in the words every caption should use.")
         : t("Rules for one part of the caption, such as “her hair colour, every time”.") }),
-      ...PARTS.filter((part) => sounds || (part !== "sound" && part !== "words")).map((part) => el("label", { class: "mmc-ds-rule" }, [
+      ...PARTS.filter((part) => !["whole", "sound", "words"].includes(part)).map((part) => el("label", { class: "mmc-ds-rule" }, [
         el("span", { text: PART_NAMES[part]() }),
         el("textarea", {
           rows: "1", maxlength: "600", text: bench.doc.rules[part] ?? "",

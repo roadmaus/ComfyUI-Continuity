@@ -34,23 +34,19 @@ def drawn(name):
 def state(ident):
     facts = dataset.facts(root, ident)
     return {"facts": facts, "gone": [], "changed": [], "checks": pkg.dataset_checks.run(dataset.load(root, ident), facts, masks=pkg.dataset_masks.wrong(root, dataset.load(root, ident)), measured=sifted(ident))}
-def seen(file, who):
-    person = {"subject": who[0] if who else "", "looks": "", "hair": "red hair", "wears": "", "does": "waits", "where": "", "face": "full"}
-    out = {"seen": {"people": [person], "things": [], "happens": [], "cuts": [], "place": "a yard", "background": "", "text": [],
-                    "camera": {}, "light": "", "look": "", "unsure": ["Is the hair red?"] if file["file"].endswith("d4.png") else []},
-           "of": {"trim": file["trim"], "crop": file["crop"], "stamp": [1, 1], "seconds": 4.0, "rate": 24.0}, "by": "scripted"}
-    if file["kind"] == "video": out["still"] = {"at": (file["still"] or {}).get("at", 2.0), "shows": "Waiting.", "best": 9, "blurred": False, "choices": [0.5, 2.0, 3.5]}
+def measured_of(file):
+    out = {"v": 2, "of": {"trim": file["trim"], "crop": file["crop"], "stamp": [1, 1], "seconds": 4.0, "rate": 24.0}}
+    if file["kind"] == "video": out.update(cuts=[], still={"at": 2.0, "choices": [0.5, 2.0, 3.5]})
     return out
 def scripted(held, file, asked):
-    who = " ".join("{%s}" % one for one in dataset.who_in(held, file)) or "A stranger"
+    who = " and ".join(one["name"] for one in held["subjects"] if one["id"] in dataset.who_in(held, file)) or "A stranger"
     hair = " with dark red hair" if "who" in held["rules"] and "colour" in held["rules"]["who"] else " with red hair"
-    one = [{"part": "who", "text": who + hair}, {"part": "does", "text": " waits" + (" " + asked if asked else "") + "."}]
-    return lambda system, content, schema, tokens: json.dumps({"parts": one, "shorter": [one] * 2})
-def heard(file):
+    return lambda system, content, schema, tokens: who + hair + (" waits" + (" " + asked if asked else "") + ".")
+def heard(held, file):
     start = (file["trim"] or {}).get("start") or 0.0
     said = {"words": "[0.4]We land at six.[1.9]", "language": "English", "check": "We land at sea." if file["file"].endswith("b2.mp4") else "We land at six.",
             "sounds": "Heels on a hard floor are heard in the background.", "music": ""}
-    return {"listened": {"stamp": [1, 1], "trim": file["trim"], "sound": True}, "heard": pkg.hear.matched(pkg.hear.record(said, start, 4.0, [(0.4, 1.9, "a woman, low and calm")]), None, start)}
+    return {"listened": {"stamp": [1, 1], "trim": file["trim"], "sound": True}, "heard": pkg.hear.matched(pkg.hear.record(said, start, 4.0, [(0.4, 1.9, "a woman, low and calm")]), dataset.who_in(held, file))}
 root = tempfile.mkdtemp(prefix="dataset-bench-")
 for line in sys.stdin:
     door, given = json.loads(line)
@@ -60,16 +56,15 @@ for line in sys.stdin:
         elif door == "save":
             kept = dataset.save(root, given["set"], given.get("masks_from"))
             answer = [200, {**state(kept["id"]), **kept}]
-        elif door == "settle": answer = [200, {"result": {"traits": "red hair"}}]
         elif door in ("look", "check", "write", "hear"):
             held = dataset.load(root, given["id"])
             file = next(one for one in held["files"] if one["id"] == given["file"])
             before = dataset.facts(root, given["id"]).get(file["id"]) or {}
             kept = {key: before[key] for key in ("listened", "heard") if key in before}
-            if door == "look": result = {"facts": dataset.keep_facts(root, given["id"], file["id"], {**seen(file, dataset.who_in(held, file)), **kept})}
+            if door == "look": result = {"facts": dataset.keep_facts(root, given["id"], file["id"], {**measured_of(file), **kept})}
             elif door == "check": result = {"checked": {model: {"wrong": given["wrong"]} for model in given["for"]}}
-            elif door == "hear": result = {"facts": dataset.keep_facts(root, given["id"], file["id"], {**before, **heard(file)})}
-            else: result = {"caption": pkg.dataset_write.write(held, file, given["for"], dataset.facts(root, given["id"]).get(file["id"]), scripted(held, file, given.get("asked") or ""), given.get("asked") or "")}
+            elif door == "hear": result = {"facts": dataset.keep_facts(root, given["id"], file["id"], {**before, **heard(held, file)})}
+            else: result = {"caption": pkg.dataset_write.write(held, file, given["for"], dataset.facts(root, given["id"]).get(file["id"]), scripted(held, file, given.get("asked") or ""), (), 0, given.get("asked") or "", given.get("revise") is True)}
             answer = [200, {"result": result}]
         elif door == "plan":
             held = dataset.load(root, given["id"])
@@ -147,7 +142,7 @@ async function open(work) {
   // What a script turns: `broken` fails every save, `slow` runs before an answer,
   // `wrong(file, times)` is what a comparison doubts, the nth time it is asked;
   // `listener` is whether something can listen, `whisper` the words Whisper hears.
-  const turn = { broken: false, slow: null, asked: [], compared: [], settled: [], clicks: [], found: null, sought: [], none: [], cuts: [], sheet: null, film: null, wrong: () => ({}), talk: null, whisper: [], listener: { available: false, missing: [{ file: 'moss-audio-4b/model-00001-of-00003.safetensors', folder: 'audio_encoders', url: 'https://example.com/1' }] } };
+  const turn = { broken: false, slow: null, asked: [], compared: [], clicks: [], found: null, sought: [], none: [], cuts: [], sheet: null, film: null, wrong: () => ({}), talk: null, whisper: [], listener: { available: false, missing: [{ file: 'moss-audio-4b/model-00001-of-00003.safetensors', folder: 'audio_encoders', url: 'https://example.com/1' }] } };
   async function tab() {
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
@@ -162,7 +157,7 @@ async function open(work) {
         const door = url.pathname.split('/').pop();
         if (turn.broken && door === 'save') return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"the disk is full"}' });
         if (door === 'listener') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(turn.listener) });
-        if (['look', 'write', 'hear', 'whisper'].includes(door)) { const given = route.request().postDataJSON(); turn.asked.push([door, given.file, given.for]); if (turn.slow) await turn.slow(door, given); }
+        if (['look', 'write', 'hear', 'whisper'].includes(door)) { const given = route.request().postDataJSON(); turn.asked.push([door, given.file, given.for, given.revise === true]); if (turn.slow) await turn.slow(door, given); }
         if (door === 'whisper') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { words: turn.whisper } }) });
         if (door === 'mask') {
           const asked = Object.fromEntries(url.searchParams), sent = route.request().postDataBuffer();
@@ -188,7 +183,6 @@ async function open(work) {
         }
         if (door === 'shots') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { cuts: turn.cuts, rate: 24 } }) });
         const given = route.request().postDataJSON() ?? Object.fromEntries(url.searchParams);
-        if (door === 'settle') turn.settled.push(given.subject);
         if (door === 'check') { turn.compared.push(given.file); given.wrong = turn.wrong(given.file, turn.compared.filter((id) => id === given.file).length); }
         const [status, body] = await ask(door, given);
         return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });

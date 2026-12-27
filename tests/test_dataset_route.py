@@ -54,8 +54,23 @@ kept = pkg.dataset.save(root, {"name": "One", "files": [{"id": "f1", "file": "a.
 given = []
 route.dataset_look = SimpleNamespace(compare=lambda file, path, captions, ask, subjects, video, still: given.append((captions, video, still)) or {"h3": {"wrong": {}}})
 answer = route._check({"backend": "remote", "model": "big", "id": kept["id"], "file": "f1", "for": ["h3", "moss"]})
-check("a caption that is not there is not compared", given[0], ({"h3": [["who", "A man"]]}, False, None))
+check("a caption that is not there is not compared", given[0], ({"h3": [["who", "A man"]]}, None, None))
 check("the answer is for the browser to put on the captions", json.dumps(answer), '{"checked": {"h3": {"wrong": {}}}}')
+
+# ---- a clip is watched by a model that can, whole captions only ---
+
+clip = pkg.dataset.save(root, {"name": "Clip", "files": [{"id": "f1", "file": "a.mp4", "kind": "video", "captions": {"h3": said("A man"), "krea2": said("A dog")}}]})
+sees = {"remote": True, "local": False}
+pkg.stagehand.sees_video = lambda ask, model, held: sees["remote"]
+pkg.refine_local.sees_video = lambda name, device: sees["local"]
+route.refine_remote.converse = None
+pkg.dataset_export.watched = lambda doc, file, path: f"clip of {path}"
+for backend, models, want in (("remote", ["h3"], "clip of a.mp4"), ("local", ["h3"], None), ("remote", ["krea2"], None)):
+    route._check({"backend": backend, "model": "big", "id": clip["id"], "file": "f1", "for": models})
+    check(f"{backend} for {models[0]}", given[-1][1], want)
+sees["local"] = True
+route._check({"backend": "local", "model": "big", "id": clip["id"], "file": "f1"})
+check("a model in ComfyUI that takes video watches it too", given[-1][1], "clip of a.mp4")
 
 # ---- sorting out: one bad file does not cost the others ---
 

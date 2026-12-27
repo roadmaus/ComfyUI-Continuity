@@ -580,23 +580,35 @@ ai-toolkit reads. It does not train.
    who, and sort the files. Or do it yourself: select files, tick a name or press **Somebody new**.
    Each person gets a made-up trigger word. Captions hold the person and not the
    word, so you can change it at any time.
-3. **Press Caption all.** Every file is looked at once and gets a caption for
-   each model, by the model you chose for [Refine](the-node.md#refine). You can
-   stop and go on later. More than 30 files begin with a first batch of 20: tick
-   **Good example** on the best and the rest are written like them. At the end
-   the new captions are compared with their files, and the ones that may be
-   wrong are marked. You can already read and edit while that runs. None of this
-   lets the model think, whatever the Refiner is set to, because that would make
-   a large set take far longer.
+3. **Press Caption all.** Each caption is written with the picture in front of
+   the model you chose for [Refine](the-node.md#refine), from one short
+   instruction. A model that can watch video, such as Bonsai or a newer Qwen, gets
+   the clip itself, cut and cropped as it will be exported and without its sound.
+   Your server has to take video too; the bench tries that once. In ComfyUI it
+   works with Qwen3.5. Any other model gets eight frames of the same stretch. For
+   Krea 2 and MOSS-Image it is the one still that stands for the clip. The trigger word and what is heard are put in
+   afterwards, not by the model. For H3 a clip is listened to first, where the
+   listener is installed, and the model is told what was heard so that it
+   understands what it sees. You can stop and go on later. More than 30 files
+   begin with a first batch of 20: tick **Good example** on the best and the rest
+   are written like them. The model does not think, whatever the Refiner is set
+   to, because that would make a large set take far longer.
 4. **Go through them.** Type in any caption, or press **Stagehand** and say what
-   should be different. Ask it to go through the doubtful ones and it looks at
-   four files at a time and corrects their captions. What Stagehand changed is
+   should be different. **Revise**, on one file or many, hands the model the
+   caption that is there and has it corrected against the file. Ask Stagehand to
+   check the captions and it compares them with their files, then goes through the
+   doubtful ones four at a time. What Stagehand changed is
    marked until you keep it or put it back.
 5. **Export.** The panel shows what will be written and what still stands in the
    way. The folder goes to `output/continuity/datasets`, with the steps for the
    trainer in `READ ME.txt`.
 
-**The set** holds what is taught (people, a style, an action or everything), the
+**How captions are asked for**, under **The set**, is the instruction itself, for
+each model: a training caption, a short, a detailed or an exhaustive one, for a
+person or a thing. You can reword it, and go back to the original. The
+instructions are [Fizgig](https://github.com/shootthesound/Fizgig)'s.
+
+**The set** also holds what is taught (people, a style, an action or everything), the
 trainer, and a rule for each part of a caption, such as "hair colour every
 time". A changed rule offers only the captions it touches for rewriting; one you
 wrote by hand is never rewritten unless you ask for that file.

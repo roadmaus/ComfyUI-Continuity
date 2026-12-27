@@ -214,7 +214,8 @@ const compact = (value) => JSON.stringify(value, (key, held) => (held === "" || 
 function factsText(bench, file) {
   const facts = bench.facts[file.id];
   const heard = heardIn(bench, file);
-  return [facts?.seen ? `Written down when it was looked at: ${compact(facts.seen)}` : "It has not been looked at yet.",
+  const cuts = facts?.cuts?.length ? `Cuts to another shot at ${facts.cuts.map((at) => `${at} s`).join(", ")}.` : "";
+  return [cuts,
     heard ? `What is heard${file.heard ? ", as the person corrected it" : ""}: ${compact(heard)}` : ""].filter(Boolean).join("\n");
 }
 
@@ -364,7 +365,7 @@ Returns:
   },
 
   find_files: {
-    doc: `Find files by what is in them: every file whose captions, name or written-down facts hold all of these words.
+    doc: `Find files by what is in them: every file whose captions, name or what is heard in it hold all of these words.
 
 Args:
     words (str): What to look for: "red coat", "Mara street night".
@@ -380,7 +381,7 @@ Returns:
       const rows = doc.files.map((file) => {
         const who = whoIn(doc, file).map((id) => byId(doc.subjects, id)?.name).join(" ");
         const places = [["name", `${nameOf(file)} ${who}`], ...doc.models.map((id) => [`the ${id} caption`, `${captionText(partsOf(file, id), doc.subjects)} ${who}`]),
-          ["what was seen", `${compact(bench.facts[file.id]?.seen ?? {})} ${who}`], ["what is heard", compact(heardIn(bench, file) ?? {})]];
+          ["what is heard", compact(heardIn(bench, file) ?? {})]];
         const all = places.map(([, said]) => said).join(" ").toLowerCase();
         if (!words.every((word) => all.includes(word))) return null;
         return `${fileLine(bench, file)}. In ${places.filter(([, said]) => words.some((word) => said.toLowerCase().includes(word))).map(([place]) => place).join(", ")}.`;
@@ -438,7 +439,7 @@ Returns:
   },
 
   check_files: {
-    doc: `Have files compared with their captions, each by a request that sees that file and nothing else. What does not fit is marked, and no caption is changed: go through those with review_files. write_captions does this for new captions by itself, so use it for captions nobody compared, or when the person doubts them.
+    doc: `Have files compared with their captions, each by a request that sees that file and nothing else. What does not fit is marked, and no caption is changed: go through those with review_files. Nothing does this by itself: use it when the person doubts captions, or wants them checked.
 
 Args:
     files (list[str]): File ids, or one of these alone: "unchecked" (every file with a caption nobody compared yet), "all".
@@ -466,12 +467,12 @@ Returns:
   },
 
   fix_captions: {
-    doc: `Put captions right, as many as you like in one call. Each fix says one part of one file's caption in other words, and the rest stays as it is. The words are kept as what the file shows, so writing the caption again later does not bring the mistake back. Look at a file before you correct what is in it. For something that is so in every file, use set_rule or replace_words. It cannot write a caption that is not there, and works in ${MOST_WORDED} files for one message.
+    doc: `Put captions right, as many as you like in one call. Each fix says one part of one file's caption in other words, and the rest stays as it is. Most captions are in one piece, the part whole: give all of it, as it should read. Look at a file before you correct what is in it. For something that is so in every file, use set_rule or replace_words. It cannot write a caption that is not there, and works in ${MOST_WORDED} files for one message.
 
 Args:
     fixes (list, optional): Each an object with:
         file (str): The file's id.
-        part (str): look, who, does, wears, where, cam, light, sound or words. A part the caption does not have yet is added in its place.
+        part (str): whole, sound or words, as read_captions and review_files show them. A caption that came apart has look, who, does, wears, where, cam and light in place of whole.
         text (str): The part's words, without the comma or full stop around them, subjects as their token {s1}. "" takes the part out.
         models (list[str], optional): h3, krea2, moss. Left out, every caption of the file. Name them where the captions should differ: h3 is about a whole clip, krea2 and moss about one still of it.
     fine (list[str], optional): Ids of files you looked at whose captions are right as they stand, though a comparison doubted them.
@@ -493,15 +494,19 @@ Returns:
         try {
           const file = fileIn(doc, one?.file), part = partIn(one.part);
           const named = Array.isArray(one.models) ? one.models.length > 0 : Boolean(one.models);
+          let reason = "";
           const models = modelsIn(bench, one.models).filter((model) => {
             const why = !bench.model(model).takes.includes(file.kind) ? `${file.id} is a ${KIND[file.kind]}, which has no caption for ${model}`
               : !captioned(file, model) ? `${file.id} has no caption for ${model} yet: write_captions writes them, for as many files as you name`
+              // Said beside the whole, a part would be there twice and once wrong.
+              : partsOf(file, model).some(([name]) => name === "whole") && !["whole", "sound", "words"].includes(part) ? `the ${model} caption of ${file.id} is in one piece: give all of it, as it should read, as the part whole, or use replace_words`
               // What is heard has no place in a caption for pictures.
               : ["sound", "words"].includes(part) && !bench.model(model).takes.includes("audio") ? `a caption for ${model} has no part ${part}` : "";
             if (why && named) throw new Error(why);
+            reason ||= why;
             return !why;
           });
-          if (!models.length) throw new Error(`${file.id} has no caption with a part ${part} to change: write_captions writes captions, for as many files as you name`);
+          if (!models.length) throw new Error(reason);
           const words = captionWords(doc, text(one, "text"));
           if (part === "words" && words.trim() && !/["“”]/.test(words)) throw new Error("what is said goes in quotation marks: saying \"…\"");
           if (!host.worded.has(file.id) && host.worded.size >= MOST_WORDED) throw new Error(`you have worded captions of ${MOST_WORDED} files yourself for this message. For more, call write_captions with the files and what to change in asked, replace_words for the same words everywhere, or set_rule for what should always be so`);
@@ -563,7 +568,7 @@ Returns:
     doc: `Make a rule for one part of every caption, now and later: "always say her hair colour". A rule is one line in the person's sense, kept with the set. It replaces the rule that part had: keep what still holds of it. For a set that teaches an action, the rule for does is the action itself, in the exact words every caption uses.
 
 Args:
-    part (str): look, who, does, wears, where, cam, light, sound or words. Hair and face belong to who.
+    part (str): look, who, does, wears, where, cam, light, sound or words. Hair and face belong to who. What is heard goes into captions as it is, so sound and words need no rule.
     text (str): The rule. "" removes it.
 
 Returns:
@@ -572,6 +577,7 @@ Returns:
     required: ["part", "text"],
     ready: async (hand, args) => {
       const host = hand.bench(), bench = host.desk;
+      if (args.part === "whole") throw new Error("a rule is for one part of a caption: who, does, wears, where, cam, light or look");
       const part = partIn(args.part), rule = text(args, "text", undefined, 600).replace(/\s+/g, " ").trim();
       const was = bench.doc.rules[part] ?? "";
       if (rule === was) return rule ? `That is the rule for ${part} already.` : `There is no rule for ${part}.`;
@@ -593,7 +599,7 @@ Args:
     word (str, optional): The trigger word.
     class (str, optional): What they are: "woman", "man", "dog".
     face (str, optional): The id of a file that shows them well, by which they are told from the others.
-    looks (str, optional): What is so of them in every file, in the words every caption should use: "tanned skin, short black hair, a full dark beard". No clothes and no pose. It is settled by itself when a set is first captioned; the captions about them are stale when it changes.
+    looks (str, optional): What is so of them in every file, in the words every caption should use: "tanned skin, short black hair, a full dark beard". No clothes and no pose. The captions about them are stale when it changes.
 
 Returns:
     str: The subject as it stands.`,

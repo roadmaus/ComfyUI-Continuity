@@ -1,25 +1,25 @@
-"""One file of a training set, looked at once.
+"""One file of a training set, as a model is shown it.
 
-Spec: `specs/dataset-bench-spec.md`, §6.1 and §6.3. The model sees a file one
-time and what it saw is stored as facts; every caption, for every model, is
-written from those (`dataset_write`). So the question here is only what is
-visible, never how to say it, and a changed rule or trigger word needs no
-second look.
+Spec: `specs/dataset-bench-spec.md`, §6. Every caption is written with the file
+in front of the model (`dataset_write`), and this makes what goes out: the
+picture, a clip, or the one still that stands for it.
 
-**The still.** A picture model trains on one frame of a clip. Code finds six
-sharp ones, spread over the clip, and the same request that looks at the clip
-picks the one that shows the most and says what is seen in it.
+**A model that can watch is given the clip itself**, as it would be exported
+(`dataset_export.watched`): the same frames at the same rate, in the same crop.
+One that cannot is given eight frames of that stretch. The route knows which.
 
-**What is looked at is what is trained on.** H3 uses at most the first 124
-frames of a trim, so a clip is shown up to there and no further. A caption
-about a tenth second that never reaches the training would teach a lie.
+**A clip is measured once** (`measure`), by code: its length and rate, the cuts in
+it, and six sharp frames spread over it. The sharpest is the still a picture
+model trains on until the person picks another. Nothing is asked of a model.
 
-**The captions are compared with the file** (`compare`), once they are written, by
-the same model with nothing else in front of it. The captions and not the facts,
-because a mistake can also be made in the writing, and one request does for all
-the models of a file. It is asked for a verdict on each part: asked what is
-wrong, a small model always finds something. What it doubts is marked on the
-caption, for the person or Stagehand, and told to the next look.
+**What is shown is what is trained on.** H3 uses at most the first 124 frames of
+a trim, so a clip is shown up to there and no further. A caption about a tenth
+second that never reaches the training would teach a lie.
+
+**Captions can be compared with their file** (`compare`), by the same model with
+nothing else in front of it, where the person or Stagehand asks for it. It is
+asked for a verdict on each part: asked what is wrong, a small model always finds
+something. What it doubts is marked on the caption.
 
 **A face is a head and nothing around it** (`head`). Shown the whole picture a
 face comes from, a small model described that picture instead of the file.
@@ -32,23 +32,24 @@ ComfyUI is given the same as numbered pictures (`as_turn`).
 import os
 import re
 
-from . import crop as framing, dataset
+from . import crop as framing, dataset, dataset_shots
 from .families import refine
 
-VERSION = 1
+VERSION = 2
 # 124 frames at 24 fps: the longest clip H3 trains on.
 LONGEST = 124 / 24
-# Text and small faces have to be readable; a still candidate only has to be
-# told from the five others.
-PICTURE_EDGE, STILL_EDGE, FACE_EDGE = 1536, 768, 512
+PICTURE_EDGE, FACE_EDGE = 1536, 512
+# What H3 takes of a clip: 17n+5 frames at 24 a second, 124 at the most.
+RATE, STEP, LEAST, MOST = 24, 17, 5, 124
+# What a caption is written from, as Fizgig has it: a picture at a megapixel, the
+# frames of a clip sharing it, each with a quarter of one at least.
+FRAMES, PIXELS, FRAME_PIXELS = 8, 1024 * 1024, 256 * 1024
 # A comparison looks for what anybody would see at once.
 CHECK_EDGE = 1024
 STILLS, SAMPLE_RATE, SHARP_EDGE = 6, 4, 320
-# A pick below this share of the clip's sharpest frame is said to be blurred.
-BLURRED = 0.5
 MOST_FACES = 4
 MOST_AREAS = 6
-TOKENS, STILL_TOKENS, CHECK_TOKENS, HEAD_TOKENS = 3000, 700, 2000, 200
+CHECK_TOKENS, HEAD_TOKENS = 2000, 200
 # How much is kept around a head, as a share of its size.
 AROUND = 0.25
 TEXT_MAX, LIST_MAX = 1200, 24
@@ -78,27 +79,6 @@ def _array(items, most=LIST_MAX):
     return {"type": "array", "maxItems": most, "items": items}
 
 
-FACES = ("full", "profile", "turned", "hidden")
-
-
-def schema(clip, stills, subjects):
-    """The reply's shape. A picture is not asked what only a clip can answer."""
-    person = {"subject": {"type": "string", "enum": ["", *[subject["id"] for subject in subjects]]},
-              "looks": _S, "hair": _S, "wears": _S, "does": _S, "where": _S,
-              "face": {"type": "string", "enum": list(FACES)}}
-    if clip:
-        person["mouth_moves"] = _array(_array(_N, 2))
-    fields = {"people": _array(_object(**person), 12), "things": _array(_S)}
-    if clip:
-        fields.update(happens=_array(_object(at=_N, what=_S)), cuts=_array(_N))
-    fields.update(place=_S, background=_S, text=_array(_object(words=_S, on=_S, lettering=_S)),
-                  camera=_object(framing=_S, angle=_S, **({"move": _S} if clip else {})), light=_S, look=_S)
-    if stills:
-        fields["still"] = _object(pick={"type": "integer", "minimum": 1, "maximum": stills}, shows=_S)
-    fields["unsure"] = _array(_S, 8)
-    return _object(**fields)
-
-
 # ---- what is shown -----------------------------------------------------------
 
 
@@ -108,6 +88,21 @@ def window(file, seconds=None):
     start = float(trim.get("start") or 0.0)
     ends = [end for end in (trim.get("end"), seconds) if end]
     return start, min([start + LONGEST, *ends])
+
+
+def legal(count):
+    """The most frames of `count` a clip may keep, or 0."""
+    count = min(int(count), MOST)
+    return (count - LEAST) // STEP * STEP + LEAST if count >= LEAST else 0
+
+
+def exported(file, seconds):
+    """`window`, ended where the export ends it. One too short to be exported
+    is left as it is trimmed."""
+    start, end = window(file, seconds)
+    # A hair over, so that a trim of exactly 107 frames is not 106.
+    count = legal((end - start) * RATE + 0.01) if end > start else 0
+    return start, start + count / RATE if count else end
 
 
 def sharpness(picture):
@@ -173,34 +168,35 @@ def _source(path):
 
 
 def as_turn(content):
-    """Content parts as the model in ComfyUI takes them -> `(text, images)`. Its
-    pictures stand ahead of the words, so every label says which picture it is."""
-    lines, images, waiting = [], [], []
+    """Content parts as the model in ComfyUI takes them -> `(text, images,
+    videos)`. Its pictures stand ahead of the words and a video behind them, so
+    every label says what it is of."""
+    lines, images, videos, waiting = [], [], [], []
     for part in content:
         if part["type"] == "image_url":
             images.append(part["image_url"]["url"])
             lines.append(f"Picture {len(images)}: " + " ".join(waiting) if waiting else f"Picture {len(images)}.")
             waiting = []
+        elif part["type"] == "video_url":
+            videos.append(part["video_url"]["url"])
+            lines += ["The video: " + " ".join(waiting)] if waiting else []
+            waiting = []
         else:
             waiting.append(part["text"])
-    return "\n".join([*lines, *waiting]), images
+    if len(images) == 1 and lines == ["Picture 1."]:
+        lines = []
+    return "\n".join([*lines, *waiting]), images, videos
 
 
 # ---- asking ------------------------------------------------------------------
 
 
-def _people(subjects, faces):
-    """Who to expect, and a face for each that has one."""
-    if not subjects:
-        return [_says("Nobody in this file has been named. Leave subject empty for everybody.")]
-    out = [_says("Who is in this file: "
-                 + "; ".join(f"{one['id']} is {one['name']}" + (f", a {one['class']}" if one.get("class") else "")
-                             for one in subjects)
-                 + ". Anybody else is a stranger: leave subject empty for them.")]
+def _faces(subjects, faces):
+    """A face for each of several people that has one, to tell them apart by."""
+    out = []
     for one in subjects[:MOST_FACES]:
         if one["id"] in faces:
-            out += [_says(f"This is {one['name']} ({one['id']}), from another file, only so that you know the face:"),
-                    _part(faces[one["id"]], FACE_EDGE)]
+            out += [_says(f"This is {one['name'] or 'Person ' + one['id'][1:]}, from another file, only so that you know the face:"), _part(faces[one["id"]], FACE_EDGE)]
     return out
 
 
@@ -217,11 +213,10 @@ def noted(note):
     return f"About the {' '.join(filter(None, [level, side])) or 'middle'} part of the picture: {text}"
 
 
-def _notes(notes, picture):
-    """`picture(at)` is what the person marked an area on, framed."""
-    if not notes:
-        return []
-    out = [_says("The person who made the set says: " + " ".join(f'"{noted(note)}"' for note in notes))]
+def _marked(notes, picture):
+    """The parts of a file the person marked, cut out of it. `picture(at)` is
+    what they marked them on, framed. What they say goes with the instruction."""
+    out = []
     for note in [one for one in notes if (one["on"] or {}).get("area")][:MOST_AREAS]:
         x, y, w, h = note["on"]["area"]
         whole = picture(note["on"].get("at"))
@@ -259,83 +254,76 @@ def headshot(picture, box):
                          round(min(1, right + across) * picture.width), round(min(1, bottom + down) * picture.height)))
 
 
-def _clip(file, start, end, crop, video):
-    url, length = _clips().encoded(file["file"], start, end, crop)
-    return [_says(f"The clip, {length:g} s" + (", as video without sound:" if video else ", as frames in order:")),
-            *_clips().parts(url, video)]
+def _watch(url):
+    return {"type": "video_url", "video_url": {"url": url}}
 
 
-def doubted(file):
-    """What the comparisons found wrong in a file's captions, by part."""
-    out = {}
-    for caption in (file.get("captions") or {}).values():
-        for part, now in ((caption.get("checked") or {}).get("wrong") or {}).items():
-            out[part] = out.get(part) or now
-    return out
+def _clip(file, path, crop, video):
+    if video:
+        return [_says("The clip, as video without sound:"), _watch(video)]
+    url, length = _clips().encoded(file["file"], *exported(file, _source(path)[0]), crop)
+    return [_says(f"The clip, {length:g} s, as frames in order:"), *_clips().parts(url, False)]
 
 
-def _doubts(wrong):
-    if not wrong:
-        return []
-    return [_says("Somebody compared earlier captions of this file with it and doubted these parts. They may be mistaken too, so look for yourself:\n"
-                  + "\n".join(f"- {part}: {now or 'not what is shown'}" for part, now in wrong.items()))]
+def _held(picture, pixels):
+    """A picture at no more than so many pixels, never larger than it is."""
+    from PIL import Image
+
+    wide, high = picture.size
+    if wide * high <= pixels:
+        return picture
+    scale = (pixels / (wide * high)) ** 0.5
+    return picture.resize((max(1, round(wide * scale)), max(1, round(high * scale))), Image.LANCZOS)
 
 
-def look(file, path, stamp, ask, subjects=(), faces=None, notes=(), video=False, model="", doubts=None):
-    """One file looked at -> its facts, as they are stored.
+def frames(path, start, end, crop=None, count=FRAMES):
+    """`count` frames spread evenly through a stretch, the middle of each part of
+    it, or as many as it has."""
+    due, out = [(at + 0.5) / count for at in range(count)], []
+    for at, length, picture in _clips().pictures(path, start, end, 24, crop):
+        if len(out) < count and at / length >= due[len(out)] - 1e-6:
+            out.append(_held(picture, max(FRAME_PIXELS, PIXELS // count)))
+    return out or [frame_at(path, start, crop)]
 
-    `file` is the document's row, `path` its source. `subjects` are the ones it
-    is said to show, `faces` their pictures by id, `notes` the document's notes
-    on it, `doubts` what `compare` found wrong in its captions. Raises `refine.RefineError`
-    for a reply that cannot be used and `ValueError` for a file that cannot.
-    """
+
+def shown(file, path, still=None, subjects=(), faces=None, notes=(), video=None):
+    """A file as a request's content parts -> `(parts, how many frames)`. `still` is
+    the moment that stands for a clip where the model trains on pictures; without
+    it a clip is shown as `video`, a `data:` URL of it, or as frames. `frames`
+    is `"video"` for the first of these."""
     crop = framing.parse(file.get("crop"), "the file")
-    of = {"stamp": list(stamp), "trim": file.get("trim"), "crop": file.get("crop"),
-          "subjects": [one["id"] for one in subjects]}
-    clip, stills = file["kind"] == "video", []
-    content = _people(subjects, faces or {})
-    if clip:
-        seconds, rate = _source(path)
-        start, end = window(file, seconds)
+    clip, start = file["kind"] == "video", 0.0
+    if clip and still is None:
+        start, end = exported(file, _source(path)[0])
         if end <= start:
             raise ValueError("the trim starts after the clip has ended")
-        of.update(seconds=seconds, rate=rate)
-        content += _clip(file, start, end, crop, video)
-        stills = candidates(path, start, end, crop)
-        for at, (moment, _, picture) in enumerate(stills, 1):
-            content += [_says(f"Still {at}, taken from the clip at {moment - start:.1f} s:"), _part(picture, STILL_EDGE)]
+        pictures = [] if video else frames(path, start, end, crop)
     else:
-        content += [_says("The picture:"), _part(_open(path, crop), PICTURE_EDGE)]
-    content += _notes(notes, lambda at: frame_at(path, at if at is not None else start, crop) if clip else _open(path, crop))
-    content += _doubts(doubts)
-    content.append(_says(f"Fill in the object for this {'clip' if clip else 'picture'}."))
-    seen = read(ask(prompt("look.txt"), content, schema(clip, len(stills), subjects), TOKENS), clip, subjects)
-    facts = {"v": VERSION, "of": of, "by": model, "as": ("video" if video else "frames") if clip else "picture"}
-    if clip:
-        pick = seen.pop("still", None) or {}
-        at = min(max(int(pick.get("pick") or 1), 1), len(stills)) - 1
-        best = max(score for _, score, _ in stills)
-        facts["still"] = {"at": stills[at][0], "shows": pick.get("shows", ""), "best": round(best, 2),
-                          "blurred": stills[at][1] < BLURRED * best, "choices": [moment for moment, _, _ in stills]}
-        if not facts["still"]["shows"]:
-            raise refine.RefineError("the model did not say what is seen in the still")
-    return {**facts, "seen": seen}
+        pictures = [_held(frame_at(path, still, crop) if clip else _open(path, crop), PIXELS)]
+    beside = [*_faces(subjects, faces or {}),
+              *_marked(notes, lambda at: frame_at(path, at if at is not None else still if still is not None else start, crop) if clip else _open(path, crop))]
+    sent = [_part(picture, max(picture.size)) for picture in pictures] or [_watch(video)]
+    if beside:
+        sent.insert(0, _says("The file to caption:" if len(sent) == 1 else "The clip to caption, as frames in order:"))
+    return [*beside, *sent], 0 if not clip or still is not None else len(pictures) or "video"
 
 
-def look_at_still(file, path, facts, at, ask, subjects=()):
-    """Another still chosen: that one picture looked at -> the facts with it."""
-    crop = framing.parse(file.get("crop"), "the file")
-    picture = frame_at(path, at, crop)
-    shape = _object(shows=_S)
-    content = [*_people(subjects, {}), _says("One still of a clip:"), _part(picture, PICTURE_EDGE),
-               _says('Answer with one JSON object, {"shows": "..."}: what is seen in this one still, in four to six '
-                     "plain sentences.")]
-    shows = _text(refine.json_object(ask(prompt("look.txt"), content, shape, STILL_TOKENS)).get("shows"))
-    if not shows:
-        raise refine.RefineError("the model did not say what is seen in the still")
-    before = facts.get("still") or {}
-    best = before.get("best") or 0.0
-    return {**facts, "still": {**before, "at": round(at, 3), "shows": shows, "blurred": sharpness(picture) < BLURRED * best}}
+def measure(file, path, stamp):
+    """A picture or a clip as it is known before anything is written -> its
+    facts, as they are stored. Raises `ValueError` for a clip that has no
+    picture where it is trimmed."""
+    of = {"stamp": list(stamp), "trim": file.get("trim"), "crop": file.get("crop")}
+    if file["kind"] != "video":
+        return {"v": VERSION, "of": of}
+    seconds, rate = _source(path)
+    start, end = window(file, seconds)
+    if end <= start:
+        raise ValueError("the trim starts after the clip has ended")
+    choices = [(at, score) for at, score, _ in candidates(path, start, end, framing.parse(file.get("crop"), "the file"))]
+    if not choices:
+        raise ValueError("the clip has no picture in this stretch")
+    return {"v": VERSION, "of": {**of, "seconds": seconds, "rate": rate}, "cuts": dataset_shots.cuts(path, start, end)["cuts"],
+            "still": {"at": max(choices, key=lambda one: one[1])[0], "choices": [at for at, _ in choices]}}
 
 
 # ---- comparing ---------------------------------------------------------------
@@ -358,9 +346,9 @@ def claims(parts, subjects=()):
     return out
 
 
-def compare(file, path, captions, ask, subjects=(), video=False, still=None):
-    """Captions held against their file. `captions` is `{model: parts}`, `still`
-    the moment that stands for a clip where a model trains on pictures ->
+def compare(file, path, captions, ask, subjects=(), video=None, still=None):
+    """Captions held against their file. `captions` is `{model: parts}`, `video`
+    the clip as a `data:` URL for a model that can watch it, `still` the moment that stands for a clip where a model trains on pictures ->
     `{model: {"wrong": {part: what is shown instead}}}`."""
     crop = framing.parse(file.get("crop"), "the file")
     said = {model: claims(parts, subjects) for model, parts in captions.items()}
@@ -374,7 +362,7 @@ def compare(file, path, captions, ask, subjects=(), video=False, still=None):
         moving = [model for model in said if model not in stills]
         content = []
         if moving:
-            content += _clip(file, *window(file, _source(path)[0]), crop, video)
+            content += _clip(file, path, crop, video)
             content.append(_says(f"The clip is what {' and '.join(moving)} is about."))
         if stills:
             content += [_says(f"One still of the clip, which is all that {' and '.join(stills)} is about:"),
@@ -413,62 +401,10 @@ def _text(value):
     return "" if _NOTHING.fullmatch(text) else text
 
 
-def _number(value):
-    return round(float(value), 2) if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < 1e6 else None
-
-
-def _rows(value):
-    return [row for row in value if isinstance(row, dict)][:LIST_MAX] if isinstance(value, list) else []
-
-
-def _texts(value):
-    return [text for text in map(_text, value if isinstance(value, list) else []) if text][:LIST_MAX]
-
-
-def read(reply, clip, subjects=()):
-    """The reply's object, cleaned. Raises `refine.RefineError` where there is
-    nothing in it to write a caption from."""
-    data = refine.json_object(reply)
-    known, people, taken = {one["id"] for one in subjects}, [], set()
-    for row in _rows(data.get("people")):
-        person = {key: _text(row.get(key)) for key in ("looks", "hair", "wears", "does", "where")}
-        subject = row.get("subject") if row.get("subject") in known - taken else ""
-        if not subject and not any(person.values()):
-            continue
-        # One person is in a frame once: a second row under the same name is
-        # somebody the model could not tell apart.
-        taken.add(subject)
-        person = {"subject": subject, **person, "face": row.get("face") if row.get("face") in FACES else ""}
-        if clip:
-            spans = [[_number(side) for side in span] for span in row.get("mouth_moves") or []
-                     if isinstance(span, list) and len(span) == 2] if isinstance(row.get("mouth_moves"), list) else []
-            person["mouth_moves"] = [span for span in spans if None not in span and span[1] > span[0]]
-        people.append(person)
-    # Told who is there, and one person seen: that is who it is.
-    if len(known) == 1 and len(people) == 1:
-        people[0]["subject"] = next(iter(known))
-    camera = data.get("camera") if isinstance(data.get("camera"), dict) else {}
-    seen = {"people": people, "things": _texts(data.get("things"))}
-    if clip:
-        seen["happens"] = [{"at": _number(row.get("at")) or 0.0, "what": _text(row.get("what"))}
-                           for row in _rows(data.get("happens")) if _text(row.get("what"))]
-        seen["cuts"] = [cut for cut in map(_number, data.get("cuts") if isinstance(data.get("cuts"), list) else []) if cut]
-        still = data.get("still") if isinstance(data.get("still"), dict) else {}
-        seen["still"] = {"pick": _number(still.get("pick")) or 1, "shows": _text(still.get("shows"))}
-    seen.update({key: _text(data.get(key)) for key in ("place", "background", "light", "look")},
-                text=[{key: _text(row.get(key)) for key in ("words", "on", "lettering")}
-                      for row in _rows(data.get("text")) if _text(row.get("words"))],
-                camera={key: _text(camera.get(key)) for key in (("framing", "angle", "move") if clip else ("framing", "angle"))},
-                unsure=_texts(data.get("unsure")))
-    if not (people or seen["things"] or seen["place"] or seen.get("happens")):
-        raise refine.RefineError("the model's answer says nothing about what is in the file")
-    return seen
-
-
 def fresh(facts, file, stamp=None):
     """Whether facts are still about this file: the same source, trim and crop."""
     of = (facts or {}).get("of") or {}
-    return (bool((facts or {}).get("seen")) and of.get("trim") == file.get("trim") and of.get("crop") == file.get("crop")
+    return (bool(of.get("stamp")) and of.get("trim") == file.get("trim") and of.get("crop") == file.get("crop")
             and (stamp is None or of.get("stamp") == list(stamp)))
 
 

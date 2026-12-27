@@ -218,8 +218,7 @@ def system():
 def room_prompt(shown=None):
     """The front of a conversation on the Dataset bench: its own prompt in place
     of the node's, which speaks of screens and tools that are not there, and how
-    the model whose captions are on screen wants them. Read from disk each time,
-    as the caption writer reads the same cards (`dataset_look.prompt`)."""
+    the model whose captions are on screen wants them. Read from disk each time."""
     from . import dataset, dataset_look
 
     with open(os.path.join(_PROMPTS, "dataset.txt"), "r", encoding="utf-8") as handle:
@@ -227,7 +226,7 @@ def room_prompt(shown=None):
     if shown not in dataset.MODELS:
         return front
     label = dataset.MODEL_TABLE[shown]["label"]
-    return f"{front}\n\nThe bench shows the captions for {label}. What whoever writes those is told:\n\n{dataset_look.prompt(f'models/{shown}.md')}"
+    return f"{front}\n\nThe bench shows the captions for {label}. What a caption for it should be like:\n\n{dataset_look.prompt(f'models/{shown}.md')}"
 
 
 def prompt(family=None, memory=None, film=None, persona=None, room=None, shown=None):

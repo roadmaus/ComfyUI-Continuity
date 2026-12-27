@@ -36,6 +36,8 @@ None of this has run with real models. The development Mac has no SAM 3 or BiRef
   tuned on generated clips and sheets only. Try real footage and real contact sheets before trusting them.
 - **Look-alikes and faults.** Thresholds in `creator/dataset_sift.py` were set on generated pictures. Run **Sort out** on a real set:
   are photo bursts found, are soft but good photos flagged as blurred, are clips of one person in one place taken for the same?
+- **Captions.** Since 2026-12-27 they are written the way Fizgig's captioner does it (`dataset-bench-spec.md` §6). No real
+  captioning model has been run on it. Caption one set in both programs with the same model and compare.
 - **Translations.** The ja, ko and zh texts of all steps were machine-written and not reviewed.
 
 ## Where things are
