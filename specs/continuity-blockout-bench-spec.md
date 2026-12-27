@@ -5,8 +5,8 @@ in 3D. Design and decisions, not code. Written 2026-11-24 against
 `preview/blockout-three-ways`, which sits on `claude/laughing-edison-qnn86e`
 (the reel).
 
-The reference is `docs/proposals/blockout/blockout-bench.html`: one
-self-contained page, open it in a browser. It is built from the pack's own
+The reference was a prototype page, `blockout-bench.html`, since removed from the
+repo and still in its git history: one self-contained page. It is built from the pack's own
 tokens and the reel's and the bench's own CSS, copied from this branch, so what
 it shows is what the result should look like. **Its JavaScript is a stand-in
 and is not to be ported**: it has its own state object, its takes are graded
