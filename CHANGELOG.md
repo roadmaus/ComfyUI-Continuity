@@ -17,6 +17,10 @@ longer compared with their files after every run, nobody's looks are settled for
 caption still comes in parts. Captions Stagehand wrote before show up under **Rewrite what changed**; until you press it they stay
 as they are. With several people in a clip, you now say who speaks.
 
+**Every training set gets trigger words of its own.** The Dataset bench gave the first person of every set the same word, `zwxem`,
+so two LoRAs trained from it answered to the same word and could not be used together. A word is now made up at random for each
+new person, style or action, out of parts that Krea 2 and H3 do not read as anything. Sets you already have keep their words.
+
 **A pinned LoRA no longer keeps the node in the timeline view.** Opening the timeline put the family's pinned LoRAs on the whole
 piece, and a LoRA on the whole piece has no place on the shot's face, so the **Timeline** pill went dead and there was no way back.
 A piece of one shot now keeps its pins on the shot, and workflows that were stuck open on the shot again. A pinned LoRA also has a

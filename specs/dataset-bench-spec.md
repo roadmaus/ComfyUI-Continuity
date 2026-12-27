@@ -121,6 +121,10 @@ for each, no shared beginning, ending in a consonant. Known good: `dlor`, `gwelt
 with "qr", makes QR codes). H3 has the same tokenizer as Krea 2. For MOSS, send the person to *Check a trigger word* on
 Fizgig's Subjects card.
 
+The bench draws a word at random for every new subject (`datasetdoc.freeWord`), so that two sets do not share one and
+their LoRAs can be used together. It joins one of 23 beginnings to one of 11 endings. All 253 words were put through the
+Qwen tokenizer: each is at least two pieces, and no piece is a longer real word. None has been trained yet.
+
 **Several captions per picture** (checked): Fizgig has a tick for it, one caption per line, one
 picked at random each step. It works for still-picture training on Krea 2 and MOSS, not on H3.
 Unticked, the lines are joined into one caption. Features that need one caption read line 1.
@@ -748,13 +752,13 @@ view moves to them, and a bar offers *Caption the new files*. Nothing is looked 
 
 ### 12.8 First run
 An empty board says what to do in one line, with *Add files*. After the first files Stagehand asks, with
-`ask_person`: what the set should teach, and for people, who is who. It proposes trigger words from the
-known good list.
+`ask_person`: what the set should teach, and for people, who is who. It proposes made-up trigger
+words (§3).
 
 Settled while building it: **it is a button**, *Let Stagehand ask about the set*, in the bar that says the first files were
 added. Asking who is who means looking at files, and nothing is looked at until the person says so (§12.6). The button sends
-a message; how to ask is a paragraph in `dataset.txt`. The trigger words come from `set_subject`, which takes the next one
-of the known good list when none is given. It writes no captions.
+a message; how to ask is a paragraph in `dataset.txt`. The trigger words come from `set_subject`, which draws one
+when none is given (§3). It writes no captions.
 
 ## 13. Export
 

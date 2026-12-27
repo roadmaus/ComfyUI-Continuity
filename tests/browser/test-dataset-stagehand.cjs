@@ -68,7 +68,7 @@ require('./dataset-pages.cjs')(async ({ tab, make, start, drop, shot, row, text,
     assert.equal(await page.locator('.mmc-ds-hand').getAttribute('aria-pressed'), 'true');
     const [set, one] = await say('What is this?', [['see_set', {}], ['read_captions', { part: 'whole' }]]);
     assert.match(set, /^The set "Mara"\. It teaches people, as a LoRA trained with Fizgig/);
-    assert.match(set, /\{s\w+\} Mara: trigger word zwxem, class woman/);
+    assert.match(set, /\{s\w+\} Mara: trigger word [a-z]{4,6}, class woman/);
     assert.equal(one.split('\n').length, 4);
     const asked = sent.at(-1);
     assert.deepEqual([asked.room, asked.shown, asked.family, asked.film], ['dataset', 'h3', null, null]);

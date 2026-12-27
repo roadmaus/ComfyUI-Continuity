@@ -578,7 +578,8 @@ ai-toolkit reads. It does not train.
 2. **Say who is in them.** After the first files, **Let Stagehand ask about the
    set** has Stagehand look at a few, ask what the set should teach and who is
    who, and sort the files. Or do it yourself: select files, tick a name or press **Somebody new**.
-   Each person gets a made-up trigger word. Captions hold the person and not the
+   Each person gets a made-up trigger word, drawn at random, so two sets do not
+   end up with the same one. Captions hold the person and not the
    word, so you can change it at any time.
 3. **Press Caption all.** Each caption is written with the picture in front of
    the model you chose for [Refine](the-node.md#refine), from one short

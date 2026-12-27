@@ -11,6 +11,7 @@ Needs node, and skips itself without it.
 """
 
 import json
+import re
 
 import layout
 from harness import check, passed
@@ -112,6 +113,11 @@ step((d) => D.changeSubject(d, mara, { name: "Mara K", word: "jeskv" }));
 step((d) => { d.name = "Mara, Teo and Ada"; d.rules.who = "Hair every time."; });
 step((d) => D.removeFiles(d, [files[0], files[5]]));
 out.words = doc.subjects.map((subject) => subject.word);
+out.drawn = Array.from({ length: 300 }, () => {
+  const crowd = { subjects: [] };
+  for (let word = D.freeWord(crowd); word; word = D.freeWord(crowd)) crowd.subjects.push({ word });
+  return crowd.subjects.map((subject) => subject.word);
+});
 out.frames = doc.frames.map((frame) => [frame.name, frame.subjects.length, doc.files.filter((file) => file.frame === frame.id).length]);
 const spots = doc.files.map((file) => `${file.frame} ${file.x} ${file.y}`);
 out.apart = new Set(spots).size === spots.length;
@@ -297,7 +303,12 @@ check("a subject is never cut in two", out["token"], [["does", "{s2} waves"]])
 check("nor is a character", out["pair"], [["who", "a \U0001F601"], ["does", " b"]])
 check("whatever is typed is what is there", out["fuzz"], 0)
 
-check("trigger words are proposed one after another", out["words"], ["jeskv", "gwelt", "jeskv"])
+check("a trigger word that was typed in stays", out["words"][0], "jeskv")
+check("every set draws its own trigger words", len({words[0] for words in out["drawn"]}) > 50, True)
+check("no two in a set begin alike, for as many people as there are letters",
+      {(len(words), len({word[0] for word in words})) for words in out["drawn"]}, {(13, 13)})
+check("and each has the shape the checks ask for",
+      [word for words in out["drawn"] for word in words if not re.fullmatch(r"[a-z]{4,6}", word) or word[-1] in "aeiou" or word.startswith("qr")], [])
 check("a frame for each set of people, by name", out["frames"],
       [["Mara K", 1, 6], ["Mara + Teo", 2, 1], ["Teo", 1, 3], ["Mara + Ada", 2, 0]])
 check("no two files in one place", out["apart"], True)

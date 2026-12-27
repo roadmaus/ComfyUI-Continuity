@@ -34,7 +34,8 @@ require('./dataset-pages.cjs')(async ({ tab, make, start, drop, shot, row, text,
     await row(page, 0).locator('.mmc-ds-meta').click();
     await page.locator('.mmc-ds-panel button', { hasText: 'Somebody new' }).click();
     const fields = page.locator('.mmc-ds-pop input');
-    assert.equal(await fields.nth(1).inputValue(), 'zwxem');
+    assert.match(await fields.nth(1).inputValue(), /^[a-z]{4,6}$/);
+    await fields.nth(1).fill('zwxem');
     await fields.nth(0).fill('Mara');
     await fields.nth(2).fill('woman');
     await page.keyboard.press('Enter');
@@ -228,7 +229,7 @@ require('./dataset-pages.cjs')(async ({ tab, make, start, drop, shot, row, text,
     await make(page, 'Riso', 'A style');
     await drop(page, [['r1.png', 'image/png']]);
     await page.waitForSelector('.mmc-ds-row');
-    assert.match(await page.locator('.mmc-ds-person').textContent(), /zwxem/);
+    assert.match(await page.locator('.mmc-ds-person .mmc-ds-word').textContent(), /^[a-z]{4,6}$/);
     await settle(page);
     const style = await saved('riso');
     assert.equal(style.files[0].frame, style.frames[0].id);

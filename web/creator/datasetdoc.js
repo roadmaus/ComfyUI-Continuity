@@ -19,9 +19,14 @@
  *  parts of one that came apart, and of what is heard. */
 export const PARTS = ["whole", "look", "who", "does", "wears", "where", "cam", "light", "sound", "words"];
 
-/** Trigger words known to train well: made up, no two with the same first
- *  letter, none a beginning of another (spec, §3). */
-export const WORDS = ["zwxem", "gwelt", "jeskv", "dlor", "knurv", "vorlk", "thrisk"];
+/** What a trigger word is made of, a beginning and an ending (spec, §3). Two LoRAs
+ *  with the same word cannot be used together, so every set gets its own.
+ *
+ *  Every pair was put through the tokenizer of Krea 2 and H3 and falls into pieces
+ *  that mean nothing. That is easily lost: "briskv" is read as "brisk" and a "v",
+ *  "zwalk" has "walk" in it. Check all pairs again before adding to either. */
+const BEGINNINGS = ["bl", "br", "dl", "dr", "fl", "fr", "gl", "gr", "gw", "j", "kn", "kr", "kv", "ml", "mr", "n", "pl", "sn", "tr", "vl", "vr", "zl", "zw"];
+const ENDINGS = ["ilv", "olv", "ulv", "irlk", "urlk", "olk", "ulk", "ezk", "izk", "ozk", "uzk"];
 
 const TOKEN = /\{(s[0-9a-z]{1,12})\}/g;
 
@@ -377,10 +382,13 @@ export const shorterFor = (doc, model) => ({ two: ["short"], three: ["medium", "
 
 // ---- who is in a file --------------------------------------------------------
 
-/** The next trigger word to propose, or "" when the known ones are used up. */
+/** A new trigger word to propose, with a first letter nobody in the set has, or
+ *  "" when there is none left. */
 export function freeWord(doc) {
   const letters = new Set(doc.subjects.map((subject) => subject.word?.[0]?.toLowerCase()));
-  return WORDS.find((word) => !letters.has(word[0])) ?? "";
+  const any = (rows) => rows[Math.floor(Math.random() * rows.length)];
+  const free = BEGINNINGS.filter((start) => !letters.has(start[0]));
+  return free.length ? any(free) + any(ENDINGS) : "";
 }
 
 export function addSubject(doc, { name, word = "", class: kind = "", traits = null }) {
