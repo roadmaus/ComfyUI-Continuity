@@ -173,14 +173,13 @@ const W = 1600, H = 900, SCALE = 1.2;   // 1920 × 1080
 
   // A join, by hand.
   await caption('Everything it wrote is yours to change. A join carries the picture and the sound across a cut, or doesn’t.');
-  await click(page.locator('.mmc-sh-x'), undefined, 0.5);
+  await click(page.locator('.mmc-sh-head [aria-label="Close Stagehand"]'), undefined, 0.5);
   await click(page.locator('.mmc-reel-join').first(), undefined, 3.2);
 
   // Into the blockout.
-  await caption('Ask for a 3D scene and Stagehand opens the blockout bench on that shot.');
+  await caption('Ask for a 3D scene and Stagehand stages the shot out of plain shapes, without leaving the timeline.');
   await click(page.locator('.mmc-st-handbtn'), undefined, 0.8);
   await talk(D.WORDS.stage, D.stageShot(), { each: 1.5, said: [
-    'The blockout: the same piece, staged in 3D out of plain shapes.',
     'It starts from a kitchen in the scene library…',
     '…puts @anna at the counter, adds a fridge, a door and @ben…',
     '…walks him in from the hall, and sets a camera that pushes in.',
@@ -188,9 +187,12 @@ const W = 1600, H = 900, SCALE = 1.2;   // 1920 × 1080
     'Editing waits while it works. Stop ends it at once.'] });
   await hold(1.4);
 
-  // The stage, by hand.
-  await click(page.locator('.mmc-sh-x'), undefined, 0.4);
+  // The stage, by hand. Stagehand staged it from the timeline; the bench is opened here.
+  await click(page.locator('.mmc-sh-head [aria-label="Close Stagehand"]'), undefined, 0.4);
+  await caption('The blockout bench: the same piece, on its stage.');
+  await click(page.getByRole('button', { name: 'Open the blockout' }), undefined, 0.1);
   await bench("bench.select({ kind: 'shot', index: 1 }); bench.goTo(1, 0); bench.draw();");
+  await hold(1.8);
   await caption('Look around the set. The monitor in the corner is what the shot camera sees.');
   await click(page.getByRole('button', { name: 'Look around', exact: true }), undefined, 1.6);
   await caption('Play the shot: @ben walks his path, the camera travels its own.');
