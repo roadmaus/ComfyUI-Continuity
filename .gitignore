@@ -22,8 +22,10 @@ continuity.preset.*.json
 
 # Screen recordings the README GIFs are cut from — big, and the GIF is what ships.
 # The motion-fix clips are the exception: docs/timeline.md links them and a
-# still cannot show motion going wrong, so they ship (~1.4 MB together).
+# still cannot show motion going wrong, so they ship (~1.4 MB together). So is
+# the film README.md links, which tools/ui_harness/film.cjs makes.
 docs/vid/*
+!docs/vid/timeline-blockout-stagehand.mp4
 !docs/vid/motion-fix-burst.mp4
 !docs/vid/motion-fix-calm.mp4
 
