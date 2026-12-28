@@ -273,6 +273,19 @@ def reads_latents(named, loras, checkpoint):
             or "edit" in (checkpoint or "").lower())
 
 
+def follows_refs(data, loras):
+    """Whether this render has weights trained to follow a picture: one of the
+    pair, a LoRA named as the adapter, or an edit checkpoint. `data` is the
+    still's blob — see `registry.refs_followed`."""
+    from ...compile_image import turbo_block
+
+    turbo = turbo_block(data, ARCH)
+    field = "turbo_model" if turbo.get("on") and not turbo.get("lora") else "model"
+    side = (data.get("models") or {}).get(ARCH) or {}
+    named = _named(data)
+    return reads_as_pair(named, loras) or reads_latents(named, loras, side.get(field))
+
+
 def refs_citation(data, loras):
     """The spelling a cited picture takes — see `REFS_CITATION`."""
     return REFS_CITATION if reads_as_pair(_named(data), loras) else REFS_CITATION_NATIVE

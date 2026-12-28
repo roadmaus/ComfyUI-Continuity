@@ -100,6 +100,9 @@ check("a null autoplay setting is the default",
 refuses("an autoplay setting that is not a boolean", {"autoplay_previews": "yes"}, "true or false")
 
 # Card labels retain the model metadata unless the user explicitly opts out.
+check("a model that does not follow pictures gets the description by default",
+      settings.clean({})["cast_pictures"], False)
+check("...or both", settings.clean({"cast_pictures": True})["cast_pictures"], True)
 check("LoRA cards use model metadata by default", settings.clean({})["lora_skip_metadata"], False)
 check("a null LoRA metadata setting keeps the default",
       settings.clean({"lora_skip_metadata": None})["lora_skip_metadata"], False)

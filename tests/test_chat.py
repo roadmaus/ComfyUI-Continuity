@@ -1170,6 +1170,14 @@ check("a listing says what each family is given of them, and leaves out who cann
        for m in ({"wears": KREA_ONLY}, {"description": "tall"}, {"from": ["ref-1"]})],
       [{"krea2": "lora"}, {"krea2": "words", "flux2klein": "words"},
        {"krea2": "pictures", "flux2klein": "pictures"}])
+PICTURED = chat.cast_entries({"subjects": [{"handle": "a", "description": "tall", "from": ["ref-1"]}], "assets": [
+    {"handle": "ref-1", "kind": "image", "filename": "a.png"}]})[0]
+check("a member with both goes as the description to weights that follow no picture, unless told otherwise",
+      [chat.still_sends(PICTURED, SPACES, {"krea2": rail}) for rail in (
+          {}, {"cast_pictures": True}, {"still_models": {"model": "krea2_edit.safetensors"}},
+          {"still_pictures": {"native": True, "takes": True, "edits": True,
+                              "adapters": {"identity": "krea2_identity_edit_v2.safetensors"}}})],
+      [{"krea2": "words", "flux2klein": "pictures"}] + [{"krea2": "pictures", "flux2klein": "pictures"}] * 3)
 walk = chat.video_piece(chat.validate({"act": "render", "kind": "video",
                                        "prompt": "@anna walks past @img-2", "from": ["img-2"]},
                                       ROOM, cast=["anna"]), ROOM, RAIL, base=OWN)

@@ -210,6 +210,9 @@ try:
     # its size is read.
     _real_size, route.media.image_size = route.media.image_size, lambda name: (1024, 1024)
     without = route._build(action, KREA_LEDGER, rail, KREA_STORED, (PRE, {"seed": 3}), cast=KREA_CAST)
+    _real_choice, route.settings.cast_pictures = route.settings.cast_pictures, lambda: True
+    both = route._build(action, KREA_LEDGER, rail, KREA_STORED, (PRE, {"seed": 3}), cast=KREA_CAST)
+    route.settings.cast_pictures = _real_choice
     route.media.image_size = _real_size
 finally:
     core_models.available = _real_available
@@ -223,8 +226,10 @@ else:
           (["krea2_identity_edit_v2.safetensors"], "krea2_identity_edit_v2.safetensors"))
     check("...the scene first and the person last",
           [r["filename"] for r in blob["refs"]], ["cafe.png", "anna.png"])
-check("with no edit LoRA on disk the same turn is built all the same, with both pictures",
-      [r["filename"] for r in (without.get("piece") or {}).get("refs") or []], ["cafe.png", "anna.png"])
+check("with no edit LoRA on disk the same turn is built all the same, the member as their description",
+      [r["filename"] for r in (without.get("piece") or {}).get("refs") or []], ["cafe.png"])
+check("...and with their picture too, where the settings say so",
+      [r["filename"] for r in (both.get("piece") or {}).get("refs") or []], ["cafe.png", "anna.png"])
 
 # ---- the magic prompt ---------------------------------------------------------
 #

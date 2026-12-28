@@ -391,7 +391,7 @@ export class PreStageEditor {
         },
       }).then((rows) => { this.commit(); return rows; }),
       vae: () => this.stillVae(),
-      families: () => castFamilies(S.preStageFamilyId(this.state.arch), this.stillVae(), rememberedWeights()),
+      families: () => castFamilies(S.preStageFamilyId(this.state.arch), this.stillVae(), rememberedWeights(), this.state),
       canvas: () => {
         const geometry = S.resolvedPreStage(this.state, this.sourceSize());
         return { width: geometry.width, height: geometry.height };
@@ -2300,7 +2300,7 @@ export class PreStageBody {
       // the family being rendered.
       vae: () => this.state.models?.[this.state.arch]?.vae ?? "",
       families: () => castFamilies(S.preStageFamilyId(this.state.arch),
-                                  this.state.models?.[this.state.arch]?.vae ?? "", rememberedWeights()),
+                                  this.state.models?.[this.state.arch]?.vae ?? "", rememberedWeights(), this.state),
       capture: () => ({
         data: P.capturePreStage(this.state, this.widgetIO()),
         cover: P.coverFromResult(this.stage?.result),

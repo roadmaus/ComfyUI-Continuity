@@ -5232,6 +5232,23 @@ export function preStageReadsLatents(state) {
     .some((name) => (name ?? "").toLowerCase().includes("edit"));
 }
 
+/** Whether this render's weights were trained to follow a picture: natively, or
+ *  through an edit LoRA or checkpoint on the families that need one. Where they
+ *  were not, a cast member goes as their description unless the settings say to
+ *  send both. Mirrors `registry.refs_followed`. */
+export function preStageFollowsRefs(state) {
+  const refs = PRESTAGE_REFS[state?.arch];
+  if (!refs || refs.ignored) return false;
+  if (!refs.needsLora) return true;
+  if (refs.methodField) return preStageReadsLatents(state);
+  if (preStageRefKind(state)) return true;
+  if (state.ref_lora && (state.loras ?? []).some((entry) => entry?.name === state.ref_lora
+      && entry.enabled !== false && Number(entry.strength ?? 1) !== 0)) return true;
+  const turbo = state.turbo?.[state.arch];
+  const field = turbo?.on && !turbo.lora ? "turbo_model" : "model";
+  return (state.models?.[state.arch]?.[field] ?? "").toLowerCase().includes("edit");
+}
+
 /** The last picture's dials as this render will use them: what the blob set,
  *  else the LoRA's default for this many pictures. -> `{boost, place}`, or null
  *  where there is no edit LoRA to default from. Mirrors `still.edit_dials`. */

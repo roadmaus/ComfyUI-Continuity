@@ -6,6 +6,13 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Cast pictures go to the models that read them, and the others get the description.** Since every image model took references,
+a cast member's picture was also sent to Krea 2 and MOSS-Image without an edit LoRA, which only glance at it and drew somebody
+else. Those now get the member's description, as Ideogram 4.0 does. With an edit LoRA or an edit checkpoint they get the pictures
+again, and the models that read pictures natively always do. **Cast pictures**, in the settings under Rendering, sends both
+instead, and a choice on a member's own card wins over it. Somebody without a description still goes as their picture, and
+pictures you attach and cite yourself are sent as before.
+
 **A script can render a picture the way your node is set up.** `GET /continuity/render` now says what each image family was last
 queued with, as `setup`: the files, the LoRAs with their strengths and trigger words, the turbo switch and the sampler row, in the
 keys `POST` takes, so a program sends them back with its prompt. `POST` takes a picture's `sampling` for that, a turbo LoRA keeps

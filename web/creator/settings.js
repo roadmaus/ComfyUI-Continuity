@@ -437,6 +437,13 @@ const LORA_LOADERS = [
         + "on a different shot. Pick this to match a result made outside this pack." },
 ];
 
+const CAST_PICTURES = [
+  { value: false, label: "Description only",
+    note: "The model draws them from the words on their card." },
+  { value: true, label: "Pictures too",
+    note: "The text encoder is shown their picture as well, and the model follows it loosely." },
+];
+
 const LORA_CARD_METADATA = [
   { value: false, label: "Off",
     note: "Use model metadata for card titles and subtitles." },
@@ -786,8 +793,8 @@ class SettingsPage {
     const top = this.page.scrollTop;
     this.page.replaceChildren(
       this.groupBlock("output", [this.qualityCard(), ...this.folderCards()]),
-      this.groupBlock("rendering", [this.seamsCard(), this.passesCard(), this.screensCard(),
-                                    this.cacheCard()]),
+      this.groupBlock("rendering", [this.seamsCard(), this.passesCard(), this.castCard(),
+                                    this.screensCard(), this.cacheCard()]),
       this.groupBlock("nodes", [this.nodesCard()]),
       this.groupBlock("interface", [this.interfaceCard()]),
       this.groupBlock("data", this.storedCards()),
@@ -951,6 +958,29 @@ class SettingsPage {
       }));
     }
     return this.card("Seams", rows);
+  }
+
+  /**
+   * What a cast member is sent as to an image model that does not follow
+   * pictures as it is set up. The models that read pictures natively are not
+   * asked about: they always get them (`compile_image.cast_into_still`).
+   */
+  castCard() {
+    return this.card("Cast", [
+      this.row({
+        key: "cast_pictures",
+        name: "Cast pictures",
+        hint: "For Krea 2 and MOSS-Image without an edit LoRA.",
+        ...this.segment({
+          options: CAST_PICTURES,
+          value: this.settings.cast_pictures === true,
+          also: "Models that read pictures natively always get them. Ideogram 4.0 cannot "
+              + "read one and gets the description. A choice on somebody's own card wins. "
+              + "Read when a render is queued.",
+          apply: (value) => this.set({ cast_pictures: value }),
+        }),
+      }),
+    ]);
   }
 
   /**

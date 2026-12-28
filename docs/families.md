@@ -88,6 +88,9 @@ Stills, from prose or from pictures. It follows pictures by itself, and
 closer with an edit LoRA; see
 [References: Krea 2](models.md#references-krea-2-edit-v2).
 
+- **The cast.** Without an edit LoRA or edit checkpoint a cast member goes as
+  their description. **Cast pictures** in the settings sends their picture too,
+  and so does choosing their pictures on their card. MOSS-Image does the same.
 - Two checkpoints: RAW is the reference, Turbo is the distilled one the turbo
   pill swaps in. LoRAs train on RAW and apply on Turbo, so the turbo pill
   doesn't touch them.

@@ -41,6 +41,8 @@ emit.expanded = lambda graph: graph
 sys.modules[emit.__name__] = emit
 layout.load("prestage")
 ps = pkg.prestage
+# This machine's settings file is not the test's business: the defaults are.
+ps.settings.load = lambda: ps.settings.clean({})
 ps.MiniMaxH3PreStage.hidden = types.SimpleNamespace(unique_id="cast-inputs")
 
 

@@ -2,6 +2,15 @@
 // contract: a key must match the string in the code to the character, and a
 // missing key simply shows the English.
 export const ko = {
+ "Description only": "설명만",
+ "The model draws them from the words on their card.": "카드에 적힌 말로 모델이 그립니다.",
+ "Pictures too": "그림도 함께",
+ "The text encoder is shown their picture as well, and the model follows it loosely.": "텍스트 인코더에 그림도 보여 주며, 모델은 느슨하게 따릅니다.",
+ "Cast pictures": "캐스트 그림",
+ "For Krea 2 and MOSS-Image without an edit LoRA.": "편집 LoRA가 없는 Krea 2와 MOSS-Image용입니다.",
+ "Models that read pictures natively always get them. Ideogram 4.0 cannot read one and gets the description. A choice on somebody's own card wins. Read when a render is queued.": "그림을 기본으로 읽는 모델에는 항상 그림이 전달됩니다. Ideogram 4.0은 그림을 읽지 못해 설명이 전달됩니다. 각 멤버 카드에서 고른 것이 우선합니다. 렌더를 대기열에 넣을 때 읽습니다.",
+ "Their description: this model does not follow pictures as it is set up.": "설명: 지금 설정으로는 이 모델이 그림을 따르지 않습니다.",
+ "{family} follows pictures only with an edit LoRA or checkpoint, so their description is sent. Pick their pictures above to send both, or change it for everybody under Cast pictures in the settings.": "{family}은(는) 편집 LoRA나 편집용 체크포인트가 있어야만 그림을 따르므로 설명이 전달됩니다. 둘 다 보내려면 위에서 그림을 고르거나, 설정의 '캐스트 그림'에서 모두에 대해 바꾸세요.",
  "Pictures the model reads beside the sentence, cited by @ — as many as you like. The render is a new picture on the aspect pill's canvas; click the first picture's label to edit that picture in place instead.": "모델이 문장과 함께 읽는 그림이며 @로 인용합니다. 장수 제한은 없습니다. 렌더는 화면비 알약의 캔버스에 그리는 새 그림입니다. 첫 번째 그림을 그 자리에서 편집하려면 그 라벨을 클릭하세요.",
  "The published {arch} weights ignore attached pictures, so only an edit version of them will follow these.": "공개된 {arch} 가중치는 첨부한 그림을 무시하므로, 편집용 버전만 이 그림을 따릅니다.",
  "Krea 2 follows them by itself, and closer with an edit LoRA on the stack: Identity Edit puts the person in the last picture somewhere new, General Edit changes a picture by the instruction.": "Krea 2는 그 자체로도 그림을 따르며, 스택에 편집 LoRA가 있으면 더 충실하게 따릅니다. Identity Edit는 마지막 그림의 인물을 새로운 장소에 두고, General Edit는 지시에 따라 그림을 바꿉니다.",

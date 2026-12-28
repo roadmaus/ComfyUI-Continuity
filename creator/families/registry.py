@@ -139,6 +139,10 @@ CAST_AS = {module.ID: getattr(module, "CAST_AS", module.ID) for module in DECLAR
 REFS_IGNORED = frozenset(module.ID for module in DECLARED
                          if getattr(module, "REFS_IGNORED", False))
 
+# The families that follow a picture only through an edit LoRA or checkpoint.
+REFS_BY_EDIT = frozenset(module.ID for module in DECLARED
+                         if getattr(module, "REFS_BY_EDIT", False))
+
 # What each family's files are called. The folder they land in is the family id
 # and the tree is `outputs.py`'s; this is the stem every file in it is numbered
 # off. See `h3/declare.py` for why it is declared rather than lowercased off ID.
@@ -195,6 +199,19 @@ def refs_ignored(family):
     """Whether `family`'s published weights are known to drop an attached
     picture — `declare.REFS_IGNORED`, Ideogram 4.0's."""
     return family in REFS_IGNORED
+
+
+def refs_followed(family, data, loras):
+    """Whether this render's weights were trained to follow a picture: always on
+    a family that reads them natively, and on one that needs an edit LoRA or
+    checkpoint only where `data` (the still's blob) or `loras` (the entries that
+    will be patched on) has one — the family's own `still.follows_refs`."""
+    if family in REFS_IGNORED:
+        return False
+    if family not in REFS_BY_EDIT:
+        return True
+    module = importlib.import_module(f".{family}.still", __package__)
+    return module.follows_refs(data, loras)
 
 
 def rules(family):

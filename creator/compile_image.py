@@ -110,6 +110,12 @@ REFS_CITATION = "Picture {n}"
 # default, which is what it was asking for.
 EDIT_FIRST_FIELD = "edit_first"
 
+# Whether a cast member's pictures go with their description to weights that were
+# not trained to follow one. The machine's answer (`settings.cast_pictures`),
+# stamped onto the blob by whoever compiles it, since this module never touches
+# disk; absent is off.
+CAST_PICTURES_FIELD = "cast_pictures"
+
 # How much of the init image survives by default when one is attached. The same
 # number the img2img tradition has always landed on: enough to keep the
 # composition, enough noise to actually restyle it.
@@ -502,7 +508,7 @@ def _with_triggers(prompt, triggers):
     return f"{', '.join(triggers)}, {prompt}"
 
 
-def cast_into_still(data, family_id, space=None):
+def cast_into_still(data, family_id, space=None, follows=None):
     """Expand the cast members the prompt names into the still's own terms.
 
     The image compilers know pictures and a prompt, so a member is written in
@@ -527,8 +533,12 @@ def cast_into_still(data, family_id, space=None):
     because a still family loads pictures by name and a latent is not one.
     Sent as pictures, the picture's rendition for this family is passed
     over; sent as words, no picture at all — which is also what a member with
-    a description gets where nobody chose and the family's weights are known
-    to drop pictures (`registry.refs_ignored`). A member's pictures that nobody
+    a description gets where nobody chose and this render's weights do not
+    follow pictures (`registry.refs_followed`): always on the ones known to
+    drop them, and on Krea 2 or MOSS-Image without an edit LoRA or checkpoint,
+    unless the blob says to send both (`CAST_PICTURES_FIELD`). `follows` is a
+    caller that knows better — the chat, which puts the edit LoRA on after
+    this. A member's pictures that nobody
     cites come off the list, the way the video compile cuts them: a picture
     of somebody the prompt never names conditions the render exactly as hard
     as one it does. And on a family that changes the first picture cited,
@@ -557,13 +567,18 @@ def cast_into_still(data, family_id, space=None):
     worn = []
     plain = [r for r in refs if not any(str(r["handle"]) in s.sources for s in cast)]
     picked = []
+    if follows is None:
+        stack = merge_loras(data.get("loras") or [],
+                            [dict(entry) for subject in cited for entry in subject.loras])
+        follows = registry.refs_followed(family_id, data, active_image_loras(stack))
+    by_words = not follows and (registry.refs_ignored(family_id)
+                                or data.get(CAST_PICTURES_FIELD) is not True)
     for subject in cited:
         picture, named = None, False
         # Their rows with their description: a still with no picture of them
         # has nothing else to draw them from (`subjects.appearance`).
         text = subject.appearance
-        words = subject.send == "words" or (
-            subject.send is None and text and registry.refs_ignored(family_id))
+        words = subject.send == "words" or (subject.send is None and text and by_words)
         if not words:
             for handle in subject.sources:
                 ref = by_handle.get(handle)

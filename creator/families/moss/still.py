@@ -130,9 +130,19 @@ def reads_latents(payload, checkpoint):
     """Whether these weights were trained on reference latents: the blob names
     the layout they were trained with, or a LoRA on the stack or the checkpoint
     says in its filename that it edits."""
-    names = [checkpoint or "", *(entry["name"] for entry in payload.loras)]
-    return bool(payload.schedule.get(EDIT_FORMAT_FIELD)
-                or any("edit" in name.lower() for name in names))
+    return _has_edit(payload.schedule.get(EDIT_FORMAT_FIELD), payload.loras, checkpoint)
+
+
+def _has_edit(chosen, loras, checkpoint):
+    names = [checkpoint or "", *(entry["name"] for entry in loras)]
+    return bool(chosen or any("edit" in name.lower() for name in names))
+
+
+def follows_refs(data, loras):
+    """`reads_latents`, asked of the still's blob before there is a payload —
+    see `registry.refs_followed`."""
+    side = (data.get("models") or {}).get(ARCH) or {}
+    return _has_edit(data.get(EDIT_FORMAT_FIELD), loras, side.get("model"))
 
 
 def refs_need_vision(payload):

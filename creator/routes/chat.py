@@ -81,6 +81,14 @@ def _loras():
         return []
 
 
+def _still_rail(family, picked):
+    """What the pure half needs to know to give a still its cast: this family's
+    answer about pictures, the files it renders with, and this machine's choice
+    for weights that do not follow a picture (`settings.cast_pictures`)."""
+    return {"still_pictures": chat.still_pictures(family, _loras()),
+            "still_models": picked, "cast_pictures": settings.cast_pictures()}
+
+
 def machine(still_family, video_family, weights, turbo=False, edit=None):
     """What this machine can make, as the model reads it, and two answers the
     turn needs beside it -> `{card, edit_family, still_pictures}`.
@@ -381,7 +389,7 @@ def _build(action, ledger, rail, stored, base, strip=None, cast=None, more=(), f
     # clip every handle is a reference or the first frame, and the video
     # families read both.
     if still:
-        rail = {**rail, "still_pictures": chat.still_pictures(family, _loras())}
+        rail = {**rail, **_still_rail(family, picked)}
     node_id, field, piece = chat.piece_of(action, ledger, rail, piece_in, strip, cast,
                                           more, first)
 

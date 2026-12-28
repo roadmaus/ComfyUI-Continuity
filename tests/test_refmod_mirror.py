@@ -66,6 +66,7 @@ import * as S from "./web/creator/state.js";
 import { castFamilies, cost, costMark, everyFamilyRows, familyModeRows, keepable, keepAsMod, keepCount, keepSteps, modFamilies, modRows, modeRows } from "./web/creator/refmod.js";
 import { WearsPanel } from "./web/creator/wears.js";
 import { CastShelf } from "./web/creator/cast.js";
+import { noteSettings } from "./web/creator/api.js";
 import { openPicker } from "./web/creator/picker.js";
 
 const out = {};
@@ -144,6 +145,21 @@ everyFamilyRows([{ filename: "c.png", kind: "image", ref_size: "max" }],
 }
 out.castFamilies = castFamilies("h3", "h3_vae.safetensors", {}).map((f) => [
   f.id, f.here, f.video, f.reads.pictures, f.reads.clips, f.ignored, f.refmod]);
+{
+  // What the card says a member goes as, by whether the weights follow a picture.
+  const mode = (id, still, wears = {}) => {
+    const subject = { handle: "a", description: "tall", wears };
+    const family = castFamilies(id, "", {}, still).find((f) => f.id === id);
+    return new WearsPanel({}).effective(subject, family, [{ filename: "a.png", kind: "image" }]);
+  };
+  const edit = { loras: [{ name: "krea2_identity_edit_v2.safetensors", strength: 1 }] };
+  out.sentAs = [mode("krea2", { arch: "krea2" }), mode("krea2", { arch: "krea2", ...edit }),
+                mode("krea2", null, { krea2: edit }), mode("krea2", null, { krea2: { send: "pictures" } }),
+                mode("flux2klein", null), mode("ideogram4", null)];
+  noteSettings({ cast_pictures: true });
+  out.sentAsBoth = [mode("krea2", null), mode("ideogram4", null)];
+  noteSettings({});
+}
 // A new frame forgets the renditions: they were latents of the old window.
 const framed = { handle: "img-5", kind: "image", role: "reference", filename: "d.png",
                  mods: { h3_video: "refmod:cast/d" } };
@@ -505,6 +521,10 @@ check("the shut line's mark is ≈ for a picture, plain and amber for a mod, abs
       got["cost"]["marks"], [{"text": "≈4.1k tok", "saved": False}, {"text": "64 tok", "saved": True}, None])
 check("the mode menu names what each would cost", got["modes"],
       ["Compressed — ≈576 tokens", "Full — ≈1,024 tokens"])
+check("the card says a member goes as pictures where the weights follow them", got["sentAs"],
+      ["words", "pictures", "pictures", "pictures", "pictures", "words"])
+check("...and the setting sends both, but not to weights that drop pictures", got["sentAsBoth"],
+      ["pictures", "words"])
 check("a shut line wears the cost and no panel", got["shutCard"], {"cost": True, "panel": False})
 opened = got["openCard"]
 check("an open card has the panel and the footer, and none of the three icons",

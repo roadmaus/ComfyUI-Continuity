@@ -202,20 +202,26 @@ def _userdata(request):
 def _roster(read):
     """Everybody kept in the cast library, as a script is told them."""
     out = []
+    weights, available = settings.load().get("weights") or {}, core_models.available()
+    rails = {}
+    for family_id in registry.IMAGE_FAMILIES:
+        family = manifest.describe(family_id)
+        rails[family_id] = room._still_rail(family, room._picked(family, weights, available))
     for row in castlib.roster(read(CAST_INDEX)):
         stored = castlib.member(read(CAST_BODY.format(id=row["id"])))
         if stored is not None:
-            out.append({**castlib.summary(row, stored), "stills": _stills(row, stored)})
+            out.append({**castlib.summary(row, stored), "stills": _stills(row, stored, rails)})
     return {"cast": out}
 
 
-def _stills(row, stored):
+def _stills(row, stored, rails):
     """What each image family is given of a kept member (`chat.still_sends`)."""
     landed = {}
     castlib.land({**stored, "handle": str(row["name"]).strip()}, landed)
     members = room._with_piece({"piece": landed})[1]
     return chat.still_sends(members[0], {family: (registry.REFMOD.get(family) or {}).get("space")
-                                         for family in registry.IMAGE_FAMILIES}) if members else {}
+                                         for family in registry.IMAGE_FAMILIES},
+                            rails) if members else {}
 
 
 @PromptServer.instance.routes.get("/continuity/cast")

@@ -27,7 +27,7 @@ import { el, icon } from "./dom.js";
 import { t } from "./i18n.js";
 import { loraBase } from "./loras.js";
 import { DEFAULT_SPACE, cost, everyFamilyRows, familyModeRows, modIn, modRow, modeWord, remakeRows, shortTokens } from "./refmod.js";
-import { refmodBundleUrl } from "./api.js";
+import { refmodBundleUrl, uiSetting } from "./api.js";
 
 /** Hand several mods out as one bundle: an anchor with `download`, the way a
  *  single mod's file is handed out, so the page never holds the bytes. */
@@ -61,6 +61,16 @@ import { openMenu } from "./cast.js";
 const described = (subject) => Boolean((subject.description ?? "").trim())
   || S.subjectFeatures(subject).some((feature) => feature.is);
 
+/** Whether `family`'s weights follow a picture of theirs, with what they wear on
+ *  it on the stack. A video family that reads pictures always does. */
+const follows = (subject, family) => !family.still || S.preStageFollowsRefs({
+  ...family.still, loras: [...(family.still.loras ?? []), ...S.subjectLoras(subject, family.id)] });
+
+/** Whether they go as their description where nobody chose. Mirrors
+ *  `compile_image.cast_into_still`. */
+const byWords = (subject, family) => described(subject) && !follows(subject, family)
+  && (family.ignored || uiSetting("cast_pictures", false) !== true);
+
 export class WearsPanel {
   constructor(host) {
     this.host = host;
@@ -79,7 +89,7 @@ export class WearsPanel {
   effective(subject, family, entries) {
     const chosen = S.sendFor(subject, family.id);
     if (!family.reads.pictures) return "words";
-    if (chosen === "words" || (!chosen && family.ignored && described(subject))) return "words";
+    if (chosen === "words" || (!chosen && byWords(subject, family))) return "words";
     const space = family.refmod ? family.space : null;
     const saved = space ? entries.filter((entry) => modIn(entry, space)).length : 0;
     if (chosen === "pictures") return "pictures";
@@ -254,7 +264,9 @@ export class WearsPanel {
     };
     const rows = [
       { label: t("Decide for me"), checked: chosen === null,
-        note: t("Their saved reference where the pictures carry one for this family, the pictures otherwise."),
+        note: byWords(subject, family)
+          ? t("Their description: this model does not follow pictures as it is set up.")
+          : t("Their saved reference where the pictures carry one for this family, the pictures otherwise."),
         onPick: () => pick(null) },
       { label: t("Their pictures"), checked: chosen === "pictures",
         note: t("Encoded every render. Works anywhere they render."),
@@ -319,13 +331,19 @@ export class WearsPanel {
     } else if (!stills.length && !entries.length) {
       say(t("No pictures behind them — their description is what {family} gets.", { family: t(family.label) }));
     } else if (mode === "words" && !S.sendFor(subject, family.id)) {
-      say(t("{family}'s published weights ignore pictures, so their description is sent. Pick their pictures above for an edit version.",
+      say(family.ignored
+        ? t("{family}'s published weights ignore pictures, so their description is sent. Pick their pictures above for an edit version.",
+            { family: t(family.label) })
+        : t("{family} follows pictures only with an edit LoRA or checkpoint, so their description is sent. Pick their pictures above to send both, or change it for everybody under Cast pictures in the settings.",
             { family: t(family.label) }));
     } else if (mode === "words") {
       say(t("Their description alone is sent. Their pictures stay for the other families.", { family: t(family.label) }));
     } else if (family.ignored) {
       say("⚠", "warn");
       say(t("The published {arch} weights ignore attached pictures, so only an edit version of them will follow these.",
+            { arch: t(family.label) }));
+    } else if (!follows(subject, family)) {
+      say(t("{arch} sees them through its text encoder, and follows them closer with an edit LoRA on the stack.",
             { arch: t(family.label) }));
     } else if (!family.refmod) {
       say("✓", "ok");

@@ -2,6 +2,15 @@
 // contract: a key must match the string in the code to the character, and a
 // missing key simply shows the English.
 export const ja = {
+ "Description only": "説明文のみ",
+ "The model draws them from the words on their card.": "カードに書かれた言葉からモデルが描きます。",
+ "Pictures too": "画像も送る",
+ "The text encoder is shown their picture as well, and the model follows it loosely.": "テキストエンコーダーにも画像を見せます。モデルはゆるやかに従います。",
+ "Cast pictures": "キャストの画像",
+ "For Krea 2 and MOSS-Image without an edit LoRA.": "編集 LoRA のない Krea 2 と MOSS-Image 用。",
+ "Models that read pictures natively always get them. Ideogram 4.0 cannot read one and gets the description. A choice on somebody's own card wins. Read when a render is queued.": "画像をネイティブに読むモデルには常に画像が渡されます。Ideogram 4.0 は画像を読めないため、説明文が渡されます。各メンバーのカードでの選択が優先されます。レンダーをキューに入れるときに読み取られます。",
+ "Their description: this model does not follow pictures as it is set up.": "説明文：現在の設定では、このモデルは画像に従いません。",
+ "{family} follows pictures only with an edit LoRA or checkpoint, so their description is sent. Pick their pictures above to send both, or change it for everybody under Cast pictures in the settings.": "{family} が画像に従うのは編集 LoRA か編集用チェックポイントがある場合だけなので、説明文が送られます。両方送るには上で画像を選ぶか、設定の「キャストの画像」で全員分を変更してください。",
  "Pictures the model reads beside the sentence, cited by @ — as many as you like. The render is a new picture on the aspect pill's canvas; click the first picture's label to edit that picture in place instead.": "モデルが文章と一緒に読み取る画像です。@ で引用し、枚数に制限はありません。レンダーはアスペクトのピルで決まるキャンバスに描かれる新しい画像です。最初の画像をその場で編集するには、そのラベルをクリックします。",
  "The published {arch} weights ignore attached pictures, so only an edit version of them will follow these.": "公開されている {arch} の重みは添付画像を無視するため、編集版の重みだけがこれらに従います。",
  "Krea 2 follows them by itself, and closer with an edit LoRA on the stack: Identity Edit puts the person in the last picture somewhere new, General Edit changes a picture by the instruction.": "Krea 2 はそのままでも画像に従い、スタックに編集 LoRA があるとより忠実になります。Identity Edit は最後の画像の人物を新しい場所に置き、General Edit は指示に従って画像を変更します。",

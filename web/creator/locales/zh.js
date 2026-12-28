@@ -3,6 +3,15 @@
 // must match the string in the code to the character, and a missing key simply
 // shows the English.
 export const zh = {
+ "Description only": "仅描述",
+ "The model draws them from the words on their card.": "模型根据卡片上的文字来画。",
+ "Pictures too": "同时发送图片",
+ "The text encoder is shown their picture as well, and the model follows it loosely.": "文本编码器也会看到图片，模型会大致参照。",
+ "Cast pictures": "角色图片",
+ "For Krea 2 and MOSS-Image without an edit LoRA.": "用于没有编辑 LoRA 的 Krea 2 和 MOSS-Image。",
+ "Models that read pictures natively always get them. Ideogram 4.0 cannot read one and gets the description. A choice on somebody's own card wins. Read when a render is queued.": "原生读取图片的模型始终会收到图片。Ideogram 4.0 无法读取图片，因此收到描述。成员卡片上的选择优先。在渲染加入队列时读取。",
+ "Their description: this model does not follow pictures as it is set up.": "描述：按目前的设置，此模型不会参照图片。",
+ "{family} follows pictures only with an edit LoRA or checkpoint, so their description is sent. Pick their pictures above to send both, or change it for everybody under Cast pictures in the settings.": "{family} 只有在有编辑 LoRA 或编辑检查点时才会参照图片，因此发送的是描述。要两者都发送，请在上方选择图片，或在设置的“角色图片”中为所有人更改。",
  "Pictures the model reads beside the sentence, cited by @ — as many as you like. The render is a new picture on the aspect pill's canvas; click the first picture's label to edit that picture in place instead.": "模型与文字一起读取的图片，用 @ 引用，数量不限。渲染结果是按宽高比画布绘制的新图片；点击第一张图片的标签可改为就地编辑该图片。",
  "The published {arch} weights ignore attached pictures, so only an edit version of them will follow these.": "公开发布的 {arch} 权重会忽略附加的图片，只有其编辑版本才会遵循这些图片。",
  "Krea 2 follows them by itself, and closer with an edit LoRA on the stack: Identity Edit puts the person in the last picture somewhere new, General Edit changes a picture by the instruction.": "Krea 2 本身就能遵循它们，堆栈中有编辑 LoRA 时会更贴近：Identity Edit 把最后一张图片中的人物放到新的场景，General Edit 按指令修改图片。",

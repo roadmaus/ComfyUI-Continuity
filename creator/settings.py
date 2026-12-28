@@ -119,6 +119,13 @@ DEFAULTS = {
     # where a dozen finished renders is a dozen looping decoders playing for
     # nobody. UI-only like the pills above: nothing queued ever reads it.
     "autoplay_previews": True,
+    # Whether a cast member's pictures go along with their description to a
+    # still model that was not trained to follow pictures: Krea 2 and MOSS-Image
+    # without an edit LoRA or checkpoint, whose text encoder sees a picture and
+    # draws from it loosely. Off sends the description alone. A model that reads
+    # pictures natively always gets them, and what a member's own card says for
+    # a model outranks this. See `compile_image.cast_into_still`.
+    "cast_pictures": False,
     # Card labels only; loading and the detail sheet keep their model metadata.
     "lora_skip_metadata": False,
     # How many of a turbo render's opening steps run on the un-distilled
@@ -569,7 +576,7 @@ def clean(raw):
             raise ValueError(f"lora_loader must be one of {', '.join(LORA_LOADERS)}")
         clean_settings["lora_loader"] = raw["lora_loader"]
     for flag in ("show_shift_pills", "autoplay_previews", "advanced", "latent_cache",
-                 "lora_skip_metadata"):
+                 "lora_skip_metadata", "cast_pictures"):
         if flag in raw and raw[flag] is not None:
             if not isinstance(raw[flag], bool):
                 raise ValueError(f"{flag} must be true or false")
@@ -1046,6 +1053,11 @@ def lora_loader():
 def motion_fix_abstain():
     """The peak motion under which the motion fix leaves a pass alone."""
     return float(load()["motion_fix_abstain"])
+
+
+def cast_pictures():
+    """Whether stills send a member's pictures to weights that do not follow them."""
+    return bool(load()["cast_pictures"])
 
 
 def screen_tracker():

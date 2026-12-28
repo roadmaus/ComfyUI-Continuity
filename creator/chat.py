@@ -1722,11 +1722,20 @@ def _cast_still(action, ledger, rail, base=None, cast=None):
                               "from": sources, "description": member.get("description") or "",
                               **({"features": member["features"]} if member.get("features") else {}),
                               **({"wears": member["wears"]} if member.get("wears") else {})})
+    own = base if isinstance(base, dict) else {}
+    # What says whether these weights follow a picture: the node's adapter
+    # fields and switch, and the files the route picked (`still_models`).
+    reader = {key: own[key] for key in ("ref_lora", "ref_format", "turbo") if own.get(key)}
+    models = {rail["still_arch"]: rail["still_models"]} if rail.get("still_models") else own.get("models")
     try:
         expanded = compile_image.cast_into_still(
-            {"prompt": prompt, "refs": plain + member_refs, "subjects": subject_blobs,
-             "loras": (base or {}).get("loras") or [] if isinstance(base, dict) else []},
-            rail.get("still_family"), space)
+            {**reader, "models": models or {}, "prompt": prompt, "refs": plain + member_refs,
+             "subjects": subject_blobs, "loras": own.get("loras") or [],
+             compile_image.CAST_PICTURES_FIELD: rail.get("cast_pictures") is True},
+            rail.get("still_family"), space,
+            # `still_piece` puts an edit LoRA that is on disk onto the stack
+            # for the pictures, so with one here they are followed.
+            follows=True if pictures.get("adapters") else None)
     except CompileError as exc:
         raise ActionError(str(exc)) from exc
     prompt = expanded["prompt"]
@@ -1745,17 +1754,20 @@ def _cast_still(action, ledger, rail, base=None, cast=None):
     return prompt, stack, cited, renditions, pictures
 
 
-def still_sends(member, spaces):
+def still_sends(member, spaces, rails=None):
     """What each still family is given of a cast member -> `{family: "pictures" |
     "words" | "lora"}`, without the families that cannot draw them.
 
     `member` is one of `cast_entries`', `spaces` each family's saved-reference
-    space (`registry.REFMOD`). Asked of the expansion a render goes through, so
+    space (`registry.REFMOD`), `rails` what the route knows of each family beside
+    it: its edit LoRAs, its files and the machine's setting, as `_build` puts
+    them on a render's rail. Asked of the expansion a render goes through, so
     a listing cannot promise what the render then refuses.
     """
     out = {}
     for family, space in spaces.items():
-        rail = {"still_family": family, "still_arch": family, "still_space": space}
+        rail = {**((rails or {}).get(family) or {}),
+                "still_family": family, "still_arch": family, "still_space": space}
         try:
             _, _, cited, _, _ = _cast_still({"prompt": f"@{member['name']}", "from": []}, [], rail,
                                             None, [member])

@@ -33,7 +33,7 @@
 
 import { isRefMod, listAssets, makeRefMod, remakeRefMod, viewUrl } from "./api.js";
 import { t } from "./i18n.js";
-import { FAMILIES, VIDEO_FAMILIES, castFamily, family as familyManifest } from "./manifest.js";
+import { FAMILIES, STILL_ARCHES, VIDEO_FAMILIES, castFamily, family as familyManifest } from "./manifest.js";
 import * as S from "./state.js";
 
 // ---- which families keep mods ---------------------------------------------------
@@ -59,13 +59,16 @@ export const refmodOf = (id) => familyManifest(id)?.capabilities?.refmod ?? null
  *   ignored       its published weights drop pictures (Ideogram 4.0), so a
  *                 member goes as their description unless somebody says
  *                 otherwise. Mirrors `compile_image.cast_into_still`.
+ *   still         on an image family, what says whether its weights follow a
+ *                 picture (`S.preStageFollowsRefs`): the pre-stage's own state
+ *                 for the family it is on, the remembered files for the rest.
  *   refmod        keeps saved references; then `space`, `vae`, `clips`, `grid`
  *                 as the family's mod table says — `vae` the file that
  *                 family's encoder would use here, by the piece's own weights
  *                 for its family and the machine's remembered picks for the
  *                 rest (`models.rememberedWeights`), or "" where none is picked.
  */
-export function castFamilies(pieceId, pieceVae, remembered = {}) {
+export function castFamilies(pieceId, pieceVae, remembered = {}, still = null) {
   const out = [];
   // A family that is another's weights reads that family's rows
   // (`manifest.castFamily`), so it has no entry of its own: a piece on it is
@@ -77,6 +80,8 @@ export function castFamilies(pieceId, pieceVae, remembered = {}) {
     const video = VIDEO_FAMILIES.includes(manifest.id);
     const max = manifest.reference?.max ?? {};
     const table = manifest.capabilities?.refmod ?? null;
+    const arch = video ? null
+      : Object.keys(STILL_ARCHES).find((key) => STILL_ARCHES[key] === manifest.id) ?? null;
     out.push({
       id: manifest.id, label: manifest.label, video, here: own,
       reads: {
@@ -85,6 +90,8 @@ export function castFamilies(pieceId, pieceVae, remembered = {}) {
         voice: video && (max.audio ?? 0) > 0,
       },
       ignored: manifest.capabilities?.refs?.ignored === true,
+      still: !arch ? null : own && still ? still
+        : { arch, models: { [arch]: remembered?.[manifest.id] ?? {} } },
       refmod: Boolean(table),
       ...(table ? {
         space: table.space, clips: Boolean(table.clips), grid: table.grid,

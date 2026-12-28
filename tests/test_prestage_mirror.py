@@ -60,7 +60,26 @@ ASPECT_BLOBS = [
     _shaped("flux2klein", "sq.png", source="pill", init={"filename": "tall.png", "denoise": 0.5}),
 ]
 
+# Whether a render's weights follow a picture, which decides what a cast member
+# is sent as (`registry.refs_followed`).
+_lora = lambda name, **extra: {"loras": [{"name": name, "strength": 1, **extra}]}
+FOLLOW_BLOBS = [{"arch": arch} for arch in registry.STILL_ARCHES] + [
+    {"arch": "krea2", **_lora("krea2_general_edit_v2.safetensors")},
+    {"arch": "krea2", **_lora("krea2_general_edit_v2.safetensors", enabled=False)},
+    {"arch": "krea2", **_lora("mine.safetensors")},
+    {"arch": "krea2", "ref_lora": "mine.safetensors", **_lora("mine.safetensors")},
+    {"arch": "krea2", "models": {"krea2": {"model": "Krea2-Edit.safetensors"}}},
+    {"arch": "krea2", "models": {"krea2": {"model": "Krea2-Edit.safetensors"}},
+     "turbo": {"krea2": {"on": True, "quality": "good"}}},
+    {"arch": "krea2", "models": {"krea2": {"model": "Krea2-Edit.safetensors"}},
+     "turbo": {"krea2": {"on": True, "quality": "good", "lora": "t.safetensors"}}},
+    {"arch": "moss", **_lora("my_edit.safetensors")},
+    {"arch": "moss", "ref_format": "ai-toolkit"},
+    {"arch": "moss", "models": {"moss": {"model": "moss-edit.safetensors"}}},
+]
+
 SCRIPT = """
+const FOLLOWS = """ + json.dumps(FOLLOW_BLOBS) + """;
 const s = await import(process.argv[1]);
 const out = { constants: {}, canvases: {}, ideogram: {}, turbo: s.PRESTAGE_TURBO_STEPS,
               base_rows: s.PRESTAGE_BASE_ROW, refs: s.PRESTAGE_REFS };
@@ -77,6 +96,7 @@ out.reads_latents = [{}, { loras: [{ name: "style.safetensors" }] }, { loras: [{
                      { loras: [{ name: "my_edit.safetensors", strength: 0 }] }, { ref_format: "ai-toolkit" },
                      { models: { moss: { model: "moss-edit-merged.safetensors" } } }]
   .map((state) => s.preStageReadsLatents({ arch: "moss", ...state }));
+out.follows = FOLLOWS.map((state) => s.preStageFollowsRefs(state));
 out.edition_guess = ["Qwen-Image-Edit-2511-fp8.safetensors",
                      "qwen_image_edit_2509_Q4_K_M.gguf",
                      "qwen_image_edit_bf16.safetensors",
@@ -375,6 +395,9 @@ check("...which are the two that differ", reflected["ref_formats"], ["ai-toolkit
 check("...and the blob's pick beats the name", reflected["ref_format_picked"],
       ms.edit_format(_Payload("moss-image-edit.safetensors",
                               {ms.EDIT_FORMAT_FIELD: "ai-toolkit (kv_cache off)"})))
+check("whether a render's weights follow a picture", reflected["follows"],
+      [registry.refs_followed(registry.STILL_ARCHES[b["arch"]], b, ci.active_image_loras(b.get("loras")))
+       for b in FOLLOW_BLOBS])
 check("whether MOSS's pictures go anywhere but the text encoder", reflected["reads_latents"],
       [ms.reads_latents(_payload, _model) for _payload, _model in (
           (_Payload(""), "moss_image_sft.safetensors"), (_Payload("style.safetensors"), None),

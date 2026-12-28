@@ -135,8 +135,35 @@ check("Krea 2 reads her picture through the adapter she wears, with no field nam
       (adapted.refs, [e["name"] for e in adapted.loras]),
       (["anna_front.png"], ["style.safetensors", "krea2_identity_edit_v2.safetensors"]))
 bare = ci.compile_prestage({**krea_blob, "subjects": [anna()]}, krea)
-check("...and without one she is still her picture, cited as core's layout labels it",
-      (bare.refs, bare.prompt), (["anna_front.png"], "Picture 1 (a red coat) at dusk"))
+check("...and without one she is her description", (bare.refs, bare.prompt), ([], "a red coat at dusk"))
+BOTH = (["anna_front.png"], "Picture 1 (a red coat) at dusk")
+
+
+def sent(arch, module, member=None, **extra):
+    out = ci.compile_prestage({**krea_blob, "arch": arch, "subjects": [member or anna()], **extra}, module)
+    return out.refs, out.prompt
+
+
+check("...or both, where the settings say so", sent("krea2", krea, cast_pictures=True), BOTH)
+check("...or where her card says so",
+      sent("krea2", krea, anna(wears={"krea2": {"send": "pictures"}})), BOTH)
+check("...and her picture where there are no words", sent("krea2", krea, {"handle": "anna", "from": ["img-1", "img-2"]}),
+      (["anna_front.png"], "Picture 1 at dusk"))
+check("an edit checkpoint is sent her picture",
+      sent("krea2", krea, models={"krea2": {"model": "krea2_edit.safetensors"}}), BOTH)
+check("...and only the checkpoint this render loads counts",
+      sent("krea2", krea, models={"krea2": {"model": "krea2_edit.safetensors"}},
+           turbo={"krea2": {"on": True, "quality": "good"}}), ([], "a red coat at dusk"))
+check("a LoRA named as the adapter counts, one turned down to nothing does not",
+      [sent("krea2", krea, ref_lora="mine.safetensors",
+            loras=[{"name": "mine.safetensors", "strength": s}])[0] for s in (1, 0)], [["anna_front.png"], []])
+check("MOSS-Image goes by the same rule",
+      [sent("moss", moss)[0], sent("moss", moss, loras=[{"name": "moss_edit.safetensors", "strength": 1}])[0],
+       sent("moss", moss, cast_pictures=True)[0]], [[], ["anna_front.png"], ["anna_front.png"]])
+check("a picture cited by hand is sent whatever the setting",
+      sent("krea2", krea, prompt="a fox by @img-2")[0], ["anna_side.png"])
+check("Ideogram 4.0 drops pictures, so the setting does not send it one",
+      ci.cast_into_still({**blob("@anna", [anna()]), "cast_pictures": True}, "ideogram4", None)["refs"], [])
 
 # ---- a prompt that is a JSON layout ---------------------------------------------
 #

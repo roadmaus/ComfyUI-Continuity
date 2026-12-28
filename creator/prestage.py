@@ -185,9 +185,9 @@ class MiniMaxH3PreStage(io.ComfyNode):
                     stamps.append(None)
         except Exception:
             pass
-        # The screen tracker is this machine's and reaches the render — see
-        # `MiniMaxH3Creator`'s fingerprint.
-        return (prestage_data, tuple(stamps),
+        # The screen tracker and what the cast sends are this machine's and reach
+        # the render — see `MiniMaxH3Creator`'s fingerprint.
+        return (prestage_data, tuple(stamps), settings.cast_pictures(),
                 tuple(sorted(settings.screen_tracker().items())))
 
     @classmethod
@@ -236,6 +236,7 @@ class MiniMaxH3PreStage(io.ComfyNode):
         if data.get("screens"):
             data = {**data, "screens": screen_spec.stamp(data["screens"],
                                                          settings.screen_tracker())}
+        data = {**data, compile_image.CAST_PICTURES_FIELD: settings.cast_pictures()}
         try:
             data = _cast_refmod_spaces(data, family)
             plan = family.compile_still(data, media.image_size)

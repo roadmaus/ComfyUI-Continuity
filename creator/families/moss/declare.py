@@ -19,6 +19,12 @@ OUTPUT_STEM = "MOSS"
 # spelling to stay compatible with.
 STILL_ARCH = "moss"
 
+# Pictures are followed only by an edit LoRA or an edit checkpoint; the published
+# weights just see them through the text encoder. `still.follows_refs` says
+# whether a render has one, which is what decides whether a cast member goes as
+# their pictures or as their description (`registry.refs_followed`).
+REFS_BY_EDIT = True
+
 PROMPT_PIPELINE = "plain"
 LORA_STACK = "core"
 DURATION_HEAD = None
