@@ -26,6 +26,7 @@ continuity.preset.*.json
 # the film README.md links, which tools/ui_harness/film.cjs makes.
 docs/vid/*
 !docs/vid/timeline-blockout-stagehand.mp4
+!docs/vid/timeline-blockout-stagehand.webp
 !docs/vid/motion-fix-burst.mp4
 !docs/vid/motion-fix-calm.mp4
 

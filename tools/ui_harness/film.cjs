@@ -272,6 +272,11 @@ const W = 1600, H = 900, SCALE = 1.2;   // 1920 × 1080
   execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', concat,
     '-vf', `fps=${FPS},scale=1920:1080:flags=lanczos,format=yuv420p`, '-c:v', 'libx264', '-preset', 'slow', '-crf', '23',
     '-movflags', '+faststart', '-an', out], { stdio: 'inherit' });
+  // The one README.md shows. GitHub plays an animated picture in a page and not an mp4 of this size.
+  const moving = out.replace(/\.mp4$/, '.webp');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-i', out, '-vf', 'fps=10,scale=1200:-1:flags=lanczos',
+    '-c:v', 'libwebp_anim', '-quality', '85', '-compression_level', '4', '-loop', '0', moving], { stdio: 'inherit' });
   fs.rmSync(frames, { recursive: true, force: true });
   console.log(out);
+  console.log(moving);
 })().catch((error) => { console.error(error); process.exit(1); });
