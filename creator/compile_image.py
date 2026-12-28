@@ -508,7 +508,8 @@ def cast_into_still(data, family_id, space=None):
     The image compilers know pictures and a prompt, so a member is written in
     those: `@anna` becomes her first picture cited where her name stood, with
     her description after it — or her description alone where that is what the
-    family is sent — and what she wears on this family goes onto the stack
+    family is sent, or the trigger words of her LoRA where that is all there is
+    of her — and what she wears on this family goes onto the stack
     after the piece's own. One expansion for the two surfaces that draw a
     still with a cast, the PreStage node and the chat's room, so the two
     cannot read a member differently.
@@ -557,7 +558,7 @@ def cast_into_still(data, family_id, space=None):
     plain = [r for r in refs if not any(str(r["handle"]) in s.sources for s in cast)]
     picked = []
     for subject in cited:
-        picture = None
+        picture, named = None, False
         # Their rows with their description: a still with no picture of them
         # has nothing else to draw them from (`subjects.appearance`).
         text = subject.appearance
@@ -585,6 +586,11 @@ def cast_into_still(data, family_id, space=None):
             stood = f"@{picture['handle']}" + (f" ({text})" if text else "")
         elif text:
             stood = text
+        elif subject.lora_words:
+            # Nothing but a LoRA behind them: its trigger word is the only name
+            # the model has for who this is, so it stands where theirs did.
+            stood = ", ".join(subject.lora_words)
+            named = True
         else:
             raise CompileError(
                 f"@{subject.handle} has no picture a still can be given here "
@@ -594,7 +600,8 @@ def cast_into_still(data, family_id, space=None):
             stood = json.dumps(stood, ensure_ascii=False)[1:-1]
         # A function, not a template: a backslash in a description is text.
         prompt = re.sub(rf"@{re.escape(subject.handle)}\b", lambda _: stood, prompt)
-        worn += [dict(entry) for entry in subject.loras]
+        # A word that stands in the sentence is not said again in front of it.
+        worn += [{**entry, "triggers": []} if named else dict(entry) for entry in subject.loras]
 
     # A picture of theirs the prompt writes by handle stays, whoever they are.
     kept = [r for r in refs if r in plain or r in picked or str(r["handle"]) in written]

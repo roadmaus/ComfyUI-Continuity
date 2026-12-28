@@ -13,7 +13,13 @@ the strength you gave it, and MiniMax H3 Still takes `merged: true`. `GET /conti
 choose from, for a program with a settings page of its own. Without these a script's picture always ran the family's own numbers.
 
 **The cast library's list for scripts has pictures.** `GET /continuity/cast` now names a `portrait` for everybody in it, which
-`/continuity/thumb` serves, so a program can let you choose somebody by their picture.
+`/continuity/thumb` serves, so a program can let you choose somebody by their picture. `stills` says which image models can draw
+them, and from what.
+
+**A picture can be of somebody who is only a LoRA.** Citing a cast member with neither pictures nor a description was refused for a
+picture, even where they wear a LoRA with a trigger word, which a clip has always taken. The trigger word now stands in the sentence
+where their name was. In the chat room and for scripts, the features on a member's card are said with their description too, as the
+node does; somebody with features alone was refused there.
 
 **Training captions are written the way Fizgig writes them.** The Dataset bench had a model fill in a long form about each file
 and then wrote every caption from the form, without the picture. Now each caption is one request with the picture in it, a short

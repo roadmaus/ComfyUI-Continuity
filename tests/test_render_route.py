@@ -230,6 +230,25 @@ check("the options name the files, the row and the shapes there are",
        "4:5" in said["krea2"]["options"]["aspects"]),
       (["model", "turbo_model"], ["steps", "cfg", "sampler_name", "scheduler"], True))
 
+# The cast library as a script is told it, down to who can be drawn with what.
+def shelf(name):
+    return {route.CAST_INDEX: {"presets": [{"id": "1", "scope": "cast", "name": "keeper"}, {"id": "2", "scope": "cast", "name": "flat"}]},
+            route.CAST_BODY.format(id="1"): {"data": {"cast": {"handle": "keeper", "wears": {"krea2": {"loras": [
+                {"name": "anna.safetensors", "strength": 0.8, "triggers": ["ohwx keeper"]}]}}}}},
+            route.CAST_BODY.format(id="2"): {"data": {"cast": {"handle": "flat", "takes": "scene", "description": "a small attic flat"}}},
+            }.get(name)
+
+
+listed = {m["name"]: m for m in route._roster(shelf)["cast"]}
+check("somebody who is only a LoRA is offered for its family alone, a described place for all",
+      (listed["keeper"]["stills"], set(listed["flat"]["stills"].values()), len(listed["flat"]["stills"])),
+      ({"krea2": "lora"}, {"words"}, len(route.registry.IMAGE_FAMILIES)))
+built = route._render({"family": "krea2", "prompt": "@keeper in @flat, evening", "still": True}, shelf)
+check("and both are drawn: the trigger word and the words stand where the names did",
+      ("problem" not in built and inputs(built)[2]["prompt"],
+       "problem" not in built and [(e["name"], e["strength"]) for e in inputs(built)[2]["loras"]]),
+      ("ohwx keeper in a small attic flat, evening", [("anna.safetensors", 0.8)]))
+
 check("an unknown family is refused with the ones there are",
       "h3" in render(family="sora", prompt="x").get("problem", ""), True)
 check("a still on H3 is pointed at the image families",

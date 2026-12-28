@@ -1155,6 +1155,21 @@ check("the room reads the piece's cast off the blob, every file of theirs counte
       chat.cast_entries({"subjects": [{"handle": "b", "from": ["ref-1"], "motion": "vid-1",
                                        "voice": "aud-1", "description": "x"}]}),
       [{"name": "b", "takes": "person", "from": ["ref-1", "vid-1", "aud-1"], "description": "x"}])
+ROWS = chat.cast_entries({"subjects": [{"handle": "keeper", "features": [
+    {"attr": "hair", "is": "a full white beard"}, {"attr": "face", "is": "", "instead": ""}]}]})
+check("the rows somebody wrote about a member come along, the untouched ones not",
+      ROWS[0]["features"], [{"attr": "hair", "is": "a full white beard"}])
+check("...and draw them where there is no description",
+      chat._cast_still({"prompt": "@keeper at dusk", "from": []}, [], {"still_family": "krea2"}, None, ROWS)[0],
+      "the person with a full white beard at dusk")
+KREA_ONLY = {"krea2": {"loras": [{"name": "k.safetensors", "strength": 1, "triggers": ["ohwx"]}]}}
+SPACES = {"krea2": None, "flux2klein": "flux2"}
+check("a listing says what each family is given of them, and leaves out who cannot draw them",
+      [chat.still_sends(chat.cast_entries({"subjects": [{"handle": "a", **m}], "assets": [
+          {"handle": "ref-1", "kind": "image", "filename": "a.png"}]})[0], SPACES)
+       for m in ({"wears": KREA_ONLY}, {"description": "tall"}, {"from": ["ref-1"]})],
+      [{"krea2": "lora"}, {"krea2": "words", "flux2klein": "words"},
+       {"krea2": "pictures", "flux2klein": "pictures"}])
 walk = chat.video_piece(chat.validate({"act": "render", "kind": "video",
                                        "prompt": "@anna walks past @img-2", "from": ["img-2"]},
                                       ROOM, cast=["anna"]), ROOM, RAIL, base=OWN)

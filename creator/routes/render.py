@@ -205,8 +205,17 @@ def _roster(read):
     for row in castlib.roster(read(CAST_INDEX)):
         stored = castlib.member(read(CAST_BODY.format(id=row["id"])))
         if stored is not None:
-            out.append(castlib.summary(row, stored))
+            out.append({**castlib.summary(row, stored), "stills": _stills(row, stored)})
     return {"cast": out}
+
+
+def _stills(row, stored):
+    """What each image family is given of a kept member (`chat.still_sends`)."""
+    landed = {}
+    castlib.land({**stored, "handle": str(row["name"]).strip()}, landed)
+    members = room._with_piece({"piece": landed})[1]
+    return chat.still_sends(members[0], {family: (registry.REFMOD.get(family) or {}).get("space")
+                                         for family in registry.IMAGE_FAMILIES}) if members else {}
 
 
 @PromptServer.instance.routes.get("/continuity/cast")

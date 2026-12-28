@@ -99,6 +99,18 @@ check("...her picture where somebody chose it",
 check("...and her picture where there are no words to send",
       ci.cast_into_still(blob("@anna", [{"handle": "anna", "from": ["img-1"]}]),
                          "ideogram4", None)["prompt"], "@img-1")
+bare = ci.cast_into_still(blob("@anna at dusk", [{"handle": "anna", "wears": {"flux2klein": {"loras": [ANNA_KLEIN]}}}],
+                               refs=[]), "flux2klein", "flux2")
+check("somebody who is only a LoRA is its trigger word, where the name stood",
+      (bare["prompt"], [(e["name"], e.get("triggers")) for e in bare["loras"]]),
+      ("ann4 at dusk", [("style.safetensors", None), ("people/anna_klein.safetensors", [])]))
+check("...which the compiled prompt says once", klein.compile_still(bare, lambda name: (1024, 1024)).prompt, "ann4 at dusk")
+try:
+    ci.cast_into_still(blob("@anna", [{"handle": "anna", "wears": {"krea2": {"loras": [ANNA_KLEIN]}}}], refs=[]),
+                       "flux2klein", "flux2")
+    FAILURES.append("a member whose only LoRA is another family's is drawn")
+except compiler.CompileError:
+    pass
 try:
     ci.cast_into_still(blob("@anna", [{"handle": "anna", "from": ["img-7"]}], refs=[]), "flux2klein", "flux2")
     FAILURES.append("a member with no picture here and no words is drawn")

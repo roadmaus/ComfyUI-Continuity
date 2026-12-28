@@ -169,7 +169,9 @@ each slot, the row's fields, the turbo choices, the shapes and the LoRAs.
 
 `GET /continuity/cast` lists who is in your cast library, whom a prompt may cite with `@`: each one's
 `name`, what they are (`takes`: person, object, scene or style), how many `pictures` they have, the
-families they wear `loras` on, and their `portrait`. `GET /continuity/thumb?filename=<portrait>`
+families they wear `loras` on, and their `portrait`. `stills` says which image families can draw them
+and what each is given: their `pictures`, their `words` (description and features), or the trigger word
+of their `lora`. A family that is not in it cannot draw them. `GET /continuity/thumb?filename=<portrait>`
 serves that as a small picture.
 
 Only `family` and `prompt` are required. It answers

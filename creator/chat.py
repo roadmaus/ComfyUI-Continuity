@@ -1720,6 +1720,7 @@ def _cast_still(action, ledger, rail, base=None, cast=None):
                                 **({"space": spaces[handle]} if spaces.get(handle) else {})})
         subject_blobs.append({"handle": member["name"], "takes": member.get("takes") or "person",
                               "from": sources, "description": member.get("description") or "",
+                              **({"features": member["features"]} if member.get("features") else {}),
                               **({"wears": member["wears"]} if member.get("wears") else {})})
     try:
         expanded = compile_image.cast_into_still(
@@ -1742,6 +1743,27 @@ def _cast_still(action, ledger, rail, base=None, cast=None):
         cited.append(by_plain.get(handle) or (handle, "image", ref["filename"], ROLE_REF))
 
     return prompt, stack, cited, renditions, pictures
+
+
+def still_sends(member, spaces):
+    """What each still family is given of a cast member -> `{family: "pictures" |
+    "words" | "lora"}`, without the families that cannot draw them.
+
+    `member` is one of `cast_entries`', `spaces` each family's saved-reference
+    space (`registry.REFMOD`). Asked of the expansion a render goes through, so
+    a listing cannot promise what the render then refuses.
+    """
+    out = {}
+    for family, space in spaces.items():
+        rail = {"still_family": family, "still_arch": family, "still_space": space}
+        try:
+            _, _, cited, _, _ = _cast_still({"prompt": f"@{member['name']}", "from": []}, [], rail,
+                                            None, [member])
+        except ActionError:
+            continue
+        out[family] = ("pictures" if cited else
+                       "words" if member.get("description") or member.get("features") else "lora")
+    return out
 
 
 def still_prose(action, ledger, rail, cast=None):
@@ -2055,9 +2077,15 @@ def cast_entries(piece):
         if isinstance(legacy, list) and legacy:
             home = (piece or {}).get("family") or registry.DEFAULT_VIDEO
             wears.setdefault(home, {"loras": legacy})
+        rows = [row for row in subject.get("features") or []
+                if row and (not isinstance(row, dict) or row.get("is") or row.get("instead"))]
         out.append({"name": subject["handle"], "takes": subject.get("takes") or "person",
                     "from": handles,
                     "description": subject.get("description") or "",
+                    # What somebody wrote about them row by row, which a still
+                    # says with their description (`subjects.appearance`). The
+                    # seeded rows nobody touched say nothing and stay behind.
+                    **({"features": rows} if rows else {}),
                     **({"mods": mods} if mods else {}),
                     **({"files": files} if files else {}),
                     **({"wears": wears} if wears else {})})
