@@ -18,7 +18,7 @@ do in `tests/browser/`.
 ```sh
 node tools/ui_harness/docs.cjs                # every picture README.md and docs/ show, into docs/img
 node tools/ui_harness/docs.cjs out/ hero chat # two of them, somewhere else
-node tools/ui_harness/film.cjs                # docs/vid/timeline-blockout-stagehand.mp4
+node tools/ui_harness/film.cjs                # docs/vid/timeline-blockout-stagehand.mp4, and the .webp README.md shows
 node tools/ui_harness/film.cjs out.mp4 --dry  # one picture per held moment, nothing encoded
 ```
 

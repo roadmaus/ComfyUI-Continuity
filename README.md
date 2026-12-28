@@ -63,7 +63,9 @@ made it do is one Undo. [Stagehand](docs/timeline.md#stagehand).
 
 The three together, in a minute and three quarters:
 
-[![A film of the timeline, Stagehand and the blockout bench. Click to play](docs/img/film-poster.jpg)](docs/vid/timeline-blockout-stagehand.mp4)
+![A film of the timeline, Stagehand and the blockout bench](docs/vid/timeline-blockout-stagehand.webp)
+
+[Download it as an mp4](https://github.com/roadmaus/ComfyUI-Continuity/raw/main/docs/vid/timeline-blockout-stagehand.mp4), sharper and with a pause button.
 
 The film is the real frontend, driven by `tools/ui_harness/film.cjs` with no
 ComfyUI behind it. Stagehand's replies in it are a script and the two takes
