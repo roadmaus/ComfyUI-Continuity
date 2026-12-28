@@ -157,6 +157,16 @@ whether it is ready, the files it would use, and what a fast render would use.
  "accel": {"attention": "kitchen", "chunk_ffn": false, "fp16_accumulation": false}}
 ```
 
+A picture takes its sampler row as `"sampling": {"steps": 8, "cfg": 1, "sampler_name": "euler",
+"scheduler": "simple"}`, any of it: what you leave out is the turbo switch's, or the family's own. A
+LoRA under `"loras"` may carry its `"triggers"`, which go in front of the prompt.
+
+To render a picture the way the node is set up, use `setup`: `GET` answers one for each image family,
+which is what the node was last queued with (its files, LoRAs, turbo switch and sampler row) in the
+keys `POST` takes. Send it back with your `family` and `prompt`. It is `null` for a family that was
+never queued. `GET /continuity/render?options=1` also lists what there is to choose from: the files of
+each slot, the row's fields, the turbo choices, the shapes and the LoRAs.
+
 Only `family` and `prompt` are required. It answers
 `{"prompt_id", "speed", "piece"}`, or `{"problem": "..."}` with status 400
 when the render can't be built. Upload files first with ComfyUI's own

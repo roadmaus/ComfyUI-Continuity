@@ -132,4 +132,62 @@ klein = manifest.describe("flux2klein")
 refuses("a checkpoint-only switch with no checkpoint picked says which slot",
         lambda: headless.throw_still({"arch": "flux2klein"}, klein, {}, LAB), "turbo_model", "fast: false")
 
+piece = {"arch": "ideogram4", "loras": [{"name": LAB[0], "strength": 0.6}]}
+headless.throw_still(piece, ideo, {}, LAB, lora=LAB[0])
+check("a turbo LoRA the caller set a strength for keeps it, once on the stack",
+      piece["loras"], [{"name": LAB[0], "strength": 0.6, "enabled": True}])
+
+still = manifest.describe("h3still")
+piece = {"arch": "h3still", "loras": []}
+said = headless.throw_still(piece, still, {}, [], merged=True)
+check("a merged MiniMax H3 Still takes the switch's row and no LoRA",
+      (piece["loras"], piece["turbo"]["h3still"].get("merged"), said["merged"]), ([], True, True))
+refuses("merged is refused where the family has none, pointed at its slot",
+        lambda: headless.throw_still({"arch": "krea2"}, krea, {}, LAB, merged=True), "turbo_model")
+
+# ---- a still's own row --------------------------------------------------------
+
+check("a row is read in the types the sampler takes",
+      headless.sampling_of({"steps": 12.0, "cfg": 2, "sampler_name": "euler", "scheduler": None}, krea),
+      {"steps": 12, "cfg": 2.0, "sampler_name": "euler"})
+check("no row is no row", headless.sampling_of(None, krea), {})
+refuses("a field the family has no use for is refused, with the ones it has",
+        lambda: headless.sampling_of({"scheduler": "simple"}, klein), "scheduler", "steps")
+refuses("half a step", lambda: headless.sampling_of({"steps": 4.5}, krea), "whole number")
+refuses("no steps", lambda: headless.sampling_of({"steps": 0}, krea), "from 1")
+refuses("words for a number", lambda: headless.sampling_of({"cfg": "high"}, krea), "number")
+
+# ---- what the node last ran ----------------------------------------------------
+
+
+def ran(at, family="krea2", **body):
+    return {"key": "k", "scope": "prestage", "family": family, "row": {}, "at": at, "body": {
+        "scope": "prestage", "family": family,
+        "weights": {"arch": family, "models": {family: {"model": "raw.safetensors", "junk": "x"},
+                                               "dtype": "default"}},
+        "loras": [], "speed": {"turbo": {family: None}, "row": {"steps": 30, "cfg": 3.0}}, **body}}
+
+
+TURBO = ran(2, loras=[
+    {"name": "krea_turbo.safetensors", "strength": 0.8, "enabled": True, "triggers": []},
+    {"name": "anna.safetensors", "strength": 0.9, "triggers": ["ohwx"]},
+    {"name": "off.safetensors", "enabled": False}],
+    speed={"turbo": {"krea2": {"on": True, "lora": "krea_turbo.safetensors", "quality": "good"}},
+           "row": {"steps": 8, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple"}})
+KEPT = {"version": 1, "setups": [ran(1), TURBO, ran(9, "qwen21"), {"scope": "piece"}, "x"]}
+check("the newest run of the family, said in a request's own keys",
+      headless.last_setup(KEPT, krea, "krea2"),
+      {"fast": True, "quality": "good", "turbo_lora": "krea_turbo.safetensors",
+       "models": {"model": "raw.safetensors"},
+       "loras": [{"name": "krea_turbo.safetensors", "strength": 0.8},
+                 {"name": "anna.safetensors", "strength": 0.9, "triggers": ["ohwx"]}],
+       "sampling": {"steps": 8, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple"},
+       "at": 2})
+check("without the switch it is a native render at the row it ran",
+      (lambda s: (s["fast"], s["sampling"]))(headless.last_setup({"setups": [ran(1)]}, krea, "krea2")),
+      (False, {"steps": 30, "cfg": 3.0}))
+check("a family nobody ran has none, and neither has a file that is not one",
+      [headless.last_setup(raw, krea, "krea2") for raw in ({"setups": [ran(1, "qwen21")]}, None, [], {"setups": 3})],
+      [None] * 4)
+
 passed("the turbo switch is thrown headless as the node throws it")

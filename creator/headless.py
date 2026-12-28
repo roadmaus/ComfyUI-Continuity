@@ -164,12 +164,15 @@ def throw_video(piece, family, checkpoints, names, lora=None, quality=None, merg
     return {"quality": quality, "steps": steps, "loras": sorted(set(files.values()))}
 
 
-def throw_still(piece, family, picks, names, lora=None, quality=None):
+def throw_still(piece, family, picks, names, lora=None, quality=None, merged=False):
     """Put an image family's turbo switch on a pre-stage `piece`, in place.
 
     The distilled checkpoint where the family has one and this machine has it
     picked, which is what the pill throws first; a LoRA otherwise, on the
-    families whose switch is one.
+    families whose switch is one. A turbo LoRA the caller already has on the
+    stack stays at the caller's strength, as the node's switch leaves one whose
+    slider was moved. `merged` is the checkpoint carrying its own distillation,
+    on the family that offers that (MiniMax H3 Still).
     """
     turbo = turbo_of(family)
     if turbo is None:
@@ -179,15 +182,26 @@ def throw_still(piece, family, picks, names, lora=None, quality=None):
     steps = turbo["steps"][quality]
     block = {"on": True, "quality": quality}
     said = {"quality": quality, "steps": steps}
-    if not lora and turbo.get("checkpoint") and picks.get(TURBO_SLOT):
+    if merged:
+        if lora or not turbo.get("merged"):
+            raise HeadlessError(
+                "turbo_lora and merged: true contradict each other — a merged checkpoint "
+                "takes no turbo LoRA." if lora else
+                f"{family['label']} has no merged checkpoint; its turbo checkpoint is "
+                f"picked in its {TURBO_SLOT} slot.")
+        block.update({"lora": None, "merged": True})
+        said["merged"] = True
+    elif not lora and turbo.get("checkpoint") and picks.get(TURBO_SLOT):
         block["lora"] = None
         said["checkpoint"] = picks[TURBO_SLOT]
     elif turbo.get("lora"):
         name = lora or pick_lora(turbo, names, steps, label=family["label"])
         block["lora"] = name
-        piece["loras"] = [entry for entry in piece.get("loras") or [] if entry.get("name") != name]
-        piece["loras"].append({"name": name, "strength": turbo.get("default_strength", 1.0),
-                               "enabled": True})
+        stack = piece.get("loras") or []
+        own = next((entry for entry in stack if entry.get("name") == name), {})
+        piece["loras"] = [entry for entry in stack if entry.get("name") != name]
+        piece["loras"].append({"strength": turbo.get("default_strength", 1.0), **own,
+                               "name": name, "enabled": True})
         said["loras"] = [name]
     else:
         raise HeadlessError(
@@ -197,3 +211,103 @@ def throw_still(piece, family, picks, names, lora=None, quality=None):
     piece["turbo"] = {**(piece.get("turbo") or {}), arch: block}
     piece["sampling"] = {**(piece.get("sampling") or {}), "steps": steps, **turbo["row"]}
     return said
+
+
+# ---- the row, and the setup the node last ran ---------------------------------
+
+
+def row_of(family):
+    """The controls of a still family's sampler row, off its manifest."""
+    return [widget for widget in family.get("widgets") or []
+            if widget.get("group") in ("sampler", "guidance")]
+
+
+def sampling_of(raw, family):
+    """The request's `sampling` for a still -> the row, checked, or a refusal.
+
+    A field the family's row does not have is refused rather than dropped: a
+    script that sends `scheduler` to a family with a schedule of its own would
+    otherwise believe it had been read.
+    """
+    if raw in (None, {}):
+        return {}
+    if not isinstance(raw, dict):
+        raise HeadlessError("sampling must be an object, like {\"steps\": 8, \"cfg\": 1}.")
+    fields = {widget["id"]: widget for widget in row_of(family)}
+    out = {}
+    for name, value in raw.items():
+        if name not in fields:
+            raise HeadlessError(f"{family['label']} has no {name!r} on its sampler row; "
+                                f"it has {', '.join(fields) or 'none'}.")
+        if value is None:
+            continue
+        kind = fields[name].get("type")
+        if kind in ("stepper", "slider"):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise HeadlessError(f"sampling.{name} must be a number.")
+            if kind == "stepper" and value != int(value):
+                raise HeadlessError(f"sampling.{name} must be a whole number.")
+            low, high = fields[name].get("min"), fields[name].get("max")
+            if (low is not None and value < low) or (high is not None and value > high):
+                raise HeadlessError(f"sampling.{name} must be from {low} to {high}.")
+            value = int(value) if kind == "stepper" else float(value)
+        elif kind in ("toggle", "flag"):
+            if not isinstance(value, bool):
+                raise HeadlessError(f"sampling.{name} must be true or false.")
+        elif not isinstance(value, str) or not value:
+            raise HeadlessError(f"sampling.{name} must be a name.")
+        out[name] = value
+    return out
+
+
+def last_setup(stored, family, arch):
+    """What a still family was last queued with on the node, said as a request.
+
+    `stored` is `continuity.setups.json` in the user's userdata, which
+    `web/creator/setups.js` writes at every queue, newest first: the files, the
+    stack, the turbo switch and the whole row. What comes back holds the keys
+    `POST /continuity/render` takes, so a caller that wants "what I have set
+    up" sends them as they are. None where the family was never queued.
+    """
+    rows = stored.get("setups") if isinstance(stored, dict) else None
+    rows = [row for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict)
+            and row.get("scope") == "prestage" and row.get("family") == arch
+            and isinstance(row.get("body"), dict)]
+    if not rows:
+        return None
+    row = max(rows, key=lambda one: one.get("at") if isinstance(one.get("at"), (int, float)) else 0)
+    body = row["body"]
+
+    def inner(*path):
+        at = body
+        for key in path:
+            at = at.get(key) if isinstance(at, dict) else None
+        return at if isinstance(at, dict) else {}
+
+    slots = {slot["id"] for slot in family.get("weights") or []}
+    models = {slot: name for slot, name in inner("weights", "models", arch).items()
+              if slot in slots and isinstance(name, str) and name}
+    loras = []
+    for entry in body.get("loras") if isinstance(body.get("loras"), list) else []:
+        if not isinstance(entry, dict) or not entry.get("name") or entry.get("enabled") is False:
+            continue
+        kept = {"name": entry["name"], "strength": entry.get("strength", 1.0)}
+        for key in ("triggers", "uncond"):
+            if entry.get(key) not in (None, []):
+                kept[key] = entry[key]
+        loras.append(kept)
+    turbo = inner("speed", "turbo", arch)
+    fields = {widget["id"] for widget in row_of(family)}
+    out = {"fast": turbo.get("on") is True and turbo_of(family) is not None,
+           "models": models, "loras": loras,
+           "sampling": {name: value for name, value in inner("speed", "row").items()
+                        if name in fields and value is not None}}
+    if out["fast"]:
+        out.update({key: turbo[key] for key in ("quality",) if turbo.get(key)})
+        if turbo.get("lora"):
+            out["turbo_lora"] = turbo["lora"]
+        elif turbo.get("merged") is True:
+            out["merged"] = True
+    if isinstance(row.get("at"), (int, float)):
+        out["at"] = row["at"]
+    return out

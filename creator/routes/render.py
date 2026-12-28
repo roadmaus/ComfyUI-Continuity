@@ -31,6 +31,7 @@ Request (POST, JSON):
      "models": {"clip": "..."},      # a slot's file, over this machine's picks
      "devices": {"clip": "cuda:1"},  # where a slot loads, over this machine's pins
      "accel": {"attention": "kitchen"},  # how the card runs it, over this machine's row
+     "sampling": {"steps": 8, "cfg": 1},  # a still's sampler row, over the family's and the switch's
      "guide_strength": 0.8,          # how hard a guide pulls (a still's, below)
      "loras": [{"name": "style.safetensors", "strength": 0.8}],  # on the stack, under any turbo LoRA
      "output_prefix": "my-game/hero"}  # where a still lands under output/, over this machine's folder
@@ -49,6 +50,15 @@ node's LoRA manager does; without it the LoRA rides every pass.
 to read one (Qwen Image 2.1): it is not a picture the prompt cites — it takes no
 `@pic-N` — and goes onto the blob the way the pre-stage's Guide tool puts it
 there, with `guide_strength` as the stop pressed beside it.
+
+`sampling` is a still's own row (steps, cfg, sampler_name, scheduler: what the
+family's manifest declares). It is laid over the turbo switch's row as well,
+because a number the caller wrote out is the caller's.
+
+`GET` says of each still family what the node was last queued with, as `setup`:
+the same keys a `POST` takes, read off the setups the node remembers. A caller
+that wants "what I have set up in ComfyUI" sends them back with its prompt.
+`GET ?options=1` adds what there is to choose from, for a page of settings.
 
 A clip samples on the machine's half of the row (`settings.accel`: attention,
 low VRAM, fast math), the one the node last set, because the node is where a
@@ -77,12 +87,48 @@ KINDS = {**dict.fromkeys((".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".ti
          **dict.fromkeys((".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac"), ("snd", "sound"))}
 
 
-def _machine():
-    """What every family would render with here, and what `fast` would throw."""
+# The setups the node was queued with, as `web/creator/setups.js` writes them.
+SETUPS = "continuity.setups.json"
+
+
+def _options(family, available, choices):
+    """What a page of settings can offer for one still family."""
+    listings = available.get("by_folder") or {}
+    turbo = headless.turbo_of(family)
+    canvas = family.get("canvas") or {}
+    return {
+        "models": [{"id": slot["id"], "title": slot.get("title") or slot["id"],
+                    "required": slot.get("required") is not False,
+                    "files": list(listings.get(slot.get("folder")) or [])}
+                   for slot in family.get("weights") or [] if slot.get("loads")],
+        "sampling": [{**{key: widget[key] for key in ("id", "type", "label", "default",
+                                                      "min", "max", "step") if key in widget},
+                      **({"options": choices[widget["id"]]} if widget["id"] in choices
+                         else {"options": widget["options"]} if widget.get("options") else {})}
+                     for widget in headless.row_of(family)],
+        "turbo": turbo and {"checkpoint": bool(turbo.get("checkpoint")),
+                            "lora": bool(turbo.get("lora")),
+                            "merged": bool(turbo.get("merged")), "steps": turbo["steps"],
+                            "default_quality": turbo.get("default_quality"), "row": turbo["row"]},
+        "aspects": list(canvas.get("aspects") or []),
+        "short_edge": {"min": canvas.get("min_short_edge"), "max": canvas.get("max_short_edge"),
+                       "default": canvas.get("default_short_edge")},
+    }
+
+
+def _machine(read=None, options=False):
+    """What every family would render with here, and what `fast` would throw.
+
+    `read` reads the asking user's userdata, where the node keeps what it was
+    last queued with; `options` adds what a page of settings chooses from.
+    """
     catalog = manifest.catalog()
     available = core_models.available()
     stored = settings.load().get("weights") or {}
     names = server_routes._lora_names()
+    ran = read(SETUPS) if read else None
+    arches = {family: arch for arch, family in registry.STILL_ARCHES.items()}
+    choices = _choices() if options else {}
     out = []
     for family, report in zip(catalog["families"],
                               chat.setup_report(catalog, available, stored)):
@@ -98,13 +144,26 @@ def _machine():
         out.append({"id": report["id"], "label": report["label"],
                     "produces": report["produces"], "ready": not report["missing"],
                     "missing": report["missing"], "picks": report["picks"], "fast": fast})
-    return {"families": out}
+        if family["id"] in registry.IMAGE_FAMILIES:
+            out[-1]["setup"] = headless.last_setup(ran, family, arches.get(family["id"]))
+            if options:
+                out[-1]["options"] = _options(family, available, choices)
+    return {"families": out, **({"loras": list(names)} if options else {})}
+
+
+def _choices():
+    """Core's own lists for the two names on every row."""
+    import comfy.samplers
+
+    return {"sampler_name": list(comfy.samplers.KSampler.SAMPLERS),
+            "scheduler": list(comfy.samplers.KSampler.SCHEDULERS)}
 
 
 @PromptServer.instance.routes.get("/continuity/render")
 async def describe(request):
     loop = asyncio.get_running_loop()
-    return web.json_response(await loop.run_in_executor(None, _machine))
+    return web.json_response(await loop.run_in_executor(
+        None, _machine, _userdata(request), request.query.get("options") == "1"))
 
 
 # The cast library's files in a user's userdata, as `web/creator/presets.js`
@@ -260,7 +319,13 @@ def _request(body, accel=None, read=None):
             piece["refs"] = guides
             if body.get("guide_strength") is not None:
                 piece["guide"] = {"strength": body.get("guide_strength")}
+        row = headless.sampling_of(body.get("sampling"), family)
+        if row:
+            piece["sampling"] = row
     else:
+        if body.get("sampling"):
+            raise headless.HeadlessError("sampling is a still's row here; a clip takes quality, "
+                                         "or fast: false for the family's own row.")
         if body.get("output_prefix"):
             raise headless.HeadlessError("output_prefix is for a still here; a clip lands in "
                                          "this machine's renders folder.")
@@ -315,6 +380,10 @@ def _loras(raw):
         entry = {"name": name, "strength": strength}
         if isinstance(item.get("modes"), list):
             entry["modes"] = [str(m) for m in item["modes"]]
+        if isinstance(item.get("triggers"), list):
+            entry["triggers"] = [str(word) for word in item["triggers"]]
+        if item.get("uncond") is not None:
+            entry["uncond"] = item["uncond"]
         out.append(entry)
     return out
 
@@ -349,13 +418,14 @@ def _render(body, read=None):
     lora = str(body.get("turbo_lora") or "").strip() or None
     merged = body.get("merged") is True
     if still:
-        if merged:
-            raise headless.HeadlessError(
-                "merged: true is for a video family's checkpoint; a picture family's "
-                "turbo checkpoint is picked in its turbo_model slot.")
         picks = room._picked(family, stored, core_models.available(),
                              own=piece["models"][piece["arch"]])
-        thrown = headless.throw_still(piece, family, picks, names, lora, body.get("quality"))
+        own = dict(piece.get("sampling") or {})
+        thrown = headless.throw_still(piece, family, picks, names, lora, body.get("quality"),
+                                      merged=merged)
+        if thrown is not None and own:
+            piece["sampling"] = {**piece["sampling"], **own}
+            thrown["steps"] = piece["sampling"]["steps"]
     else:
         # The checkpoints the dry run routed to — which distill each one takes.
         passes = server_routes.compiled_passes(built["piece"])["passes"]

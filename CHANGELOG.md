@@ -6,6 +6,12 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**A script can render a picture the way your node is set up.** `GET /continuity/render` now says what each image family was last
+queued with, as `setup`: the files, the LoRAs with their strengths and trigger words, the turbo switch and the sampler row, in the
+keys `POST` takes, so a program sends them back with its prompt. `POST` takes a picture's `sampling` for that, a turbo LoRA keeps
+the strength you gave it, and MiniMax H3 Still takes `merged: true`. `GET /continuity/render?options=1` lists what there is to
+choose from, for a program with a settings page of its own. Without these a script's picture always ran the family's own numbers.
+
 **Training captions are written the way Fizgig writes them.** The Dataset bench had a model fill in a long form about each file
 and then wrote every caption from the form, without the picture. Now each caption is one request with the picture in it, a short
 instruction and a plain sentence as the answer, with the instructions of Fizgig's own captioner. A model that can watch video gets

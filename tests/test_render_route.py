@@ -192,6 +192,44 @@ else:
           (kind, blob["arch"], blob["turbo"]["krea2"]["on"], blob["turbo"]["krea2"]["lora"]),
           ("MiniMaxH3PreStage", "krea2", True, None))
 
+built = render(family="krea2", prompt="a tabby cat", still=True, sampling={"steps": 11, "cfg": 1.4})
+if "problem" in built:
+    FAILURES.append(f"a still with its own row was refused: {built['problem']}")
+else:
+    _, _, blob = inputs(built)
+    check("a still's own row is laid over the switch's, which fills the rest",
+          (blob["sampling"], built["speed"]["turbo"]["steps"]),
+          ({"steps": 11, "cfg": 1.4, "sampler_name": "euler", "scheduler": "simple"}, 11))
+built = render(family="krea2", prompt="a tabby cat", still=True, fast=False, sampling={"steps": 30})
+check("...and on a native render it is all the blob says of the row",
+      "problem" not in built and inputs(built)[2]["sampling"], {"steps": 30})
+check("a clip's row is not this key's",
+      "a still's" in render(family="h3", prompt="a cat", sampling={"steps": 3}).get("problem", ""), True)
+
+# What the node was last queued with goes out in the keys a request takes, so
+# it can be sent straight back.
+RAN = {"setups": [{"scope": "prestage", "family": "krea2", "at": 5, "body": {
+    "weights": {"models": {"krea2": {"model": "krea2_raw.safetensors"}}},
+    "loras": [{"name": "anna.safetensors", "strength": 0.7, "triggers": ["ohwx"]}],
+    "speed": {"turbo": {"krea2": {"on": False}}, "row": {"steps": 21, "cfg": 2.5}}}}]}
+said = {f["id"]: f for f in route._machine(lambda name: RAN if name == route.SETUPS else None, True)["families"]}
+again = {k: v for k, v in said["krea2"]["setup"].items() if k != "at"}
+built = render(family="krea2", prompt="a tabby cat", still=True, **again)
+if "problem" in built:
+    FAILURES.append(f"the setup the node last ran was refused: {built['problem']}")
+else:
+    _, _, blob = inputs(built)
+    check("the setup the node last ran renders as it ran",
+          (blob["sampling"], [(e["name"], e["strength"], e["triggers"]) for e in blob["loras"]], built["speed"]),
+          ({"steps": 21, "cfg": 2.5}, [("anna.safetensors", 0.7, ["ohwx"])], "native"))
+check("a family nobody ran says so, and a video family says nothing",
+      (said["qwen21"]["setup"], "setup" in said["h3"]), (None, False))
+check("the options name the files, the row and the shapes there are",
+      ([m["id"] for m in said["krea2"]["options"]["models"]][:2],
+       [w["id"] for w in said["krea2"]["options"]["sampling"]],
+       "4:5" in said["krea2"]["options"]["aspects"]),
+      (["model", "turbo_model"], ["steps", "cfg", "sampler_name", "scheduler"], True))
+
 check("an unknown family is refused with the ones there are",
       "h3" in render(family="sora", prompt="x").get("problem", ""), True)
 check("a still on H3 is pointed at the image families",
