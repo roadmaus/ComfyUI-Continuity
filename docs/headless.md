@@ -167,6 +167,11 @@ keys `POST` takes. Send it back with your `family` and `prompt`. It is `null` fo
 never queued. `GET /continuity/render?options=1` also lists what there is to choose from: the files of
 each slot, the row's fields, the turbo choices, the shapes and the LoRAs.
 
+`GET /continuity/cast` lists who is in your cast library, whom a prompt may cite with `@`: each one's
+`name`, what they are (`takes`: person, object, scene or style), how many `pictures` they have, the
+families they wear `loras` on, and their `portrait`. `GET /continuity/thumb?filename=<portrait>`
+serves that as a small picture.
+
 Only `family` and `prompt` are required. It answers
 `{"prompt_id", "speed", "piece"}`, or `{"problem": "..."}` with status 400
 when the render can't be built. Upload files first with ComfyUI's own

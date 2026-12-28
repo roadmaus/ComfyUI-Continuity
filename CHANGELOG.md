@@ -12,6 +12,9 @@ keys `POST` takes, so a program sends them back with its prompt. `POST` takes a 
 the strength you gave it, and MiniMax H3 Still takes `merged: true`. `GET /continuity/render?options=1` lists what there is to
 choose from, for a program with a settings page of its own. Without these a script's picture always ran the family's own numbers.
 
+**The cast library's list for scripts has pictures.** `GET /continuity/cast` now names a `portrait` for everybody in it, which
+`/continuity/thumb` serves, so a program can let you choose somebody by their picture.
+
 **Training captions are written the way Fizgig writes them.** The Dataset bench had a model fill in a long form about each file
 and then wrote every caption from the form, without the picture. Now each caption is one request with the picture in it, a short
 instruction and a plain sentence as the answer, with the instructions of Fizgig's own captioner. A model that can watch video gets

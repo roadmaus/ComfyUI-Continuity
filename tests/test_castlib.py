@@ -52,7 +52,13 @@ stored = castlib.member(ANNA)
 check("a listing says what is behind them",
       castlib.summary(rows[1], stored),
       {"name": "anna", "takes": "person", "description": "a tall woman in a green coat",
-       "pictures": 2, "voice": True, "loras": ["h3"]})
+       "pictures": 2, "voice": True, "portrait": "anna_face.png", "loras": ["h3"]})
+check("somebody who is words alone has no portrait, and a clip is not one",
+      [castlib.summary(rows[1], {"files": files})["portrait"] for files in (
+          [], [{"slot": "from", "kind": "video", "filename": "walk.mp4"}],
+          [{"slot": "voice", "kind": "audio", "filename": "a.mp3"},
+           {"slot": "from", "kind": "video", "filename": "refmod:cast/anna"}])],
+      [None, None, "refmod:cast/anna"])
 
 piece = {"assets": [{"handle": "ref-1", "kind": "image", "role": "reference",
                      "filename": "anna_hat.png", "ref_size": "match"}]}

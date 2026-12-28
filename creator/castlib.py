@@ -83,6 +83,13 @@ def summary(row, stored=None):
                         if isinstance(f, dict) and (f.get("kind") or "image") == "image"),
         "voice": any(isinstance(f, dict) and f.get("slot") == "voice"
                      for f in stored.get("files") or []),
+        # Their face on a card, as the library's own: the first picture they are
+        # drawn from, or a saved reference. `/continuity/thumb` serves either.
+        "portrait": next((f["filename"] for f in stored.get("files") or []
+                          if isinstance(f, dict) and f.get("slot") == "from"
+                          and isinstance(f.get("filename"), str) and f["filename"]
+                          and ((f.get("kind") or "image") == "image"
+                               or f["filename"].startswith("refmod:"))), None),
         # The families they wear a LoRA on, which is where they are most themselves.
         "loras": sorted(family for family, entry in wears.items()
                         if isinstance(entry, dict) and entry.get("loras")),
