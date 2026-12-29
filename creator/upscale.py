@@ -425,13 +425,13 @@ class Refiner:
             self.request = None
             self.sequence = None
             return
-        missing = neural.needs()
-        if missing:
-            raise UpscaleError(f"Refine (DLSS 5) needs {missing}")
         # The refiner's own entry reads its dials; an upscaler's switch runs it
         # at the entry's defaults, which is what the switch's note promises.
         self.request = (neural.request_from_values(values)
                         if op == neural.BENCH["id"] else neural.Request(on=True))
+        missing = neural.needs(model=self.request.model)
+        if missing:
+            raise UpscaleError(f"Refine (DLSS 5) needs {missing}")
         temporal = bench.truthy(values.get("temporal"), True) if op == neural.BENCH["id"] else True
         self.sequence = neural.Sequence(self.request) if clip and temporal else None
         self.count = 0

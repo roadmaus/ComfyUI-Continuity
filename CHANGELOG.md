@@ -6,6 +6,15 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**The DLSS 5 refiner runs NVIDIA's newer model, and has the model's own controls.** The settings page now takes
+`nvngx_dlssnr.dll` 310.9.16.0 as well as 310.8.0.0, and extracts both models in it: the original, and the smaller one NVIDIA made
+its default in October, about twice as fast. New work runs the newest you have extracted; pieces and saved setups from before go
+on using the original. On the pill, in the viewer, on the upscale bench and on the node you can now also set how much structure
+and tone the model is asked for, and have it treat skin separately. Two setups come with it, **AI faces** and **Subtle**; the
+numbers are other people's and the docs say whose. The port is brought up to its December version, which changes clips on either
+model: the previous frame is no longer carried into places where the motion between the two cannot be trusted. A *Continuity
+Neural Refine* node in a workflow saved before this opens on `auto`, so set it to `original` if you want what it made before.
+
 **Cast pictures go to the models that read them, and the others get the description.** Since every image model took references,
 a cast member's picture was also sent to Krea 2 and MOSS-Image without an edit LoRA, which only glance at it and drew somebody
 else. Those now get the member's description, as Ideogram 4.0 does. With an edit LoRA or an edit checkpoint they get the pictures

@@ -14,7 +14,8 @@ from typing import Callable
 
 import numpy as np
 
-from .composition import blend_mask, compose_detail, compose_head
+from .composition import blend_mask, compose_detail, compose_head, resample
+from .motion_quality import MotionEstimate, assess_motion, luma, validate_map
 from .features import PROFILES, AutomaticMask, NetworkGeometry, deterministic_noise, half, make_features, scaled_color
 
 BLEND_SCALE = 0.73974609375  # half(blend_scale) of the recovered package
@@ -49,8 +50,7 @@ def _catmull_coordinates(normalized: np.ndarray, dimension: int):
     pixel = normalized * np.float32(dimension) - np.float32(0.5)
     base_index = np.floor(pixel)
     t = np.clip(pixel - base_index, 0, 1).astype(np.float32)
-    square = t * t
-    cube = square * t
+    square = t * t; cube = square * t
     w0 = -0.5 * t + square - 0.5 * cube
     w1 = 1 - 2.5 * square + 1.5 * cube
     w2 = 0.5 * t + 2 * square - 1.5 * cube
@@ -67,14 +67,10 @@ def _catmull_coordinates(normalized: np.ndarray, dimension: int):
 def _sample_linear(image: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
     """Bilinear sample of (H, W, C) at pixel-centre coordinates (x, y), clamped to the edge."""
     height, width = image.shape[:2]
-    px = x - np.float32(0.5)
-    py = y - np.float32(0.5)
-    x0 = np.clip(np.floor(px), 0, width - 1).astype(np.int64)
-    y0 = np.clip(np.floor(py), 0, height - 1).astype(np.int64)
-    x1 = np.minimum(x0 + 1, width - 1)
-    y1 = np.minimum(y0 + 1, height - 1)
-    tx = np.clip(px - x0, 0, 1).astype(np.float32)[..., None]
-    ty = np.clip(py - y0, 0, 1).astype(np.float32)[..., None]
+    px = x - np.float32(0.5); py = y - np.float32(0.5)
+    x0 = np.clip(np.floor(px), 0, width - 1).astype(np.int64); y0 = np.clip(np.floor(py), 0, height - 1).astype(np.int64)
+    x1 = np.minimum(x0 + 1, width - 1); y1 = np.minimum(y0 + 1, height - 1)
+    tx = np.clip(px - x0, 0, 1).astype(np.float32)[..., None]; ty = np.clip(py - y0, 0, 1).astype(np.float32)[..., None]
     top = image[y0, x0] * (1 - tx) + image[y0, x1] * tx
     bottom = image[y1, x0] * (1 - tx) + image[y1, x1] * tx
     return top * (1 - ty) + bottom * ty
@@ -102,13 +98,10 @@ def _closest_depth_offsets(depth: np.ndarray, inverted: bool):
     yy, xx = np.indices((height, width))
     best_x, best_y, best = xx.copy(), yy.copy(), depth[..., 0].copy()
     for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
-        cx = np.clip(xx + dx, 0, width - 1)
-        cy = np.clip(yy + dy, 0, height - 1)
+        cx = np.clip(xx + dx, 0, width - 1); cy = np.clip(yy + dy, 0, height - 1)
         candidate = depth[cy, cx, 0]
         closer = candidate > best if inverted else candidate < best
-        best_x = np.where(closer, cx, best_x)
-        best_y = np.where(closer, cy, best_y)
-        best = np.where(closer, candidate, best)
+        best_x = np.where(closer, cx, best_x); best_y = np.where(closer, cy, best_y); best = np.where(closer, candidate, best)
     return best_x, best_y
 
 
@@ -118,6 +111,7 @@ def make_temporal_features(
     motion: np.ndarray,
     *,
     frame_index: int,
+    history_confidence: np.ndarray | None = None,
     depth: np.ndarray | None = None,
     depth_guide: str = "observed",
     depth_inverted: bool = False,
@@ -128,14 +122,11 @@ def make_temporal_features(
     control_mask: np.ndarray | None = None,
 ) -> np.ndarray:
     """Logical-size (H, W, 16) features: first-frame layout with reprojected history in channels 7-9."""
-    color = np.asarray(color, dtype=np.float32)
-    history = np.asarray(history, dtype=np.float32)
-    motion = np.asarray(motion, dtype=np.float32)
+    color = np.asarray(color, dtype=np.float32); history = np.asarray(history, dtype=np.float32); motion = np.asarray(motion, dtype=np.float32)
     height, width = color.shape[:2]
     if history.shape != color.shape:
         raise ValueError("history must match the colour shape")
-    if motion.shape != (height, width, 2):
-        raise ValueError("motion must be (height, width, 2)")
+    motion = validate_map(motion, height, width, 2, "motion")
     features = make_features(
         color, frame_index=frame_index, normalized_style=normalized_style, local_tone_strength=local_tone_strength,
         local_structure_strength=local_structure_strength, automatic_mask=automatic_mask, control_mask=control_mask,
@@ -153,6 +144,12 @@ def make_temporal_features(
     u = (xx.astype(np.float32) + np.float32(0.5)) / np.float32(width) + sampled_motion[..., 0]
     v = (yy.astype(np.float32) + np.float32(0.5)) / np.float32(height) + sampled_motion[..., 1]
     features[..., 7:10] = scaled_color(sample_history(history, u, v))
+    if history_confidence is not None:
+        c = validate_map(history_confidence, height, width, 1, "history confidence", unit_interval=True)
+        current = features[..., 4:7]
+        reprojected = features[..., 7:10]
+        mixed = current + c * (reprojected - current)
+        features[..., 7:10] = np.where(c == 0, current, np.where(c == 1, reprojected, mixed))
     return features
 
 
@@ -174,17 +171,18 @@ def compose_temporal(
     features: np.ndarray,
     *,
     blend_scale: float = BLEND_SCALE,
+    history_confidence: np.ndarray | None = None,
     control_mask: np.ndarray | None = None,
     intensity: float = 1.0,
 ) -> np.ndarray:
     """predicted + alpha * (history - predicted), alpha = clamp(sigmoid(half(logit)) * half(blend_scale))."""
-    head = np.asarray(head, dtype=np.float32)
-    color = np.asarray(color, dtype=np.float32)
-    features = np.asarray(features, dtype=np.float32)
+    head = np.asarray(head, dtype=np.float32); color = np.asarray(color, dtype=np.float32); features = np.asarray(features, dtype=np.float32)
     if head.shape[:2] != color.shape[:2] or features.shape[:2] != color.shape[:2] or features.shape[2] != 16:
         raise ValueError("head, colour and features must share height and width; features need 16 channels")
     logit = half(head[..., 3:4])
     alpha = np.clip(1 / (1 + np.exp(-logit)) * half(blend_scale), 0, 1)
+    if history_confidence is not None:
+        alpha *= validate_map(history_confidence, *color.shape[:2], 1, "history confidence", unit_interval=True)
     predicted = np.clip(color + half(head[..., :3]) * np.float32(0.25), 0, 1)
     history = features[..., 7:10] * np.float32(8) + np.float32(0.5)
     temporal = predicted + alpha * (history - predicted)
@@ -213,9 +211,49 @@ class FlowMotionEstimator:
         return (np.clip(luma, 0, 1) * 255 + 0.5).astype(np.uint8)
 
     def __call__(self, current: np.ndarray, previous: np.ndarray) -> np.ndarray:
-        flow = self._flow.calc(self._gray(current), self._gray(previous), None)  # current -> previous, pixels
-        height, width = current.shape[:2]
+        return self._estimate_gray(self._gray(current), self._gray(previous))
+
+    def _estimate_gray(self, current: np.ndarray, previous: np.ndarray) -> np.ndarray:
+        flow = self._flow.calc(current, previous, None)  # current -> previous, pixels
+        height, width = current.shape
         return normalize_pixel_motion(flow, scale_x=1, scale_y=1, effective_width=width, effective_height=height)
+
+    def estimate(self, current, previous, *, scene_cut_threshold=0.3) -> MotionEstimate:
+        current_gray, previous_gray = self._gray(current), self._gray(previous)
+        return assess_motion(current, previous, self._estimate_gray(current_gray, previous_gray),
+                             self._estimate_gray(previous_gray, current_gray),
+                             scene_cut_threshold=scene_cut_threshold)
+
+
+def resize_guide(guide: np.ndarray, width: int, height: int, *, confidence=False) -> np.ndarray:
+    """Resize a guide's spatial grid; normalized UV values retain their units."""
+    if guide.shape[:2] == (height, width):
+        return guide
+    from PIL import Image
+
+    interpolation = Image.Resampling.NEAREST if confidence else Image.Resampling.BILINEAR
+    return np.stack([np.asarray(Image.fromarray(guide[..., c]).resize((width, height), interpolation), np.float32)
+                     for c in range(guide.shape[2])], axis=-1)
+
+
+def resolve_motion(estimator, current, previous, motion, confidence, *, scene_cut_threshold, robust_motion=True) -> MotionEstimate:
+    height, width = current.shape[:2]
+    if motion is not None:
+        motion = validate_map(motion, height, width, 2, "motion")
+    if confidence is not None:
+        confidence = validate_map(confidence, height, width, 1, "history confidence", unit_interval=True)
+    if previous is None:
+        return MotionEstimate(zero_motion(current, current) if motion is None else motion, confidence, False)
+    if motion is None and isinstance(estimator, FlowMotionEstimator) and robust_motion:
+        estimate = estimator.estimate(current, previous, scene_cut_threshold=scene_cut_threshold)
+        if confidence is not None:
+            estimate.confidence = estimate.confidence * confidence
+        return estimate
+    cut = scene_cut_threshold > 0 and float(np.abs(luma(current) - luma(previous)).mean()) > scene_cut_threshold
+    if motion is None:
+        motion = zero_motion(current, previous) if cut else estimator(current, previous)
+    motion = validate_map(motion, height, width, 2, "motion")
+    return MotionEstimate(motion, confidence, cut, "luma change" if cut else None)
 
 
 def zero_motion(current: np.ndarray, previous: np.ndarray) -> np.ndarray:
@@ -223,9 +261,35 @@ def zero_motion(current: np.ndarray, previous: np.ndarray) -> np.ndarray:
 
 
 @dataclass
+class PreparedTemporalFrame:
+    source: np.ndarray
+    color: np.ndarray
+    motion: np.ndarray
+    confidence: np.ndarray | None
+    reset: bool
+    packed_color: np.ndarray | None = None
+
+
+def prepare_temporal_frame(frame: np.ndarray, estimate: MotionEstimate, scale: float, *, packed_color=None) -> PreparedTemporalFrame:
+    """CPU-only preparation; no rendered history or noise index is consumed here."""
+    height, width = (round(d * scale) for d in frame.shape[:2])
+    if (packed_color is not None and
+        (packed_color.dtype not in (np.dtype("uint8"), np.dtype("<u2")) or scale != 1)):
+        packed_color = None
+    return PreparedTemporalFrame(
+        frame, resample(frame, width, height), resize_guide(estimate.motion_uv, width, height),
+        None if estimate.confidence is None else resize_guide(estimate.confidence, width, height, confidence=True),
+        estimate.reset, packed_color,
+    )
+
+
+@dataclass
 class TemporalOptions:
+    processing_scale: float = 1.0
+    robust_motion: bool = True
     profile: str = "standard"
-    blend_scale: float = BLEND_SCALE
+    blend_scale: float | None = None
+    """Temporal blend cap; ``None`` uses the network's own (HT ``BLEND_SCALE``, small 0.767)."""
     intensity: float = 1.0
     scene_cut_threshold: float = 0.3
     detail_strength: float = 1.0
@@ -234,19 +298,22 @@ class TemporalOptions:
     normalized_style: float | None = None
     local_tone_strength: float | None = None
     local_structure_strength: float | None = None
+    automatic_mask: AutomaticMask | None = None
 
 
 class TemporalSession:
     """Frame-sequence processor with display history, motion reprojection and the learned blend.
 
     ``motion`` is a callable ``(current, previous) -> (H, W, 2)`` normalised offsets (default: optical flow),
-    or engine motion passed per frame to ``process``. A scene cut (mean absolute luma change above the
-    threshold) or ``reset`` clears the history and restarts the noise frame index, like the Swift backend.
+    or engine motion passed per frame to ``process``. Optical flow checks correspondence confidence;
+    scene cuts or ``reset`` clear history and restart the noise frame index, like the Swift backend.
     """
 
     def __init__(self, pipeline, *, options: TemporalOptions | None = None, motion: Callable | str = "flow"):
         self.pipeline = pipeline
         self.options = options or TemporalOptions()
+        if not 1 <= self.options.processing_scale <= 4:
+            raise ValueError("processing_scale must be within [1, 4]")
         if self.options.profile not in PROFILES:
             raise ValueError(f"profile must be one of {tuple(PROFILES)}")
         if motion == "flow":
@@ -263,9 +330,7 @@ class TemporalSession:
         self.scene_cuts = 0
 
     def reset(self) -> None:
-        self.history = None
-        self.previous = None
-        self.frame_index = 0
+        self.history = None; self.previous = None; self.frame_index = 0
 
     def _controls(self) -> dict[str, float]:
         controls = dict(PROFILES[self.options.profile])
@@ -273,45 +338,54 @@ class TemporalSession:
             value = getattr(self.options, key)
             if value is not None:
                 controls[key] = value
+        if self.options.automatic_mask is not None:
+            controls["automatic_mask"] = self.options.automatic_mask
         return controls
 
-    def process(self, frame: np.ndarray, *, motion: np.ndarray | None = None, control_mask: np.ndarray | None = None) -> np.ndarray:
+    def process(self, frame: np.ndarray, *, motion: np.ndarray | None = None, control_mask: np.ndarray | None = None,
+                history_confidence: np.ndarray | None = None) -> np.ndarray:
         frame = np.asarray(frame, dtype=np.float32)
-        if frame.ndim != 3 or frame.shape[2] != 3:
-            raise ValueError("frame must be (height, width, 3)")
-        if self.previous is not None and (self.previous.shape != frame.shape or self._is_scene_cut(frame)):
+        if frame.ndim != 3 or frame.shape[2] != 3 or not np.isfinite(frame).all():
+            raise ValueError("frame must be finite (height, width, 3)")
+        if control_mask is not None and self.options.processing_scale != 1:
+            raise ValueError("a control mask requires processing_scale=1")
+        if self.previous is not None and self.previous.shape != frame.shape:
             self.reset()
-            self.scene_cuts += 1
-        height, width = frame.shape[:2]
+        estimate = resolve_motion(self.motion, frame, self.previous, motion, history_confidence,
+                                  scene_cut_threshold=self.options.scene_cut_threshold, robust_motion=self.options.robust_motion)
+        return self._process_prepared(prepare_temporal_frame(frame, estimate, self.options.processing_scale), control_mask)
+
+    def _process_prepared(self, prepared: PreparedTemporalFrame, control_mask=None) -> np.ndarray:
+        frame, processing, confidence = prepared.source, prepared.color, prepared.confidence
+        if prepared.reset:
+            self.reset(); self.scene_cuts += 1
+        height, width = processing.shape[:2]
         geometry = NetworkGeometry.vendor_aligned(width, height)
         controls = self._controls()
-        intensity = self.options.intensity
         if self.history is None:
-            network = make_features(frame, frame_index=self.frame_index, geometry=geometry, control_mask=control_mask, **controls)
+            network = make_features(processing, frame_index=self.frame_index, geometry=geometry, control_mask=control_mask, **controls)
             head = geometry.crop(self.pipeline.run_features(network))
-            output = compose_head(head, frame, intensity=intensity)
+            output = compose_head(head, processing, intensity=self.options.intensity)
         else:
-            if motion is None:
-                motion = self.motion(frame, self.previous)
-            features = make_temporal_features(frame, self.history, motion, frame_index=self.frame_index, control_mask=control_mask, **controls)
+            features = make_temporal_features(processing, self.history, prepared.motion, frame_index=self.frame_index,
+                                              history_confidence=confidence, control_mask=control_mask, **controls)
             network = extend_features(features, geometry, self.frame_index)
             head = geometry.crop(self.pipeline.run_features(network))
-            output = compose_temporal(head, frame, features, blend_scale=self.options.blend_scale, intensity=intensity)
+            blend_scale = self.options.blend_scale
+            if blend_scale is None:
+                blend_scale = getattr(self.pipeline, "blend_scale", None) or BLEND_SCALE
+            output = compose_temporal(head, processing, features, blend_scale=blend_scale,
+                                      history_confidence=confidence, intensity=self.options.intensity)
         # History keeps the original masked head recipe, before detail/colour;
         # the displayed result applies that mask after filtering instead. This
         # preserves unedited pixels without multiplying soft-mask strength twice.
-        self.history = (output if control_mask is None else
-                        blend_mask(frame, output, control_mask))
-        self.previous = frame
-        self.frame_index += 1
+        # A mask needs the processing scale at 1, so all three share one size.
+        self.history = (output.copy() if control_mask is None else
+                        blend_mask(processing, output, control_mask))
+        self.previous = frame.copy(); self.frame_index += 1
         detailed = compose_detail(
-            frame, output, detail_strength=self.options.detail_strength, colour_strength=self.options.colour_strength, radius=self.options.detail_radius
+            frame, resample(output, frame.shape[1], frame.shape[0]), detail_strength=self.options.detail_strength,
+            colour_strength=self.options.colour_strength, radius=self.options.detail_radius
         )
         return (detailed if control_mask is None else
                 blend_mask(frame, detailed, control_mask))
-
-    def _is_scene_cut(self, frame: np.ndarray) -> bool:
-        if self.options.scene_cut_threshold <= 0:
-            return False
-        luma = lambda f: f[..., 0] * 0.2126 + f[..., 1] * 0.7152 + f[..., 2] * 0.0722
-        return float(np.abs(luma(frame) - luma(self.previous)).mean()) > self.options.scene_cut_threshold

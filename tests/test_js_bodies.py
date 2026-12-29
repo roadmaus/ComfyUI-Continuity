@@ -4466,9 +4466,9 @@ loupe = report.get("loupe", {})
 check("a picture opens fitted to the room", loupe.get("opened"), "42%")
 check("...and 1:1 is one pixel to one pixel", loupe.get("actual"), "100%")
 check("Compare puts the rail up", loupe.get("railUp"), True)
-# Three strengths and, for a still, the processing scale. A clip's rail has
-# three: its history has to run at the frame's own size.
-check("...with the refiner's dials on it", loupe.get("dials"), 4)
+# Structure and tone, three strengths and, for a still, the processing scale. A
+# clip's rail has no scale: its history has to run at the frame's own size.
+check("...with the refiner's dials on it", loupe.get("dials"), 6)
 check("...and the compared square is what is on the glass",
       "600" in loupe.get("estimate", ""), True)
 

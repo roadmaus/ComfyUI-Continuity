@@ -1458,6 +1458,9 @@ export const FACE_OVERRIDES = ["on", "off"];
  * Off is nothing: the block is written only while it is on, so every blob that
  * never asked round-trips to the bytes it always did.
  */
+export const NEURAL_MODELS = ["auto", "small", "original"];
+/** What a block that names no model was made with — there was only the one. */
+export const NEURAL_LEGACY_MODEL = "original";
 export const NEURAL_PROFILES = ["standard", "natural", "cinematic", "neutral"];
 export const NEURAL_PRECISIONS = ["reference", "fast"];
 export const NEURAL_RANGES = {
@@ -1465,20 +1468,34 @@ export const NEURAL_RANGES = {
   detail: { min: 0, max: 4, step: 0.25, default: 1.25 },
   colour: { min: 0, max: 2, step: 0.25, default: 0 },
   intensity: { min: 0, max: 1, step: 0.05, default: 1 },
+  structure: { min: 0, max: 2, step: 0.05, default: 1 },
+  tone: { min: 0, max: 2, step: 0.05, default: 1 },
+  skin: { min: 0, max: 2, step: 0.05, default: 1 },
 };
 
 /** What each style preset opens at, mirrored from `neural.PROFILE_DEFAULTS`.
  *  The strengths are the preset's; everything else on a block is shared. See
  *  that table for why colour starts at 0 and why neutral's row changes nothing. */
+const NEURAL_DRIVER = { structure: 1, tone: 1, auto_mask: false, skin: 1 };
 export const NEURAL_PROFILE_DEFAULTS = {
-  standard: { detail: 1.25, colour: 0, intensity: 1 },
-  natural: { detail: 1, colour: 0, intensity: 1 },
-  cinematic: { detail: 1.25, colour: 0, intensity: 1 },
-  neutral: { detail: 1, colour: 0, intensity: 1 },
+  standard: { detail: 1.25, colour: 0, intensity: 1, ...NEURAL_DRIVER },
+  natural: { detail: 1, colour: 0, intensity: 1, ...NEURAL_DRIVER },
+  cinematic: { detail: 1.25, colour: 0, intensity: 1, ...NEURAL_DRIVER },
+  neutral: { detail: 1, colour: 0, intensity: 1, ...NEURAL_DRIVER, structure: 0, tone: 0 },
+};
+
+/** The setups the pack brings, mirrored from `neural.SETUPS` — whose numbers
+ *  they are is written there. Looks only: neither names a model, a scale or a
+ *  precision, so putting one on leaves those where they were. */
+export const NEURAL_SETUPS = {
+  "AI faces": { profile: "standard", detail: 1, colour: 0, intensity: 1,
+                structure: 1.5, tone: 1, auto_mask: true, skin: 2 },
+  "Subtle": { profile: "standard", detail: 1, colour: 0, intensity: 1,
+              structure: 0.65, tone: 0.3, auto_mask: true, skin: 0.25 },
 };
 
 export const NEURAL_DEFAULTS = {
-  on: false, profile: "standard", scale: 1, precision: "reference",
+  on: false, model: "auto", profile: "standard", scale: 1, precision: "reference",
   ...NEURAL_PROFILE_DEFAULTS.standard,
 };
 
@@ -1524,8 +1541,14 @@ const neuralNumber = (value, range) => {
 export function parseNeural(raw) {
   const given = raw && typeof raw === "object" ? raw : {};
   // A missing strength opens where its *preset* opens, as `Request.of` does.
-  const block = { ...neuralDefaultsFor(given.profile), ...given };
+  // The model is the exception: a block in use that names none was tuned on the
+  // original network and goes on meaning it.
+  const legacy = given.on === true || "profile" in given;
+  const block = { ...neuralDefaultsFor(given.profile),
+                  ...(legacy ? { model: NEURAL_LEGACY_MODEL } : {}), ...given };
   block.on = block.on === true;
+  block.auto_mask = block.auto_mask === true;
+  if (!NEURAL_MODELS.includes(block.model)) block.model = NEURAL_DEFAULTS.model;
   if (!NEURAL_PROFILES.includes(block.profile)) block.profile = NEURAL_DEFAULTS.profile;
   if (!NEURAL_PRECISIONS.includes(block.precision)) block.precision = NEURAL_DEFAULTS.precision;
   for (const key of Object.keys(NEURAL_RANGES)) block[key] = neuralNumber(block[key], NEURAL_RANGES[key]);
@@ -1534,8 +1557,10 @@ export function parseNeural(raw) {
 
 /** Absent while it is off, so every blob that never asked for one is unchanged. */
 export const serializeNeural = (block) => (block?.on
-  ? { neural: { on: true, profile: block.profile, scale: block.scale, detail: block.detail,
-                colour: block.colour, intensity: block.intensity, precision: block.precision } }
+  ? { neural: { on: true, model: block.model, profile: block.profile, scale: block.scale,
+                detail: block.detail, colour: block.colour, intensity: block.intensity,
+                structure: block.structure, tone: block.tone, auto_mask: block.auto_mask,
+                skin: block.skin, precision: block.precision } }
   : {});
 
 /**

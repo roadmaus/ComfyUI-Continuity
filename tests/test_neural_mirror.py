@@ -27,6 +27,7 @@ const s = await import(process.argv[1]);
 const cases = JSON.parse(process.argv[2]);
 const sizes = JSON.parse(process.argv[3]);
 const out = {
+  models: s.NEURAL_MODELS, legacy: s.NEURAL_LEGACY_MODEL, setups: s.NEURAL_SETUPS,
   profiles: s.NEURAL_PROFILES, precisions: s.NEURAL_PRECISIONS, defaults: s.NEURAL_DEFAULTS,
   ranges: s.NEURAL_RANGES, profileDefaults: s.NEURAL_PROFILE_DEFAULTS,
   openAt: {}, parsed: {}, serialized: {}, extents: {}, gb: {},
@@ -51,12 +52,17 @@ console.log(JSON.stringify(out));
 
 CASES = {
     "full": {"on": True, "profile": "cinematic", "scale": 2, "detail": 1.5, "colour": 0.5,
-             "intensity": 0.8, "precision": "fast"},
+             "intensity": 0.8, "precision": "fast", "model": "small", "structure": 1.5,
+             "tone": 0.3, "auto_mask": True, "skin": 0.25},
+    "before two models": {"on": True, "profile": "cinematic", "scale": 1, "detail": 1.5,
+                          "colour": 0.5, "intensity": 0.8, "precision": "fast"},
+    "neutral before": {"on": True, "profile": "neutral"},
     "off": {"on": False},
     "empty": {},
     "garbage": "yes",
     "clamped": {"on": True, "profile": "vivid", "scale": 9, "detail": -1, "colour": "lots",
-                "intensity": 3, "precision": "int4"},
+                "intensity": 3, "precision": "int4", "model": "tiny", "structure": 9,
+                "tone": -1, "auto_mask": "yes", "skin": 5},
     "strings": {"on": "true", "scale": "1.5", "detail": "2"},
     "preset only": {"on": True, "profile": "natural"},
 }
@@ -66,6 +72,9 @@ SIZES = [[256, 256, 1, "reference"], [1920, 1080, 1, "reference"], [1920, 1080, 
 
 js = layout.run(SCRIPT, MIRROR, CASES, SIZES)
 
+check("models", js["models"], list(neural.MODELS))
+check("the model an old block means", js["legacy"], neural.LEGACY_MODEL)
+check("the pack's setups", js["setups"], neural.SETUPS)
 check("profiles", js["profiles"], list(neural.PROFILES))
 check("precisions", js["precisions"], list(neural.PRECISIONS))
 check("defaults", js["defaults"], neural.DEFAULTS)
@@ -75,6 +84,8 @@ check("ranges", js["ranges"], {
     "colour": {"min": neural.MIN_COLOUR, "max": neural.MAX_COLOUR, "step": 0.25, "default": neural.DEFAULT_COLOUR},
     "intensity": {"min": neural.MIN_INTENSITY, "max": neural.MAX_INTENSITY, "step": 0.05,
                   "default": neural.DEFAULT_INTENSITY},
+    **{key: {"min": neural.MIN_CONTROL, "max": neural.MAX_CONTROL, "step": 0.05,
+             "default": neural.DEFAULT_CONTROL} for key in ("structure", "tone", "skin")},
 })
 
 check("profile defaults", js["profileDefaults"],
@@ -116,6 +127,16 @@ for (const name of s.NEURAL_PROFILES) {
   out[name] = [nm.adoptProfileDefaults(untouched, name),
                nm.adoptProfileDefaults(moved, name)];
 }
+// The pack's setups: a look goes on over whatever machine answers are there,
+// and the shelf lights it whichever model that is.
+out.setups = nm.PACK_SETUPS.map((entry) => {
+  const block = { ...s.emptyNeural(), on: true, model: "original", precision: "fast", scale: 2 };
+  nm.applyProfile(block, entry.block, entry.keys);
+  const lit = nm.shelf(block).current?.name;
+  block.structure += 0.05;
+  return [entry.name, lit, block.model, block.precision, block.scale,
+          nm.shelf(block).current ?? null];
+});
 console.log(JSON.stringify(out));
 """
 
@@ -129,3 +150,7 @@ for name in neural.PROFILES:
     check(f"{name}: a moved dial survives the switch", moved["detail"], 3.5)
     check(f"{name}: its untouched neighbours still follow", moved["colour"],
           neural.PROFILE_DEFAULTS[name]["colour"])
+for name, lit, model, precision, scale, moved in switched["setups"]:
+    check(f"{name}: lit once it is on", lit, name)
+    check(f"{name}: the machine's answers stay", (model, precision, scale), ("original", "fast", 2))
+    check(f"{name}: a dial moved off it unlights it", moved, None)

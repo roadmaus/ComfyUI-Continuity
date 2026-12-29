@@ -864,22 +864,24 @@ def clean_neural_block(raw, label):
     if not isinstance(raw, dict):
         raise ValueError(f"{label} must be an object")
     block = {}
-    for key in ("profile", "precision"):
+    for key in ("model", "profile", "precision"):
         value = raw.get(key)
         if value is not None:
             if not isinstance(value, str):
                 raise ValueError(f"{label}: {key} must be a word")
             block[key] = value
-    for key in ("scale", "detail", "colour", "intensity"):
+    for key in ("scale", "detail", "colour", "intensity", "structure", "tone", "skin"):
         value = raw.get(key)
         if value is not None:
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ValueError(f"{label}: {key} must be a number")
             block[key] = float(value)
-    if raw.get("on") is not None:
-        if not isinstance(raw["on"], bool):
-            raise ValueError(f"{label}: on must be true or false")
-        block["on"] = raw["on"]
+    for key in ("on", "auto_mask"):
+        value = raw.get(key)
+        if value is not None:
+            if not isinstance(value, bool):
+                raise ValueError(f"{label}: {key} must be true or false")
+            block[key] = value
     return block
 
 

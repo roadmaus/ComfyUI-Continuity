@@ -16,12 +16,22 @@ object held here. `neuralpass.py` is the half that holds pixels and nodes; this
 is the half that decides.
 
 **Nothing of NVIDIA's ships with this pack, and that is the whole legal
-posture.** The weights live inside `nvngx_dlssnr.dll` (file version 310.8.0.0),
-which NVIDIA distributes in its Streamline SDK and with games that carry DLSS 5.
+posture.** The weights live inside `nvngx_dlssnr.dll` (file version 310.9.16.0,
+or the older 310.8.0.0), which NVIDIA distributes in RTX Remix and with games
+that carry DLSS 5 — not in the public Streamline or DLSS SDKs, as of 2.14.16.
 The user supplies their own copy; this module checks its SHA-256 against
 upstream's table, runs upstream's extraction code on it *locally*, and writes
 the logical safetensors into `models/dlss/`. Nothing is hosted, mirrored,
 bundled or downloaded from here — not the DLL, not the weights.
+
+**There are two networks.** `original` is the 71-block one DLSS 5 launched with,
+and the only one in 310.8.0.0. `small` is the 31-block one NVIDIA made its
+default in October 2026 — about twice as fast, and shipped in 310.9.16.0 beside
+the original, whose bytes did not change. Extraction writes every network the
+DLL carries, each to its own file, and a request names the one it wants or says
+`auto`. A block written before there was a choice names none, and means the
+original: that is the network it was made with (`Request.of`). Upstream could
+check the original against the driver and has no such figure for the small one.
 
 **The port's code is vendored, in `creator/mlxdlss/`** — the inference path
 and the two extraction modules, copied at a pinned commit by
@@ -58,19 +68,34 @@ log = logging.getLogger(__name__)
 # the vendoring script; asked of it rather than written twice.
 UPSTREAM = "https://github.com/iamwavecut/MLX-DLSS"
 
-# ComfyUI's model folder the weights live in, and the one file name upstream's
-# tool writes. One file, one place: the extraction is deterministic for the one
-# supported DLL, so a "which file" dial would be a dial with one answer.
+# ComfyUI's model folder the weights live in, and the file name upstream's tool
+# gives each network. Newest first, which is the order `auto` looks in. `since`
+# is the oldest DLL that carries it.
 FOLDER = "dlss"
-WEIGHTS_FILE = "dlssnr-weights-logical.safetensors"
-PACKED_FILE = "dlssnr-weights-packed.safetensors"
+NETWORKS = {
+    "small": {"resource": "WEIGHTS_CC_SMALL_FP8", "since": "310.9.16.0",
+              "file": "dlssnr-small-weights-logical.safetensors"},
+    "original": {"resource": "WEIGHTS_HT", "since": "310.8.0.0",
+                 "file": "dlssnr-weights-logical.safetensors"},
+}
+AUTO = "auto"
+MODELS = (AUTO, *NETWORKS)
+DEFAULT_MODEL = AUTO
+# What a block that names no network was made with: see the docstring.
+LEGACY_MODEL = "original"
 
-# The supported DLL, by content. Upstream's table (`mlxdlss.tools.cli`, which
+# The supported DLLs, by content. Upstream's table (`mlxdlss.tools.cli`, which
 # is not vendored), copied here so the check needs no torch — the first
-# question a user asks is "is this the right file".
+# question a user asks is "is this the right file". Newest first; the first is
+# the one the page asks for.
 DLL_NAME = "nvngx_dlssnr.dll"
-DLL_VERSION = "310.8.0.0"
-DLL_SHA256 = "ceb6432f6fbdf44d886014bcd47241932bf8b67439feef9bbdd0961436662650"
+DLL_BUILDS = {
+    "310.9.16.0": ("2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f",),
+    "310.8.0.0": ("ceb6432f6fbdf44d886014bcd47241932bf8b67439feef9bbdd0961436662650",
+                  "e16bcf15e16e13f527491cdf7845b2fe6521a738d8f7c9c721866a8496e1fc8e"),
+}
+DLL_VERSION = next(iter(DLL_BUILDS))
+DLL_SHA256 = DLL_BUILDS[DLL_VERSION][0]
 
 PROFILES = ("standard", "natural", "cinematic", "neutral")
 PRECISIONS = ("reference", "fast")
@@ -87,6 +112,14 @@ MIN_SCALE, MAX_SCALE, DEFAULT_SCALE = 1.0, 4.0, 1.0
 MIN_DETAIL, MAX_DETAIL = 0.0, 4.0
 MIN_COLOUR, MAX_COLOUR = 0.0, 2.0
 MIN_INTENSITY, MAX_INTENSITY, DEFAULT_INTENSITY = 0.0, 1.0, 1.0
+# The model's own controls, as opposed to the three above, which weigh its
+# answer after it has given it. These go in with the picture: how much surface
+# to draw, how much to relight, and — with the automatic mask on, which has the
+# network find skin for itself — how much surface to draw on skin. 1 is what the
+# driver runs. The range is the one the games' own panels and the other nodes
+# offer; past 2 nobody has published anything worth copying.
+MIN_CONTROL, MAX_CONTROL, DEFAULT_CONTROL = 0.0, 2.0, 1.0
+DEFAULT_AUTO_MASK = False
 DEFAULT_PROFILE = "standard"
 DEFAULT_PRECISION = "reference"
 
@@ -108,11 +141,37 @@ DEFAULT_PRECISION = "reference"
 # anything there: upstream defines it with local tone *and* local structure at
 # zero, so both strengths scale nothing and the pass is within half a level of
 # the source at every setting. It is an off switch, not a style.
+#
+# Its zeros are written out below because structure and tone are dials now: they
+# are always passed, so the preset has to say what upstream's table said for it.
+#
+# All of it was measured on the original network. The small one opens at the
+# same numbers until somebody has looked at it the same way.
+_DRIVER = {"structure": 1.0, "tone": 1.0, "auto_mask": DEFAULT_AUTO_MASK, "skin": 1.0}
 PROFILE_DEFAULTS = {
-    "standard": {"detail": 1.25, "colour": 0.0, "intensity": 1.0},
-    "natural": {"detail": 1.0, "colour": 0.0, "intensity": 1.0},
-    "cinematic": {"detail": 1.25, "colour": 0.0, "intensity": 1.0},
-    "neutral": {"detail": 1.0, "colour": 0.0, "intensity": 1.0},
+    "standard": {"detail": 1.25, "colour": 0.0, "intensity": 1.0, **_DRIVER},
+    "natural": {"detail": 1.0, "colour": 0.0, "intensity": 1.0, **_DRIVER},
+    "cinematic": {"detail": 1.25, "colour": 0.0, "intensity": 1.0, **_DRIVER},
+    "neutral": {"detail": 1.0, "colour": 0.0, "intensity": 1.0, **_DRIVER,
+                "structure": 0.0, "tone": 0.0},
+}
+
+# Setups the pack brings, drawn on the shelf before the user's own. Other
+# people's numbers, not measurements of ours, and each says whose:
+#
+# `AI faces` is what ComfyUI-DLSS5-Enhancer settled on for generated pictures —
+# more structure, twice as much on the skin it finds. `Subtle` is the restrained
+# end of what game presets run (the second pass of DLSS5-preconfigured).
+#
+# Both leave colour at 0, which theirs do not: the reason is above. That leaves
+# little of `tone` to see at these settings; it is set so that turning colour up
+# lands where the source had it. Neither touches the model, the scale or the
+# precision, which are about the machine and not about the look.
+SETUPS = {
+    "AI faces": {"profile": "standard", "detail": 1.0, "colour": 0.0, "intensity": 1.0,
+                 "structure": 1.5, "tone": 1.0, "auto_mask": True, "skin": 2.0},
+    "Subtle": {"profile": "standard", "detail": 1.0, "colour": 0.0, "intensity": 1.0,
+               "structure": 0.65, "tone": 0.3, "auto_mask": True, "skin": 0.25},
 }
 
 DEFAULT_DETAIL = PROFILE_DEFAULTS[DEFAULT_PROFILE]["detail"]
@@ -130,11 +189,10 @@ MIN_EXTENT, EXTENT_MULTIPLE = 320, 64
 # The blob's block, and what every field means when it is missing.
 DEFAULTS = {
     "on": False,
+    "model": DEFAULT_MODEL,
     "profile": DEFAULT_PROFILE,
     "scale": DEFAULT_SCALE,
-    "detail": DEFAULT_DETAIL,
-    "colour": DEFAULT_COLOUR,
-    "intensity": DEFAULT_INTENSITY,
+    **PROFILE_DEFAULTS[DEFAULT_PROFILE],
     "precision": DEFAULT_PRECISION,
 }
 
@@ -176,10 +234,22 @@ def weights_dir():
     return path
 
 
-def weights_path():
-    """Where the logical weights are, or None if they have not been extracted."""
-    candidate = os.path.join(weights_dir(), WEIGHTS_FILE)
-    return candidate if os.path.isfile(candidate) else None
+def extracted():
+    """{network: its logical weights' path} for each one that is here, newest first."""
+    directory = weights_dir()
+    found = {name: os.path.join(directory, spec["file"]) for name, spec in NETWORKS.items()}
+    return {name: path for name, path in found.items() if os.path.isfile(path)}
+
+
+def weights_path(model=DEFAULT_MODEL):
+    """The weights a request for `model` runs on, or None if they are not here.
+
+    `auto` is the newest network extracted. A network asked for by name is that
+    one or nothing: running the other in its place would answer a comparison
+    with the wrong picture and never say so.
+    """
+    here = extracted()
+    return next(iter(here.values()), None) if model == AUTO else here.get(model)
 
 
 def sha256_of(path):
@@ -191,10 +261,11 @@ def sha256_of(path):
 
 
 def check_dll(path):
-    """Is this the supported DLL? -> {path, exists, sha256, version, supported,
-    verified, reason}.
+    """Is this a supported DLL? -> {path, exists, sha256, version, supported,
+    verified, networks, reason}.
 
-    Two grades of yes. `verified` is the file upstream hashed — the build the
+    `networks` is what comes out of it. Two grades of yes. `verified` is a file
+    upstream hashed — a build the
     decoder was checked against bit for bit. `supported` without `verified` is
     the same file version carrying the same weights resource in different
     bytes: the copy this pack was first tested on hashed differently from
@@ -206,7 +277,7 @@ def check_dll(path):
     """
     path = os.path.expanduser(str(path or "").strip())
     out = {"path": path, "exists": False, "sha256": None, "version": None,
-           "supported": False, "verified": False, "reason": None}
+           "supported": False, "verified": False, "networks": [], "reason": None}
     if not path:
         out["reason"] = "no file given"
         return out
@@ -219,64 +290,60 @@ def check_dll(path):
     except OSError as exc:
         out["reason"] = f"could not read it: {exc}"
         return out
-    if out["sha256"] == DLL_SHA256:
-        out["supported"] = out["verified"] = True
-        out["version"] = DLL_VERSION
-        return out
-    out["version"] = _pe_version(path)
-    if out["version"] == DLL_VERSION and _has_weights(path):
+    out["version"], out["networks"] = _read_dll(path)
+    for version, digests in DLL_BUILDS.items():
+        if out["sha256"] in digests:
+            out["supported"] = out["verified"] = True
+            out["version"] = version
+            return out
+    if out["version"] in DLL_BUILDS and out["networks"]:
         out["supported"] = True
-        out["reason"] = (f"file version {DLL_VERSION} with the weights resource, "
+        out["reason"] = (f"file version {out['version']} with the weights resource, "
                          f"but not the bytes upstream verified (SHA-256 "
-                         f"{out['sha256'][:12]}… against {DLL_SHA256[:12]}…). "
+                         f"{out['sha256'][:12]}… against "
+                         f"{DLL_BUILDS[out['version']][0][:12]}…). "
                          f"The extraction checks every tensor against the "
                          f"spec, so it is safe to run; the result is only "
                          f"as verified as that check.")
         return out
-    out["reason"] = (f"not the supported build. This needs {DLL_NAME} file "
-                     f"version {DLL_VERSION}; this file "
+    out["reason"] = (f"not a supported build. This needs {DLL_NAME} file "
+                     f"version {' or '.join(DLL_BUILDS)}; this file "
                      + (f"is version {out['version']}" if out["version"] else
                         "carries no version resource")
                      + f" and hashes to {out['sha256'][:12]}…")
     return out
 
 
-def _pe_version(path):
-    """The DLL's FileVersion as `a.b.c.d`, or None. Upstream's reader, which
-    needs numpy and safetensors but no torch."""
+def _read_dll(path):
+    """(FileVersion as `a.b.c.d` or None, the networks inside), by upstream's reader."""
+    version, networks = None, []
     try:
-        from .mlxdlss.extract_dlssnr_weights import pe_file_version
+        from . import mlxdlss as port
 
         with open(path, "rb") as handle:
-            found = pe_file_version(handle.read())
+            data = handle.read()
+        found = port.pe_file_version(data)
+        version = found.replace(",", ".").replace(" ", "") if found else None
+        inside = port.list_rcdata_resources(data)
+        networks = [name for name, spec in NETWORKS.items() if spec["resource"] in inside]
     except Exception:  # noqa: BLE001 — an unreadable header is no version
-        return None
-    return found.replace(",", ".").replace(" ", "") if found else None
-
-
-def _has_weights(path):
-    """Whether the DLL carries the WEIGHTS_HT resource the extraction reads."""
-    try:
-        from .mlxdlss.extract_dlssnr_weights import extract_pe_resource
-
-        with open(path, "rb") as handle:
-            return len(extract_pe_resource(handle.read())) > 0
-    except Exception:  # noqa: BLE001
-        return False
+        pass
+    return version, networks
 
 
 def status(dll=None):
     """Everything the settings page and the pills need to say where things stand."""
-    present = None
+    here = {}
     try:
-        present = weights_path()
+        here = extracted()
     except Exception:  # noqa: BLE001 — no folder_paths outside ComfyUI
         pass
     out = {
         "upstream": UPSTREAM,
         "commit": upstream_commit(),
-        "weights": present,
-        "weights_file": WEIGHTS_FILE,
+        "weights": next(iter(here.values()), None),
+        "networks": list(here),
+        "newest": next(iter(NETWORKS)),
         "folder": f"models/{FOLDER}",
         "dll_name": DLL_NAME,
         "dll_version": DLL_VERSION,
@@ -290,8 +357,10 @@ def status(dll=None):
     return out
 
 
-def needs(state=None):
+def needs(state=None, model=DEFAULT_MODEL):
     """The one sentence about what is missing, or None when nothing is.
+
+    `model` is the network a request names; `auto` is satisfied by either.
 
     Written for the bench's "Not ready. This needs …" line and the pill's
     title, so it names the extraction rather than a file to download — there
@@ -303,12 +372,17 @@ def needs(state=None):
                 f"{DLL_VERSION}) into models/{FOLDER}/. The settings page's "
                 f"'Neural refiner' section checks the DLL and runs the "
                 f"extraction. Nothing is downloaded.")
+    if model != AUTO and model not in state["networks"]:
+        return (f"the '{model}' model, and only '{state['networks'][0]}' has been "
+                f"extracted on this machine. It comes out of {DLL_NAME} file "
+                f"version {NETWORKS[model]['since']}, on the settings page. Or set the model to "
+                f"'{AUTO}' to run the one that is here.")
     return None
 
 
-def require():
+def require(model=DEFAULT_MODEL):
     """Raise a plain sentence if the refiner cannot run on this machine."""
-    missing = needs()
+    missing = needs(model=model)
     if missing:
         raise NeuralError(f"The neural refiner is not ready: it needs {missing}")
 
@@ -321,17 +395,22 @@ _EXTRACTING = threading.Lock()
 
 
 def extract(dll):
-    """Run upstream's extraction over the user's DLL. -> the weights path.
+    """Run upstream's extraction over the user's DLL. -> [the weights' paths].
 
-    Two steps, as upstream's `all` command runs them — the DLL's WEIGHTS_HT
-    resource to a packed intermediate, the intermediate decoded to the logical
-    tensors — and without the Metal package that `all` builds third: this is
-    the CUDA path and the `.dlssmodel` would be 300 MB nobody here loads. The
-    packed intermediate is removed afterwards; the logical file is the only
-    artefact that stays. In-process, on the caller's thread: it is a few
-    seconds of CPU over a 100 MB file and wants no GPU.
+    Two steps per network, as upstream's `all` command runs them — the DLL's
+    weights resource to a packed intermediate, the intermediate decoded to the
+    logical tensors — and without the Metal package that `all` builds third:
+    this is the CUDA path and the `.dlssmodel` would be 300 MB nobody here
+    loads. In-process, on the caller's thread: it is a few seconds of CPU over
+    a DLL and wants no GPU.
+
+    Worked in a folder of its own and moved into place, because upstream's
+    writers refuse a destination that exists — and the ordinary second
+    extraction is somebody with the original network fetching the small one
+    out of a newer DLL that carries both.
     """
     import pathlib
+    import tempfile
 
     from . import mlxdlss as port
 
@@ -343,22 +422,37 @@ def extract(dll):
     try:
         directory = weights_dir()
         os.makedirs(directory, exist_ok=True)
-        packed = pathlib.Path(directory, PACKED_FILE)
-        logical = pathlib.Path(directory, WEIGHTS_FILE)
-        for step, run in (("extract", lambda: port.extract_dll(pathlib.Path(checked["path"]), packed)),
-                          ("decode", lambda: port.convert(packed, logical))):
-            try:
-                run()
-            except NeuralError:
-                raise
-            except Exception as exc:  # noqa: BLE001 — upstream's own failure, as a sentence
-                raise NeuralError(f"the {step} step failed: {exc}") from exc
-        if packed.exists():
-            packed.unlink()
-        if not os.path.isfile(logical):
-            raise NeuralError("the extraction finished without writing the weights")
-        log.info("continuity: DLSS 5 weights extracted to %s", logical)
-        return logical
+        written = []
+        with tempfile.TemporaryDirectory(prefix=".extract-", dir=directory) as work:
+            for name in checked["networks"]:
+                spec = NETWORKS[name]
+                packed = pathlib.Path(work, f"{name}-packed.safetensors")
+                logical = pathlib.Path(work, spec["file"])
+                for step, run in (
+                        ("extract", lambda: port.extract_dll(
+                            pathlib.Path(checked["path"]), packed, spec["resource"])),
+                        ("decode", lambda: port.convert(packed, logical))):
+                    try:
+                        run()
+                    except Exception as exc:  # noqa: BLE001 — upstream's own failure, as a sentence
+                        raise NeuralError(f"the {step} step failed on the {name} "
+                                          f"model: {exc}") from exc
+                if not logical.is_file():
+                    raise NeuralError("the extraction finished without writing the weights")
+                written.append(logical)
+            # Only once every network came out, so a failed run changes nothing.
+            # The held pipeline goes first: Windows will not replace a file it maps.
+            unload()
+            out = []
+            for logical in written:
+                final = os.path.join(directory, logical.name)
+                try:
+                    os.replace(logical, final)
+                except OSError as exc:
+                    raise NeuralError(f"could not write {final}: {exc}") from exc
+                out.append(final)
+        log.info("continuity: DLSS 5 weights extracted to %s", ", ".join(out))
+        return out
     finally:
         _EXTRACTING.release()
 
@@ -414,20 +508,29 @@ class Request:
     is a stale frontend or a hand edit and takes the nearest honest value.
     """
 
-    __slots__ = ("on", "profile", "scale", "detail", "colour", "intensity", "precision")
+    __slots__ = tuple(DEFAULTS)
 
-    def __init__(self, on=False, profile=DEFAULT_PROFILE, scale=DEFAULT_SCALE,
-                 detail=DEFAULT_DETAIL, colour=DEFAULT_COLOUR,
-                 intensity=DEFAULT_INTENSITY, precision=DEFAULT_PRECISION):
+    def __init__(self, on=False, model=DEFAULT_MODEL, profile=DEFAULT_PROFILE,
+                 scale=DEFAULT_SCALE, detail=DEFAULT_DETAIL, colour=DEFAULT_COLOUR,
+                 intensity=DEFAULT_INTENSITY, precision=DEFAULT_PRECISION,
+                 structure=None, tone=None, auto_mask=DEFAULT_AUTO_MASK, skin=DEFAULT_CONTROL):
         # A real boolean only, on both sides of the wire: a hand-edited blob
         # saying "true" does not switch a model pass on by itself.
         self.on = on is True
+        self.model = model if model in MODELS else DEFAULT_MODEL
         self.profile = profile if profile in PROFILES else DEFAULT_PROFILE
         self.scale = _number(scale, MIN_SCALE, MAX_SCALE, DEFAULT_SCALE)
         self.detail = _number(detail, MIN_DETAIL, MAX_DETAIL, DEFAULT_DETAIL)
         self.colour = _number(colour, MIN_COLOUR, MAX_COLOUR, DEFAULT_COLOUR)
         self.intensity = _number(intensity, MIN_INTENSITY, MAX_INTENSITY, DEFAULT_INTENSITY)
         self.precision = precision if precision in PRECISIONS else DEFAULT_PRECISION
+        # A caller that names no structure or tone gets the preset's, which is
+        # what they were before they were dials — and is 0 for `neutral`.
+        opens = PROFILE_DEFAULTS[self.profile]
+        self.structure = _number(structure, MIN_CONTROL, MAX_CONTROL, opens["structure"])
+        self.tone = _number(tone, MIN_CONTROL, MAX_CONTROL, opens["tone"])
+        self.auto_mask = auto_mask is True
+        self.skin = _number(skin, MIN_CONTROL, MAX_CONTROL, DEFAULT_CONTROL)
 
     @classmethod
     def of(cls, data):
@@ -435,14 +538,20 @@ class Request:
 
         A missing strength falls back to the *preset's* default rather than the
         table's, so a block that names only a profile opens where that profile
-        is meant to open. Every block this pack writes carries all seven fields;
-        the partial ones are hand edits and blobs from before the presets had
-        their own numbers.
+        is meant to open. Every block this pack writes carries every field; the
+        partial ones are hand edits and blobs from before a field existed.
+
+        The model is the field where that difference shows. A block that is on,
+        or that is a saved setup, and names no model was tuned on the original
+        network, so that is what it keeps meaning — `auto` would change a
+        finished render the day somebody extracts a newer DLL.
         """
         raw = (data or {}).get("neural") if isinstance(data, dict) else None
         if not isinstance(raw, dict):
             return cls()
         fallback = defaults_for(raw.get("profile"))
+        if raw.get("on") is True or "profile" in raw:
+            fallback["model"] = LEGACY_MODEL
         return cls(**{key: raw.get(key, fallback[key]) for key in DEFAULTS})
 
     def __bool__(self):
@@ -460,7 +569,8 @@ class Request:
 
 # ---- the session ------------------------------------------------------------
 #
-# One pipeline, loaded once per (weights, precision), held across calls, and
+# One pipeline, loaded once per (weights, precision) — the weights file being
+# what tells the two networks apart, held across calls, and
 # put back on the CPU between jobs under the same policy as the benches'
 # models (`bench.release`, `jobs.release_all`). Model load is a few hundred MB
 # of safetensors and a second or two; the graph on the GPU is what should not
@@ -484,12 +594,12 @@ def device_name():
         return "auto"
 
 
-def pipeline(precision=DEFAULT_PRECISION):
+def pipeline(precision=DEFAULT_PRECISION, model=DEFAULT_MODEL):
     """The loaded pipeline, on its device. Loads only when the key changes."""
-    require()
+    require(model)
     from .mlxdlss import NeuralRenderingPipeline
 
-    path = weights_path()
+    path = weights_path(model)
     key = (path, os.path.getmtime(path), precision)
     with _LOCK:
         held = _HELD["pipeline"]
@@ -570,6 +680,20 @@ def control_mask(mask, height, width):
     return np.ascontiguousarray(np.repeat(array[..., None], 3, axis=2))
 
 
+def automatic_mask(request):
+    """Upstream's automatic mask for a request, or None while it is off.
+
+    The network finds skin itself and draws it at `skin`; everything else keeps
+    `structure`, which is how upstream's own command fills the pair in.
+    """
+    if not request.auto_mask:
+        return None
+    from .mlxdlss import AutomaticMask
+
+    return AutomaticMask(skin_structure_strength=request.skin,
+                         automatic_mask_structure_strength=request.structure)
+
+
 def refine_frame(frame, request, mask=None, frame_index=0):
     """One frame through the refiner. -> float32 (H, W, 3) in 0..1.
 
@@ -584,14 +708,16 @@ def refine_frame(frame, request, mask=None, frame_index=0):
         raise NeuralError(
             "a mask needs the processing scale at 1: the network reads the mask "
             "at the frame's own size, and a scaled run has no frame at that size")
-    engine = pipeline(request.precision)
+    engine = pipeline(request.precision, request.model)
     log.info("continuity: DLSS 5 refine %dx%d at x%.2g, about %.1f GB",
              width, height, request.scale,
              estimate_gb(width, height, request.scale, request.precision))
     result = engine.enhance(
         source, profile=request.profile, processing_scale=request.scale,
         detail_strength=request.detail, colour_strength=request.colour,
-        intensity=request.intensity, frame_index=int(frame_index), control_mask=control)
+        intensity=request.intensity, frame_index=int(frame_index), control_mask=control,
+        local_structure_strength=request.structure, local_tone_strength=request.tone,
+        automatic_mask=automatic_mask(request))
     return np.clip(np.asarray(result.image, dtype=np.float32), 0.0, 1.0)
 
 
@@ -604,19 +730,25 @@ class Sequence:
     offers; zero motion still carries the history and is still steadier than
     no session at all, and the log says which one ran.
 
-    The temporal path runs at the frame's own scale — upstream's session has
-    no processing scale — so a request's `scale` is not read here. A scene cut
-    (a luma jump over upstream's threshold) resets the history by itself.
+    With flow, upstream checks it both ways and keeps the history only where the
+    two agree, so what a moving arm uncovers is drawn afresh rather than from a
+    guess. A scene cut — the picture not surviving that check — resets the
+    history by itself.
+
+    The temporal path runs at the frame's own scale here, so a request's `scale`
+    is not read: a clip at 2 is four times the memory for every frame of it.
     """
 
     def __init__(self, request, frame_index=0):
         from .mlxdlss import TemporalOptions, TemporalSession
 
         self.request = request
-        engine = pipeline(request.precision)
+        engine = pipeline(request.precision, request.model)
         options = TemporalOptions(
             profile=request.profile, intensity=request.intensity,
-            detail_strength=request.detail, colour_strength=request.colour)
+            detail_strength=request.detail, colour_strength=request.colour,
+            local_structure_strength=request.structure, local_tone_strength=request.tone,
+            automatic_mask=automatic_mask(request))
         motion = "flow"
         try:
             import cv2  # noqa: F401
@@ -660,6 +792,11 @@ BENCH = {
             "are extracted from your own DLSS DLL on the settings page.",
     "needs": "",  # filled in by `bench_entry`
     "params": (
+        {"key": "model", "kind": "option",
+         "options": MODELS, "default": DEFAULT_MODEL, "label": "Model",
+         "note": "Small is the network NVIDIA made its default in October 2026, "
+                 "about twice as fast; original is the one DLSS 5 launched with. "
+                 "Auto runs the newest that has been extracted here."},
         {"key": "profile", "kind": "option",
          "options": PROFILES, "default": DEFAULT_PROFILE,
          "label": "Profile",
@@ -675,6 +812,22 @@ BENCH = {
                  "bring the result back. Finer material at 2, and about four "
                  "times the memory — the estimate under the dials is the "
                  "number to watch."},
+        {"key": "structure", "kind": "range", "min": MIN_CONTROL, "max": MAX_CONTROL,
+         "step": 0.05, "default": DEFAULT_CONTROL, "label": "Structure",
+         "note": "How much surface the model is asked to draw: pores, weave, "
+                 "strands. 1 is what the driver asks for."},
+        {"key": "tone", "kind": "range", "min": MIN_CONTROL, "max": MAX_CONTROL,
+         "step": 0.05, "default": DEFAULT_CONTROL, "label": "Tone",
+         "note": "How much relighting the model is asked for. Most of it is only "
+                 "seen with Colour above 0."},
+        {"key": "auto_mask", "kind": "switch", "default": DEFAULT_AUTO_MASK,
+         "label": "Treat skin separately",
+         "note": "The model finds skin by itself and draws it at the Skin dial's "
+                 "strength instead of Structure's."},
+        {"key": "skin", "kind": "range", "min": MIN_CONTROL, "max": MAX_CONTROL,
+         "step": 0.05, "default": DEFAULT_CONTROL, "label": "Skin",
+         "note": "How much surface to draw on skin. Only while skin is treated "
+                 "separately."},
         {"key": "detail", "kind": "range", "min": MIN_DETAIL, "max": MAX_DETAIL,
          "step": 0.25, "default": DEFAULT_DETAIL, "label": "Detail",
          "note": "How much of the model's high-frequency change is kept. 1 is "
@@ -728,7 +881,11 @@ def bench_entry():
 
 def request_from_values(values):
     """A bench's clamped dial values -> a `Request`."""
-    return Request(on=True, profile=values.get("profile", DEFAULT_PROFILE),
+    return Request(on=True, model=values.get("model", DEFAULT_MODEL),
+                   structure=values.get("structure"), tone=values.get("tone"),
+                   auto_mask=values.get("auto_mask", DEFAULT_AUTO_MASK),
+                   skin=values.get("skin", DEFAULT_CONTROL),
+                   profile=values.get("profile", DEFAULT_PROFILE),
                    scale=values.get("processing", DEFAULT_SCALE),
                    detail=values.get("detail", DEFAULT_DETAIL),
                    colour=values.get("colour", DEFAULT_COLOUR),

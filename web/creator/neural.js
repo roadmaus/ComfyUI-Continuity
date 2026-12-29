@@ -1,4 +1,4 @@
-// The refiner's saved setups: six numbers somebody found by eye, kept.
+// The refiner's saved setups: a handful of numbers somebody found by eye, kept.
 //
 // The DLSS block rides on a piece, a timeline and a pre-stage (`state.js`), so
 // every one of them starts at the defaults and every one of them is tuned
@@ -22,7 +22,9 @@
 import { uiSetting, patchSettings } from "./api.js";
 import { el } from "./dom.js";
 import { t } from "./i18n.js";
-import { NEURAL_DEFAULTS, NEURAL_PRECISIONS, NEURAL_PROFILES, NEURAL_RANGES,
+import { NEURAL } from "./manifest.js";
+import { NEURAL_DEFAULTS, NEURAL_MODELS, NEURAL_PRECISIONS, NEURAL_PROFILES,
+         NEURAL_PROFILE_DEFAULTS, NEURAL_RANGES, NEURAL_SETUPS,
          neuralDefaultsFor, parseNeural } from "./state.js";
 
 /** Mirrors `settings.MAX_PROFILE_NAME` / `MAX_NEURAL_PROFILES`. */
@@ -32,7 +34,8 @@ export const MAX_PROFILES = 24;
 /** The fields a profile is: everything but `on`, which is the piece's own
  *  answer and never a saved one. A profile that could arrive switched off would
  *  be a setup that turns the refiner off when applied, which is not a setup. */
-export const PROFILE_KEYS = ["profile", ...Object.keys(NEURAL_RANGES), "precision"];
+export const PROFILE_KEYS = ["model", "profile", ...Object.keys(NEURAL_RANGES),
+                             "auto_mask", "precision"];
 
 /** Just the saved fields of a block, in one order, so two of them compare. */
 export function profileOf(block) {
@@ -41,11 +44,12 @@ export function profileOf(block) {
   return kept;
 }
 
-/** Whether two blocks say the same thing about the refiner. Numbers through
- *  `Number`, because a block that has been through the settings file holds
- *  floats and one straight off a stepper may hold an integer. */
-export function sameProfile(one, other) {
-  return PROFILE_KEYS.every((key) => (
+/** Whether two blocks say the same thing about the refiner — or about `keys` of
+ *  it. Numbers through `Number`, because a block that has been through the
+ *  settings file holds floats and one straight off a stepper may hold an
+ *  integer. */
+export function sameProfile(one, other, keys = PROFILE_KEYS) {
+  return keys.every((key) => (
     typeof NEURAL_DEFAULTS[key] === "number"
       ? Number(one?.[key]) === Number(other?.[key])
       : one?.[key] === other?.[key]));
@@ -59,6 +63,21 @@ export function savedProfiles() {
   return raw
     .filter((entry) => entry && typeof entry.name === "string")
     .map((entry) => ({ name: entry.name, block: profileOf(parseNeural(entry.block)) }));
+}
+
+/** The setups the pack brings, in the shelf's own shape. `keys` is what each one
+ *  sets: they are looks, and a look has no opinion about which model, scale or
+ *  precision this machine can afford. */
+export const PACK_SETUPS = Object.entries(NEURAL_SETUPS).map(([name, block]) => (
+  { name, block, keys: Object.keys(block) }));
+
+/** Everything on the shelf, the pack's first, and which one the dials are. A
+ *  saved setup wins over the pack's where both match: it says more. */
+export function shelf(block) {
+  const saved = savedProfiles();
+  const current = saved.find((entry) => sameProfile(entry.block, block))
+    ?? PACK_SETUPS.find((entry) => sameProfile(entry.block, block, entry.keys));
+  return { saved, current };
 }
 
 /** Save these dials under this name, replacing a profile of the same name.
@@ -97,11 +116,11 @@ export function setStartingBlock(block) {
   return patchSettings({ neural_start: block ? profileOf(block) : null });
 }
 
-/** Copy the saved fields of `block` onto `target` in place, leaving `on` alone.
+/** Copy the saved fields of `block`, or `keys` of them, onto `target` in place, leaving `on` alone.
  *  In place because the block is the piece's, held by whoever drew the popover,
  *  and replacing the object would leave that holder pointing at the old one. */
-export function applyProfile(target, block) {
-  for (const key of PROFILE_KEYS) target[key] = block[key];
+export function applyProfile(target, block, keys = PROFILE_KEYS) {
+  for (const key of keys) target[key] = block[key];
   return target;
 }
 
@@ -113,8 +132,8 @@ export function applyProfile(target, block) {
 export function adoptProfileDefaults(block, next) {
   const was = neuralDefaultsFor(block.profile);
   const now = neuralDefaultsFor(next);
-  for (const key of ["detail", "colour", "intensity"]) {
-    if (Number(block[key]) === was[key]) block[key] = now[key];
+  for (const key of Object.keys(NEURAL_PROFILE_DEFAULTS[now.profile])) {
+    if (sameProfile(block, was, [key])) block[key] = now[key];
   }
   block.profile = next;
   return block;
@@ -134,10 +153,15 @@ export function adoptProfileDefaults(block, next) {
 // has to be legible — every one of them is "how much of the model's answer",
 // and 1 is all of it. Double-clicking a dial puts it back there.
 
-/** What each dial is called on the rail, and what it does. The keys are the
+/** What each dial does. The keys are the
  *  block's; the words are the ones `neural.py` puts on the same dials in the
  *  bench's catalogue, so the two surfaces do not name one thing twice. */
 export const DIAL_NOTES = {
+  structure: "How much surface the model is asked to draw: pores, weave, "
+           + "strands. 1 is what the driver asks for.",
+  tone: "How much relighting the model is asked for. Most of it is only seen "
+      + "with colour above 0.",
+  skin: "How much surface to draw on skin, instead of what structure says.",
   detail: "How much of the model's high-frequency change is kept. 1 is its own "
         + "answer; 0 keeps only its colour.",
   colour: "How much of the model's low-frequency change — tone and colour — is "
@@ -154,14 +178,23 @@ export const PROFILE_NOTES = {
   neutral: "Local tone and structure off.",
 };
 
+export const MODEL_NOTES = {
+  auto: "The newest model extracted on this machine.",
+  small: "NVIDIA's default since October 2026. About twice as fast.",
+  original: "The model DLSS 5 launched with.",
+};
+
 export const PRECISION_NOTES = {
   reference: "float32 with the driver's own rounding — matches it to 0.005.",
   fast: "float16 on the GPU — half the memory.",
 };
 
-/** The dials the two surfaces show, in order. `scale` is a still's: a clip runs
- *  at the frame's own size because the temporal history has to. */
+/** The dials that weigh the model's answer, in order. `scale` is a still's: a
+ *  clip runs at the frame's own size, whatever its block says. */
 export const DIAL_ORDER = ["detail", "colour", "intensity"];
+
+/** The ones that go in with the picture instead. */
+export const ASK_ORDER = ["structure", "tone"];
 
 const shown = (key, value) => (key === "scale" ? `×${value}` : Number(value).toFixed(2));
 
@@ -249,9 +282,15 @@ export function neuralSwitch({ on, onChange, label }) {
   }, [el("span", { class: "mmc-nr-knob" })]);
 }
 
+/** Whether this machine has the model a block names. `auto` is happy with
+ *  either, and before anything is extracted the answer is the other sentence. */
+export const hasModel = (model) => (
+  model === "auto" || !NEURAL.networks?.length || NEURAL.networks.includes(model));
+
 /**
- * The whole rail for one block: profile, the three strengths, the still's
- * scale, precision.
+ * The whole rail for one block: what the model is asked for — which model,
+ * which style, how much structure and tone, and skin on its own — then how much
+ * of its answer is kept, the still's scale and the precision.
  *
  * `onChange` is called after every movement with nothing: the block is mutated
  * in place, and what the caller does about it — commit the piece, mark a tile
@@ -268,7 +307,25 @@ export function neuralSwitch({ on, onChange, label }) {
  *   this module holds no opinion about the bounds — `state.js` mirrors them.
  */
 export function neuralRail({ block, onChange, redraw = null, still = false, ranges }) {
+  const labels = { structure: t("structure"), tone: t("tone"), skin: t("skin strength"),
+                   detail: t("detail"), colour: t("colour"), intensity: t("blend"),
+                   scale: t("scale") };
+  const dial = (key) => neuralDial({
+    key, label: labels[key], value: Number(block[key]), range: ranges[key],
+    note: DIAL_NOTES[key],
+    // Bounds are shared, but Natural's opening detail differs. Read the
+    // active profile at the gesture, even if this rail has not been rebuilt.
+    reset: () => neuralDefaultsFor(block.profile)[key],
+    onChange: (next) => { block[key] = next; onChange(); },
+  });
   const rows = [
+    neuralChoice({
+      label: t("model"), value: block.model, options: NEURAL_MODELS, notes: MODEL_NOTES,
+      onChange: (next) => { block.model = next; onChange(); (redraw ?? onChange)(); },
+    }),
+    ...(hasModel(block.model) ? [] : [el("div", { class: "mmc-pop-note", text: t(
+      "The {model} model has not been extracted on this machine. The settings page's "
+      + "'Neural refiner' section takes it out of your DLL.", { model: t(block.model) }) })]),
     neuralChoice({
       label: t("profile"), value: block.profile, options: NEURAL_PROFILES,
       notes: PROFILE_NOTES,
@@ -279,18 +336,19 @@ export function neuralRail({ block, onChange, redraw = null, still = false, rang
       },
     }),
   ];
-  const labels = { detail: t("detail"), colour: t("colour"), intensity: t("blend"),
-                   scale: t("scale") };
-  for (const key of [...DIAL_ORDER, ...(still ? ["scale"] : [])]) {
-    rows.push(neuralDial({
-      key, label: labels[key], value: Number(block[key]), range: ranges[key],
-      note: DIAL_NOTES[key],
-      // Bounds are shared, but Natural's opening detail differs. Read the
-      // active profile at the gesture, even if this rail has not been rebuilt.
-      reset: () => neuralDefaultsFor(block.profile)[key],
-      onChange: (next) => { block[key] = next; onChange(); },
-    }));
-  }
+  rows.push(...ASK_ORDER.map(dial));
+  rows.push(el("div", {
+    class: "mmc-nr-row",
+    title: t("The model finds skin by itself and draws it at a strength of its own."),
+  }, [
+    el("span", { class: "mmc-nr-label", text: t("treat skin separately") }),
+    neuralSwitch({
+      on: block.auto_mask, label: t("treat skin separately"),
+      onChange: (next) => { block.auto_mask = next; onChange(); (redraw ?? onChange)(); },
+    }),
+  ]));
+  if (block.auto_mask) rows.push(dial("skin"));
+  rows.push(...[...DIAL_ORDER, ...(still ? ["scale"] : [])].map(dial));
   rows.push(neuralChoice({
     label: t("precision"), value: block.precision, options: NEURAL_PRECISIONS,
     notes: PRECISION_NOTES,

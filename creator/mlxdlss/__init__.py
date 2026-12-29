@@ -1,9 +1,10 @@
 """The DLSS 5 neural renderer's PyTorch path, vendored from MLX-DLSS.
 
 Upstream: <https://github.com/iamwavecut/MLX-DLSS>, Apache-2.0,
-revision `7debaaf` (2026-09-05). Its LICENSE and NOTICE sit beside this file.
+revision `e1ad1c2` (2026-12-29). Its LICENSE and NOTICE sit beside this file.
 `tools/vendor_mlxdlss.py` copies the upstream modules and reapplies the local
-mask-boundary correction recorded in `tools/mlxdlss.patch`.
+edits recorded in `tools/mlxdlss.patch`: the mask-boundary correction, the
+automatic mask reaching the temporal session, and one import flattened.
 
 **Why this is copied and not installed.** The first version of the refiner
 asked the user to `pip install` the port from a git URL, and that was the
@@ -16,7 +17,8 @@ NVIDIA's DLL. So the code travels with the pack, the way `h3lora/` does, and
 the DLL stays the user's.
 
 **What is here, and what is not.** The inference path (`features`,
-`composition`, `model`, `pipeline`, `temporal`) and the two modules that turn
+`composition`, `model`, `topology`, `pipeline`, `temporal`, `motion_quality`)
+and the two modules that turn
 a DLL into the logical safetensors the pipeline loads (`extract_dlssnr_weights`,
 `unpack_dlssnr_weights`). Not here: the web front end, the video CLI, frame
 generation, the Metal packager and the Core ML converter — upstream's product
@@ -33,9 +35,11 @@ torch at all.
 """
 
 # The upstream commit this copy was taken from. Stamped by the vendoring script.
-REVISION = "7debaaf28c8f3b789e0d95cc06abd9796da00170"
+REVISION = "e1ad1c27b74a905806d8a9891f41fcaef427bb1a"
 
-from .extract_dlssnr_weights import extract_dll, pe_file_version  # noqa: E402
+from .extract_dlssnr_weights import (extract_dll, list_rcdata_resources,  # noqa: E402
+                                     pe_file_version)
+from .features import AutomaticMask  # noqa: E402
 from .pipeline import (EnhanceResult, NeuralRenderingPipeline,  # noqa: E402
                        NeuralRenderingSession, load_weights, resolve_device)
 from .temporal import TemporalOptions, TemporalSession  # noqa: E402
@@ -46,5 +50,6 @@ __all__ = [
     "EnhanceResult", "NeuralRenderingPipeline", "NeuralRenderingSession",
     "load_weights", "resolve_device",
     "TemporalOptions", "TemporalSession",
-    "extract_dll", "pe_file_version", "convert",
+    "AutomaticMask",
+    "extract_dll", "list_rcdata_resources", "pe_file_version", "convert",
 ]

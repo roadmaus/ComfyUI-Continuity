@@ -19,7 +19,7 @@ import { UPSCALE_MODES, DEFAULT_REFINE_DENOISE, MIN_REFINE_DENOISE, MAX_REFINE_D
          neuralEstimateGb, emptyGuideLora, GUIDE_LORA_STRENGTH, guideLoraRoles,
          guideLoraRole, isRestyle } from "./state.js";
 import { UPSCALERS, NEURAL } from "./manifest.js";
-import { neuralRail, neuralSwitch, neuralDial, neuralChoice, savedProfiles, saveProfile,
+import { neuralRail, neuralSwitch, neuralDial, neuralChoice, shelf, PACK_SETUPS, saveProfile,
          forgetProfile, sameProfile, applyProfile, profileOf, startingBlock } from "./neural.js";
 import { openLoupe } from "./loupe.js";
 import { listLoraNames, loadLoraPrefs, saveLoraPrefs } from "./api.js";
@@ -1238,11 +1238,21 @@ export function openNeuralPopover(anchor, { target, commit, still = false, geome
    *  says the same thing at more length, because that is where a setup is
    *  actually arrived at; here it is a row of chips and a plus. */
   const profileRow = (block, render_, commit_) => {
-    const saved = savedProfiles();
-    const current = saved.find((entry) => sameProfile(entry.block, block));
+    const { saved, current } = shelf(block);
     return el("div", { class: "mmc-neural-shelf" }, [
-      el("span", { class: "mmc-nr-label", text: t("saved") }),
+      el("span", { class: "mmc-nr-label", text: t("setups") }),
       el("div", { class: "mmc-neural-chips" }, [
+        ...PACK_SETUPS.map((entry) => el("button", {
+          class: `mmc-neural-chip${entry === current ? " on" : ""}`,
+          "aria-pressed": entry === current,
+          title: t("Put these dials on. The model, scale and precision stay as they are."),
+          text: t(entry.name),
+          onclick: () => {
+            applyProfile(block, entry.block, entry.keys);
+            render_();
+            commit_();
+          },
+        })),
         ...saved.map((entry) => el("button", {
           class: `mmc-neural-chip${entry === current ? " on" : ""}`,
           "aria-pressed": entry === current,
