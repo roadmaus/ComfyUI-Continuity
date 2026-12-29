@@ -82,7 +82,10 @@ KREA_MODELS = {"krea2": {"model": "krea2.safetensors", "clip": "qwen.safetensors
                          "vae": "flux-vae.safetensors"}}
 
 ON = {"on": True, "profile": "cinematic", "scale": 1.5, "detail": 2.0,
-      "colour": 0.5, "intensity": 0.9, "precision": "fast"}
+      "colour": 0.5, "intensity": 0.9, "precision": "fast", "model": "small",
+      "structure": 1.5, "tone": 0.3, "auto_mask": True, "skin": 0.25}
+ASKED = {"model": "small", "structure_strength": 1.5, "tone_strength": 0.3,
+         "auto_mask": True, "skin_strength": 0.25}
 NODE_ID = "7"
 
 
@@ -173,6 +176,7 @@ for arch in ("krea2", "minimax"):
                                                "colour_strength", "intensity", "precision")},
           {"profile": "cinematic", "processing_scale": 1.5, "detail_strength": 2.0,
            "colour_strength": 0.5, "intensity": 0.9, "precision": "fast"})
+    check(f"{arch}: ...and what the model is asked for", {key: refine_inputs[key] for key in ASKED}, ASKED)
     check(f"{arch}: a still carries no history", refine_inputs["history"], False)
 
 
@@ -194,6 +198,14 @@ check("its dials are the piece's",
                                          "intensity", "precision")},
       {"profile": "cinematic", "detail_strength": 2.0, "colour_strength": 0.5,
        "intensity": 0.9, "precision": "fast"})
+check("...and what the model is asked for", {key: pass_inputs[key] for key in ASKED}, ASKED)
+before = {key: value for key, value in ON.items()
+          if key not in ("model", "structure", "tone", "auto_mask", "skin")}
+kinds_before = by_class(video(piece(neural_block=before)))[PASS][0][1]
+check("a piece from before there were two models asks for the original, as it was",
+      {key: kinds_before[key] for key in ASKED},
+      {"model": "original", "structure_strength": 1.0, "tone_strength": 1.0,
+       "auto_mask": False, "skin_strength": 1.0})
 check("the pass has no processing scale: history runs at the frame's own size",
       "processing_scale" in pass_inputs, False)
 check("its noise is seeded by the render", pass_inputs["frame_index"], 100)

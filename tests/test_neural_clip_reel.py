@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory(prefix="continuity-neural-reel-") as runtime:
     clips = [{"clip": {"filename": "held-a.mp4", "duration_s": 5}},
              {"clip": {"filename": "supplied-b.mp4", "duration_s": 3}}]
 
-    def missing():
+    def missing(_model=None):
         raise neural.NeuralError("test: optional weights are not installed")
 
     with patch.object(neural, "require", side_effect=missing) as require, \

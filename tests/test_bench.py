@@ -239,7 +239,7 @@ check("Sharpen's dials", [spec["key"] for spec in backends[0]["params"]],
 check("Restore's dials", [spec["key"] for spec in backends[1]["params"]],
       ["model", "vae", "scale", "colour", "frames", *after])
 check("the refiner's dials", [spec["key"] for spec in backends[2]["params"]],
-      ["profile", "processing", "detail", "colour", "intensity", "precision", "temporal"])
+      ["model", "profile", "processing", "structure", "tone", "auto_mask", "skin", "detail", "colour", "intensity", "precision", "temporal"])
 check("the refiner has no scale dial: it enlarges nothing",
       "scale" in [spec["key"] for spec in backends[2]["params"]], False)
 check("the refiner says what it needs when it is not ready",

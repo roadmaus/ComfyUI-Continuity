@@ -553,6 +553,18 @@ class Bench {
     this.paintFoot();
   }
 
+  /** Move a dial of words. One whose words each open other dials somewhere (the
+   *  refiner's profile) brings those along, over the dials still sitting where
+   *  the outgoing word put them — `adoptProfileDefaults`' rule, on this bench. */
+  choose(spec, was, next) {
+    const held = { ...this.values[this.op] };
+    for (const [key, value] of Object.entries(spec.defaults?.[next] ?? {})) {
+      if (held[key] === spec.defaults[was]?.[key]) held[key] = value;
+    }
+    this.values[this.op] = held;
+    this.setValue(spec.key, next);
+  }
+
   /** The current backend's model picks, as the catalogue declares them. */
   models() {
     return (this.backend()?.params ?? []).filter((spec) => spec.kind === "choice");
@@ -1007,7 +1019,7 @@ class Bench {
             class: `mmc-bn-opt${option === held ? " on" : ""}`,
             "aria-pressed": option === held,
             text: t(option),
-            onclick: () => { this.setValue(spec.key, option); this.paintBench(); },
+            onclick: () => { this.choose(spec, held, option); this.paintBench(); },
           }))),
         ]);
       }

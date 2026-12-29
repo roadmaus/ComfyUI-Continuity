@@ -855,6 +855,28 @@ frames.
 
 ![Each style preset at its default, against the source, at 1:1](img/dlss-presets.png)
 
+**The two models.** NVIDIA replaced the network DLSS 5 launched with in October
+2026. `small` is the new one: under half the blocks and about twice as fast.
+`original` is the old one, and the picture above was made with it. `auto`, which new work
+starts on, runs the newest you have extracted. A piece or a saved setup from
+before there was a choice goes on using the original. Which of the two looks better on generated pictures
+is not something this pack has measured, and the port has no comparison of the
+small one against the driver, so try both on something of your own.
+
+**What the model is asked for.** `structure` is how much surface it draws,
+`tone` how much it relights, and 1 on each is what the driver asks for. With
+**treat skin separately** on, the model finds skin by itself and draws it at a
+`skin strength` of its own. These go in with the picture; `detail`, `colour`
+and `blend` below them weigh the answer that comes back.
+
+**The setups that come with it.** *AI faces* asks for more structure and twice
+as much on skin, which is what
+[ComfyUI-DLSS5-Enhancer](https://github.com/Blueforcer/ComfyUI-DLSS5-Enhancer)
+runs on generated pictures. *Subtle* is the restrained end of the game presets,
+from [DLSS5-preconfigured](https://github.com/eziogg/DLSS5-preconfigured). Both
+keep colour at 0, for the reason below, where theirs do not. Neither touches
+the model, the scale or the precision. Your own setups sit beside them.
+
 **The presets and what they open at.** `standard` is what the driver runs;
 `natural` and `cinematic` move the model's style index one and two steps; and
 each arrives with its own opening strengths, measured on stills rather than
@@ -867,9 +889,9 @@ most eager of the three on skin, at 1. Switching preset carries the new one's
 strengths onto any dial you have not moved yourself.
 
 `neutral` is the exception, and it is not a style: upstream defines it with the
-model's local tone *and* local structure at zero, so both strengths have nothing
-to scale and the pass comes back within half a level of the source whatever the
-dials say. It is there to turn the character off, not to tune.
+model's tone *and* structure at zero, so detail and colour have nothing to scale
+and the pass comes back within half a level of the source whatever they say. It
+is there to turn the character off, not to tune.
 
 Above detail 2 the pass stops describing material and starts inventing it —
 skin goes waxy, brick embosses, and lit edges pick up blue-orange fringes — so
@@ -884,7 +906,8 @@ It is available wherever this pack handles a picture:
 - **On a render** — the same pill on the Creator and the Timeline. Every pass
   is refined after the whole reel is finished, with the previous frame's
   result reprojected into the next through optical flow, so a clip does not
-  boil. It runs after ReDetail if that is on, at whatever size the frames
+  boil. Where the flow cannot be trusted, such as what a moving arm uncovers,
+  the frame is drawn afresh. It runs after ReDetail if that is on, at whatever size the frames
   leave at, and a clip always runs at its own size.
 - **On the upscale bench** — the Refine entry, and the Then refine switch on
   the other two.
@@ -896,21 +919,24 @@ half in the fast precision, and the processing scale multiplies it by its
 square. Every surface prints the estimate before it runs.
 
 **Setting it up.** Nothing of NVIDIA's ships with this pack. The weights live
-inside `nvngx_dlssnr.dll` (file version 310.8.0.0), which NVIDIA distributes
-in its Streamline SDK (`bin/x64/nvngx_dlssnr.dll`) and with games that carry
-DLSS 5. On the settings page, under *Neural refiner*:
+inside `nvngx_dlssnr.dll`, which NVIDIA distributes in its Streamline SDK
+(`bin/x64/nvngx_dlssnr.dll`) and with games that carry DLSS 5. File version
+310.9.16.0 carries both models; 310.8.0.0 carries only the original. On the settings page, under *Neural refiner*:
 
 1. Point the box at your DLL and press **Check**. The file is hashed and
-   compared against the port's table; only the supported build is accepted.
+   compared against the port's table; only those two builds are accepted.
 2. Press **Extract weights**. The port's extraction code runs locally and
-   writes `models/dlss/dlssnr-weights-logical.safetensors`. The DLL is never
-   read again, and nothing is downloaded at any step.
+   writes one file per model into `models/dlss/`. The DLL is never read again,
+   and nothing is downloaded at any step.
+
+If you set the refiner up with the older DLL, do both again with the newer one
+to add the small model.
 
 The pills and the bench say what is missing until that is done. The port's
 code travels with the pack (`creator/mlxdlss/`, Apache-2.0, re-synced by
 `tools/vendor_mlxdlss.py`), so there is nothing else to install. Its accuracy
-figures — within 0.005 of the driver on game renders — are its own, not this
-pack's. Optical flow for the clip history uses OpenCV where a ComfyUI already
+figures — within 0.005 of the driver on game renders — are for the original
+model, and its own, not this pack's. Optical flow for the clip history uses OpenCV where a ComfyUI already
 has it and falls back to zero motion where it does not; the log says which.
 
 ## Chat

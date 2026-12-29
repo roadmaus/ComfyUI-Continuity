@@ -37,7 +37,7 @@ import { t } from "./i18n.js";
 import { clearSetups, loadSetups } from "./setups.js";
 import { CLOCK_TOKENS, FRAME_TOKENS, cleanPrefix, folderOf, stemOf, examplePath,
          splitTokens, tokenLabel, tokenValues } from "./outputs.js";
-import { FAMILIES } from "./manifest.js";
+import { FAMILIES, NEURAL } from "./manifest.js";
 import { trackerPicture } from "./screens.js";
 import { DEFAULT_STYLE, cleanStyle, colourOf } from "./screenspec.js";
 
@@ -1121,7 +1121,11 @@ class SettingsPage {
       ? el("span", { class: "mmc-neural-line", text: t("Asking…") })
       : el("span", { class: `mmc-neural-line${state.weights ? " ok" : ""}`,
                      text: state.weights
-            ? t("Weights extracted, in {folder}/{file}.", { folder: state.folder, file: state.weights_file })
+            ? (state.networks?.includes(state.newest)
+                ? t("Weights extracted into {folder}: {models}.",
+                    { folder: state.folder, models: state.networks.map((name) => t(name)).join(", ") })
+                : t("Only the original model is extracted. The newer, faster one comes out of {dll} file version {version}.",
+                    { dll: state.dll_name, version: state.dll_version }))
             : t("Not extracted yet. They come out of your own {dll} (file version {version}) below.",
                 { dll: state.dll_name, version: state.dll_version }) });
 
@@ -1149,7 +1153,7 @@ class SettingsPage {
     const verdict = checked
       ? el("div", { class: `mmc-neural-verdict${checked.supported ? " ok" : " bad"}` }, [
           el("span", { text: checked.verified
-            ? t("This is the build upstream verified ({version}).", { version: state.dll_version })
+            ? t("This is the build upstream verified ({version}).", { version: checked.version })
             : checked.supported
               ? t("Usable: {reason}", { reason: checked.reason })
               : t(checked.reason ?? "Not the supported build.") }),
@@ -1242,6 +1246,8 @@ class SettingsPage {
     this.render();
     try {
       this.neural = await neuralExtract(path);
+      // The pills read what the server saw at boot; this is newer than that.
+      Object.assign(NEURAL, this.neural);
       this.neuralNote = { ok: true, text: t("Extracted. The refiner is ready; pills and the upscale bench "
                                            + "pick it up on their next open.") };
     } catch (error) {

@@ -54,6 +54,20 @@ _PRECISION_TIP = ("Reference is float32 with the driver's own rounding points an
                   "matches it to 0.005 MAE; fast is float16 on the GPU and halves "
                   "the memory.")
 
+_MODEL_TIP = ("Small is the network NVIDIA made its default in October 2026, about "
+              "twice as fast; original is the one DLSS 5 launched with. Auto runs the "
+              "newest that has been extracted on this machine.")
+_STRUCTURE_TIP = ("How much surface the model is asked to draw: pores, weave, strands. "
+                  "1 is what the driver asks for.")
+_TONE_TIP = ("How much relighting the model is asked for. Most of it is only seen with "
+             "the colour strength above 0.")
+_AUTO_MASK_TIP = ("The model finds skin by itself and draws it at the skin strength "
+                  "instead of the structure strength. A mask on the input takes its place.")
+_SKIN_TIP = "How much surface to draw on skin. Only while the automatic mask is on."
+# On the hand-placed node, "whatever the profile has". A number of its own would
+# make `neutral`, which is structure and tone at 0, mean something else.
+AS_PROFILE = -1.0
+
 
 def _progress(total):
     bar = comfy.utils.ProgressBar(total)
@@ -120,18 +134,42 @@ class ContinuityNeuralRefine(io.ComfyNode):
                     tooltip="Seeds the model's deterministic noise; frames of a batch "
                             "count up from it. The same picture at the same index is "
                             "the same answer."),
+                # After everything a saved graph already holds: a workflow keeps
+                # its widgets by position, and these are newer than most of them.
+                io.Combo.Input("model", options=list(neural.MODELS), optional=True,
+                               default=neural.DEFAULT_MODEL, tooltip=_MODEL_TIP),
+                io.Float.Input("structure_strength", default=AS_PROFILE, optional=True,
+                               min=AS_PROFILE, max=neural.MAX_CONTROL, step=0.05,
+                               tooltip=_STRUCTURE_TIP + " Below 0 is the profile's own."),
+                io.Float.Input("tone_strength", default=AS_PROFILE, optional=True,
+                               min=AS_PROFILE, max=neural.MAX_CONTROL, step=0.05,
+                               tooltip=_TONE_TIP + " Below 0 is the profile's own."),
+                io.Boolean.Input("auto_mask", default=neural.DEFAULT_AUTO_MASK,
+                                 optional=True, tooltip=_AUTO_MASK_TIP),
+                io.Float.Input("skin_strength", default=neural.DEFAULT_CONTROL, optional=True,
+                               min=neural.MIN_CONTROL, max=neural.MAX_CONTROL, step=0.05,
+                               tooltip=_SKIN_TIP),
             ],
             outputs=[io.Image.Output()],
         )
 
     @classmethod
     def execute(cls, image, profile, processing_scale, detail_strength, colour_strength,
-                intensity, precision, history, frame_index, mask=None) -> io.NodeOutput:
+                intensity, precision, history, frame_index, mask=None,
+                model=neural.LEGACY_MODEL, structure_strength=AS_PROFILE,
+                tone_strength=AS_PROFILE, auto_mask=neural.DEFAULT_AUTO_MASK,
+                skin_strength=neural.DEFAULT_CONTROL) -> io.NodeOutput:
+        # `model` falls to the original here and to auto on the widget: a prompt
+        # that does not name it was queued before there were two.
         request = neural.Request(
-            on=True, profile=profile, scale=processing_scale, detail=detail_strength,
-            colour=colour_strength, intensity=intensity, precision=precision)
+            on=True, model=model, profile=profile, scale=processing_scale,
+            detail=detail_strength, colour=colour_strength, intensity=intensity,
+            precision=precision,
+            structure=structure_strength if structure_strength >= 0 else None,
+            tone=tone_strength if tone_strength >= 0 else None,
+            auto_mask=auto_mask, skin=skin_strength)
         try:
-            neural.require()
+            neural.require(request.model)
             frames = image.detach().to("cpu").float().numpy()
             masks = mask.detach().to("cpu").float().numpy() if mask is not None else None
             out = refine_batch(frames, request, masks=masks, history=history,
@@ -210,16 +248,35 @@ class ContinuityNeuralPass(io.ComfyNode):
                     tooltip="Seeds the model's deterministic noise for the first frame; "
                             "every frame after counts up from it, so a re-queue is the "
                             "same answer."),
+                io.Combo.Input("model", options=list(neural.MODELS),
+                               default=neural.DEFAULT_MODEL, tooltip=_MODEL_TIP),
+                io.Float.Input("structure_strength", default=neural.DEFAULT_CONTROL,
+                               min=neural.MIN_CONTROL, max=neural.MAX_CONTROL, step=0.05,
+                               tooltip=_STRUCTURE_TIP),
+                io.Float.Input("tone_strength", default=neural.DEFAULT_CONTROL,
+                               min=neural.MIN_CONTROL, max=neural.MAX_CONTROL, step=0.05,
+                               tooltip=_TONE_TIP),
+                io.Boolean.Input("auto_mask", default=neural.DEFAULT_AUTO_MASK,
+                                 tooltip=_AUTO_MASK_TIP),
+                io.Float.Input("skin_strength", default=neural.DEFAULT_CONTROL,
+                               min=neural.MIN_CONTROL, max=neural.MAX_CONTROL, step=0.05,
+                               tooltip=_SKIN_TIP),
             ],
             outputs=[io.Custom(REEL_TYPE).Output(display_name="reel")],
         )
 
     @classmethod
     def execute(cls, reel, profile, detail_strength, colour_strength, intensity,
-                precision, frame_index) -> io.NodeOutput:
+                precision, frame_index, model=neural.LEGACY_MODEL,
+                structure_strength=neural.DEFAULT_CONTROL,
+                tone_strength=neural.DEFAULT_CONTROL,
+                auto_mask=neural.DEFAULT_AUTO_MASK,
+                skin_strength=neural.DEFAULT_CONTROL) -> io.NodeOutput:
         request = neural.Request(
-            on=True, profile=profile, detail=detail_strength, colour=colour_strength,
-            intensity=intensity, precision=precision)
+            on=True, model=model, profile=profile, detail=detail_strength,
+            colour=colour_strength, intensity=intensity, precision=precision,
+            structure=structure_strength, tone=tone_strength, auto_mask=auto_mask,
+            skin=skin_strength)
         parts = list(reel or [])
         passes = [index for index, part in enumerate(parts) if "pass" in part]
         if not passes:
@@ -231,7 +288,7 @@ class ContinuityNeuralPass(io.ComfyNode):
             raise RuntimeError("the neural pass was given a reel with nothing "
                                "generated on it — there is nothing to refine.")
         try:
-            neural.require()
+            neural.require(request.model)
             out = list(parts)
             total = sum(int(parts[index]["pass"]["frames"]) for index in passes)
             tick = _progress(total)
@@ -279,13 +336,21 @@ class ContinuityNeuralPass(io.ComfyNode):
 # ---- writing them into graphs --------------------------------------------------
 
 
+def _controls(request):
+    """The inputs the two nodes have in common, off a request."""
+    return dict(
+        profile=request.profile, detail_strength=float(request.detail),
+        colour_strength=float(request.colour), intensity=float(request.intensity),
+        precision=request.precision, model=request.model,
+        structure_strength=float(request.structure), tone_strength=float(request.tone),
+        auto_mask=request.auto_mask, skin_strength=float(request.skin))
+
+
 def emit_still(graph, image, request, frame_index=0):
     """The refine node between a still's decode and its save. -> the image link."""
     return graph.node(
-        REFINE_NODE, image=image, profile=request.profile,
-        processing_scale=float(request.scale), detail_strength=float(request.detail),
-        colour_strength=float(request.colour), intensity=float(request.intensity),
-        precision=request.precision, history=False, frame_index=int(frame_index),
+        REFINE_NODE, image=image, processing_scale=float(request.scale),
+        history=False, frame_index=int(frame_index), **_controls(request),
     ).out(0)
 
 
@@ -296,10 +361,7 @@ def emit(graph, reel, request, seed=0):
     and a piece re-rolled refines to different noise the way it samples to.
     """
     return graph.node(
-        PASS_NODE, reel=reel, profile=request.profile,
-        detail_strength=float(request.detail), colour_strength=float(request.colour),
-        intensity=float(request.intensity), precision=request.precision,
-        frame_index=int(seed) % 0x7fffffff,
+        PASS_NODE, reel=reel, frame_index=int(seed) % 0x7fffffff, **_controls(request),
     ).out(0)
 
 

@@ -54,7 +54,7 @@ import { isAtlasRef } from "./presets/atlasref.js";
 import { api } from "../../../scripts/api.js";
 import { NEURAL } from "./manifest.js";
 import { NEURAL_RANGES, emptyNeural, neuralEstimateGb, parseNeural } from "./state.js";
-import { neuralRail, savedProfiles, saveProfile, forgetProfile, sameProfile,
+import { neuralRail, shelf, PACK_SETUPS, saveProfile, forgetProfile, sameProfile,
          applyProfile, profileOf, startingBlock, hasStartingBlock, setStartingBlock,
          MAX_NAME } from "./neural.js";
 import { tileRect, tileShare, tileSide } from "./tile.js";
@@ -705,6 +705,8 @@ class Loupe {
       profile: this.neural.profile, processing: this.neural.scale,
       detail: this.neural.detail, colour: this.neural.colour,
       intensity: this.neural.intensity, precision: this.neural.precision,
+      model: this.neural.model, structure: this.neural.structure, tone: this.neural.tone,
+      auto_mask: this.neural.auto_mask, skin: this.neural.skin,
     };
     return upscalePreviewUrl(this.source.path, "neural", values, {
       at: this.cutter?.at() ?? 0, centre: region.centre, side: region.side,
@@ -881,8 +883,11 @@ class Loupe {
     if (has && this.render.settings) {
       const block = parseNeural(this.render.settings);
       rows.push(el("div", { class: "mmc-lp-was", text: t(
-        "It ran {profile} · detail {detail} · colour {colour} · blend {blend} · {precision}.",
-        { profile: t(block.profile), detail: block.detail.toFixed(2),
+        "It ran {model} · {profile} · structure {structure} · tone {tone} · skin {skin} · "
+        + "detail {detail} · colour {colour} · blend {blend} · {precision}.",
+        { model: t(block.model), profile: t(block.profile),
+          structure: block.structure.toFixed(2), tone: block.tone.toFixed(2),
+          skin: block.auto_mask ? block.skin.toFixed(2) : t("off"), detail: block.detail.toFixed(2),
           colour: block.colour.toFixed(2), blend: block.intensity.toFixed(2),
           precision: t(block.precision) }) }));
     } else {
@@ -974,20 +979,21 @@ class Loupe {
    * wanted on every piece after it.
    */
   profileShelf() {
-    const saved = savedProfiles();
-    const current = saved.find((entry) => sameProfile(entry.block, this.neural));
-    const chips = saved.map((entry) => el("button", {
+    const { saved, current } = shelf(this.neural);
+    const chips = [...PACK_SETUPS, ...saved].map((entry) => el("button", {
       class: `mmc-lp-profile${entry === current ? " on" : ""}`,
       "aria-pressed": entry === current,
-      title: t("Put these dials on the rail. Hold Alt and press to forget it."),
+      title: entry.keys
+        ? t("Put these dials on. The model, scale and precision stay as they are.")
+        : t("Put these dials on the rail. Hold Alt and press to forget it."),
       onclick: (event) => {
-        if (event.altKey) { forgetProfile(entry.name).then(() => this.paintRail()); return; }
-        applyProfile(this.neural, entry.block);
+        if (event.altKey && !entry.keys) { forgetProfile(entry.name).then(() => this.paintRail()); return; }
+        applyProfile(this.neural, entry.block, entry.keys);
         this.options.onNeural?.();
         this.markStale();
         this.paintRail();
       },
-    }, [el("span", { text: entry.name })]));
+    }, [el("span", { text: entry.keys ? t(entry.name) : entry.name })]));
 
     const field = this.saving
       ? el("input", {
@@ -1014,7 +1020,7 @@ class Loupe {
 
     return el("div", { class: "mmc-lp-shelf" }, [
       el("div", { class: "mmc-lp-shelftop" }, [
-        el("span", { class: "mmc-nr-label", text: t("saved") }),
+        el("span", { class: "mmc-nr-label", text: t("setups") }),
         el("button", {
           // Lit only where this machine has actually said so. Without the
           // first half it lights up on a fresh install the moment the dials

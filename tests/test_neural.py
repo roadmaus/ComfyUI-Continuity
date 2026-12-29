@@ -44,10 +44,30 @@ on = neural.Request.of({"neural": {"on": True, "profile": "cinematic", "scale": 
                                    "detail": 1.5, "colour": 0.5, "intensity": 0.8,
                                    "precision": "fast"}})
 check("a full block reads back", on.as_dict(),
-      {"on": True, "profile": "cinematic", "scale": 2.0, "detail": 1.5, "colour": 0.5,
-       "intensity": 0.8, "precision": "fast"})
-check("a missing field is its default",
-      neural.Request.of({"neural": {"on": True}}).as_dict(), {**neural.DEFAULTS, "on": True})
+      {"on": True, "model": "original", "profile": "cinematic", "scale": 2.0, "detail": 1.5,
+       "colour": 0.5, "intensity": 0.8, "structure": 1.0, "tone": 1.0, "auto_mask": False,
+       "skin": 1.0, "precision": "fast"})
+check("a missing field is its default, but for the model",
+      neural.Request.of({"neural": {"on": True}}).as_dict(),
+      {**neural.DEFAULTS, "on": True, "model": "original"})
+check("a saved setup from before there were two models means the original",
+      neural.Request.of({"neural": {"profile": "natural"}}).model, "original")
+check("a block that names its model keeps it",
+      neural.Request.of({"neural": {"on": True, "model": "small"}}).model, "small")
+check("a new request runs the newest", neural.Request(on=True).model, "auto")
+
+asked = neural.Request(on=True, model="tiny", structure=9, tone=-1, auto_mask="yes", skin="much")
+check("the model's own controls are clamped, and only a real true masks",
+      (asked.model, asked.structure, asked.tone, asked.auto_mask, asked.skin),
+      ("auto", 2.0, 0.0, False, 1.0))
+quiet = neural.Request.of({"neural": {"on": True, "profile": "neutral"}})
+check("neutral still means structure and tone at zero", (quiet.structure, quiet.tone), (0.0, 0.0))
+for name, setup in neural.SETUPS.items():
+    built = neural.Request(on=True, **setup).as_dict()
+    check(f"{name} survives the clamps as written",
+          {key: built[key] for key in setup}, setup)
+    check(f"{name} says nothing about the machine",
+          {"model", "scale", "precision"} & set(setup), set())
 
 clamped = neural.Request(on=True, profile="vivid", scale=9, detail=-1, colour="lots",
                          intensity=float("nan"), precision="int4")
@@ -104,7 +124,7 @@ check("an alpha channel is dropped", neural.as_float(np.zeros((2, 2, 4), dtype=n
 state = neural.status()
 check("no weights, so nothing is ready", state["ready"], False)
 check("what is needed names the DLL and the settings page",
-      neural.DLL_NAME in state["needs"] and "settings page" in state["needs"], True)
+      (state["networks"], neural.DLL_NAME in state["needs"] and "settings page" in state["needs"]), ([], True))
 check("...and says nothing is downloaded", "nothing is downloaded" in state["needs"].lower(), True)
 check("the status carries the vendored commit, read without torch",
       (state["upstream"], len(state["commit"])), (neural.UPSTREAM, 40))
@@ -146,7 +166,7 @@ with tempfile.TemporaryDirectory() as directory:
         FAILURES.append("extract ran over a file that is not the build")
     except neural.NeuralError as exc:
         check("extraction refuses a file that is not the build, before touching it",
-              "not the supported build" in str(exc), True)
+              "not a supported build" in str(exc), True)
 
 # ---- the settings key ------------------------------------------------------------
 
@@ -164,7 +184,12 @@ except ValueError as exc:
 request = neural.request_from_values({"profile": "natural", "processing": 1.5, "detail": 2,
                                       "colour": 0.25, "intensity": 0.9, "precision": "fast"})
 check("bench dials become a request", request.as_dict(),
-      {"on": True, "profile": "natural", "scale": 1.5, "detail": 2.0, "colour": 0.25,
-       "intensity": 0.9, "precision": "fast"})
+      {**neural.DEFAULTS, "on": True, "profile": "natural", "scale": 1.5, "detail": 2.0,
+       "colour": 0.25, "intensity": 0.9, "precision": "fast"})
+request = neural.request_from_values({"model": "small", "structure": 1.5, "tone": 0.5,
+                                      "auto_mask": True, "skin": 2})
+check("...the model's own controls with them",
+      (request.model, request.structure, request.tone, request.auto_mask, request.skin),
+      ("small", 1.5, 0.5, True, 2.0))
 check("absent dials are the defaults", neural.request_from_values({}).as_dict(),
       {**neural.DEFAULTS, "on": True})

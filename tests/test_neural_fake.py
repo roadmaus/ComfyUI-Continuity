@@ -100,6 +100,7 @@ fake = types.ModuleType("mmcpkg.mlxdlss")
 fake.NeuralRenderingPipeline = FakePipeline
 fake.TemporalSession = FakeSession
 fake.TemporalOptions = FakeOptions
+fake.AutomaticMask = FakeOptions
 sys.modules["mmcpkg.mlxdlss"] = fake
 
 pkg = layout.load("settings", "bench", "outputs", "neural", "control", "upscale")
@@ -109,12 +110,18 @@ neural, upscale, bench = pkg.neural, pkg.upscale, pkg.bench
 models = tempfile.mkdtemp()
 folder_paths.models_dir = models
 os.makedirs(os.path.join(models, neural.FOLDER))
-with open(os.path.join(models, neural.FOLDER, neural.WEIGHTS_FILE), "wb") as handle:
+with open(os.path.join(models, neural.FOLDER, neural.NETWORKS["original"]["file"]), "wb") as handle:
     handle.write(b"fake")
 
 state = neural.status()
 check("with a weights file, the refiner is ready", state["ready"], True)
 check("...and nothing is missing", state["needs"], None)
+check("...naming the one network here", state["networks"], ["original"])
+check("auto runs it", os.path.basename(neural.weights_path()), neural.NETWORKS["original"]["file"])
+check("a network that is not here is not stood in for", neural.weights_path("small"), None)
+missing = neural.needs(model="small")
+check("...and the sentence names it, its DLL and the way round",
+      all(word in missing for word in ("'small'", "310.9.16.0", "'auto'")), True)
 check("the folder is registered with ComfyUI", neural.FOLDER in folder_paths.folder_names_and_paths, True)
 
 
@@ -135,6 +142,17 @@ check("the request's dials reached the call",
        "colour_strength": 0.5, "intensity": 0.9, "frame_index": 7})
 check("the pipeline was built at the request's precision",
       neural._HELD["pipeline"].precision, "fast")
+
+check("with the automatic mask off the model is asked at the driver's strengths",
+      (options["local_structure_strength"], options["local_tone_strength"], options["automatic_mask"]),
+      (1.0, 1.0, None))
+neural.refine_frame(frame, neural.Request(on=True, **neural.SETUPS["AI faces"]))
+options = CALLS[-1][2]
+check("a setup's controls reach the call",
+      (options["local_structure_strength"], options["local_tone_strength"],
+       options["automatic_mask"].skin_structure_strength,
+       options["automatic_mask"].automatic_mask_structure_strength), (1.5, 1.0, 2.0, 1.5))
+neural.refine_frame(frame, request)
 
 # A mask: half the frame untouched.
 mask = np.zeros((40, 60), dtype=np.float32)
@@ -173,8 +191,26 @@ check("the options carried the request",
       (sequence.session.options.profile, sequence.session.options.detail_strength,
        sequence.session.options.colour_strength, sequence.session.options.intensity),
       ("natural", 2.0, 0.5, 0.9))
+masked_clip = neural.Sequence(neural.Request(on=True, **neural.SETUPS["Subtle"])).session.options
+check("...and a clip's the model's own controls too",
+      (masked_clip.local_structure_strength, masked_clip.local_tone_strength,
+       masked_clip.automatic_mask.skin_structure_strength), (0.65, 0.3, 0.25))
 check("the motion is upstream's flow where OpenCV imports, else zero",
       sequence.motion in ("flow", "zero"), True)
+
+
+# ---- the second network ---------------------------------------------------------
+
+with open(os.path.join(models, neural.FOLDER, neural.NETWORKS["small"]["file"]), "wb") as handle:
+    handle.write(b"fake too")
+check("with both here, auto is the newest",
+      os.path.basename(neural.weights_path()), neural.NETWORKS["small"]["file"])
+neural.refine_frame(frame, neural.Request(on=True))
+check("...and that is what loads", str(neural._HELD["pipeline"].path).endswith(
+    neural.NETWORKS["small"]["file"]), True)
+neural.refine_frame(frame, neural.Request.of({"neural": {"on": True, "profile": "standard"}}))
+check("a block from before there were two loads the original", str(neural._HELD["pipeline"].path).endswith(
+    neural.NETWORKS["original"]["file"]), True)
 
 
 # ---- the bench -----------------------------------------------------------------

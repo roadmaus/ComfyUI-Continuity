@@ -49,7 +49,7 @@ for (const change of ["detail", "time", "region", "source", "unchanged", "closed
     const pending = lp.refine();
     const requested = pendingImage;
     if (change === "detail") {
-      const slider = lp.rail.querySelector("input");
+      const slider = lp.rail.querySelectorAll("input")[2]; // after structure and tone
       slider.value = "3";
       for (const fn of slider.listeners.input ?? []) fn({ target: slider });
       assert.equal(lp.neural.detail, 3);

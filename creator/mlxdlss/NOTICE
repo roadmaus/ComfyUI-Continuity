@@ -28,3 +28,8 @@ MLX Swift resolves Swift Numerics and Swift Argument Parser, both distributed
 under Apache License 2.0. Their license texts remain in their respective source
 packages. Release distributors must preserve all notices required by the
 resolved dependency versions.
+
+NeuralRenderingNativeE4M3.swift, NeuralRenderingTensorSupport.swift and
+NeuralRenderingTensorGlobalAttention.swift adapt work by Laurent00TT in
+dlss5-metal (Apache License 2.0, revision 8297bf8).
+https://github.com/Laurent00TT/dlss5-metal

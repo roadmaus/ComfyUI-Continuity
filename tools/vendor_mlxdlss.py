@@ -5,8 +5,8 @@ Upstream — <https://github.com/iamwavecut/MLX-DLSS>, Apache-2.0 — is a Swift
 MLX project first, with a Python package beside it that runs the same recovered
 graph on any machine through PyTorch. Only the half of that package this pack
 runs is taken: the first-frame and temporal inference (`features`, `composition`,
-`model`, `pipeline`, `temporal`, the `weight_spec.json` the loader validates
-against) and the two modules that turn the user's own DLL into those weights
+`model`, `pipeline`, `temporal`, `motion_quality`, the block `topology` of the
+two networks and the `weight_spec.json` the loader validates against) and the two modules that turn the user's own DLL into those weights
 (`tools/extract_dlssnr_weights.py`, `tools/unpack_dlssnr_weights.py`). The web
 front end, the video CLI, frame generation, the Metal packager and the Core ML
 converter are its product and its other backends, and stay upstream.
@@ -46,14 +46,17 @@ HEADER = os.path.join(OUT, "__init__.py")
 UPSTREAM = "iamwavecut/MLX-DLSS"
 
 # Source path under the clone -> file name in the copy. The tools lose their
-# `tools/` directory because neither imports anything relatively, and one flat
-# package is one fewer place for a re-sync to get a path wrong.
+# `tools/` directory: one flat package is one fewer place for a re-sync to get a
+# path wrong. The one relative import that costs — the decoder reaching up for
+# `topology` — is a hunk of the local patch.
 FILES = {
     "python/mlxdlss/features.py": "features.py",
     "python/mlxdlss/composition.py": "composition.py",
     "python/mlxdlss/model.py": "model.py",
     "python/mlxdlss/pipeline.py": "pipeline.py",
     "python/mlxdlss/temporal.py": "temporal.py",
+    "python/mlxdlss/motion_quality.py": "motion_quality.py",
+    "python/mlxdlss/topology.py": "topology.py",
     "python/mlxdlss/weight_spec.json": "weight_spec.json",
     "python/mlxdlss/tools/extract_dlssnr_weights.py": "extract_dlssnr_weights.py",
     "python/mlxdlss/tools/unpack_dlssnr_weights.py": "unpack_dlssnr_weights.py",
@@ -80,7 +83,7 @@ def date(clone):
 
 def save_patch():
     diff = subprocess.run(
-        ["git", "-C", ROOT, "diff", "--", "creator/mlxdlss"],
+        ["git", "-C", ROOT, "diff", "--", "creator/mlxdlss", ":!creator/mlxdlss/__init__.py"],
         capture_output=True, text=True, check=True).stdout
     if not diff.strip():
         sys.exit("nothing to save: creator/mlxdlss/ has no uncommitted changes")
