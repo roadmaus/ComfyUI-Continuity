@@ -919,9 +919,12 @@ half in the fast precision, and the processing scale multiplies it by its
 square. Every surface prints the estimate before it runs.
 
 **Setting it up.** Nothing of NVIDIA's ships with this pack. The weights live
-inside `nvngx_dlssnr.dll`, which NVIDIA distributes in its Streamline SDK
-(`bin/x64/nvngx_dlssnr.dll`) and with games that carry DLSS 5. File version
-310.9.16.0 carries both models; 310.8.0.0 carries only the original. On the settings page, under *Neural refiner*:
+inside `nvngx_dlssnr.dll`. File version 310.9.16.0 carries both models;
+310.8.0.0 carries only the original. NVIDIA publishes the newer one in
+[RTX Remix 1.6.1](https://github.com/NVIDIAGameWorks/rtx-remix/releases/tag/remix-1.6.1):
+download `rtx-remix-for-x64-games-release-remix-1.6.1.zip` and take the DLL out
+of it. Games that carry DLSS 5 have it too. The public Streamline and DLSS SDKs
+do not. On the settings page, under *Neural refiner*:
 
 1. Point the box at your DLL and press **Check**. The file is hashed and
    compared against the port's table; only those two builds are accepted.

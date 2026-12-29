@@ -1136,7 +1136,7 @@ class SettingsPage {
     let checkButton = null;
     const field = el("input", {
       type: "text", class: "mmc-neural-path", value: dll, spellcheck: "false",
-      placeholder: t("…/Streamline/bin/x64/nvngx_dlssnr.dll"),
+      placeholder: t("…/nvngx_dlssnr.dll"),
       "aria-label": t("Path to your nvngx_dlssnr.dll"),
       disabled: busy || null,
       oninput: (event) => {

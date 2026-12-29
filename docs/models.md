@@ -431,7 +431,8 @@ Anything 3 are on Comfy-Org's.
 ## The neural refiner (DLSS 5)
 
 No download. The weights are NVIDIA's, inside `nvngx_dlssnr.dll`, which NVIDIA
-ships in its Streamline SDK and with games that carry DLSS 5. File version
+ships in [RTX Remix 1.6.1](https://github.com/NVIDIAGameWorks/rtx-remix/releases/tag/remix-1.6.1)
+and with games that carry DLSS 5. File version
 310.9.16.0 (SHA-256 `2bc19bc0…789f`) carries both models; 310.8.0.0
 (`ceb6432f…2650` or `e16bcf15…1fc8e`) only the original. This pack neither hosts nor
 bundles that file or anything derived from it: the settings page checks the

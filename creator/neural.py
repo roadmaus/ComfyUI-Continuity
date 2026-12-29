@@ -17,7 +17,8 @@ is the half that decides.
 
 **Nothing of NVIDIA's ships with this pack, and that is the whole legal
 posture.** The weights live inside `nvngx_dlssnr.dll` (file version 310.9.16.0,
-or the older 310.8.0.0), which NVIDIA distributes in its Streamline SDK and with games that carry DLSS 5.
+or the older 310.8.0.0), which NVIDIA distributes in RTX Remix and with games
+that carry DLSS 5 — not in the public Streamline or DLSS SDKs, as of 2.14.16.
 The user supplies their own copy; this module checks its SHA-256 against
 upstream's table, runs upstream's extraction code on it *locally*, and writes
 the logical safetensors into `models/dlss/`. Nothing is hosted, mirrored,
