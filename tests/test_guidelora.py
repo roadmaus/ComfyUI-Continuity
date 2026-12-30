@@ -109,6 +109,20 @@ check("the published distill is picked by name, case-insensitively, wherever it 
       gl.pick_distill(INSTALLED + ["x/MiniMax_H3_REF2V_Turbo_8step.safetensors"]),
       "H3/" + PUBLISHED)
 check("nothing published installed is empty", gl.pick_distill([DISTILL, "a.safetensors"]), "")
+# The character swap's own distill matches the same pattern and sorts first.
+# Installing it must not move the sharpen and style passes off the 4-step file.
+SWAP_DISTILL = "minimax_h3_dmd_ref2va_8step_turbo_pruned.safetensors"
+BOTH = sorted([PUBLISHED, SWAP_DISTILL])
+check("the swap's distill sorts in front of the published one", BOTH[0], SWAP_DISTILL)
+check("with both distills installed the 4-step file is picked", gl.pick_distill(BOTH), PUBLISHED)
+check("...in either order", gl.pick_distill(BOTH[::-1]), PUBLISHED)
+check("...and in a subfolder", gl.pick_distill([SWAP_DISTILL, "H3/" + PUBLISHED]), "H3/" + PUBLISHED)
+check("...and it is what the pass wears",
+      gl.Request.of(turbo, installed=BOTH).entries,
+      [{"name": PUBLISHED, "strength": gl.DISTILL_STRENGTH}, {"name": GUIDE, "strength": 1.3}])
+check("without the 4-step file any Ref2VA turbo still does",
+      gl.pick_distill(["a.safetensors", "x/MiniMax_H3_REF2V_Turbo_8step.safetensors"]),
+      "x/MiniMax_H3_REF2V_Turbo_8step.safetensors")
 check("with the published distill installed the pass wears it, then the guide",
       gl.Request.of(turbo, installed=INSTALLED).entries,
       [{"name": "H3/" + PUBLISHED, "strength": gl.DISTILL_STRENGTH},

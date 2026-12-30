@@ -108,6 +108,11 @@ STYLE = next({key: role[key] for key in ("match", "prefix", "picture_form")}
 # checkpoints' own shifts. So the pass looks for that file in models/loras and
 # wears it when it is there; without it the piece's own turbo entry is the
 # fallback, half-driven and said so by the pill.
+# The 4-step file is asked for by name first: `DISTILL_MATCH` alone also hits
+# the 8-step DMD distill the character swap runs on
+# (`minimax_h3_dmd_ref2va_8step_turbo_pruned`), which sorts in front of it, so
+# installing the swap's files would have changed what this pass wears.
+DISTILL_PREFERRED = r"ref2v.*turbo.*(?<!\d)4[-_ ]?step"
 DISTILL_MATCH = r"ref2v.*turbo"
 DISTILL_STRENGTH = 1.0
 ROW = {"steps": 8, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple",
@@ -115,11 +120,17 @@ ROW = {"steps": 8, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple",
 
 
 def pick_distill(installed):
-    """The published distill file among `installed` (models/loras), or ""."""
-    pattern = re.compile(DISTILL_MATCH, re.IGNORECASE)
-    for name in installed or ():
-        if pattern.search(str(name).split("/")[-1]):
-            return str(name)
+    """The published distill file among `installed` (models/loras), or "".
+
+    The 4-step file wherever it sits in the listing; without it, the first
+    Ref2VA turbo there is.
+    """
+    names = [str(name) for name in installed or ()]
+    for wanted in (DISTILL_PREFERRED, DISTILL_MATCH):
+        pattern = re.compile(wanted, re.IGNORECASE)
+        for name in names:
+            if pattern.search(name.split("/")[-1]):
+                return name
     return ""
 
 
