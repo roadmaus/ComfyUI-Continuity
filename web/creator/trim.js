@@ -88,7 +88,8 @@ export function openTrim(options) {
  * @param {object} options  everything `openTrim` takes, plus:
  *   `onChange({trim, track})` after any change, `onFrame(media)` in place of
  *   the modal's own picture, and `picture: false` to draw no picture at all —
- *   for a host that is already showing the frame itself.
+ *   for a host that is already showing the frame itself. `maxSeconds` is the
+ *   longest window the host can use, and the handles stop there.
  * @returns {{root: Element, media: Element, at(): number, destroy(): void}}
  */
 export function mountTrim(options) {
@@ -117,6 +118,7 @@ class Trim {
     // How many seconds of a stretch are trained on, where that is what the clip
     // is for: H3 takes 5, 22, 39 … 124 frames, and the rest of a trim is lost.
     this.trains = options.trains ?? null;
+    this.most = Number(options.maxSeconds) > 0 ? Number(options.maxSeconds) : Infinity;
     // Inline, the bar is the whole component: no overlay, no foot, and every
     // change reported as it happens rather than held until Use.
     this.inline = !!options.inline;
@@ -185,7 +187,7 @@ class Trim {
       class: "mmc-ghost", text: t("Whole clip"), title: t("Reset to the whole file"),
       onclick: () => {
         this.start = 0;
-        this.end = this.duration;
+        this.end = Math.min(this.duration, this.most);
         this.seek(0, { pause: true });
         this.changed();
       },
@@ -332,6 +334,7 @@ class Trim {
     this.end = Math.min(this.end, this.duration);
     this.start = Math.max(0, Math.min(this.start, Math.max(0, this.end - MIN_SEGMENT)));
     if (this.end <= this.start) { this.start = 0; this.end = this.duration; }
+    this.end = Math.min(this.end, this.start + this.most);
   }
 
   fail() {
@@ -433,8 +436,8 @@ class Trim {
 
   setEdge(edge, value) {
     if (this.duration <= MIN_SEGMENT) return;
-    if (edge === "start") this.start = Math.min(Math.max(0, value), this.end - MIN_SEGMENT);
-    else this.end = Math.max(Math.min(this.duration, this.snapCard(value)), this.start + MIN_SEGMENT);
+    if (edge === "start") this.start = Math.min(Math.max(0, this.end - this.most, value), this.end - MIN_SEGMENT);
+    else this.end = Math.max(Math.min(this.duration, this.start + this.most, this.snapCard(value)), this.start + MIN_SEGMENT);
     // Follow the handle being dragged, so the frame under it is visible.
     this.seek(edge === "start" ? this.start : Math.max(this.start, this.end - 1 / 24), { pause: true });
     this.changed();

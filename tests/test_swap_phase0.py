@@ -125,6 +125,6 @@ check("the renders each question takes", {what: len(tool.plan(cases, what)) for 
 prompts = {job["key"].rsplit("/", 1)[-1]: job["prompt"] for job in tool.plan(cases, "wording") if "/left/" in job["key"]}
 phrase = cases["two_people"][0]["people"][0]["phrase"]
 own = tool.swap.compose(tool.RECIPE, cases["two_people"][0]["details"])
-check("as_is changes the template's one phrase", prompts["as_is"], own.replace(tool.RECIPE["who"], phrase))
+check("as_is changes the template's one phrase", prompts["as_is"], own.replace("the main subject of the guide video", phrase))
 check("in_guide adds where they are", f"only {phrase} in the guide video is replaced" in prompts["in_guide"], True)
-check("everywhere leaves no guide subject", ("the guide subject" in prompts["everywhere"], prompts["everywhere"].count(phrase)), (False, 3))
+check("the author's leaves no guide subject", ("the guide subject" in prompts["author"], prompts["author"].count(phrase)), (False, 3))

@@ -359,6 +359,41 @@ so the material is drawn onto the enlarged picture.
 
 Files for both backends: [models.md](models.md#the-upscale-bench).
 
+## Swap
+
+Puts one of your cast in somebody else's place. A clip goes in, you click who to
+replace and pick who takes their place, and the same clip comes back with the
+same moves, camera and sound. It is on the dashboard, and **Swap** on a finished
+render opens it with that render. It runs on MiniMax H3 with a LoRA that is
+published separately: see [models.md](models.md#the-swap-bench).
+
+1. Drop in a clip, or choose one: one continuous shot, 15 seconds at most.
+   Longer clips are trimmed on the bar.
+2. Click the person. An outline appears and the refiner's vision model puts them
+   into words, "the man on the left in the grey coat". Those words are what the
+   render is told, so change them if they do not fit. A second click adds to the
+   outline, Alt-click takes away. With one person in the clip you can skip this.
+   Without SAM 3 you type the words.
+3. Pick somebody from the cast, or a picture. A member's description and feature
+   rows become the chips under **What the model is told**. Where there are none
+   the vision model writes them from the picture, and **Keep these with** files
+   them on the member's card. Removing a chip changes this swap and not the member.
+4. **Test** makes the first five seconds at half the size and shows them beside
+   the footage. Drag the seam to compare.
+5. **Swap the whole clip** makes all of it at full size. It is a render of its
+   own, so its details differ from the test's. The file lands in
+   `output/continuity/swapped/`, and can go to the timeline, a reference or the
+   upscale bench.
+
+**Cut them out** takes the person off the background of their picture first. It is
+on where a BiRefNet is installed. The seed and the LoRA's strength are under
+**More**. If a swap comes out wrong, try another seed before anything else.
+
+The whole picture is generated again, so the background and other people can
+change a little. A picture that shows the person from head to foot works best:
+what it does not show, the model makes up. Swap a real person in or out only
+with their consent; the LoRA's page asks for that too.
+
 ## Image to 3D
 
 Lifts a picture into a textured mesh you can turn in your hands, stage and

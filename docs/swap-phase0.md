@@ -1,6 +1,7 @@
 # Measuring the character swap (phase 0)
 
-The Swap bench waits for a few answers that need the weights and a GPU
+The bench runs on the author's settings, and none of this is needed to use it. These are
+the questions about quality, time and memory that need the weights and a GPU
 (`specs/continuity-swap-bench-spec.md`, §3). `tools/swap_phase0.py` gets them from
 your ComfyUI. You bring clips and look at the results; it does the rest.
 
@@ -83,6 +84,5 @@ That writes `phase0/report.md`, and a clip and a sheet for every comparison in
 `phase0/sheets`. Watch the clips, fill in each **Your call**, and send the report back.
 It works on unfinished runs too.
 
-The answers go into the recipe in `creator/families/h3/swap.py`, where every value that
-waits for them says `PHASE_0`, and into §3 of the spec. Until then
-`/continuity/swap/run` refuses.
+The answers go into §3 of the spec, and into the recipe in `creator/families/h3/swap.py`
+where they say to change it.

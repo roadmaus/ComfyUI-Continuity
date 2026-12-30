@@ -156,12 +156,13 @@ export class Stage {
    *   ("Segment 2 of 5"); without it the announce's index shows bare.
    */
   constructor({ nodeId, onVisibility, onState, onGallery, resultChips, segmentLabel,
-                onTakes = null, onFilm = null, onRestyle = null }) {
+                onTakes = null, onFilm = null, onRestyle = null, onSwap = null }) {
     this.nodeId = nodeId;
     this.onVisibility = onVisibility;
     this.onState = onState;
     this.onGallery = onGallery;
     this.onRestyle = onRestyle;
+    this.onSwap = onSwap;
     // Fired whenever what is shown changes, a step and a second included: the
     // reel stands over this stage and shows the same thing.
     this.onChange = null;
@@ -989,6 +990,10 @@ export class Stage {
           this.onRestyle && stageTool("palette", t("Restyle"),
             t("Pick a look from the style atlas and generate this render again in it."),
             () => this.onRestyle()),
+          // Somebody from the cast in the place of somebody in this clip.
+          this.onSwap && saved && !this.result.isImage && stageTool("swapPeople", t("Swap"),
+            t("Put one of your cast in someone else's place in this clip."),
+            () => this.onSwap(stageSource(this.result))),
         ],
         // Whatever the owner builds from the result: the PreStage's way back in
         // and its hand-offs to the shot.

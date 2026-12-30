@@ -1972,6 +1972,17 @@ export const css = `
 }
 .mmc-dash-card:hover .mmc-dash-cube, .mmc-dash-card:focus-visible .mmc-dash-cube { transform: rotate(-8deg) scale(1.06); }
 
+/* The swap card: at rest the amber one is already in place. Under the pointer
+   the one they replace is seen leaving, once. */
+.mmc-dash-comes line { stroke: var(--mmc-accent); stroke-linecap: round; }
+.mmc-dash-comes .mmc-dash-far { stroke: color-mix(in srgb, var(--mmc-accent) 55%, var(--mmc-surface-3)); }
+.mmc-dash-comes circle { fill: var(--mmc-accent); stroke: var(--mmc-accent); }
+.mmc-dash-goes { transform: translateY(72px); }
+.mmc-dash-card:hover .mmc-dash-goes { animation: mmc-dash-goes 620ms cubic-bezier(.5, 0, .8, .4) both; }
+.mmc-dash-card:hover .mmc-dash-comes { animation: mmc-dash-comes 620ms 260ms cubic-bezier(.2, .7, .3, 1) both; }
+@keyframes mmc-dash-goes { from { transform: none; } to { transform: translateY(72px); } }
+@keyframes mmc-dash-comes { from { transform: translateY(-72px); } to { transform: none; } }
+
 /* The splat card: three frames on a camera path, their amber rays, and the
    cloud of ellipses they meet in. At rest the cloud is loose and faint; under
    the pointer it draws together and fills in, which is the training. */

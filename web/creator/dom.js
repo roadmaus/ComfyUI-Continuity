@@ -249,6 +249,8 @@ export const ICONS = {
   placard: `<rect x="3" y="4" width="18" height="11" rx="2.5"/><path d="M7.5 8.5h9M7.5 11.5h5"/><path d="M12 15v6"/>`,
   globe: `<circle cx="12" cy="12" r="9"/><path d="M3.3 9.5h17.4M3.3 14.5h17.4"/><path d="M12 3a13 13 0 010 18 13 13 0 010-18"/>`,
   swap: `<path d="M4 8h13l-3.5-3.5"/><path d="M20 16H7l3.5 3.5"/>`,
+  // The swap bench: two people, and an arrow from one to the other.
+  swapPeople: `<circle cx="6.5" cy="11" r="2.4"/><path d="M2 20.5a4.5 4.5 0 019 0"/><circle cx="17.5" cy="11" r="2.4"/><path d="M13 20.5a4.5 4.5 0 019 0"/><path d="M7 5h9.5"/><path d="M14 2.5L16.5 5 14 7.5"/>`,
   // The loupe's two. Lucide's `zoom-in` and `zoom-out`, verbatim: a lens with a
   // plus and a lens with a minus, which is the one drawing of magnification
   // nobody has to be taught. `expand` is already spent on the other meaning of

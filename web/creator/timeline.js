@@ -26,6 +26,7 @@ import { openSettings } from "./settings.js";
 import { facesPill, neuralPill, guideLoraPill } from "./pills.js";
 import { adopted, blobIO, samplingBar } from "./sampling.js";
 import { Stage, stageSource } from "./stage.js";
+import { openSwap } from "./swap.js";
 import { watchSubmittedPrompts, shapeSubmitted, submittedPrompt, queueNode, dropQueued, promptQueueState } from "./queue.js";
 import { familyPill, weightsPill, loadCatalog, adoptWeights, rememberedWeights } from "./models.js";
 import * as S from "./state.js";
@@ -435,6 +436,8 @@ export class TimelineBody {
       nodeId,
       // A look for the finished render, where the family has the pass.
       onRestyle: S.canDo(this.timeline, "guide_lora") ? () => this.restyle() : null,
+      // On any family: what is swapped is the file, on H3.
+      onSwap: S.VIDEO_FAMILIES.includes("h3") ? (source) => openSwap({ source }) : null,
       // Which generation the queue is on, said over the preview: the strip runs
       // for minutes and a bare step count says nothing about where in the
       // piece the sampler is. Counted in passes, because that is what the

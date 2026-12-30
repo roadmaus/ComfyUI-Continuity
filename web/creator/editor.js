@@ -34,6 +34,7 @@ import { openAspectPopover, openResolutionPopover, openChoicePopover, facesPill,
          PILL_GLYPH, pillSet, pillClass } from "./pills.js";
 import { blobIO, samplingBar, segmentSeedPill, seedPill } from "./sampling.js";
 import { Stage, stageSource } from "./stage.js";
+import { openSwap } from "./swap.js";
 import { openRestyle } from "./restyle.js";
 import { familyPill, weightsPill, loadCatalog, adoptWeights, rememberedWeights } from "./models.js";
 import * as Turbo from "./turbo.js";
@@ -448,6 +449,8 @@ export class CreatorEditor {
       onGallery: () => this.openGallery(),
       // A look for the finished render, where the family has the pass.
       onRestyle: S.canDo(this.piece, "guide_lora") ? () => this.restyle() : null,
+      // On any family: what is swapped is the file, on H3.
+      onSwap: S.VIDEO_FAMILIES.includes("h3") ? (source) => openSwap({ source }) : null,
     }) : null);
     // An injected stage belongs to whoever injected it, and outlives this
     // editor — so `destroy` leaves it alone.

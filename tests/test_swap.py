@@ -17,7 +17,7 @@ swap = pkg.swap
 passed("the swap's prompt is the author's, and its files are the recipe's")
 
 RECIPE = swap.RECIPES[0]
-WORDED = {**RECIPE, "wording": "<{who}>".replace("<", "[").replace(">", "]")}
+WORDED = RECIPE
 LOOKS = "Female, tall, red coat"
 
 
@@ -39,7 +39,8 @@ check("the template is the author's",
 check("its double spaces are there", RECIPE["template"].count("  "), 2)
 check("it is one line", "\n" in RECIPE["template"], False)
 check("the slot is in it once", RECIPE["template"].count("{details}"), 1)
-check("...and so is its phrase for the main subject", RECIPE["template"].count(RECIPE["who"]), 1)
+check("...and so is each place it names the main subject",
+      [RECIPE["template"].count(theirs) for theirs, _ in RECIPE["target"]], [1, 1, 1])
 
 # --- compose --------------------------------------------------------------------
 
@@ -49,11 +50,14 @@ check("a blank phrase is no phrase", swap.compose(RECIPE, LOOKS, "  <> "), plain
 check("a full stop after the description is dropped", swap.compose(RECIPE, LOOKS + ". "), plain)
 
 phrase = "the man on the left in the grey coat"
-check("a phrase replaces the template's own, once, and nothing else moves",
-      swap.compose(WORDED, LOOKS, phrase),
-      plain.replace("the main subject of the guide video", f"[{phrase}]"))
+named = swap.compose(WORDED, LOOKS, phrase)
+check("a phrase is said in all three places", named.count(phrase), 3)
+check("...and the template's own words for them are gone",
+      [words in named for words in ("the main subject", "the guide subject")], [False, False])
+check("...and nothing else moves", (named.split("; only ")[0], named.split("identity from ")[1]),
+      (plain.split("; only ")[0], plain.split("identity from ")[1]))
 check("the phrase is not looked for in the description",
-      swap.compose(WORDED, "Male, " + RECIPE["who"], phrase).count(RECIPE["who"]), 1)
+      swap.compose(WORDED, "Male, the guide subject", phrase).count("the guide subject"), 1)
 
 check("line breaks, tags and braces are taken out of the description",
       swap.compose(RECIPE, "Female,\n tall,\r\n<Subject 1> {details} red coat"),
@@ -65,17 +69,19 @@ for empty in ("", " \n ", "<>{}", None, 4):
     check(f"a description of {empty!r} is refused",
           "description" in (refusal(lambda: swap.compose(RECIPE, empty)) or ""), True)
 
-# --- what phase 0 still owes ----------------------------------------------------
+# --- a recipe with a value missing ------------------------------------------------
 
-# These read the table rather than pin it, so they hold on both sides of phase 0.
-settled = {**RECIPE, "row": {"steps": 8}, "distill_strength": 0.5, "wording": "{who}"}
+check("the recipe as shipped lacks nothing", swap.pending(RECIPE, phrase), [])
+check("its row is the author's", RECIPE["row"], {"steps": 8, "cfg": 1.0, "sampler_name": "euler",
+      "scheduler": "simple", "shift_video": 12.0, "shift_audio": 3.0})
+settled = {**RECIPE, "row": {"steps": 8}, "distill_strength": 0.5}
 check("a measured recipe owes nothing", swap.pending(settled, phrase), [])
 owing = {**settled, "row": {"steps": 8, "cfg": swap.PHASE_0}, "distill_strength": swap.PHASE_0,
-         "wording": swap.PHASE_0}
-check("what is missing is named", swap.pending(owing, phrase), ["row.cfg", "distill_strength", "wording"])
-check("the wording only matters with a phrase", swap.pending(owing), ["row.cfg", "distill_strength"])
-check("a phrase with no measured wording is refused, not guessed",
-      "phase 0" in (refusal(lambda: swap.compose(owing, LOOKS, phrase)) or ""), True)
+         "target": swap.PHASE_0}
+check("what is missing is named", swap.pending(owing, phrase), ["row.cfg", "distill_strength", "target"])
+check("how one person is named only matters with a phrase", swap.pending(owing), ["row.cfg", "distill_strength"])
+check("a phrase a recipe has no words for is refused, not guessed",
+      "not known yet" in (refusal(lambda: swap.compose(owing, LOOKS, phrase)) or ""), True)
 check("the row has every key the pass and the shift need", sorted(RECIPE["row"]),
       sorted(pkg.guidelora.ROW))
 

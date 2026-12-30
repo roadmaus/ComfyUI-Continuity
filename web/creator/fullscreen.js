@@ -61,6 +61,7 @@ import { buildDashboard } from "./navigate.js";
 import { openBlockout } from "./staging.js";
 import { openControl } from "./control.js";
 import { openUpscale } from "./upscale.js";
+import { openSwap } from "./swap.js";
 import { openLift } from "./lift.js";
 import { openSplat } from "./splat.js";
 import { openForge } from "./forge.js";
@@ -1013,6 +1014,13 @@ class Fullscreen {
         // Its own room, not a bench: a mesh is walked around rather than put
         // on a light box. It starts from the piece's still when there is one —
         // the picture a shot is built on is usually the object in it.
+        ...(S.VIDEO_FAMILIES.includes("h3") ? [{ label: t("Swap"), glyph: "swapPeople",
+          sub: t("Put one of your cast in someone else's place — same clip, same moves"),
+          art: { kind: "swap" },
+          go: () => openSwap({
+            source: this.lastTake(), targets: this.upscaleTargets(),
+            back: () => this.openDash(),
+          }) }] : []),
         { label: t("Image to 3D"), glyph: "cube",
           sub: t("Lift a picture into a textured mesh you can stage and shoot around"),
           art: { kind: "lift" },

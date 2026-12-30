@@ -6,11 +6,10 @@ this pack knows how to drive is a row in `RECIPES`: the author's template, how
 the clip is fed, its companion distill, its sampler row. Another LoRA is another
 row. `specs/continuity-swap-bench-spec.md` is the whole design.
 
-**Values marked `PHASE_0` have not been measured.** They come out of
-`tools/swap_phase0.py`, run on a machine with the weights, and are deliberately
-not guessed here: `pending` lists what a recipe still lacks, and the route
-refuses to queue while there is anything on that list. Filling one in is
-replacing the marker with the number.
+The numbers are the author's, read out of their published workflow, and are not
+guessed: a value a new recipe does not have yet is marked `PHASE_0`, `pending`
+lists those, and the route refuses to queue while there is one.
+`tools/swap_phase0.py` holds a recipe against its author's graph.
 
 No torch, no ComfyUI: `swappass.py` builds the graph.
 """
@@ -58,30 +57,37 @@ BFS_V1_1 = (
     "flicker."
 )
 
+# Naming one of several people. The author's page only says to do it; their
+# Shot Planner workflow has the words, in a second prompt ("Target e Ref
+# Details") that says who in all three places the first says "the main subject"
+# or "the guide subject". These are those three changes, as (template, targeted).
+BFS_V1_1_TARGET = (
+    ("only the main subject of the guide video is replaced: its face",
+     "only {who} is replaced: their face"),
+    ("Replace the guide subject with", "Replace {who} in the guide video with"),
+    ("takes the exact place of the guide subject", "takes the exact place of {who}"),
+)
+
 RECIPES = [{
     "key": "bfs_v1_1",
     "label": "Character Swap v1.1",
     "match": r"character_swap_v1\.1.*ref2va",
+    "file": "minimax_h3_character_swap_v1.1_ref2va_fro.safetensors",
     "source": "Alissonerdx/Minimax-H3-ComfyUI",
     "feeds": FEEDS_GUIDE,
     "distill": r"dmd.*ref2va.*8step.*turbo",
-    "distill_strength": PHASE_0,   # read out of the author's native workflow
+    "distill_strength": 1.0,       # the author's Shot Planner workflow
     "strength": 1.0,               # the author's page
-    "row": {
-        "steps": 8,                # the author's page
-        "cfg": PHASE_0,            # the rest: the author's native workflow
-        "sampler_name": PHASE_0,
-        "scheduler": PHASE_0,
-        "shift_video": PHASE_0,
-        "shift_audio": PHASE_0,
+    "row": {                       # that workflow too
+        "steps": 8,
+        "cfg": 1.0,
+        "sampler_name": "euler",
+        "scheduler": "simple",
+        "shift_video": 12.0,
+        "shift_audio": 3.0,
     },
     "template": BFS_V1_1,
-    # The template's own noun phrase for the person who is replaced. It is in
-    # there once, and it is the only thing a phrase changes.
-    "who": "the main subject of the guide video",
-    # What goes in its place, with the phrase at `{who}`. Which wording picks
-    # one of two people reliably is phase 0's question.
-    "wording": PHASE_0,
+    "target": BFS_V1_1_TARGET,
 }]
 
 
@@ -90,16 +96,13 @@ class SwapError(ValueError):
 
 
 def pending(recipe, who=""):
-    """The values this recipe still needs from phase 0, as dotted names.
-
-    The wording is only one of them when a phrase is used: without one the
-    template goes in as the author wrote it.
-    """
+    """The values this recipe still needs, as dotted names. How one person is
+    named is only one of them when a phrase is used."""
     out = [f"row.{key}" for key, value in recipe["row"].items() if value is PHASE_0]
     if recipe["distill_strength"] is PHASE_0:
         out.append("distill_strength")
-    if _plain(who) and recipe["wording"] is PHASE_0:
-        out.append("wording")
+    if _plain(who) and recipe["target"] is PHASE_0:
+        out.append("target")
     return out
 
 
@@ -151,16 +154,17 @@ def _plain(text):
 
 
 def compose(recipe, details, who=""):
-    """The prompt: the template with `details` in its slot, and with `who` in
-    place of the template's own words for the main subject where there is one."""
+    """The prompt: the template with `details` in its slot, and with `who` named
+    in place of its main subject where there is one."""
     details = _plain(details).rstrip(" .,;")
     if not details:
         raise SwapError("the swap needs a description of who takes their place.")
     prompt = recipe["template"]
     who = _plain(who).rstrip(" .,;")
     if who:
-        if recipe["wording"] is PHASE_0:
-            raise SwapError("how to name one person in the clip has not been measured yet "
-                            "(phase 0). Leave the phrase out to replace the main subject.")
-        prompt = prompt.replace(recipe["who"], recipe["wording"].replace("{who}", who), 1)
+        if recipe["target"] is PHASE_0:
+            raise SwapError("how this recipe names one person in the clip is not known yet. "
+                            "Leave the phrase out to replace the main subject.")
+        for theirs, targeted in recipe["target"]:
+            prompt = prompt.replace(theirs, targeted.replace("{who}", who), 1)
     return prompt.replace("{details}", details, 1)

@@ -61,6 +61,22 @@ carries `minimax_h3_lms_v1.0_r64.safetensors` (a sharpener) and
 `minimax_h3_style_transfer_v1.0_r64.safetensors` under `loras/`; both go in
 `models/loras` and both were trained against Ref2VA.
 
+<a id="the-swap-bench"></a>
+Optional: the **Swap bench** runs on the Ref2VA checkpoint, the text encoder and
+the video VAE above, with two LoRAs in `models/loras`:
+
+| What | File | From |
+|---|---|---|
+| Character Swap v1.1 | `minimax_h3_character_swap_v1.1_ref2va_fro.safetensors` | [Alissonerdx/Minimax-H3-ComfyUI](https://huggingface.co/Alissonerdx/Minimax-H3-ComfyUI) |
+| 8-step turbo | `minimax_h3_dmd_ref2va_8step_turbo_pruned.safetensors` | [drbaph/MiniMax-H3-Turbo-Lora-ComfyUI](https://huggingface.co/drbaph/MiniMax-H3-Turbo-Lora-ComfyUI), under `experimental/` |
+
+Clicking on somebody also needs a SAM 3 checkpoint in `models/checkpoints`, and
+writing the words a model that can see in the refiner's settings. Both can be
+typed instead. The swap LoRA has a licence of its own, the *BFS Character Swap
+License*: films may be commercial, organisations above its revenue threshold
+have to credit it, and it may not be offered through a hosted service. Read it
+before you use it for work. This pack links to the file and does not ship it.
+
 Optional: a **trained latent upscaler** for the resolution pill's two passes.
 LBH-123-AI's
 [Minimax_h3_latent_Upscaler](https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler)

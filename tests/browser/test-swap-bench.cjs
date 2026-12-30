@@ -1,0 +1,334 @@
+// Isolated browser checks for the swap bench: the real swap.js, trim.js,
+// queue.js and CSS from this checkout, with ComfyUI's `api` stubbed and the
+// server's answers scripted. The clip is recorded in the page. Renders nothing.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+
+const root = path.resolve(__dirname, '../..');
+const ORIGIN = 'http://localhost:5998';
+const SHOTS = process.env.SHOTS;
+const catalog = execFileSync('python3', ['-c',
+  'import sys; sys.path.insert(0, "tests"); import layout; sys.stdout.write(layout.catalog_json())'],
+  { cwd: root, encoding: 'utf8' }).replace(/\}[^}]*$/, '}');
+const apiStub = "const ok = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });\n"
+  + "const CATALOG = " + catalog + ";\n"
+  + "const bus = new EventTarget();\n"
+  + "globalThis.say = (name, detail) => bus.dispatchEvent(new CustomEvent(name, { detail }));\n"
+  + "globalThis.userdata = {};\n"
+  + "export const api = { clientId: 'tab',\n"
+  + "  async fetchApi(url, init) { return url.startsWith('/continuity/families') ? ok(CATALOG) : fetch(url, init); },\n"
+  + "  apiURL: (u) => u, fileURL: (u) => u,\n"
+  + "  getUserData: async (f) => new Response(JSON.stringify(userdata[f] ?? {}), { status: userdata[f] ? 200 : 404 }),\n"
+  + "  storeUserData: async (f, d) => { userdata[f] = typeof d === 'string' ? JSON.parse(d) : d; return new Response('{}'); },\n"
+  + "  addEventListener: (...a) => bus.addEventListener(...a), removeEventListener: (...a) => bus.removeEventListener(...a),\n"
+  + "};\n";
+const appStub = `export const app = { graph: { _nodes: [] }, extensionManager: { setting: { get() {} } }, ui: { settings: { getSettingValue() {} } } }; globalThis.app = app;`;
+
+const RECIPE = { key: 'bfs_v1_1', label: 'Character Swap v1.1', source: 'Alissonerdx/Minimax-H3-ComfyUI',
+  needs: 'minimax_h3_character_swap_v1.1_ref2va_fro.safetensors', installed: 'swap.safetensors', strength: 1,
+  pending: [], distill: { name: 'dmd.safetensors', strength: 1, fallback: false } };
+const STATUS = { recipes: [RECIPE], segment: true, cutout: true, backdrop: 0.5, fps: 24, min_frames: 124, max_frames: 362, test_frames: 124 };
+const server = { status: STATUS, settings: { refiner: { backend: 'local', model: 'qwen3vl' } }, posts: [], fails: {}, film: null, duration: 3, n: 0 };
+const PNG = (fill) => `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"><rect width="320" height="320" fill="${fill}"/><circle cx="160" cy="110" r="55" fill="#fff8"/><path d="M60 320a100 110 0 01200 0z" fill="#fff8"/></svg>`;
+
+const results = [];
+async function check(name, fn) { await fn(); results.push(name); }
+const sent = (route) => server.posts.filter((post) => post.route === route).map((post) => post.body);
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined, headless: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: SHOTS ? 2 : 1 });
+  page.setDefaultTimeout(5000);
+  const errors = [], unknown = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const json = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== ORIGIN) return route.abort();
+    const at = url.pathname;
+    if (at === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body></body></html>' });
+    if (at === '/scripts/api.js') return route.fulfill({ contentType: 'text/javascript', body: apiStub });
+    if (at === '/scripts/app.js') return route.fulfill({ contentType: 'text/javascript', body: appStub });
+    if (at.startsWith('/ext/web/')) return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(root, at.slice(5))) });
+    if (at === '/view' || at === '/continuity/thumb') {
+      const file = url.searchParams.get('filename');
+      if (/\.mp4/.test(file) && at === '/view') return route.fulfill({ contentType: 'video/webm', headers: { 'Accept-Ranges': 'bytes' }, body: server.film });
+      return route.fulfill({ contentType: 'image/svg+xml', body: PNG(/anna/.test(file) ? '#8a5a34' : /ben/.test(file) ? '#345c4a' : '#334a78') });
+    }
+    if (at === '/continuity/probe') return json(route, { has_audio: true, duration: server.duration, width: 640, height: 360 });
+    if (at === '/continuity/settings') {
+      if (route.request().method() === 'POST') Object.assign(server.settings, JSON.parse(route.request().postData()));
+      return json(route, { settings: server.settings });
+    }
+    if (at === '/continuity/swap' && route.request().method() === 'GET') return json(route, server.status);
+    if (route.request().method() === 'POST') {
+      const body = JSON.parse(route.request().postData() || '{}');
+      server.posts.push({ route: at, body });
+      const answers = {
+        '/continuity/swap/pick': { outline: server.outline },
+        '/continuity/swap/who': { who: 'the man on the left in the grey coat' },
+        '/continuity/swap/looks': { gender: 'female', looks: ['tall', 'red wool coat', 'black boots'] },
+        '/continuity/plate': { path: '_plates/plate-1.png', width: 320, height: 320 },
+      };
+      if (server.fails[at]) return json(route, { error: server.fails[at], problem: server.fails[at] }, 400);
+      if (answers[at]) return json(route, { result: answers[at] });
+      if (at === '/continuity/swap/run') {
+        const start = body.trim?.[0] ?? 0, end = body.trim?.[1] ?? server.duration;
+        return json(route, { prompt_id: `run-${++server.n}`, recipe: body.recipe, distill: RECIPE.distill, seed: body.seed,
+          frames: 72, span: [start, Math.min(end, start + 124 / 24)], canvas: body.test ? [672, 384] : [1344, 768], notes: [] });
+      }
+      if (at === '/queue' || at === '/interrupt') return json(route, {});
+    }
+    unknown.push(`${route.request().method()} ${at}`);
+    return json(route, {}, 404);
+  });
+  await page.goto(`${ORIGIN}/`);
+  await page.addStyleTag({ content: ':root{--comfy-menu-bg:#353535;--input-text:#ddd;--descrip-text:#999;--fg-color:#fff;--bg-color:#202020;--error-text:#f44} body{margin:0;background:#202020;font-family:Arial}' });
+
+  // Two people walking, and the line around the left one.
+  const made = await page.evaluate(async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
+    const c = canvas.getContext('2d');
+    const person = (x, coat) => {
+      c.fillStyle = '#d9b08c'; c.beginPath(); c.arc(x, 120, 22, 0, 7); c.fill();
+      c.fillStyle = coat; c.fillRect(x - 28, 145, 56, 95);
+      c.fillStyle = '#222'; c.fillRect(x - 22, 240, 18, 80); c.fillRect(x + 4, 240, 18, 80);
+    };
+    const draw = (n) => { c.fillStyle = '#5b7f95'; c.fillRect(0, 0, 640, 360); c.fillStyle = '#7d766b'; c.fillRect(0, 290, 640, 70); person(200 + n, '#8b8b90'); person(430 + n, '#2d5a3d'); };
+    const recorder = new MediaRecorder(canvas.captureStream(24), { mimeType: 'video/webm' }), parts = [];
+    recorder.ondataavailable = (event) => parts.push(event.data);
+    const done = new Promise((resolve) => { recorder.onstop = resolve; });
+    recorder.start();
+    for (let n = 0; n < 72; n += 1) { draw(n * 0.4); await new Promise((next) => setTimeout(next, 1000 / 24)); }
+    recorder.stop();
+    await done;
+    const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
+    const line = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
+    const l = line.getContext('2d');
+    l.strokeStyle = '#fff'; l.lineWidth = 4; l.lineJoin = 'round';
+    l.beginPath(); l.arc(200, 120, 25, 2.2, 0.9); l.lineTo(231, 145); l.lineTo(231, 242); l.lineTo(225, 323); l.lineTo(175, 323); l.lineTo(169, 242); l.lineTo(169, 145); l.closePath(); l.stroke();
+    let text = '';
+    for (const byte of bytes) text += String.fromCharCode(byte);
+    return { film: btoa(text), outline: line.toDataURL('image/png') };
+  });
+  server.film = Buffer.from(made.film, 'base64');
+  server.outline = made.outline;
+
+  const start = async (source = { path: 'walk.mp4', kind: 'video' }) => {
+    server.posts.length = 0;
+    await page.evaluate(async (source) => {
+      document.querySelectorAll('.mmc-overlay').forEach((node) => node.remove());
+      (await import('/ext/web/creator/styles.js')).installStyles();
+      const P = await import('/ext/web/creator/presets.js');
+      if (!(await P.listPresets()).length) {
+        const save = (name, cast) => P.savePreset({ name, scope: 'cast', data: { cast: { handle: name, takes: 'person', ...cast } } });
+        await save('nora', { description: 'words only', files: [] });
+        await save('ben', { files: [{ slot: 'from', kind: 'image', filename: 'ben.png' }] });
+        await save('anna', { description: 'a tall woman', features: [{ attr: 'hair', is: 'short black hair' }, { attr: 'clothing', is: 'a blue coat', instead: 'a red coat' }],
+          files: [{ slot: 'from', kind: 'image', filename: 'anna.png' }, { slot: 'from', kind: 'image', filename: 'anna2.png' }] });
+      }
+      const { openSwap } = await import('/ext/web/creator/swap.js');
+      openSwap({ source, back: () => {}, targets: [{ id: 'shot', label: 'Attach to the shot', does: 'x', take: (file) => { globalThis.sentFile = file; } }] });
+    }, source);
+    await page.waitForSelector('.mmc-sw-face');
+  };
+  const shot = async (name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`) }); };
+  const press = (name) => page.getByRole('button', { name, exact: true }).click();
+  const face = (name) => page.locator('.mmc-sw-face', { hasText: name });
+  const lit = () => page.locator('.mmc-bn-run').innerText();
+  const field = () => page.locator('.mmc-sw-who').inputValue();
+  const chips = () => page.locator('.mmc-sw-looks .mmc-restyle-chip > span').allInnerTexts();
+  const finish = (n, file) => page.evaluate(({ n, file }) => {
+    say('execution_start', { prompt_id: `run-${n}` });
+    say('executed', { prompt_id: `run-${n}`, node: 'x', output: { mmc_video: [{ filename: file, subfolder: 'continuity/swapped', type: 'output' }] } });
+    say('execution_success', { prompt_id: `run-${n}` });
+  }, { n, file });
+  const clip = async (x, y, options) => { const box = await page.locator('.mmc-bn-frame').boundingBox(); await page.mouse.click(box.x + box.width * x, box.y + box.height * y, options); };
+  const ready = () => page.waitForFunction(() => document.querySelector('.mmc-sw-layer')?.width > 300);
+
+  await check('an empty bench asks for a clip', async () => {
+    await start(null);
+    assert.match(await page.locator('.mmc-bn-dropline').innerText(), /Drop a clip/);
+    assert.equal(await page.getByRole('button', { name: 'Test', exact: true }).isDisabled(), true);
+    await shot('empty');
+  });
+
+  await start();
+  await ready();
+  await check('the clip is on the glass at its own shape', async () => {
+    const box = await page.locator('.mmc-bn-frame').boundingBox();
+    assert.ok(Math.abs(box.width / box.height - 640 / 360) < 0.01);
+    assert.match(await page.locator('.mmc-bn-filenote').first().innerText(), /640×360 · 0:0[23]\.\d · \d\d frames/);
+  });
+  await check('a member without a picture cannot be picked, and says why', async () => {
+    assert.equal(await face('@nora').isDisabled(), true);
+    assert.match(await face('@nora').getAttribute('title'), /no picture/);
+  });
+  await check('a click outlines somebody and puts them into words', async () => {
+    await clip(0.31, 0.5);
+    await page.waitForFunction(() => document.querySelector('.mmc-sw-who').value);
+    assert.equal(await field(), 'the man on the left in the grey coat');
+    const [ask] = sent('/continuity/swap/pick');
+    assert.ok(Math.abs(ask.points[0].x - 0.31) < 0.01 && ask.points[0].include);
+    assert.equal(await page.locator('.mmc-sw-line').isVisible(), true);
+  });
+  await check('a second click adds a point, and Alt takes away', async () => {
+    await page.keyboard.down('Alt'); await clip(0.67, 0.5); await page.keyboard.up('Alt');
+    await page.waitForFunction(() => document.querySelectorAll('.mmc-sw-dots span').length === 2);
+    assert.deepEqual(sent('/continuity/swap/pick')[1].points.map((p) => p.include), [true, false]);
+  });
+  await check('a click on nobody says so and keeps who was picked', async () => {
+    server.fails['/continuity/swap/pick'] = 'Nothing there to pick. Click on the person.';
+    await clip(0.5, 0.1);
+    await page.waitForSelector('.mmc-bn-bad');
+    assert.match(await page.locator('.mmc-bn-bad').innerText(), /Nothing there/);
+    assert.equal(await page.locator('.mmc-sw-dots span').count(), 2);
+    assert.equal(await field(), 'the man on the left in the grey coat');
+    delete server.fails['/continuity/swap/pick'];
+  });
+  await check('a member brings their words, changed rows as changed, and their pictures', async () => {
+    await face('@anna').click();
+    await page.waitForSelector('.mmc-sw-looks .mmc-restyle-chip');
+    assert.deepEqual(await chips(), ['a tall woman', 'short black hair', 'a red coat']);
+    assert.equal(await page.locator('.mmc-bn-opt.on').innerText(), 'Female');
+    assert.equal(await page.locator('.mmc-sw-shots button').count(), 2);
+    assert.equal(sent('/continuity/swap/looks').length, 0);
+  });
+  await check('a chip can go, and one half typed already counts', async () => {
+    await page.locator('.mmc-restyle-x').first().click();
+    const add = page.locator('.mmc-sw-looks .mmc-restyle-add');
+    await add.click(); await add.type('white shoes');
+    await shot('ready');
+    await press('Test');
+    await page.waitForFunction(() => document.querySelector('.mmc-bn-run.busy'));
+    await page.waitForTimeout(150);
+    const [ask] = sent('/continuity/swap/run');
+    assert.equal(ask.details, 'Female, short black hair, a red coat, white shoes');
+    assert.equal(ask.who, 'the man on the left in the grey coat');
+    assert.deepEqual([ask.test, ask.picture, ask.name, ask.clip], [true, '_plates/plate-1.png', 'anna', 'walk.mp4']);
+    assert.deepEqual(sent('/continuity/plate')[0].panels, [{ path: 'anna.png', cut: true }]);
+  });
+  await check('progress is shown, and the test lands beside the footage', async () => {
+    await page.evaluate(() => say('progress_state', { prompt_id: 'run-1', nodes: { a: { state: 'running', value: 4, max: 8 } } }));
+    assert.match(await lit(), /50%/);
+    await finish(1, 'walk_anna_test_00001_.mp4');
+    await page.waitForSelector('.mmc-bn-tag.right');
+    await page.waitForFunction(() => [...document.querySelectorAll('.mmc-sw-layer')].every((c) => c.width > 300));
+    assert.equal(await lit(), 'Swap the whole clip');
+    assert.equal(await page.locator('.mmc-bn-out.on').count(), 0);
+    await shot('tested');
+  });
+  await check('both halves play in step', async () => {
+    await page.locator('.mmc-trim-play').click();
+    await page.waitForTimeout(900);
+    await page.locator('.mmc-trim-play').click();
+    assert.equal(errors.length, 0);
+  });
+  await check('a change puts the test out of date, and going back brings it back', async () => {
+    await page.locator('.mmc-sw-who').fill('the man');
+    assert.equal(await lit(), 'Test');
+    assert.equal(await page.locator('.mmc-bn-box.held').count(), 1);
+    await page.locator('.mmc-sw-who').fill('the man on the left in the grey coat');
+    assert.equal(await lit(), 'Swap the whole clip');
+    assert.equal(await page.locator('.mmc-bn-box.held').count(), 0);
+  });
+  await check('the whole clip keeps the test\'s settings and gets its doors', async () => {
+    await press('Swap the whole clip');
+    await page.waitForFunction(() => document.querySelector('.mmc-bn-run.busy'));
+    await page.waitForTimeout(100);
+    const [first, second] = sent('/continuity/swap/run');
+    assert.equal(second.test, false);
+    assert.equal(second.seed, first.seed);
+    await finish(2, 'walk_anna_00001_.mp4');
+    await page.waitForSelector('.mmc-bn-out.on');
+    assert.equal(await page.locator('.mmc-bn-outname').innerText(), 'walk_anna_00001_.mp4');
+    await page.locator('.mmc-bn-door', { hasText: 'Attach to the shot' }).click();
+    assert.deepEqual(await page.evaluate(() => sentFile), { path: 'continuity/swapped/walk_anna_00001_.mp4 [output]', kind: 'video' });
+    await shot('swapped');
+  });
+  await check('Stop takes the render off the queue', async () => {
+    await press('Swap again with another seed');
+    await page.waitForFunction(() => document.querySelector('.mmc-bn-run.busy'));
+    await page.waitForTimeout(100);
+    await press('Stop');
+    await page.waitForTimeout(100);
+    assert.ok(sent('/interrupt').some((body) => body.prompt_id === 'run-3'));
+    await page.evaluate(() => say('execution_interrupted', { prompt_id: 'run-3' }));
+    await page.waitForSelector('.mmc-bn-bad');
+    assert.equal(await page.locator('.mmc-bn-bad').innerText(), 'Stopped.');
+  });
+  await check('a member without words is described, and the words can be kept', async () => {
+    await face('@ben').click();
+    await page.waitForFunction(() => /red wool coat/.test(document.querySelector('.mmc-sw-looks')?.textContent));
+    assert.deepEqual(await chips(), ['tall', 'red wool coat', 'black boots']);
+    await press('Keep these with @ben');
+    await page.waitForSelector('text=Kept with @ben');
+    await face('@anna').click();
+    await face('@ben').click();
+    await page.waitForFunction(() => document.querySelectorAll('.mmc-sw-looks .mmc-restyle-chip').length === 3);
+    assert.equal(sent('/continuity/swap/looks').length, 1);
+    assert.equal(await page.locator('.mmc-bn-opt.on').innerText(), 'Female');
+  });
+  await check('a refused run says the server\'s sentence', async () => {
+    server.fails['/continuity/swap/run'] = 'The swap needs the ref2va checkpoint.';
+    await press('Skip the test');
+    await page.waitForSelector('.mmc-bn-bad');
+    assert.match(await page.locator('.mmc-bn-bad').innerText(), /ref2va/);
+    delete server.fails['/continuity/swap/run'];
+  });
+  await check('without SAM 3 and a model, both are typed', async () => {
+    server.status = { ...STATUS, segment: false, cutout: false };
+    await page.evaluate(async () => (await import('/ext/web/creator/refine.js')).saveSettings({ model: '' }));
+    await start();
+    await ready();
+    await clip(0.3, 0.5);
+    assert.equal(sent('/continuity/swap/pick').length, 0);
+    assert.match(await page.locator('.mmc-bn-needs', { hasText: 'SAM 3' }).innerText(), /models\/checkpoints/);
+    await face('@anna').click();
+    await page.waitForSelector('text=Choose a model that writes this');
+    await press('Test');
+    await page.waitForTimeout(100);
+    const [ask] = sent('/continuity/swap/run');
+    assert.deepEqual([ask.who, ask.picture], ['', 'anna.png']);
+    assert.equal(sent('/continuity/plate').length, 0);
+    await finish(server.n, 'a.mp4');
+  });
+  await check('missing files are named, with where they go', async () => {
+    server.status = { ...STATUS, recipes: [{ ...RECIPE, installed: '', distill: null }] };
+    await start();
+    const links = await page.locator('.mmc-sw-files a').allInnerTexts();
+    assert.deepEqual(links, [RECIPE.needs, 'minimax_h3_dmd_ref2va_8step_turbo_pruned.safetensors']);
+    assert.equal(await page.getByRole('button', { name: 'Test', exact: true }).isDisabled(), true);
+    await shot('missing');
+  });
+  await check('a long clip opens at the longest one swap holds', async () => {
+    server.status = { ...STATUS, max_frames: 48 };
+    await start({ path: 'long.mp4', kind: 'video' });
+    await page.waitForFunction(() => /0:02\.0 · 48 frames/.test(document.querySelector('.mmc-bn-filenote')?.textContent ?? ''));
+    server.status = STATUS;
+  });
+  await check('the dashboard card draws, and the bench fits a narrow window', async () => {
+    await page.evaluate(async () => {
+      document.querySelectorAll('.mmc-overlay').forEach((node) => node.remove());
+      const { buildDashboard } = await import('/ext/web/creator/navigate.js');
+      const host = Object.assign(document.createElement('div'), { className: 'mmc-overlay dashcheck' });
+      host.append(buildDashboard({ groups: [{ title: 'Tools', items: [{ label: 'Swap', sub: 'x', art: { kind: 'swap' }, go() {} }] }] }));
+      document.body.append(host);
+    });
+    assert.equal(await page.locator('.mmc-dash-swap circle').count(), 4);
+    await shot('card');
+    await page.setViewportSize({ width: 700, height: 900 });
+    await start();
+    await ready();
+    const wide = await page.evaluate(() => document.querySelector('.mmc-bn').scrollWidth - document.querySelector('.mmc-bn').clientWidth);
+    assert.ok(wide <= 0, `overflows by ${wide}`);
+    await shot('narrow');
+  });
+  assert.deepEqual(errors, []);
+  await browser.close();
+  for (const name of results) console.log(`ok  ${name}`);
+  console.log(`${results.length} checks passed${unknown.length ? `; unanswered: ${[...new Set(unknown)].join(', ')}` : ''}`);
+})().catch((error) => { for (const name of results) console.log(`ok  ${name}`); console.error(error); process.exit(1); });

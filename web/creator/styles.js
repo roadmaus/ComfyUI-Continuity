@@ -27,6 +27,7 @@ import { css as fullscreen } from "./styles/fullscreen.js";
 import { css as bench } from "./styles/bench.js";
 import { css as control } from "./styles/control.js";
 import { css as upscale } from "./styles/upscale.js";
+import { css as swap } from "./styles/swap.js";
 import { css as neural } from "./styles/neural.js";
 import { css as screens } from "./styles/screens.js";
 import { css as loupe } from "./styles/loupe.js";
@@ -73,6 +74,7 @@ const CSS = [
   bench,
   control,
   upscale,
+  swap,
   // The refiner's dials before the room that holds them, so a rail can narrow
   // one of its own rows without the dial sheet winning it back.
   neural,

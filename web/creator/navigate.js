@@ -134,7 +134,7 @@ function plate(item) {
  *  something else, and nothing smaller than a bar has to survive two hundred
  *  and thirty pixels. The Go-to cards fall back to a drawing too, on the day
  *  the piece has no frame yet. */
-const DRAWN = new Set(["frame", "reel", "chat", "dials", "edges", "blocks", "grow", "lift", "splat", "forge", "dataset"]);
+const DRAWN = new Set(["frame", "reel", "chat", "dials", "edges", "blocks", "grow", "swap", "lift", "splat", "forge", "dataset"]);
 
 /** A drawn plate: one static SVG in the plate's 16:9, built from the constants
  *  in this module and nothing else — no outside text reaches `innerHTML`. */
@@ -362,6 +362,25 @@ const TREATMENTS = {
       </g>
       <g class="mmc-dash-corners">
         <path d="M74 31V25H80"/><path d="M140 25H146V31"/><path d="M74 59.5V65.5H80"/><path d="M140 65.5H146V59.5"/>
+      </g>`);
+  },
+
+  /** Three people walking in step, and the middle one trading places.
+   *
+   *  The clip stays and the walk stays; who is walking changes. Under the
+   *  pointer the grey one drops out through the floor of the frame and the
+   *  amber one drops in from above, into the same stride. */
+  swap: () => {
+    const [{ head: [hx, hy, hr], limbs: list }] = WALK;
+    const body = `${limbs(list)}<circle cx="${hx}" cy="${hy}" r="${hr}"/>`;
+    const at = (x, inside) => `<g transform="translate(${x} 18)">${inside}</g>`;
+    return drawn("swap", `
+      <defs><clipPath id="mmc-dash-swap-clip"><rect x="24" y="12" width="112" height="66" rx="1.5"/></clipPath></defs>
+      <rect class="mmc-dash-pic" x="24" y="12" width="112" height="66" rx="1.5"/>
+      <g clip-path="url(#mmc-dash-swap-clip)">
+        <line class="mmc-dash-ground" x1="24" y1="70.5" x2="136" y2="70.5"/>
+        ${at(49, `<g class="mmc-dash-soft">${body}</g>`)}${at(111, `<g class="mmc-dash-soft">${body}</g>`)}
+        ${at(80, `<g class="mmc-dash-goes"><g class="mmc-dash-soft">${body}</g></g><g class="mmc-dash-comes">${body}</g>`)}
       </g>`);
   },
 

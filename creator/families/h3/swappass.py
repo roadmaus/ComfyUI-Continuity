@@ -78,7 +78,7 @@ class ContinuitySwapSource(io.ComfyNode):
                                                    declare.RULES.fps)}])
 
 
-def prefix(clip, who):
+def prefix(clip, who, test=False):
     """`continuity/swapped/<clip>_<who>`, as a prefix the save node accepts."""
     def word(text, instead):
         # ComfyUI's own annotation (`x.mp4 [output]`) and the folders go first.
@@ -87,7 +87,8 @@ def prefix(clip, who):
         stem = re.sub(r"[%\s]+", "_", outputs.ILLEGAL.sub("_", stem)).strip("._")
         return stem[:80] or instead
 
-    return outputs.clean(f"{outputs.SWAPPED}/{word(clip, 'clip')}_{word(who, 'swap')}", "")
+    return outputs.clean(f"{outputs.SWAPPED}/{word(clip, 'clip')}_{word(who, 'swap')}"
+                         f"{'_test' if test else ''}", "")
 
 
 def build(*, recipe, lora, strength, distill, prompt, clip, span, canvas, picture,

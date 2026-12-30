@@ -67,11 +67,11 @@ from harness import FAILURES, check, passed  # noqa: E402
 passed("the swap is the guide pass over a file, on its recipe's row, with the clip's own sound")
 settings.load = lambda: dict(settings.DEFAULTS)
 
-# Stand-ins for what phase 0 has yet to measure. Odd on purpose, so that nobody
-# reads this file, or the golden beside it, as the answer.
+# Not the recipe's numbers, and odd on purpose: what is checked is that the
+# recipe's row reaches the sampler, whatever it says.
 STAND_IN = {"steps": 8, "cfg": 1.25, "sampler_name": "heun", "scheduler": "beta",
             "shift_video": 7.5, "shift_audio": 2.5}
-MEASURED = {**swap.RECIPES[0], "row": STAND_IN, "distill_strength": 0.77, "wording": "{who}"}
+MEASURED = {**swap.RECIPES[0], "row": STAND_IN, "distill_strength": 0.77}
 
 LORA = "minimax_h3_character_swap_v1.1_ref2va_fro.safetensors"
 DISTILL = "minimax_h3_dmd_ref2va_8step_turbo_pruned.safetensors"

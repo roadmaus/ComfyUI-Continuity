@@ -1,6 +1,20 @@
 # Continuity: the Swap bench
 
-Status: nothing built. Written 2026-12-30 against `main` at `55d07cb`.
+Status: built, and not yet run on a GPU. Written 2026-12-30 against `main` at `55d07cb`.
+
+What changed on the way:
+
+- The sampler row, the shifts and the distill's strength are the author's, read out of their
+  Shot Planner workflow (saved with v1.0 of the LoRA; the page says v1.1 runs the same way).
+  So nothing in the recipe waits for phase 0, and §3 is now about quality, time and memory.
+- That workflow has a second prompt for naming one person. It says who in three places, and
+  `swap.compose` does the same. The recipe's `who` and `wording` fields became `target`.
+- It also cuts the reference out onto mid grey. The bench does that where a BiRefNet is
+  installed, with a switch.
+- What the replacement looks like is not written by the cast card's Refine, which invents what
+  a description leaves open. `/swap/looks` describes only what the picture shows.
+- The quick test is B, the default of §3, until somebody has compared them.
+
 Mockup: https://claude.ai/artifact/4qCkSZ1mWUh7sBD3jQDVEk (private to its owner; this spec
 stands without it. Where the two differ, this file wins, and §10 lists where they do).
 

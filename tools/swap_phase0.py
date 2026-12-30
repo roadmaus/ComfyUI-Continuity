@@ -55,13 +55,13 @@ FRAMES = RULES.trained_min_frames         # 124
 QUICK_FRAMES = 39                         # option A, the mockup's
 SEEDS = (1001, 2002)
 
-# What a phrase is tried as. Each takes the prompt with the template's own words
-# still in it, and the phrase. `everywhere` also changes "the guide subject",
-# which the template says twice; `swap.compose` does not do that today.
+# What a phrase is tried as: the changes made to the template, as `swap.compose`
+# makes them. `author` is what the bench sends.
+_SUBJECT = "the main subject of the guide video"
 WORDINGS = {
-    "as_is": "{who}",
-    "in_guide": "{who} in the guide video",
-    "everywhere": "{who}",
+    "as_is": ((_SUBJECT, "{who}"),),
+    "in_guide": ((_SUBJECT, "{who} in the guide video"),),
+    "author": RECIPE["target"],
 }
 
 EXAMPLE = {
@@ -382,10 +382,7 @@ def annotated(file):
 
 
 def prompt_for(case, phrase="", wording="as_is"):
-    recipe = {**RECIPE, "wording": WORDINGS[wording]}
-    if phrase and wording == "everywhere":
-        recipe["template"] = recipe["template"].replace("the guide subject", swap._plain(phrase))
-    return swap.compose(recipe, case["details"], phrase)
+    return swap.compose({**RECIPE, "target": WORDINGS[wording]}, case["details"], phrase)
 
 
 def plan(cases, what):
@@ -611,9 +608,8 @@ def report(lab, flow, cases):
             sheet = compare(lab.folder, f"wording/{case['id']}/{person['id']}",
                             [("source", source(keys[0][1])), *((wording, path(key)) for wording, key in keys)])
             out += [f"### {case['id']}: \"{person['phrase']}\"", "", f"![]({sheet}.png)", "", f"[Clip]({sheet}.mp4)",
-                    "", "| Wording | In place of the template's words | Your call: right person / wrong one / both / neither |",
-                    "|---|---|---|", *(f"| {wording} | `{WORDINGS[wording]}`"
-                                       f"{', and for both of “the guide subject”' if wording == 'everywhere' else ''} | |"
+                    "", "| Wording | Said in the template | Your call: right person / wrong one / both / neither |",
+                    "|---|---|---|", *(f"| {wording} | {'; '.join(f'`{to}`' for _, to in WORDINGS[wording])} | |"
                                        for wording, _ in keys), ""]
 
     out += ["## Which quick test predicts the full run?", ""]

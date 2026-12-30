@@ -6,6 +6,12 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**Swap: one of your cast in somebody else's place, in a clip you already have.** A new bench on the dashboard, and a button on
+finished clips. Click who to replace, pick who takes their place, test it on the first five seconds, then swap the whole clip.
+The moves, the camera and the sound stay. It runs on MiniMax H3 with Alissonerdx's Character Swap LoRA, which you download
+yourself; the bench says what is missing and where it goes. The clip has to be one continuous shot of 15 seconds or less, and
+the background can change a little, because the whole picture is generated again.
+
 **The DLSS 5 refiner runs NVIDIA's newer model, and has the model's own controls.** The settings page now takes
 `nvngx_dlssnr.dll` 310.9.16.0 as well as 310.8.0.0, and extracts both models in it: the original, and the smaller one NVIDIA made
 its default in October, about twice as fast. New work runs the newest you have extracted; pieces and saved setups from before go

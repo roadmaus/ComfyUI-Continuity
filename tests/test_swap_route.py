@@ -56,11 +56,11 @@ from harness import FAILURES, check, passed  # noqa: E402,F401
 
 passed("a swap is queued from a clip, a picture and words, or refused in a sentence")
 
-# Stand-ins for what phase 0 has yet to measure. Odd on purpose, so that nobody
-# reads this file, or the golden beside it, as the answer.
+# Not the recipe's numbers, and odd on purpose: what is checked is that the
+# recipe's row reaches the graph, whatever it says.
 STAND_IN = {"steps": 8, "cfg": 1.25, "sampler_name": "heun", "scheduler": "beta",
             "shift_video": 7.5, "shift_audio": 2.5}
-MEASURED = {**swap.RECIPES[0], "row": STAND_IN, "distill_strength": 0.77, "wording": "{who}"}
+MEASURED = {**swap.RECIPES[0], "row": STAND_IN, "distill_strength": 0.77}
 
 LORA = "minimax_h3_character_swap_v1.1_ref2va_fro.safetensors"
 OWN = "minimax_h3_dmd_ref2va_8step_turbo_pruned.safetensors"
@@ -103,12 +103,11 @@ def says(label, words, **changes):
 # --- until phase 0 --------------------------------------------------------------
 
 shipped = swap.RECIPES[:]
-swap.RECIPES[:] = [{**MEASURED, "row": {**STAND_IN, "cfg": swap.PHASE_0}, "wording": swap.PHASE_0}]
+swap.RECIPES[:] = [{**MEASURED, "row": {**STAND_IN, "cfg": swap.PHASE_0}, "target": swap.PHASE_0}]
 says("an unmeasured row is refused by name", "row.cfg")
-says("...and the wording with it when there is a phrase", "wording", who="the man on the left")
-if swap.pending(shipped[0]):
-    swap.RECIPES[:] = shipped
-    says("the recipe as shipped is not guessed at", "still to be measured")
+says("...and how one person is named, when there is a phrase", "target", who="the man on the left")
+swap.RECIPES[:] = shipped
+check("the recipe as shipped runs", run(who="the man on the left").get("problem"), None)
 swap.RECIPES[:] = [MEASURED]
 
 # --- a request ------------------------------------------------------------------
@@ -135,6 +134,13 @@ check("without a phrase the template is the author's", [n["inputs"]["prompt"] fo
 check("a seed nobody gave is made up and told", isinstance(run(seed=None)["seed"], int), True)
 check("a short clip is allowed, with a word about it",
       ["124 frames" in note for note in run(trim=[0, 2])["notes"]], [True])
+
+tested = run(test=True)
+check("a test is the first 124 frames, small, under a name of its own",
+      (tested["frames"], tested["canvas"], tested["notes"],
+       [n["inputs"]["filename_prefix"] for n in tested["prompt"].values() if n["class_type"] == "MiniMaxH3Save"]),
+      (124, [672, 384], [], ["continuity/swapped/walk_anna_test"]))
+check("...from where the trim starts", run(test=True, trim=[0.5, 6])["span"][0], 0.5)
 
 # --- refusals -------------------------------------------------------------------
 

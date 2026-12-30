@@ -37,6 +37,7 @@ node tests/browser/test-dataset-heard.cjs
 node tests/browser/test-dataset-masks.cjs
 node tests/browser/test-dataset-parts.cjs
 node tests/browser/test-dataset-sift.cjs
+node tests/browser/test-swap-bench.cjs
 ```
 
 On other operating systems, the same scripts work with the equivalent environment
@@ -72,6 +73,11 @@ scripts do not launch ComfyUI, touch a user browser profile, or modify project d
   files, naming people, typing captions with chips in them, undo and redo, fifty
   files over a reload, two tabs on one set, a save that fails, and closing with a
   change still unsaved. Set `SHOTS` to a folder to keep screenshots.
+- **Swap bench:** the real bench over scripted answers and a clip recorded in the
+  page. Clicking somebody, the cast's words and pictures, the test, the seam, a
+  result going out of date, the whole clip and its doors, Stop, and what is said
+  when SAM 3, a model or a LoRA is missing. Set `SHOTS` to a folder to keep
+  screenshots.
 - **Dataset captions:** the same bench and store with a scripted model behind the
   real caption writer and checks. Ten files captioned for three models in one
   press, stale captions, typing during a run, stopping and going on, stills, and

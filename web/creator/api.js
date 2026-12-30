@@ -1500,6 +1500,31 @@ export async function upscaleRun(body, options) {
   return answer;
 }
 
+// ---- the swap bench -----------------------------------------------------------
+
+/** What this machine has for a character swap, and how much one holds. See
+ *  `creator/routes/swap.py`. */
+export async function swapStatus() {
+  const response = await api.fetchApi("/continuity/swap");
+  if (!response.ok) throw new Error(t("what is installed could not be read ({status})", { status: response.status }));
+  return await response.json();
+}
+
+/** Queue one swap. -> the route's answer, whose `prompt_id` the caller follows
+ *  (`queue.follow`): it is a graph and not a job. */
+export async function swapRun(body) {
+  const response = await api.fetchApi("/continuity/swap/run", {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ ...body, client_id: api.clientId }),
+  });
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(answer.problem || t("that job could not be started ({status})", { status: response.status }));
+  }
+  return answer;
+}
+
 // ---- image to 3D -------------------------------------------------------------
 //
 // Not a job in `runJob`'s sense: what goes on the queue is a graph of core's
