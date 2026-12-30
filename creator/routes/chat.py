@@ -271,6 +271,19 @@ def _picked(family, stored, available=None, own=None):
     return {**guessed, **files((stored or {}).get(family["id"])), **files(own)}
 
 
+def _video_models(family, stored, own, picked):
+    """A video piece's whole `models` block: what this machine remembers for the
+    family, under the piece's own block, under the files `_picked` settled on."""
+    remembered = (stored or {}).get(family["id"]) or {}
+    models = {**remembered, **(own or {}), **picked}
+    # Pins merge slot by slot: a request pinning one slot keeps the machine's
+    # pins for the others rather than dropping them all.
+    devices = {**(remembered.get("devices") or {}), **((own or {}).get("devices") or {})}
+    if devices:
+        models["devices"] = devices
+    return models
+
+
 def _not_ready(family, picked, available, turbo=False):
     """The sentence a family with a required file missing gets, or None.
 
@@ -414,14 +427,7 @@ def _build(action, ledger, rail, stored, base, strip=None, cast=None, more=(), f
         # `models.Weights.from_blob` reads the precision, the route and the
         # pinned devices out of the same dict. The node's block, with what the
         # machine remembers filling its empty rows.
-        remembered = (stored or {}).get(family["id"]) or {}
-        piece["models"] = {**remembered, **(piece.get("models") or {}), **picked}
-        # Pins merge slot by slot: a request pinning one slot keeps the
-        # machine's pins for the others rather than dropping them all.
-        devices = {**(remembered.get("devices") or {}),
-                   **((piece.get("models") or {}).get("devices") or {})}
-        if devices:
-            piece["models"]["devices"] = devices
+        piece["models"] = _video_models(family, stored, piece.get("models"), picked)
 
     try:
         if still:

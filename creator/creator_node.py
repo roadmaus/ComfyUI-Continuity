@@ -60,7 +60,7 @@ from . import (accel, canvas, compile as compiler, guide as guides, job_node, li
 from .core import emit as loop
 from .screens import node as screen_node, spec as screen_spec
 from .families import registry
-from .families.h3 import declare as h3, facepass, guidepass, hires, motionfix, seamrestore
+from .families.h3 import declare as h3, facepass, guidepass, hires, motionfix, seamrestore, swappass
 from .families.h3still import nodes as h3still_nodes
 from .families.krea2 import edit as krea2edit
 
@@ -434,7 +434,7 @@ class MiniMaxCreatorExtension(ComfyExtension):
         return [MiniMaxH3Creator, MiniMaxH3Timeline, job_node.ContinuityJob,
                 *timeline.NODES, *registry.segment_nodes(),
                 *prestage.NODES, *hires.NODES, *facepass.NODES, *seamrestore.NODES,
-                *motionfix.NODES, *guidepass.NODES,
+                *motionfix.NODES, *guidepass.NODES, *swappass.NODES,
                 *redetailpass.NODES, *neuralpass.NODES, *screen_node.NODES, *vdn.NODES,
                 *refmodnode.NODES, *liftnode.NODES, *krea2edit.NODES,
                 *h3still_nodes.NODES, *manypicturesnode.NODES,

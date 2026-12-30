@@ -60,6 +60,10 @@ FORGE = "continuity/forge"
 # or every picture of a set would be in it twice.
 DATASETS = "continuity/datasets"
 
+# And the character swap's. A prefix this time, like the first two: the clip is
+# written by the save node (`families/h3/swappass.py`).
+SWAPPED = "continuity/swapped"
+
 # What the two shelves held before there was a second family: one folder each,
 # with H3's name on the files in both. Kept because `settings.py` has to be able
 # to recognise them — a machine that never typed a folder is on these, and

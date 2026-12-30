@@ -48,6 +48,12 @@ FACE_NODE = "MiniMaxH3FacePass"
 SEAM_RESTORE_NODE = "MiniMaxH3SeamRestore"
 MOTION_FIX_NODE = "MiniMaxH3MotionFix"
 
+# What the guide pass answers on the multi-GPU backend, and the character swap
+# with it (`swappass.py`), which is the same pass over a file.
+NO_RAYLIGHT = ("The guide LoRA pass samples on this side of the wire and the "
+               "Raylight backend loads the checkpoint inside Ray's workers. "
+               "Switch the pass off, or render on one GPU.")
+
 
 @dataclass(frozen=True)
 class LeadIn:
@@ -898,10 +904,7 @@ class H3(base.Family):
     def emit_finish(self, graph, links, weights, sampling, acceleration, compiled,
                     reel, finish, run, seed):
         if raylight.enabled(weights):
-            raise ValueError(
-                "The guide LoRA pass samples on this side of the wire and the "
-                "Raylight backend loads the checkpoint inside Ray's workers. "
-                "Switch the pass off, or render on one GPU.")
+            raise ValueError(NO_RAYLIGHT)
         from . import guidepass
 
         # The stack goes on first, then the same three patches every sampler

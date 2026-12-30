@@ -272,7 +272,7 @@ def _decode_window(trim, max_seconds):
     return start, duration
 
 
-def _frames_at(filename, start, duration, fps, crop=None):
+def _frames_at(filename, start, duration, fps, crop=None, size=None):
     """The window's picture at `fps` -> [N, H, W, 3] float32, or empty.
 
     Through `mux.conform` — the same timestamp-driven resample the finished
@@ -287,14 +287,15 @@ def _frames_at(filename, start, duration, fps, crop=None):
     """
     frames = [
         torch.from_numpy(frame.to_ndarray(format="rgb24"))
-        for frame in mux.conform(av, resolve(filename), start, duration, fps, crop=crop)
+        for frame in mux.conform(av, resolve(filename), start, duration, fps, crop=crop,
+                                 width=size and size[0], height=size and size[1])
     ]
     if not frames:
         return torch.zeros(0, 1, 1, 3)
     return torch.stack(frames).float() / 255.0
 
 
-def load_video(filename, want_audio=False, trim=None, max_seconds=None, crop=None):
+def load_video(filename, want_audio=False, trim=None, max_seconds=None, crop=None, size=None):
     """-> (frames [N, H, W, 3] resampled to 24 fps, audio dict or None).
 
     H3 reads reference video at 24 fps, so a clip shot at any other rate is
@@ -315,10 +316,13 @@ def load_video(filename, want_audio=False, trim=None, max_seconds=None, crop=Non
     `crop` is the asset's framing, done in the same ffmpeg graph the reel
     splices a clip card through (`mux.conform`), so a seam reading the tail of
     a cropped clip reads the frames the reel shows.
+
+    `size` is `(width, height)` to fill, cover-cropped about the middle by the
+    same graph, so a long 4K clip is never held at its own size.
     """
     start, duration = _decode_window(trim, max_seconds)
     try:
-        frames = _frames_at(filename, start, duration, TARGET_FPS, crop=crop)
+        frames = _frames_at(filename, start, duration, TARGET_FPS, crop=crop, size=size)
     except ValueError as exc:
         raise MediaError(f"{filename!r} has no video frames") from exc
     if frames.shape[0] == 0:

@@ -297,7 +297,7 @@ class MiniMaxH3GuidePass(io.ComfyNode):
         return written
 
 
-def emit(graph, model, links, sampling, reel, request, seed):
+def emit(graph, model, links, sampling, reel, request, seed, row=guidelora.ROW):
     """The pass, wired onto the end of a render. -> the new reel link.
 
     `model` is the checkpoint link already wearing the stack and patched the
@@ -305,9 +305,9 @@ def emit(graph, model, links, sampling, reel, request, seed):
     shift, the accelerators and the preview decoder are applied in the order
     `render.patched` fixes). The sampler row is the pass's own (`guidelora.ROW`),
     not the piece's: the published rig, which is what the file was measured to
-    transfer under. `sampling` is read for nothing but its type.
+    transfer under. `sampling` is read for nothing but its type. The character
+    swap is the same pass on another row, and hands in its recipe's.
     """
-    row = guidelora.ROW
     inputs = {}
     if request.picture:
         # Only when there is one: an input the graph does not write is an

@@ -1,0 +1,108 @@
+{
+  "1": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "ref2va.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "2": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "te.safetensors",
+      "type": "minimax"
+    }
+  },
+  "3": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "vae.safetensors"
+    }
+  },
+  "4": {
+    "class_type": "MiniMaxH3GuideModel",
+    "inputs": {
+      "checkpoint": "ref2va",
+      "loras": "[{\"name\": \"minimax_h3_dmd_ref2va_8step_turbo_pruned.safetensors\", \"strength\": 0.77}, {\"name\": \"minimax_h3_character_swap_v1.1_ref2va_fro.safetensors\", \"strength\": 0.9}]",
+      "model": [
+        "1",
+        0
+      ]
+    }
+  },
+  "5": {
+    "class_type": "MiniMaxH3SigmaShift",
+    "inputs": {
+      "model": [
+        "4",
+        0
+      ],
+      "shift_audio": 2.5,
+      "shift_video": 7.5
+    }
+  },
+  "6": {
+    "class_type": "ContinuityPreview",
+    "inputs": {
+      "fps": 24.0,
+      "max_frames": 1024,
+      "max_resolution": 640,
+      "model": [
+        "5",
+        0
+      ],
+      "quality": 80
+    }
+  },
+  "7": {
+    "class_type": "ContinuitySwapSource",
+    "inputs": {
+      "end": 6.0,
+      "filename": "walk.mp4",
+      "height": 768,
+      "start": 1.0,
+      "width": 1344
+    }
+  },
+  "8": {
+    "class_type": "MiniMaxH3GuidePass",
+    "inputs": {
+      "cfg": 1.25,
+      "clip": [
+        "2",
+        0
+      ],
+      "model": [
+        "6",
+        0
+      ],
+      "picture": "anna.png",
+      "prompt": "body_swap: x",
+      "reel": [
+        "7",
+        0
+      ],
+      "sampler_name": "heun",
+      "scheduler": "beta",
+      "seed": 11,
+      "steps": 8,
+      "vae": [
+        "3",
+        0
+      ]
+    }
+  },
+  "9": {
+    "class_type": "MiniMaxH3Save",
+    "inputs": {
+      "crf": 23,
+      "filename_prefix": "continuity/swapped/walk_anna",
+      "fps": 24.0,
+      "reel": [
+        "8",
+        0
+      ],
+      "takes": ""
+    }
+  }
+}

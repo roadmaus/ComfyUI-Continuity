@@ -79,6 +79,7 @@ MODULES = {
     "flux3klein_still": "families.flux3klein.still",
     "h3_declare": "families.h3.declare",
     "guidelora": "families.h3.guidelora",
+    "swap": "families.h3.swap",
     "h3_models": "families.h3.models",
     "h3_grammar": "families.h3.grammar",
     "ltx25_grammar": "families.ltx25.grammar",
