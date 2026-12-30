@@ -49,3 +49,6 @@ venv/
 .idea/
 .vscode/
 *.swp
+
+# What tools/swap_phase0.py measures with: somebody's clips and their results.
+/phase0/
