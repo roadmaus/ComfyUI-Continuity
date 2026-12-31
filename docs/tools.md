@@ -395,6 +395,11 @@ published separately: see [models.md](models.md#the-swap-bench).
    `output/continuity/swapped/`, and can go to the timeline, a reference or the
    upscale bench.
 
+You can close the bench while it renders. Open it again and it is as you left it,
+with the render's progress or its result. **Swap** on another finished clip opens
+a bench for that one, and the first is kept. Reloading the page forgets them; the
+files are in the output folder either way.
+
 **What it runs on** is the shot's own: the bench opens with the model files, the
 turbo LoRA and its strength, the sampler row and the size of the node you opened
 it from. All of them can be changed on the bench. That is for this swap alone, and

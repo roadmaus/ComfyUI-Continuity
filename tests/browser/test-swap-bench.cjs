@@ -132,7 +132,10 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
     };
   });
 
-  const start = async (source = { path: 'walk.mp4', kind: 'video' }, shot = null) => {
+  // A clip of its own each time: a bench opened on one it had comes back as it was.
+  let opened = 0;
+  const fresh = () => ({ path: opened++ ? `walk-${opened}.mp4` : 'walk.mp4', kind: 'video' });
+  const start = async (source = fresh(), shot = null) => {
     server.posts.length = 0;
     await page.evaluate(async ({ source, shot }) => {
       document.querySelectorAll('.mmc-overlay').forEach((node) => node.remove());
@@ -422,6 +425,58 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
     assert.ok(trim[0] > 0 && Math.abs(trim[1] - trim[0] - 2) < 0.01);
     await finish(server.n, 'l2.mp4');
     server.status = STATUS;
+  });
+  await check('a bench that is closed comes back as it was, with its render', async () => {
+    const reopen = (options) => page.evaluate(async (options) => { (await import('/ext/web/creator/swap.js')).openSwap(options); }, options);
+    const leave = () => page.locator('.mmc-bn-bar .mmc-close').click();
+    const frame = (n) => page.evaluate((n) => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 336, height: 192 });
+      say('mmc_preview', { prompt_id: `run-${n}`, step: 3, total: 8, mime: 'image/png', w: 336, h: 192, image: canvas.toDataURL('image/png').split(',')[1] });
+    }, n);
+    const tick = (n, value) => page.evaluate(({ n, value }) => say('progress_state', { prompt_id: `run-${n}`, nodes: { a: { state: 'running', value, max: 8 } } }), { n, value });
+    await start({ path: 'stay.mp4', kind: 'video' });
+    await ready();
+    await clip(0.31, 0.5);
+    await page.waitForFunction(() => document.querySelector('.mmc-sw-who').value);
+    await face('@anna').click();
+    await page.locator('.mmc-restyle-x').first().click();
+    await page.locator('.mmc-trim-end').press('Shift+ArrowLeft');
+    const note = await page.locator('.mmc-bn-filenote').first().innerText();
+    await press('Test');
+    await page.waitForTimeout(200);
+    const n = server.n;
+    await tick(n, 2);
+    await leave();
+    assert.equal(await page.locator('.mmc-sw').count(), 0);
+    // Steps go on while nobody looks, and the dashboard offers another clip.
+    await tick(n, 3); await frame(n);
+    await reopen({ resume: true, source: { path: 'other.mp4', kind: 'video' } });
+    await page.waitForSelector('.mmc-sw-live');
+    assert.match(await page.locator('.mmc-sw-progress .mmc-sw-say').innerText(), /^Step 4 of 8/);
+    assert.equal(await field(), 'the person on the left');
+    assert.deepEqual(await chips(), ['short black hair', 'a red coat']);
+    assert.equal(await page.locator('.mmc-sw-face.on').innerText(), '@anna');
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('.mmc-bn-filenote').first().innerText(), note);
+    await shot('returned');
+    // ...and it lands while the bench is away.
+    await leave();
+    await finish(n, 'stay_test.mp4');
+    await reopen({ source: { path: 'stay.mp4', kind: 'video' } });
+    await page.waitForSelector('.mmc-bn-tag.right');
+    await page.waitForFunction(() => [...document.querySelectorAll('.mmc-sw-layer')].every((c) => c.width > 300));
+    assert.match(await lit(), /^Swap these \d seconds$/);
+    assert.equal(await page.locator('.mmc-bn-box.held').count(), 0);
+    assert.equal(sent('/continuity/swap/run').length, 1);
+    // Another clip is another bench, and the first is still there after it.
+    await leave();
+    await reopen({ source: { path: 'other.mp4', kind: 'video' } });
+    await page.waitForSelector('.mmc-sw-setup');
+    assert.equal(await field(), '');
+    await leave();
+    await reopen({ source: { path: 'stay.mp4', kind: 'video' } });
+    await page.waitForSelector('.mmc-bn-tag.right');
+    assert.equal(await field(), 'the person on the left');
   });
   const SHOT = { family: 'h3', short_edge: 640, models: { ref2va: 'ref2va_b.safetensors', clip: 'te.safetensors', vae: 'vae.safetensors' },
     turbo: { on: true, lora: 'lightx_turbo.safetensors' }, loras: [{ name: 'lightx_turbo.safetensors', strength: 0.6 }],

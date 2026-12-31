@@ -1018,7 +1018,7 @@ class Fullscreen {
           sub: t("Put one of your cast in someone else's place — same clip, same moves"),
           art: { kind: "swap" },
           go: () => openSwap({
-            source: this.lastTake(), targets: this.upscaleTargets(), shot: this.swapShot(),
+            resume: true, source: this.lastTake(), targets: this.upscaleTargets(), shot: this.swapShot(),
             back: () => this.openDash(),
           }) }] : []),
         { label: t("Image to 3D"), glyph: "cube",

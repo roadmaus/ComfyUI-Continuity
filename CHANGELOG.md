@@ -11,6 +11,10 @@ the glass while a swap runs, with the step, the time spent and an estimate for t
 more than 15 seconds of a longer clip, but the buttons said "whole clip" all the same. They now name the seconds marked on the
 bar, and the rail says that only those are swapped.
 
+**Closing the swap bench no longer loses anything.** The clip, who you picked, the settings, the test and the result are there when
+you open it again, and a render that was running still shows its preview and steps, or its result if it finished meanwhile.
+Reloading the page still starts afresh.
+
 ## 3.4
 
 **ComfyUI's queue and history panels work again while a bench runs.** Tracings, upscales, refines, chat renders and the rest of what

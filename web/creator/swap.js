@@ -116,11 +116,26 @@ const freshSeed = () => Math.floor(Math.random() * 2 ** 32);
 
 let open = null;
 
+/** The benches that were closed, newest last. Closing one puts it away and does
+ *  not end it: a render under way goes on landing in it, and it comes back as it
+ *  was left. For the life of the page. */
+const kept = [];
+const KEEPS = 6;
+
+/** The bench to come back to. From the dashboard, the one that is rendering,
+ *  or the last one used; from a finished clip, the one that has that clip. */
+function keptFor({ source, resume }) {
+  if (resume) return kept.findLast((bench) => bench.busy) ?? kept.at(-1) ?? null;
+  return source ? kept.findLast((bench) => bench.source?.path === source.path) ?? null : null;
+}
+
 /**
  * Open the bench.
  *
  * @param {object} [options]
  * @param {object} [options.source]  a clip to start on, `{path, kind}`
+ * @param {boolean} [options.resume]  come back to the bench as it was left where
+ *   there is one, whatever clip it has; `source` is then only for a first one
  * @param {Array}  [options.targets]  where the finished file can be sent, as the
  *   upscale bench takes them
  * @param {object} [options.shot]  the piece whose settings it runs on,
@@ -131,7 +146,10 @@ let open = null;
 export function openSwap(options = {}) {
   open?.close();
   return new Promise((resolve) => {
-    open = new Bench(options, resolve);
+    const back = keptFor(options);
+    if (back) kept.splice(kept.indexOf(back), 1);
+    open = back ?? new Bench(options, resolve);
+    if (back) back.comeBack(options, resolve);
     open.mount();
   });
 }
@@ -190,6 +208,21 @@ class Bench {
     this.error = null;
     this.sentTo = new Set();
     this.queue = { remaining: 0, running: false };
+  }
+
+  /** Opened again after it was put away: from another door, maybe, and maybe
+   *  from another shot. */
+  comeBack(options, resolve) {
+    this.resolve = resolve;
+    this.targets = options.targets ?? [];
+    this.back = options.back ?? null;
+    if (!options.shot) return;
+    this.shot = options.shot;
+    if (!this.run || !this.status) return;
+    // What was changed on the bench stays. What was only ever the shot's follows it.
+    const followed = Setup.same(this.run, this.start);
+    this.start = Setup.opening(this.shot, this.recipeRow(), this.status);
+    if (followed && !this.busy) this.run = JSON.parse(JSON.stringify(this.start));
   }
 
   // ---- the room --------------------------------------------------------------
@@ -265,12 +298,11 @@ class Bench {
       this.queue = state;
       if (this.busy && JSON.stringify(state) !== before && this.overlay?.isConnected) this.paintFoot();
     });
-    this.onPreview = (event) => this.heardFrame(event.detail);
-    for (const name of PREVIEWS) api.addEventListener(name, this.onPreview);
     this.watcher = new ResizeObserver(() => this.fit());
     this.watcher.observe(this.box);
     this.render();
     if (this.source) this.openSource(this.source);
+    if (this.compare && this.shown()) { this.showMade(); this.render(); }
     this.load();
     Promise.all([
       new Promise((done) => { primeSettings(done); }),
@@ -288,15 +320,17 @@ class Bench {
       swapStatus().catch((error) => { this.error = String(error.message || error); return null; }),
       P.listPresets().catch(() => []),
     ]);
-    if (!this.alive()) return;
-    this.status = status;
-    this.recipe = (status?.recipes?.find((row) => row.installed) ?? status?.recipes?.[0])?.key ?? "";
-    this.strength ??= this.recipeRow()?.strength ?? 1;
-    this.cut = status?.cutout === true;
+    const first = !this.status;
+    this.status = status ?? this.status;
+    if (first) {
+      this.recipe = (status?.recipes?.find((row) => row.installed) ?? status?.recipes?.[0])?.key ?? "";
+      this.strength ??= this.recipeRow()?.strength ?? 1;
+      this.cut = status?.cutout === true;
+    }
     this.cast = rows.filter((row) => row.scope === "cast" && !row.builtin
       && (row.facts?.takes ?? "person") === "person");
     // The bar is told how much one swap holds once the server has said.
-    if (this.source && this.cutter) this.openSource(this.source);
+    if (first && this.source && this.cutter) this.openSource(this.source);
     this.setUp();
     this.render();
   }
@@ -324,16 +358,19 @@ class Bench {
   close() {
     if (open === this) open = null;
     this.unwatchQueue?.();
-    for (const name of PREVIEWS) api.removeEventListener(name, this.onPreview);
-    clearInterval(this.ticker);
-    this.dropLive();
     this.watcher?.disconnect();
     this.dropMade();
+    this.leftAt = this.cutter?.media?.currentTime || 0;
     this.cutter?.destroy();
     this.cutter = null;
-    // A render under way is left alone: it was asked for, and its file lands on
-    // the shelf whether or not anybody is watching.
+    // A render under way is left alone, and so is everything set here: only the
+    // players are given back. See `kept`.
     this.unmount?.();
+    kept.push(this);
+    if (kept.length > KEEPS) {
+      const idle = kept.findIndex((bench) => !bench.busy);
+      if (idle >= 0) kept.splice(idle, 1);
+    }
     this.resolve?.();
   }
 
@@ -350,7 +387,6 @@ class Bench {
       const still = (file.type || "").startsWith("image/");
       const asset = await upload(file, still ? PICTURES : SUBFOLDER);
       this.uploading = false;
-      if (!this.alive()) return;
       if (asset.kind === "video") this.openSource(asset);
       else if (asset.kind === "image") this.usePicture({ path: asset.path });
       else throw new Error(t("Drop a clip, or a picture of who takes their place."));
@@ -371,7 +407,8 @@ class Bench {
   }
 
   openSource(asset) {
-    const same = asset.path === this.source?.path && this.cutter;
+    const same = asset.path === this.source?.path && this.opened;
+    this.opened = true;
     const trim = same ? this.trim : asset.trim ?? null;
     this.source = { path: asset.path, kind: "video" };
     this.error = null;
@@ -385,6 +422,9 @@ class Bench {
       this.sentTo.clear();
     }
     this.trim = trim;
+    // Put away: the bar is made when it comes back.
+    if (!this.alive()) return;
+    const at = same ? this.cutter?.media.currentTime || this.leftAt || 0 : 0;
     this.cutter?.destroy();
     this.cutter = mountTrim({
       path: asset.path, kind: "video", trim, showTrack: false, picture: false,
@@ -393,6 +433,9 @@ class Bench {
       onChange: ({ trim: next }) => { this.trim = next; this.paintRail(); this.paintFoot(); this.paintStale(); },
     });
     this.cutRow.replaceChildren(this.cutter.root);
+    // Back on the frame it was on, which is the one the outline belongs to.
+    const { media } = this.cutter;
+    if (at) media.addEventListener("loadedmetadata", () => { media.currentTime = at; }, { once: true });
     probe(asset.path).then(({ width, height, duration }) => {
       if (this.source?.path !== asset.path || !this.alive()) return;
       if (width && height) this.natural ??= { width, height };
@@ -484,7 +527,7 @@ class Bench {
 
   async pick(points) {
     const turn = ++this.asked;
-    const mine = () => turn === this.asked && this.alive();
+    const mine = () => turn === this.asked;
     const before = this.points;
     this.points = points;
     this.picking = true;
@@ -521,7 +564,7 @@ class Bench {
     const turn = ++this.described;
     this.describing = false;
     const body = await P.loadBody(row).catch(() => null);
-    if (!this.alive() || turn !== this.described) return;
+    if (turn !== this.described) return;
     const member = body?.cast ?? {};
     this.member = { row, body: { ...(body ?? {}), cast: member } };
     this.worn = wornOn(member, "h3");
@@ -589,6 +632,8 @@ class Bench {
     this.steps = null;
     this.begun = false;      // whether the queue has reached it
     this.beganAt = Date.now();
+    this.onPreview = (event) => this.heardFrame(event.detail);
+    for (const name of PREVIEWS) api.addEventListener(name, this.onPreview);
     this.ticker = setInterval(() => this.paintProgress(), 1000);
     this.promptId = null;
     this.stopped = false;
@@ -600,6 +645,7 @@ class Bench {
   done() {
     this.busy = null;
     clearInterval(this.ticker);
+    for (const name of PREVIEWS) api.removeEventListener(name, this.onPreview);
     this.promptId = null;
     this.dropLive();
     if (this.alive()) this.render();
@@ -628,13 +674,13 @@ class Bench {
     try {
       const { gender, looks } = await runJob("/continuity/swap/looks",
         { picture: this.picture.path, ...(this.picture.crop ? { crop: this.picture.crop } : {}), ...refineRequest() });
-      if (turn !== this.described || !this.alive()) return;
+      if (turn !== this.described) return;
       this.gender = gender;
       this.looks = looks;
       this.wrote = true;
       this.kept = false;
     } catch (error) {
-      if (turn !== this.described || !this.alive()) return;
+      if (turn !== this.described) return;
       if (!error.cancelled) this.error = String(error.message || error);
     }
     this.describing = false;
@@ -760,7 +806,7 @@ class Bench {
       const row = { path, of, span: answer.span, canvas: answer.canvas, frames: answer.frames, when: Date.now() };
       if (test) this.test = row;
       else { this.result = row; this.sentTo.clear(); }
-      if (this.alive() && this.source?.path === asked.clip) this.showMade();
+      if (this.source?.path === asked.clip) this.showMade();
     } catch (error) {
       following.abandon();
       this.error = error.cancelled ? t("Stopped.") : String(error.message || error);
@@ -825,7 +871,7 @@ class Bench {
    *  a frame without one is ours while our own steps are being counted, as the
    *  queue runs one thing at a time. */
   heardFrame(detail) {
-    if (!this.busy || !this.promptId || !detail?.image || !this.alive()) return;
+    if (!this.busy || !this.promptId || !detail?.image) return;
     if (detail.prompt_id ? detail.prompt_id !== this.promptId : !this.steps) return;
     const mime = detail.mime || "image/jpeg";
     // With NVENC, KJNodes sends the step as an mp4, which an <img> cannot show.
@@ -864,6 +910,9 @@ class Bench {
     this.dropMade();
     const made = this.shown();
     if (!made) return;
+    this.compare = true;
+    // Landed while the bench was put away: it is loaded when it comes back.
+    if (!this.alive()) return;
     const player = document.createElement("video");
     player.muted = true;
     player.playsInline = true;
@@ -879,7 +928,6 @@ class Bench {
     });
     player.addEventListener("seeked", () => { if (this.player === player) drawFrame(this.over, player, 1080); });
     this.player = player;
-    this.compare = true;
   }
 
   // ---- drawing ---------------------------------------------------------------------
@@ -1174,6 +1222,7 @@ class Bench {
       this.frame.classList.remove("solo", "mmc-sw-aim");
       this.under = this.over = this.line = this.dots = null;
       this.frame.replaceChildren(this.live.node, el("span", { class: "mmc-bn-tag left", text: t("Preview") }));
+      if (this.live.tag === "video") this.live.node.play().catch(() => {});
       this.fit();
       this.paintStale();
       return;
