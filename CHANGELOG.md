@@ -4,7 +4,7 @@ Back by request. Every entry opens with a line saying what changed; the
 paragraph under it says how and why, and from 3.0 down that paragraph is kept
 exactly as it was written, wall of text and all.
 
-## Unreleased
+## 3.4.1
 
 **The swap bench shows what it is rendering, how far it is, and how much of the clip it takes.** The preview of each step is on
 the glass while a swap runs, with the step, the time spent and an estimate for the remaining steps under it. A swap never took
