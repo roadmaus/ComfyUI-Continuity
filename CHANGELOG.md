@@ -4,7 +4,7 @@ Back by request. Every entry opens with a line saying what changed; the
 paragraph under it says how and why, and from 3.0 down that paragraph is kept
 exactly as it was written, wall of text and all.
 
-## Unreleased
+## 3.4
 
 **ComfyUI's queue and history panels work again while a bench runs.** Tracings, upscales, refines, chat renders and the rest of what
 this pack queues by itself went on the queue without the time they were queued at. Newer ComfyUI frontends check for it and
