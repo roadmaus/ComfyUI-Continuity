@@ -21,6 +21,9 @@ What changed on the way:
   recipe's two, and the template is used with what cites `<Picture 1>` taken out. The LoRA was
   trained with a picture, so how well that works is to be seen. A LoRA for an image model draws
   a picture first.
+- It no longer runs on settings nobody sees. The bench opens on the shot's files, turbo LoRA, sampler
+  row and size, shows all of them on the rail and lets them be changed for the swap (`swapsetup.js`).
+  The recipe's row is what the author's button sets, and what a request without a row gets.
 - The quick test is B, the default of §3, until somebody has compared them.
 
 Mockup: https://claude.ai/artifact/4qCkSZ1mWUh7sBD3jQDVEk (private to its owner; this spec

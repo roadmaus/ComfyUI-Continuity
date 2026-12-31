@@ -98,8 +98,9 @@ def build(*, recipe, lora, strength, distill, prompt, clip, span, canvas, pictur
     """The swap's graph -> `{node id: node}`, for `queued` to put on the queue.
 
     `worn` is what the replacement wears on H3, on top of the recipe's two.
-    `models` is H3's `models` block and `accel` the machine's half of the
-    sampler row, both as this machine remembers them.
+    `models` is H3's `models` block. The recipe's `row` is what the pass samples
+    on and `accel` the rest of a sampler row, the accelerators; the route puts
+    the shot's in both. `distill` is None for a swap without a speed LoRA.
     """
     missing = swap.pending(recipe)
     if missing:
@@ -111,15 +112,13 @@ def build(*, recipe, lora, strength, distill, prompt, clip, span, canvas, pictur
     render.core.check(weights, ["clip", "vae", CHECKPOINT], {CHECKPOINT: "The swap"})
 
     row = recipe["row"]
-    # The machine's half of the row and nothing else of the piece's: there is no
-    # piece, and the recipe says what the pass samples on.
     base, acceleration = sampling_mod.resolve({"sampling": accel or {}}, {})
     own = replace(base, seed=seed, **row)
     render.accel.plan(acceleration, own.steps)
     request = guidelora.Request(
         on=True, lora=lora, strength=strength, prompt=prompt, checkpoint=CHECKPOINT,
         picture=picture)
-    request.entries = [{"name": distill["name"], "strength": distill["strength"]},
+    request.entries = [*([{"name": distill["name"], "strength": distill["strength"]}] if distill else []),
                        {"name": request.lora, "strength": request.strength}, *worn]
 
     graph = GraphBuilder(prefix=PREFIX)

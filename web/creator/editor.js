@@ -450,7 +450,9 @@ export class CreatorEditor {
       // A look for the finished render, where the family has the pass.
       onRestyle: S.canDo(this.piece, "guide_lora") ? () => this.restyle() : null,
       // On any family: what is swapped is the file, on H3.
-      onSwap: S.VIDEO_FAMILIES.includes("h3") ? (source) => openSwap({ source }) : null,
+      onSwap: S.VIDEO_FAMILIES.includes("h3") ? (source) => openSwap({
+        source, shot: { piece: this.piece, value: (name, fallback) => this.widgetIO().value(name, fallback) },
+      }) : null,
     }) : null);
     // An injected stage belongs to whoever injected it, and outlives this
     // editor — so `destroy` leaves it alone.

@@ -437,7 +437,9 @@ export class TimelineBody {
       // A look for the finished render, where the family has the pass.
       onRestyle: S.canDo(this.timeline, "guide_lora") ? () => this.restyle() : null,
       // On any family: what is swapped is the file, on H3.
-      onSwap: S.VIDEO_FAMILIES.includes("h3") ? (source) => openSwap({ source }) : null,
+      onSwap: S.VIDEO_FAMILIES.includes("h3") ? (source) => openSwap({
+        source, shot: { piece: this.timeline, value: (name, fallback) => this.value(name, fallback) },
+      }) : null,
       // Which generation the queue is on, said over the preview: the strip runs
       // for minutes and a bare step count says nothing about where in the
       // piece the sampler is. Counted in passes, because that is what the

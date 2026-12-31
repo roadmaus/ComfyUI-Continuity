@@ -165,6 +165,41 @@ wired = next(n["inputs"] for n in worn["prompt"].values() if n["class_type"] == 
 check("no picture is wired in and none is cited", ("picture" in wired, "<Picture" in wired["prompt"]), (False, False))
 says("a LoRA that is gone", "not in models/loras any more", loras=[{"name": "gone.safetensors"}])
 
+# --- the shot's settings ----------------------------------------------------------
+
+
+def node(built, kind):
+    return next((n["inputs"] for n in built["prompt"].values() if n["class_type"] == kind), None)
+
+
+SHOT = {"models": {"ref2va": "mine.safetensors", "clip": "te2.safetensors", "vae": "vae2.safetensors"},
+        "sampling": {"steps": 14, "cfg": 2.0, "sampler_name": "res_multistep", "scheduler": "sgm_uniform",
+                     "shift_video": 6.0, "shift_audio": 3.0, "attention": "default", "vdn": "stage"},
+        "distill": {"name": FOUR, "strength": 0.6}, "short_edge": 512}
+own = run(**SHOT)
+check("it runs on the files sent, and on none this machine remembers", node(own, "UNETLoader"),
+      {"unet_name": "mine.safetensors", "weight_dtype": "default"})
+check("...on the row sent", {k: node(own, "MiniMaxH3GuidePass")[k] for k in ("steps", "cfg", "sampler_name", "scheduler")},
+      {k: SHOT["sampling"][k] for k in ("steps", "cfg", "sampler_name", "scheduler")})
+check("...with its shifts", node(own, "MiniMaxH3SigmaShift")["shift_video"], 6.0)
+check("...on the turbo LoRA sent", (stack(own), own["distill"]["fallback"]), ([(FOUR, 0.6), (LORA, 1.0)], False))
+check("...at the size sent, with the test no bigger", (own["canvas"][1], run(**{**SHOT, "test": True})["canvas"][1]), (512, 384))
+check("a row with one field keeps the author's others", node(run(sampling={"steps": 14}), "MiniMaxH3GuidePass")["scheduler"], "beta")
+check("no turbo LoRA is an answer too", stack(run(**{**SHOT, "distill": None})), [(LORA, 1.0)])
+stored = {"weights": STORED, "accel": {"h3": {"attention": "sage"}}}
+says("the machine's accelerators are used where no row is sent", "SageAttention")
+check("...and not where one is", run(**SHOT).get("problem"), None)
+stored = {"weights": STORED}
+says("a file taken off the bench is not filled in from memory", "has not been picked",
+     models={**SHOT["models"], "ref2va": ""})
+says("a turbo LoRA that is gone", "not in models/loras any more", distill={"name": "gone.safetensors"})
+says("a row that is not one", "sampling.steps", sampling={"steps": "twenty"})
+says("models that are not a block", "models must be", models=[1])
+offered = route._status()
+check("the bench is told the author's row and what a row is picked from",
+      (offered["recipes"][0]["row"], "euler" in offered["lists"]["sampler_name"], "simple" in offered["lists"]["scheduler"]),
+      (STAND_IN, True, True))
+
 # --- refusals -------------------------------------------------------------------
 
 says("no clip", "pick a clip", clip="")

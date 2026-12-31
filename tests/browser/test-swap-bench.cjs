@@ -29,9 +29,12 @@ const appStub = `export const app = { graph: { _nodes: [] }, extensionManager: {
 
 const RECIPE = { key: 'bfs_v1_1', label: 'Character Swap v1.1', source: 'Alissonerdx/Minimax-H3-ComfyUI',
   needs: 'minimax_h3_character_swap_v1.1_ref2va_fro.safetensors', installed: 'swap.safetensors', strength: 1,
-  pending: [], distill: { name: 'dmd.safetensors', strength: 1, fallback: false } };
-const STATUS = { recipes: [RECIPE], segment: true, cutout: true, backdrop: 0.5, fps: 24, min_frames: 124, max_frames: 362, test_frames: 124 };
-const server = { status: STATUS, settings: { refiner: { backend: 'local', model: 'qwen3vl' } }, posts: [], fails: {}, film: null, duration: 3, n: 0 };
+  pending: [], distill: { name: 'dmd.safetensors', strength: 1, fallback: false },
+  row: { steps: 8, cfg: 1, sampler_name: 'euler', scheduler: 'simple', shift_video: 12, shift_audio: 3 } };
+const STATUS = { recipes: [RECIPE], segment: true, cutout: true, backdrop: 0.5, fps: 24, min_frames: 124, max_frames: 362, test_frames: 124, test_edge: 384, short_edge: 768, edges: [384, 2048, 32],
+  lists: { sampler_name: ['euler', 'heun', 'res_multistep'], scheduler: ['simple', 'beta'], block_cache: ['off', 'fast'], attention: ['default', 'sage'] } };
+const FILES = { ref2va: ['ref2va_a.safetensors', 'ref2va_b.safetensors'], clip: ['te.safetensors'], vae: ['vae.safetensors'] };
+const server = { status: STATUS, settings: { weights: { h3: { ref2va: 'ref2va_a.safetensors', clip: 'te.safetensors', vae: 'vae.safetensors' } }, refiner: { backend: 'local', model: 'qwen3vl' } }, posts: [], fails: {}, film: null, duration: 3, n: 0 };
 const PNG = (fill) => `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"><rect width="320" height="320" fill="${fill}"/><circle cx="160" cy="110" r="55" fill="#fff8"/><path d="M60 320a100 110 0 01200 0z" fill="#fff8"/></svg>`;
 
 const results = [];
@@ -63,6 +66,7 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
       if (route.request().method() === 'POST') Object.assign(server.settings, JSON.parse(route.request().postData()));
       return json(route, { settings: server.settings });
     }
+    if (at === '/continuity/models') return json(route, { files: FILES, folders: {}, dtypes: ['default'], devices: [] });
     if (at === '/continuity/swap' && route.request().method() === 'GET') return json(route, server.status);
     if (route.request().method() === 'POST') {
       const body = JSON.parse(route.request().postData() || '{}');
@@ -117,9 +121,9 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
   server.film = Buffer.from(made.film, 'base64');
   server.outline = made.outline;
 
-  const start = async (source = { path: 'walk.mp4', kind: 'video' }) => {
+  const start = async (source = { path: 'walk.mp4', kind: 'video' }, shot = null) => {
     server.posts.length = 0;
-    await page.evaluate(async (source) => {
+    await page.evaluate(async ({ source, shot }) => {
       document.querySelectorAll('.mmc-overlay').forEach((node) => node.remove());
       (await import('/ext/web/creator/styles.js')).installStyles();
       const P = await import('/ext/web/creator/presets.js');
@@ -133,9 +137,11 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
           files: [{ slot: 'from', kind: 'image', filename: 'anna.png' }, { slot: 'from', kind: 'image', filename: 'anna2.png' }] });
       }
       const { openSwap } = await import('/ext/web/creator/swap.js');
-      openSwap({ source, back: () => {}, targets: [{ id: 'shot', label: 'Attach to the shot', does: 'x', take: (file) => { globalThis.sentFile = file; } }] });
-    }, source);
+      globalThis.shotPiece = shot;
+      openSwap({ source, shot: shot && { piece: shot, value: (name, fallback) => shot.sampling[name] ?? fallback }, back: () => {}, targets: [{ id: 'shot', label: 'Attach to the shot', does: 'x', take: (file) => { globalThis.sentFile = file; } }] });
+    }, { source, shot });
     await page.waitForSelector('.mmc-sw-face');
+    await page.waitForSelector('.mmc-sw-setup');
   };
   const shot = async (name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`) }); };
   const press = (name) => page.getByRole('button', { name, exact: true }).click();
@@ -195,7 +201,7 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
     await face('@anna').click();
     await page.waitForSelector('.mmc-sw-looks .mmc-restyle-chip');
     assert.deepEqual(await chips(), ['a tall woman', 'short black hair', 'a red coat']);
-    assert.equal(await page.locator('.mmc-bn-opt.on').innerText(), 'Female');
+    assert.equal(await page.locator('[aria-label="Gender"] .on').innerText(), 'Female');
     assert.equal(await page.locator('.mmc-sw-shots button').count(), 2);
     assert.equal(sent('/continuity/swap/looks').length, 0);
   });
@@ -276,7 +282,7 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
     await face('@ben').click();
     await page.waitForFunction(() => document.querySelectorAll('.mmc-sw-looks .mmc-restyle-chip').length === 3);
     assert.equal(sent('/continuity/swap/looks').length, 1);
-    assert.equal(await page.locator('.mmc-bn-opt.on').innerText(), 'Female');
+    assert.equal(await page.locator('[aria-label="Gender"] .on').innerText(), 'Female');
   });
   await check('a refused run says the server\'s sentence', async () => {
     server.fails['/continuity/swap/run'] = 'The swap needs the ref2va checkpoint.';
@@ -352,6 +358,63 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
     await start({ path: 'long.mp4', kind: 'video' });
     await page.waitForFunction(() => /0:02\.0 · 48 frames/.test(document.querySelector('.mmc-bn-filenote')?.textContent ?? ''));
     server.status = STATUS;
+  });
+  const SHOT = { family: 'h3', short_edge: 640, models: { ref2va: 'ref2va_b.safetensors', clip: 'te.safetensors', vae: 'vae.safetensors' },
+    turbo: { on: true, lora: 'lightx_turbo.safetensors' }, loras: [{ name: 'lightx_turbo.safetensors', strength: 0.6 }],
+    sampling: { steps: 6, cfg: 1, sampler_name: 'res_multistep', scheduler: 'beta', shift_video: 6, shift_audio: 3 }, segments: [] };
+  const last = async () => { await press('Test'); await page.waitForTimeout(200); const ask = sent('/continuity/swap/run').at(-1); await finish(server.n, 's.mp4'); await page.waitForSelector('.mmc-bn-tag.right'); return ask; };
+  const slot = (name) => page.locator(`[data-slot="${name}"]`);
+  const on = () => page.locator('[aria-label="Settings from"] .on').allInnerTexts();
+  await check('opened from a shot, it runs on the shot\'s files, turbo, row and size', async () => {
+    server.status = STATUS;
+    await start(undefined, SHOT);
+    await ready();
+    await face('@ben').click();
+    assert.equal(await slot('ref2va').innerText(), 'ref2va_b.safetensors');
+    assert.deepEqual(await on(), ["The shot's"]);
+    await page.waitForTimeout(200);
+    await page.evaluate(() => document.querySelector('.mmc-sw-setup').previousElementSibling.scrollIntoView());
+    await shot('setup');
+    const ask = await last();
+    assert.equal(ask.models.ref2va, 'ref2va_b.safetensors');
+    assert.deepEqual([ask.sampling.steps, ask.sampling.sampler_name, ask.sampling.scheduler, ask.sampling.shift_video], [6, 'res_multistep', 'beta', 6]);
+    assert.deepEqual([ask.distill, ask.short_edge, 'vdn' in ask.sampling], [{ name: 'lightx_turbo.safetensors', strength: 0.6 }, 640, false]);
+  });
+  await check('all of it can be changed, for the swap alone', async () => {
+    const before = JSON.stringify(await page.evaluate(() => shotPiece));
+    await slot('ref2va').click();
+    await page.locator('.mmc-pop').getByText('ref2va_a.safetensors').click();
+    assert.equal(await lit(), 'Test');
+    await page.locator('.mmc-pills button', { hasText: 'res_multistep' }).click();
+    await page.locator('.mmc-pop').getByText('heun').click();
+    await page.locator('.mmc-pills [title="Denoising steps"] .mmc-step').last().click();
+    await page.locator('.mmc-pills button', { hasText: 'attention default' }).click();
+    await page.locator('.mmc-pop').getByText('sage').click();
+    assert.deepEqual(await on(), []);
+    const ask = await last();
+    assert.deepEqual([ask.models.ref2va, ask.sampling.sampler_name, ask.sampling.steps, ask.sampling.attention], ['ref2va_a.safetensors', 'heun', 7, 'sage']);
+    assert.equal(JSON.stringify(await page.evaluate(() => shotPiece)), before);
+    assert.equal(server.settings.accel, undefined);
+    assert.equal(sent('/continuity/settings').length, 0);
+  });
+  await check('the author\'s settings and the shot\'s are one press each', async () => {
+    await press("The LoRA author's");
+    let ask = await last();
+    assert.deepEqual([ask.sampling.steps, ask.sampling.sampler_name, ask.distill.name, ask.models.ref2va], [8, 'euler', 'dmd.safetensors', 'ref2va_a.safetensors']);
+    await press("The shot's");
+    assert.deepEqual(await on(), ["The shot's"]);
+    ask = await last();
+    assert.deepEqual([ask.sampling.steps, ask.distill.strength, ask.models.ref2va], [6, 0.6, 'ref2va_b.safetensors']);
+  });
+  await check('a shot that a swap cannot copy says why', async () => {
+    await start(undefined, { ...SHOT, family: 'ltx25' });
+    await page.waitForSelector('text=This shot is not on H3');
+    assert.deepEqual(await on(), ["The LoRA author's"]);
+    assert.equal(await slot('ref2va').innerText(), 'ref2va_a.safetensors');
+    await start(undefined, { ...SHOT, sampling: { ...SHOT.sampling, vdn: 'stage' } });
+    await page.waitForSelector('text=The shot runs on VDN-H3');
+    await start(undefined, { ...SHOT, loras: [{ name: 'lightx_turbo.safetensors', strength: 1, modes: ['fl2va'] }] });
+    await page.waitForSelector('text=not for Ref2VA');
   });
   await check('the dashboard card draws, and the bench fits a narrow window', async () => {
     await page.evaluate(async () => {

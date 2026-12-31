@@ -59,6 +59,13 @@ export const css = `
 .mmc-sw-files { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
 .mmc-sw-files li { display: flex; flex-direction: column; gap: 2px; font-size: calc(11.5px * var(--mmc-type)); color: var(--mmc-dim); }
 .mmc-sw-files a { color: var(--mmc-accent); overflow-wrap: anywhere; }
+/* The label over the file: the rail is too narrow for the popover's two columns. */
+.mmc-sw-setup { display: flex; flex-direction: column; gap: 6px; }
+.mmc-sw .mmc-sw-file { flex-wrap: wrap; gap: 2px 6px; padding: 0; }
+.mmc-sw .mmc-sw-file .mmc-weight-name { width: 100%; font-size: calc(11.5px * var(--mmc-type)); }
+.mmc-sw .mmc-sw-file .mmc-weight-file { border: 1px solid var(--mmc-line); }
+.mmc-sw .mmc-sw-file .mmc-weight-file:focus-visible { outline: 2px solid var(--mmc-accent); outline-offset: 1px; }
+.mmc-sw .mmc-bn-rail .mmc-pills { gap: 6px; }
 .mmc-sw-more { display: flex; flex-direction: column; }
 .mmc-sw-more > summary { cursor: pointer; font-size: calc(12px * var(--mmc-type)); color: var(--mmc-dim); }
 .mmc-sw-more > summary:focus-visible { outline: 2px solid var(--mmc-accent); outline-offset: 3px; }

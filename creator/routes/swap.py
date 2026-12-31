@@ -20,7 +20,16 @@ Request (POST, JSON):
      "who": "the man on the left",     # left out, the main subject
      "name": "anna",                   # only names the file
      "strength": 1.0, "seed": 7, "short_edge": 768, "recipe": "bfs_v1_1",
+     "models": {"ref2va": ..., "clip": ..., "vae": ...},  # H3's `models` block
+     "sampling": {"steps": 8, "sampler_name": "euler"},   # H3's sampler row
+     "distill": {"name": "turbo.safetensors", "strength": 1.0},  # or null for none
      "test": true}                     # small and short; see `TEST_EDGE`
+
+`models`, `sampling` and `distill` are the shot's own where the bench was opened
+on one, as they stand on the bench. A block that is there is run as it is, and
+nothing this machine remembers is put under it, so what the bench shows is what
+is loaded. Left out, as a script may, they are the machine's remembered files,
+the recipe's row and the recipe's distill.
 
 Answers `{prompt_id, recipe, distill, seed, frames, span, canvas, notes}`, or
 `{problem}` with a 400. `distill.fallback` says that the recipe's own distill is
@@ -37,8 +46,8 @@ from aiohttp import web
 
 from server import PromptServer
 
-from .. import (canvas, compile as compiler, crop as framing, jobs, media, models as core_models, plate, refine_routes,
-                server_routes, settings, swappick, swapwords)
+from .. import (accel, canvas, compile as compiler, crop as framing, jobs, media, models as core_models, plate,
+                refine_routes, sampling as sampling_mod, server_routes, settings, swappick, swapwords)
 from ..families import manifest, refine
 from ..families.h3 import declare, swap, swappass
 from ..guard import same_origin
@@ -125,11 +134,39 @@ def _loras(body, installed):
     return [{"name": entry["name"], "strength": float(entry.get("strength", 1.0))} for entry in active]
 
 
+def _distill(body, recipe, installed):
+    """The speed LoRA asked for, `None` where the request says none, or the
+    recipe's own where it says nothing."""
+    if "distill" not in body:
+        return swap.distill(recipe, installed)
+    asked = body["distill"]
+    if asked is None:
+        return None
+    if not isinstance(asked, dict):
+        raise swap.SwapError("distill must be {name, strength}, or null for none.")
+    name = _text(asked, "name")
+    if name not in installed:
+        raise swap.SwapError(f"the LoRA {name or '(no name)'} is not in models/loras any more.")
+    return {"name": name, "strength": float(_number(asked, "strength", 1.0)), "fallback": False}
+
+
+def _row(body, recipe):
+    """-> `(recipe, accelerators)`: the recipe on the row asked for, field by
+    field over its author's, and the rest of the row."""
+    asked = sampling_mod.block({"sampling": body.get("sampling")})
+    # A VDN-H3 stage is a transformer and a distillation of its own, which no
+    # swap LoRA was made for. The guide has never been run through one.
+    asked.pop("vdn", None)
+    row = {key: asked.pop(key, value) for key, value in recipe["row"].items()}
+    return {**recipe, "row": row}, asked
+
+
 def _run(body):
     """The blocking half. -> `{"prompt", ...the answer}`."""
     installed = server_routes._lora_names()
     recipe, lora = swap.pick(installed, _text(body, "recipe"))
-    distill = swap.distill(recipe, installed)
+    distill = _distill(body, recipe, installed)
+    recipe, speed = _row(body, recipe)
     who = _text(body, "who")
     waiting = swap.pending(recipe, who)
     if waiting:
@@ -144,9 +181,10 @@ def _run(body):
     # A LoRA is somebody by itself, trigger word or not.
     details = body.get("details") or ("Person" if worn else "")
     prompt = swap.compose(recipe, details, who, pictured=bool(picture))
+    edge = _number(body, "short_edge", RULES.native_short_edge)
     width, height, _, _ = canvas.canvas_from_image(
         header["width"], header["height"],
-        TEST_EDGE if test else _number(body, "short_edge", RULES.native_short_edge), RULES)
+        min(TEST_EDGE, edge) if test else edge, RULES)
     seed = int(_number(body, "seed", random.getrandbits(32)))
     if not 0 <= seed <= 0xffffffffffffffff:
         raise swap.SwapError("seed must be a whole number from 0 up.")
@@ -160,13 +198,18 @@ def _run(body):
     machine = settings.load()
     stored = machine.get("weights") or {}
     family = manifest.describe(FAMILY)
-    picked = room._picked(family, stored, core_models.available())
+    models = body.get("models")
+    if models is None:
+        picked = room._picked(family, stored, core_models.available())
+        models = room._video_models(family, stored, {}, picked)
+    elif not isinstance(models, dict):
+        raise swap.SwapError("models must be an object.")
     graph = swappass.build(
         recipe=recipe, lora=lora, distill=distill, prompt=prompt,
         strength=_number(body, "strength", recipe["strength"]),
         clip=clip, span=span, canvas=(width, height), picture=picture, worn=worn, seed=seed,
-        models=room._video_models(family, stored, {}, picked),
-        accel=(machine.get("accel") or {}).get(FAMILY),
+        models=models,
+        accel=speed if "sampling" in body else (machine.get("accel") or {}).get(FAMILY),
         filename_prefix=swappass.prefix(clip, _text(body, "name") or picture or "swap", test))
     return {"prompt": graph, "recipe": recipe["key"], "distill": distill, "seed": seed,
             "frames": frames, "span": list(span), "canvas": [width, height], "notes": notes}
@@ -205,6 +248,14 @@ def _segmenter():
     return str(picked or "") or plate.default_models()["segment"]
 
 
+def _lists():
+    """What a sampler row is picked from, as the node's own widgets have it."""
+    from comfy.samplers import KSampler
+
+    return {"sampler_name": list(KSampler.SAMPLERS), "scheduler": list(KSampler.SCHEDULERS),
+            "block_cache": list(accel.BLOCK_CACHE_MODES), "attention": list(accel.ATTENTION_MODES)}
+
+
 def _status():
     """What this machine has for a swap. Nothing is loaded."""
     installed = server_routes._lora_names()
@@ -216,7 +267,8 @@ def _status():
             found = ""
         row = {"key": recipe["key"], "label": recipe["label"], "source": recipe["source"],
                "needs": recipe["file"], "installed": found, "strength": recipe["strength"],
-               "pending": swap.pending(recipe), "distill": None}
+               "pending": swap.pending(recipe), "distill": None,
+               "row": {key: value for key, value in recipe["row"].items() if value is not swap.PHASE_0}}
         try:
             row["distill"] = swap.distill(recipe, installed)
         except swap.SwapError:
@@ -227,7 +279,9 @@ def _status():
     return {"recipes": recipes, "segment": bool(_segmenter()),
             "cutout": bool(plate.default_models()["cutout"]), "backdrop": declare.REF_BACKDROP, "fps": RULES.fps,
             "min_frames": RULES.trained_min_frames, "max_frames": RULES.trained_max_frames,
-            "test_frames": TEST_FRAMES}
+            "test_frames": TEST_FRAMES, "test_edge": TEST_EDGE, "lists": _lists(),
+            "short_edge": RULES.native_short_edge,
+            "edges": [RULES.min_short_edge, RULES.max_short_edge, RULES.multiple]}
 
 
 @PromptServer.instance.routes.get("/continuity/swap")

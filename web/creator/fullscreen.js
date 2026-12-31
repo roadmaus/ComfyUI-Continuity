@@ -1018,7 +1018,7 @@ class Fullscreen {
           sub: t("Put one of your cast in someone else's place — same clip, same moves"),
           art: { kind: "swap" },
           go: () => openSwap({
-            source: this.lastTake(), targets: this.upscaleTargets(),
+            source: this.lastTake(), targets: this.upscaleTargets(), shot: this.swapShot(),
             back: () => this.openDash(),
           }) }] : []),
         { label: t("Image to 3D"), glyph: "cube",
@@ -1174,6 +1174,14 @@ class Fullscreen {
    */
   lastTake() {
     return stageSource(this.shown?.shot ?? this.shown?.pre ?? null);
+  }
+
+  /** The shot whose files, sampler row and size a swap opens on, or null on a
+   *  node that has none. Read on the press: the row changes behind this shell. */
+  swapShot() {
+    const body = this.node.mmcBody;
+    if (!body?.timeline || !body.value) return null;
+    return { piece: body.timeline, value: (name, fallback) => body.value(name, fallback) };
   }
 
   /** Put the pre-stage in front, wherever this shell happens to be.

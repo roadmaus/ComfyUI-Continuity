@@ -236,6 +236,9 @@ export function adopted(raw, widgets, parse, serialize) {
  *   by the caller because it needs the state, which this row otherwise doesn't
  * @param {boolean} [options.accel] draw the accelerators; false stops the row
  *   after the turbo switch (a chat's own row — see `chatnode.js`)
+ * @param {boolean} [options.borrowed] a copy of a row, on a bench that runs one
+ *   pass of its own (the swap): no VDN stage, the shifts always drawn, and a
+ *   machine setting changed on it is not this machine's new answer
  * @param {HTMLElement[]} [options.trailing] appended after the accelerators —
  *   the weights pill, which belongs on this row because it is the other half of
  *   "how is this run" and nowhere else because it is not a sampler setting
@@ -729,7 +732,7 @@ function declaredPill(w, widgets, value, set, seg = false, lit = false) {
 export function samplingBar({ widgets, value, set, perSegment = false,
                               guide = [], turbo = [], trailing = [],
                               family = DEFAULT_VIDEO_FAMILY, container = null,
-                              accel = true }) {
+                              accel = true, borrowed = false }) {
   const pills = [];
 
   // A family the frontend has never seen draws its row from its own manifest —
@@ -815,7 +818,7 @@ export function samplingBar({ widgets, value, set, perSegment = false,
   // *off* that schedule shows its pill whatever the setting says, the custom-CRF
   // rule: what is in force has to be visible, and hiding it is how a stale
   // turbo preset would quietly ruin every later render.
-  const showShifts = uiSetting("show_shift_pills", false);
+  const showShifts = borrowed || uiSetting("show_shift_pills", false);
   // Whether this machine wants the controls most rows never touch. It hides,
   // it does not disable: a control that is *on* keeps its pill whatever this
   // says, so nothing can be switched on and out of sight at the same time.
@@ -875,7 +878,7 @@ export function samplingBar({ widgets, value, set, perSegment = false,
   // stage list is asked of the server when the pill opens, because it is a
   // folder of directories and a folder fills up.
   const vdnControl = S_widgetsOf(family).find((w) => w.id === "vdn");
-  if (vdnControl) {
+  if (vdnControl && !borrowed) {
     const stage = String(value("vdn", vdnControl.default));
     const on = stage !== vdnControl.off;
     // What the small half offers to change: the stage on the row, or the one
@@ -984,6 +987,7 @@ export function samplingBar({ widgets, value, set, perSegment = false,
   // the way a weight pick is remembered.
   const setMachine = (name, next) => {
     set(name, next);
+    if (borrowed) return;
     const row = { attention: attention ?? "default", chunk_ffn: lowVram,
                   fp16_accumulation: fastMath, [name]: next };
     if (sparsity) row.sla_sparsity = name === "sla_sparsity" ? next

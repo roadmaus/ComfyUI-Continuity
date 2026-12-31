@@ -20,6 +20,10 @@
 // to the rail. It is another render and not a preview of the full one, whose
 // noise is different.
 //
+// **It runs on the shot's settings.** The files, the turbo LoRA, the sampler row
+// and the size are the node's when the bench is opened from one, are all on the
+// rail, and can be changed for the swap alone (`swapsetup.js`).
+//
 // What is queued is an ordinary render (`creator/routes/swap.py`), so ComfyUI's
 // own Cancel stops it as well as the one here.
 
@@ -30,10 +34,12 @@ import { FAMILIES, castFamily } from "./manifest.js";
 import { openLoupe } from "./loupe.js";
 import { openPicker } from "./picker.js";
 import { openPlace } from "./placerender.js";
+import { loadCatalog } from "./models.js";
 import * as P from "./presets.js";
 import { follow, run as runJob, stopPrompt, watch as watchQueue } from "./queue.js";
 import { chosenModel, openSettings, refineRequest } from "./refine.js";
 import { isRefMod, landLooks, subjectFeatures, subjectLoras } from "./state.js";
+import * as Setup from "./swapsetup.js";
 import { formatTime, mountTrim } from "./trim.js";
 import { openUpscale } from "./upscale.js";
 
@@ -102,6 +108,8 @@ let open = null;
  * @param {object} [options.source]  a clip to start on, `{path, kind}`
  * @param {Array}  [options.targets]  where the finished file can be sent, as the
  *   upscale bench takes them
+ * @param {object} [options.shot]  the piece whose settings it runs on,
+ *   `{piece, value}`: the blob, and its sampler row's reader
  * @param {Function} [options.back]  where the wordmark goes
  * @returns {Promise<void>}  resolves when the bench is closed
  */
@@ -119,6 +127,10 @@ class Bench {
     this.targets = options.targets ?? [];
     this.source = options.source?.kind === "video" ? options.source : null;
     this.back = options.back ?? null;
+    this.shot = options.shot ?? null;
+    this.run = null;         // what it runs on, once the server has said
+    this.start = null;       // ...as it opened
+    this.answered = false;   // whether this machine's files and memory are here
     this.status = null;
     this.recipe = "";
     this.strength = null;
@@ -159,7 +171,6 @@ class Bench {
     this.progress = null;
     this.uploading = false;
     this.error = null;
-    this.notes = [];
     this.sentTo = new Set();
     this.queue = { remaining: 0, running: false };
   }
@@ -238,6 +249,15 @@ class Bench {
     this.render();
     if (this.source) this.openSource(this.source);
     this.load();
+    Promise.all([
+      new Promise((done) => { primeSettings(done); }),
+      new Promise((done) => { if (loadCatalog(done)) done(); }),
+    ]).then(() => {
+      if (!this.alive()) return;
+      this.answered = true;
+      this.setUp();
+      this.render();
+    });
   }
 
   async load() {
@@ -254,8 +274,26 @@ class Bench {
       && (row.facts?.takes ?? "person") === "person");
     // The bar is told how much one swap holds once the server has said.
     if (this.source && this.cutter) this.openSource(this.source);
+    this.setUp();
     this.render();
-    primeSettings(() => { if (this.alive()) this.paintRail(); });
+  }
+
+  /** The setup it opens on, once the status, the model folders and what this
+   *  machine remembers are all here: any of the three can be last. */
+  setUp() {
+    if (this.run || !this.status || !this.answered) return;
+    this.start = Setup.opening(this.shot, this.recipeRow(), this.status);
+    this.run = JSON.parse(JSON.stringify(this.start));
+  }
+
+  /** Ask what is installed again, after a file was put where it goes. */
+  async lookAgain() {
+    const author = this.run && Setup.isAuthors(this.run, this.recipeRow());
+    this.status = await swapStatus().catch(() => this.status);
+    if (!this.alive()) return;
+    if (author) Object.assign(this.run, Setup.authors(this.recipeRow(), this.run.row));
+    this.setUp();
+    this.render();
   }
 
   alive() { return this.overlay?.isConnected === true; }
@@ -520,7 +558,6 @@ class Bench {
     this.promptId = null;
     this.stopped = false;
     this.error = null;
-    this.notes = [];
     this.paintFoot();
     this.paintRail();
   }
@@ -607,6 +644,7 @@ class Bench {
         [...new Set(this.wearing().flatMap((entry) => entry.triggers ?? [])), ...this.said()]),
       loras: this.wearing().map(({ name, strength, modes }) => ({ name, strength: strength ?? 1, ...(modes ? { modes } : {}) })),
       cut: this.cut, strength: this.strength, recipe: this.recipe, seed: this.seed,
+      ...(this.run ? Setup.asked(this.run) : {}),
     };
   }
 
@@ -625,7 +663,10 @@ class Bench {
     if (!this.source) return t("Pick a clip first.");
     if (!this.status) return this.error ? null : t("Reading what is installed…");
     if (!recipe?.installed) return t("The swap LoRA is not installed.");
-    if (!recipe.distill) return t("The 8-step turbo LoRA is not installed.");
+    if (!this.run) return t("Reading what is installed…");
+    const files = Setup.lackingFiles(this.run);
+    if (files.length) return t("Not picked yet: {models}. The render is refused without them.", { models: files.join(", ") });
+    if (this.needsDistill()) return t("The 8-step turbo LoRA is not installed.");
     if (this.picking) return t("Looking at who you clicked…");
     if (!this.picture && !this.member) return t("Pick who takes their place.");
     if (this.describing) return t("Writing what they look like…");
@@ -633,6 +674,12 @@ class Bench {
       return t("Add a picture of them, or say what they look like.");
     }
     return null;
+  }
+
+  /** The author's eight steps with nothing to make them in. */
+  needsDistill() {
+    const recipe = this.recipeRow();
+    return Boolean(recipe && !recipe.distill && this.run && Setup.isAuthors(this.run, recipe));
   }
 
   async make(test) {
@@ -663,12 +710,9 @@ class Bench {
         clip: asked.clip, ...(asked.trim ? { trim: asked.trim } : {}), picture,
         details: asked.details, loras: asked.loras, who: asked.who, name: this.member?.row.name ?? "",
         strength: asked.strength, seed: asked.seed, recipe: asked.recipe, test,
+        models: asked.models, sampling: asked.sampling, distill: asked.distill, short_edge: asked.short_edge,
       });
       this.promptId = answer.prompt_id;
-      this.notes = [
-        ...(answer.distill?.fallback
-          ? [t("{file} stood in for the swap's own turbo LoRA.", { file: answer.distill.name.split(/[\\/]/).pop() })] : []),
-      ];
       following.expect(answer.prompt_id);
       if (this.stopped) stopPrompt(answer.prompt_id);
       if (this.alive()) this.paintFoot();
@@ -755,7 +799,7 @@ class Bench {
     const held = focus?.dataset?.field ? { field: focus.dataset.field, start: focus.selectionStart, end: focus.selectionEnd } : null;
     this.stops.replaceChildren(...[
       this.lacking(), this.clipStop(), this.whoStop(), this.withStop(),
-      this.picture || this.member ? this.toldStop() : null, this.moreStop(),
+      this.picture || this.member ? this.toldStop() : null, this.runStop(), this.moreStop(),
     ].filter(Boolean));
     if (!held) return;
     const again = this.stops.querySelector(`[data-field="${held.field}"]`);
@@ -767,7 +811,8 @@ class Bench {
   /** The files a swap cannot do without, with where they are and where they go. */
   lacking() {
     const recipe = this.recipeRow();
-    if (!recipe || (recipe.installed && recipe.distill)) return null;
+    const distill = this.needsDistill();
+    if (!recipe || (recipe.installed && !distill)) return null;
     const file = (name, url) => el("li", {}, [
       el("a", { href: url, target: "_blank", rel: "noreferrer", text: name }),
       el("span", { text: t("goes in models/{folder}", { folder: "loras" }) }),
@@ -775,15 +820,12 @@ class Bench {
     return this.section(t("Not installed yet"), [
       el("ul", { class: "mmc-sw-files" }, [
         recipe.installed ? null : file(recipe.needs, `https://huggingface.co/${recipe.source}`),
-        recipe.distill ? null : file("minimax_h3_dmd_ref2va_8step_turbo_pruned.safetensors",
+        !distill ? null : file("minimax_h3_dmd_ref2va_8step_turbo_pruned.safetensors",
           "https://huggingface.co/drbaph/MiniMax-H3-Turbo-Lora-ComfyUI"),
       ].filter(Boolean)),
       el("button", {
         class: "mmc-bn-verb", text: t("Look again"),
-        onclick: async () => {
-          this.status = await swapStatus().catch(() => this.status);
-          if (this.alive()) this.render();
-        },
+        onclick: () => this.lookAgain(),
       }),
     ]);
   }
@@ -949,6 +991,15 @@ class Bench {
     ]);
   }
 
+  /** The model, the sampler and the size: the shot's, until changed here. */
+  runStop() {
+    if (!this.run) return null;
+    return this.section(t("What it runs on"), Setup.setupControls({
+      run: this.run, start: this.start, shot: Boolean(this.shot && !["family", "none"].includes(this.start.why)),
+      recipe: this.recipeRow(), status: this.status, onChange: () => { if (this.alive()) this.changed(); },
+    }));
+  }
+
   moreStop() {
     if (!this.status) return null;
     const installed = this.status.recipes.filter((row) => row.installed);
@@ -959,7 +1010,13 @@ class Bench {
       el("summary", { text: t("Strength and seed") }),
       installed.length > 1 ? el("div", { class: "mmc-bn-list" }, installed.map((row) => el("button", {
         class: `mmc-bn-pick${row.key === this.recipe ? " on" : ""}`, "aria-pressed": row.key === this.recipe,
-        onclick: () => { this.recipe = row.key; this.strength = row.strength; this.changed(); },
+        onclick: () => {
+          const author = this.run && Setup.isAuthors(this.run, this.recipeRow());
+          this.recipe = row.key;
+          this.strength = row.strength;
+          if (author) Object.assign(this.run, Setup.authors(row, this.run.row));
+          this.changed();
+        },
       }, [el("span", { class: "mmc-bn-pickname", text: row.label })]))) : null,
       el("div", { class: "mmc-bn-dial", title: t("How strongly the swap LoRA is applied. 1 is what its author uses.") }, [
         el("div", { class: "mmc-bn-diallabel" }, [el("span", { text: t("Strength") }), readout]),
@@ -1118,7 +1175,6 @@ class Bench {
   footLine(missing, tested, done) {
     if (this.busy) return "";
     if (missing) return this.source ? missing : "";
-    if (this.notes.length && (tested || done)) return this.notes.join(" ");
     if (done) return "";
     if (tested) return t("The whole clip is made at full size, so its details will differ from the test.");
     return t("The test is the first {seconds} seconds, small.",

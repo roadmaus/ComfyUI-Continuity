@@ -390,6 +390,16 @@ published separately: see [models.md](models.md#the-swap-bench).
    `output/continuity/swapped/`, and can go to the timeline, a reference or the
    upscale bench.
 
+**What it runs on** is the shot's own: the bench opens with the model files, the
+turbo LoRA and its strength, the sampler row and the size of the node you opened
+it from. All of them can be changed on the bench. That is for this swap alone, and
+neither the node nor the files new nodes start with change. **The LoRA author's**
+puts the sampler settings and the turbo LoRA the swap LoRA was published with in
+place of the shot's; try it if a swap on yours comes out weak. **The shot's** goes
+back. The shot's other LoRAs are not used. Where the shot is on another model, or
+runs on VDN-H3 or on a turbo LoRA that is not for Ref2VA, the bench starts from the
+author's settings and says why.
+
 **Cut them out** takes the person off the background of their picture first. It is
 on where a BiRefNet is installed. The seed and the LoRA's strength are under
 **More**. If a swap comes out wrong, try another seed before anything else.

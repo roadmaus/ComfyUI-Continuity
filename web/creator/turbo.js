@@ -64,7 +64,7 @@ export const loraNames = () => names ?? [];
 /** Whether a filename says it is a distillation LoRA. Every released H3 family
  *  does — "turbo" in larryvrh's, lightx2v's and Kijai's names alike — so the
  *  picker leads with these and keeps the character LoRAs out of the way. */
-const looksTurbo = (name) => /turbo|distill/i.test(name);
+export const looksTurbo = (name) => /turbo|distill/i.test(name);
 
 const SHOW_ALL = "— show all —";
 
@@ -77,7 +77,7 @@ export const NO_LORA = "— no LoRA · merged checkpoint —";
  * one press away. A wrongly-named distill is reachable, not hidden — and when
  * nothing matches the filter at all, the full list is what opens.
  */
-function openTurboChoice(anchor, { value, onPick, includeNone = false, all = false, retried = false }) {
+export function openTurboChoice(anchor, { value, onPick, includeNone = false, all = false, retried = false }) {
   // Not loaded yet — the first fetch is started lazily and can have failed
   // once. One retry per press: fetch, then open with whatever arrived. The
   // press is answered at once with a note, because on a cold start core is

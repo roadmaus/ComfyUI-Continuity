@@ -82,6 +82,9 @@ export const catalogFiles = () => catalog?.files ?? {};
  *  onto the video node's. */
 export const catalogByFolder = () => catalog?.by_folder ?? {};
 
+/** The model folder a field browses, for `openWeightChoice`. */
+export const catalogFolder = (field) => catalog?.folders?.[field];
+
 /** Every device ComfyUI-MultiGPU offers, or `[]` when it is not installed —
  *  which is what the device control keys off. No pack, no control, rather than
  *  a control offering one choice that does nothing. */

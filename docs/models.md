@@ -63,7 +63,9 @@ carries `minimax_h3_lms_v1.0_r64.safetensors` (a sharpener) and
 
 <a id="the-swap-bench"></a>
 Optional: the **Swap bench** runs on the Ref2VA checkpoint, the text encoder and
-the video VAE above, with two LoRAs in `models/loras`:
+the video VAE above. It takes the files of the shot it is opened from. The LoRAs
+go in `models/loras`; the turbo is what the swap LoRA's author runs it with, and is
+not needed if you swap on your shot's own settings:
 
 | What | File | From |
 |---|---|---|
