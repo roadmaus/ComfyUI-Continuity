@@ -190,7 +190,7 @@ async def run(request):
     except ValueError as problem:
         return web.json_response({"problem": str(problem)}, status=400)
     try:
-        prompt_id = await jobs.enqueue(built.pop("prompt"), body.get("client_id"))
+        prompt_id = await jobs.enqueue(swappass.queued(built.pop("prompt")), body.get("client_id"))
     except jobs.JobError as problem:
         return web.json_response({"problem": str(problem)}, status=500)
     return web.json_response({"prompt_id": prompt_id, **built})

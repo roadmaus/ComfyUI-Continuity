@@ -11,6 +11,7 @@ cannot do is start from a file, because it reads passes off a reel, so
 
 import json
 import re
+import uuid
 from dataclasses import replace
 
 import av
@@ -18,12 +19,13 @@ import av
 from comfy_api.latest import io
 from comfy_execution.graph_utils import GraphBuilder
 
-from ... import media, outputs, sampling as sampling_mod, spill
+from ... import media, outputs, sampling as sampling_mod, spill, usage
 from ...core import emit
 from ...timeline import REEL_TYPE
 from . import declare, guidelora, guidepass, models as slots, render, swap
 
 SOURCE_NODE = "ContinuitySwapSource"
+RUN_NODE = "ContinuitySwap"
 
 # Not a number: a queued prompt's node ids are looked up on the canvas, and a
 # number is some canvas node's (`jobs.KEY`).
@@ -93,7 +95,7 @@ def prefix(clip, who, test=False):
 
 def build(*, recipe, lora, strength, distill, prompt, clip, span, canvas, picture,
           models, accel, seed, filename_prefix, worn=()):
-    """The swap, as a prompt for the queue. -> `{node id: node}`.
+    """The swap's graph -> `{node id: node}`, for `queued` to put on the queue.
 
     `worn` is what the replacement wears on H3, on top of the recipe's two.
     `models` is H3's `models` block and `accel` the machine's half of the
@@ -133,4 +135,46 @@ def build(*, recipe, lora, strength, distill, prompt, clip, span, canvas, pictur
     return graph.finalize()
 
 
-NODES = [ContinuitySwapSource]
+class ContinuitySwap(io.ComfyNode):
+    """The whole swap as one node, which hands the queue the graph it was given.
+
+    The loaders have to be inside a node and not on the queue by themselves.
+    ComfyUI holds a queued loader's file against its own dropdown, letter for
+    letter, and this pack keeps names its own way: with forward slashes on
+    Windows too, and GGUF files core does not list. A graph a node expands into
+    is not held against anything, which is how every other render here works.
+    """
+
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id=RUN_NODE,
+            display_name="Continuity Swap",
+            category="Continuity/internal",
+            description="One character swap. Queued by the swap bench.",
+            is_dev_only=True,
+            is_output_node=True,
+            enable_expand=True,
+            inputs=[io.String.Input("graph", multiline=True, default="{}")],
+        )
+
+    @classmethod
+    def fingerprint_inputs(cls, graph):
+        """Never cached itself. What is inside is, and says what it wrote again."""
+        return uuid.uuid4().hex
+
+    @classmethod
+    def execute(cls, graph) -> io.NodeOutput:
+        nodes = json.loads(graph)
+        usage.rendered(nodes)
+        # Waited for, or a render that failed would count as done: `emit.expanded`.
+        ends = [[key, 0] for key, node in nodes.items() if node["class_type"] in emit.ENDS]
+        return io.NodeOutput(*ends, expand=nodes)
+
+
+def queued(graph):
+    """`build`'s graph as the one-node prompt that goes on the queue."""
+    return {PREFIX + "run": {"class_type": RUN_NODE, "inputs": {"graph": json.dumps(graph)}}}
+
+
+NODES = [ContinuitySwapSource, ContinuitySwap]

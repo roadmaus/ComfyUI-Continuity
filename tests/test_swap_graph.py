@@ -140,9 +140,10 @@ owing = {**MEASURED, "row": {**STAND_IN, "scheduler": swap.PHASE_0}}
 check("a row phase 0 has not filled in never reaches a sampler",
       "row.scheduler" in refusal(lambda: build(recipe=owing)), True)
 
-# ComfyUI's own reading of it, with the files it names on the disk.
+# ComfyUI's own reading of it, on a machine whose lists do not spell the files
+# as this pack does: Windows, where they come with backslashes.
 real = folder_paths.get_filename_list
-folder_paths.get_filename_list = lambda folder: [*MODELS.values(), *real(folder)]
+folder_paths.get_filename_list = lambda folder: ["h3\\ref2va.safetensors", *real(folder)]
 import execution  # noqa: E402
 import nodes  # noqa: E402
 
@@ -150,9 +151,20 @@ loop = asyncio.new_event_loop()
 pack = loop.run_until_complete(importlib.import_module(PACKAGE).comfy_entrypoint())
 for node in loop.run_until_complete(pack.get_node_list()):
     nodes.NODE_CLASS_MAPPINGS.setdefault(node.define_schema().node_id, node)
-valid = loop.run_until_complete(execution.validate_prompt("swap", graph, None))
+foreign = build(models={**MODELS, "ref2va": "h3/ref2va.safetensors"})
+bare = loop.run_until_complete(execution.validate_prompt("bare", foreign, None))
+wrapped = swappass.queued(foreign)
+valid = loop.run_until_complete(execution.validate_prompt("swap", wrapped, None))
 folder_paths.get_filename_list = real
-check("ComfyUI would queue it", (valid[0], valid[1], valid[3]), (True, None, {}))
+check("the loaders on the queue by themselves would be refused", bare[0], False)
+jobs = importlib.import_module(f"{PACKAGE}.creator.jobs")
+check("...and the refusal says by whom and over which file",
+      ("UNETLoader" in jobs.refusal(bare), "h3/ref2va.safetensors" in jobs.refusal(bare)), (True, True))
+check("inside the swap's own node ComfyUI queues them", (valid[0], valid[1], valid[3]), (True, None, {}))
+(only,) = wrapped.values()
+opened = swappass.ContinuitySwap.execute(**only["inputs"])
+check("the node opens into the graph, whole", opened.expand, json.loads(json.dumps(foreign)))
+check("...and waits for the file", [foreign[key]["class_type"] for key, _ in opened.args], ["MiniMaxH3Save"])
 
 # --- names ----------------------------------------------------------------------
 

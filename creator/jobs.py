@@ -155,6 +155,24 @@ def stamp(client_id=None):
     return {"create_time": int(time.time() * 1000), **({"client_id": client_id} if client_id else {})}
 
 
+def refusal(valid):
+    """Why ComfyUI would not take a prompt, as a sentence.
+
+    `valid` is what `validate_prompt` returned. Its error is often only "Prompt
+    outputs failed validation", with nothing in the details; which node, and
+    what about it, is in the list of node errors beside it.
+    """
+    error = valid[1] if isinstance(valid[1], dict) else {"message": str(valid[1])}
+    out = []
+    for node in ((valid[3] if len(valid) > 3 else None) or {}).values():
+        for item in node.get("errors") or []:
+            said = ": ".join(str(item[key]) for key in ("message", "details") if item.get(key))
+            # A name that is not in a list comes with the whole list.
+            out.append(f"{node.get('class_type')}: {said[:300]}")
+    return "; ".join(out) or ": ".join(
+        str(error[key]) for key in ("message", "details") if error.get(key))
+
+
 async def enqueue(prompt, client_id=None):
     """Put an already-built API-format `prompt` on the queue. -> its `prompt_id`.
 
@@ -182,8 +200,9 @@ async def enqueue(prompt, client_id=None):
     if not valid[0]:
         # A shape mismatch between this pack and the node it just built, which
         # is a bug here rather than anything the person pressing can act on.
-        log.error("[Continuity] a queued prompt would not validate: %s", valid[1])
-        raise JobError(f"this job could not be queued: {valid[1]}")
+        why = refusal(valid)
+        log.error("[Continuity] a queued prompt would not validate: %s", why)
+        raise JobError(f"this job could not be queued: {why}")
 
     server = PromptServer.instance
     number = server.number

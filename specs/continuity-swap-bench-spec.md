@@ -11,6 +11,9 @@ What changed on the way:
   `swap.compose` does the same. The recipe's `who` and `wording` fields became `target`.
 - It also cuts the reference out onto mid grey. The bench does that where a BiRefNet is
   installed, with a switch.
+- What goes on the queue is one node, `ContinuitySwap`, that opens into the graph of §5.1. Loaders
+  queued by themselves are held against ComfyUI's file lists letter for letter, and refused where
+  those spell a name differently (Windows, GGUF).
 - No language model is in the way. SAM 3 finds the other people in the frame, so the phrase is
   where the clicked one stands ("the person on the left"), and `/swap/who` is gone. The words
   for the replacement are optional; `/swap/looks` writes them on a press, as a plain line.
