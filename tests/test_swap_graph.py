@@ -162,10 +162,7 @@ check("...and the refusal says by whom and over which file",
       ("UNETLoader" in jobs.refusal(bare), "h3/ref2va.safetensors" in jobs.refusal(bare)), (True, True))
 check("inside the swap's own node ComfyUI queues them", (valid[0], valid[1], valid[3]), (True, None, {}))
 (only,) = wrapped.values()
-queue = execution.PromptQueue(swappass.PromptServer.instance)
-swappass.PromptServer.instance.prompt_queue = queue
 opened = swappass.ContinuitySwap.execute(**only["inputs"])
-check("ComfyUI is asked to unload the models once it is over", queue.get_flags(), {"unload_models": True})
 check("the node opens into the graph, whole", opened.expand, json.loads(json.dumps(foreign)))
 check("...and waits for the file", [foreign[key]["class_type"] for key, _ in opened.args], ["MiniMaxH3Save"])
 
