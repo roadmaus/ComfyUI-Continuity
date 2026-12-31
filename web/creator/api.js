@@ -1510,6 +1510,27 @@ export async function swapStatus() {
   return await response.json();
 }
 
+/**
+ * Queue a picture of a kept cast member, on an image family they wear a LoRA
+ * for. The scripts' own door (`creator/routes/render.py`), which lands the member
+ * a prompt cites with their files and LoRAs. -> its `prompt_id`.
+ */
+export async function castStill(name, family) {
+  const response = await api.fetchApi("/continuity/render", {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({
+      family, still: true, aspect: "3:4", client_id: api.clientId,
+      prompt: `Full body photograph of @${name}, head to foot, standing, facing the camera, on a plain grey background.`,
+    }),
+  });
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(answer.problem || t("that job could not be started ({status})", { status: response.status }));
+  }
+  return answer.prompt_id;
+}
+
 /** Queue one swap. -> the route's answer, whose `prompt_id` the caller follows
  *  (`queue.follow`): it is a graph and not a job. */
 export async function swapRun(body) {

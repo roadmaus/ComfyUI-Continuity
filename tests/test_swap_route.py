@@ -142,14 +142,36 @@ check("a test is the first 124 frames, small, under a name of its own",
       (124, [672, 384], [], ["continuity/swapped/walk_anna_test"]))
 check("...from where the trim starts", run(test=True, trim=[0.5, 6])["span"][0], 0.5)
 
+check("words are not needed beside a picture", "problem" in run(details=""), False)
+
+# --- somebody who is a LoRA ----------------------------------------------------
+
+import json as _json  # noqa: E402
+
+ANNA = "people/anna.safetensors"
+installed = [LORA, OWN, FOUR, ANNA]
+
+
+def stack(built):
+    return [(e["name"], e["strength"]) for n in built["prompt"].values() if n["class_type"] == "MiniMaxH3GuideModel"
+            for e in _json.loads(n["inputs"]["loras"])]
+
+
+worn = run(picture="", details="", loras=[{"name": ANNA, "strength": 0.8}, {"name": "off", "enabled": False},
+                                          {"name": "other", "modes": ["fl2va"]}])
+check("what they wear goes on last, and only what is on for this checkpoint",
+      stack(worn), [(OWN, 0.77), (LORA, 1.0), (ANNA, 0.8)])
+wired = next(n["inputs"] for n in worn["prompt"].values() if n["class_type"] == "MiniMaxH3GuidePass")
+check("no picture is wired in and none is cited", ("picture" in wired, "<Picture" in wired["prompt"]), (False, False))
+says("a LoRA that is gone", "not in models/loras any more", loras=[{"name": "gone.safetensors"}])
+
 # --- refusals -------------------------------------------------------------------
 
 says("no clip", "pick a clip", clip="")
 says("a clip that is gone", "not in the input folder", clip="gone.mp4")
-says("no picture: a member without one", "needs a picture", picture="")
 says("a picture that is gone", "not in the input folder", picture="gone.png")
 says("a clip in the picture's place", "is not a picture", picture="walk.mp4")
-says("no words", "description", details="")
+says("no picture, no LoRA and no words", "description", picture="", details="")
 says("a trim that is not one", "[start, end]", trim=[1])
 says("an empty trim", "no frames", trim=[4, 4])
 says("an unknown recipe", "no swap recipe", recipe="v9")
@@ -202,6 +224,6 @@ answer = loop.run_until_complete(route.run(Request({**ASK, "client_id": "tab"}))
 told = json.loads(answer.body)
 check("the route queues the graph for the tab that asked", (answer.status, len(queued), queued[0][1]), (200, 1, "tab"))
 check("and answers with its id, not with the graph", (told["prompt_id"], "prompt" in told), ("id-1", False))
-answer = loop.run_until_complete(route.run(Request({**ASK, "details": ""})))
+answer = loop.run_until_complete(route.run(Request({**ASK, "clip": ""})))
 check("a refusal is a 400 with a sentence", (answer.status, "problem" in json.loads(answer.body)), (400, True))
 check("and queues nothing", len(queued), 1)

@@ -68,6 +68,14 @@ BFS_V1_1_TARGET = (
     ("takes the exact place of the guide subject", "takes the exact place of {who}"),
 )
 
+# And without a picture: somebody who is a LoRA, or only words. The LoRA was
+# trained with one, so this is the template with what cites it taken out and
+# nothing put in its place.
+BFS_V1_1_UNPICTURED = (
+    (" shown in <Picture 1>, whose", ", whose"),
+    ("the complete identity from <Picture 1>:", "their complete identity:"),
+)
+
 RECIPES = [{
     "key": "bfs_v1_1",
     "label": "Character Swap v1.1",
@@ -88,6 +96,7 @@ RECIPES = [{
     },
     "template": BFS_V1_1,
     "target": BFS_V1_1_TARGET,
+    "unpictured": BFS_V1_1_UNPICTURED,
 }]
 
 
@@ -153,13 +162,24 @@ def _plain(text):
     return " ".join(text.split())
 
 
-def compose(recipe, details, who=""):
+def compose(recipe, details, who="", pictured=True):
     """The prompt: the template with `details` in its slot, and with `who` named
-    in place of its main subject where there is one."""
+    in place of its main subject where there is one.
+
+    With a picture the details may be empty, because the picture says it. The
+    slot then holds the one word the sentence needs. Without one they are all
+    there is to say who this is.
+    """
     details = _plain(details).rstrip(" .,;")
     if not details:
-        raise SwapError("the swap needs a description of who takes their place.")
+        if not pictured:
+            raise SwapError("without a picture or a LoRA, the swap needs a description "
+                            "of who takes their place.")
+        details = "Person"
     prompt = recipe["template"]
+    if not pictured:
+        for theirs, plain in recipe["unpictured"]:
+            prompt = prompt.replace(theirs, plain, 1)
     who = _plain(who).rstrip(" .,;")
     if who:
         if recipe["target"] is PHASE_0:

@@ -92,9 +92,10 @@ def prefix(clip, who, test=False):
 
 
 def build(*, recipe, lora, strength, distill, prompt, clip, span, canvas, picture,
-          models, accel, seed, filename_prefix):
+          models, accel, seed, filename_prefix, worn=()):
     """The swap, as a prompt for the queue. -> `{node id: node}`.
 
+    `worn` is what the replacement wears on H3, on top of the recipe's two.
     `models` is H3's `models` block and `accel` the machine's half of the
     sampler row, both as this machine remembers them.
     """
@@ -117,7 +118,7 @@ def build(*, recipe, lora, strength, distill, prompt, clip, span, canvas, pictur
         on=True, lora=lora, strength=strength, prompt=prompt, checkpoint=CHECKPOINT,
         picture=picture)
     request.entries = [{"name": distill["name"], "strength": distill["strength"]},
-                       {"name": request.lora, "strength": request.strength}]
+                       {"name": request.lora, "strength": request.strength}, *worn]
 
     graph = GraphBuilder(prefix=PREFIX)
     links = render.core.Links(graph, weights, (CHECKPOINT,), audio=False)

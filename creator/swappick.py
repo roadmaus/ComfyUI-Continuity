@@ -1,29 +1,25 @@
 """Choosing somebody in a clip by clicking on them.
 
-SAM3 on the one frame that was clicked, and nothing else: the mask draws an
-outline on the bench and shows a vision model who was meant. It never reaches
-the render, which is told in words (`families/h3/swap.compose`).
-
-The last few picks are held so that asking for the words does not run SAM3 a
-second time. That matters beyond the seconds: with a remote refiner the words
-are asked for off the queue, where nothing here may touch the GPU.
+SAM 3 on the one frame that was clicked: what is under the click becomes an
+outline on the bench, and the other people in the frame say where this one
+stands (`swapwords.place`). The mask never reaches the render, which is told in
+words (`families/h3/swap.compose`).
 """
 
 import base64
 import io
+import logging
 
-from . import cutout, media, plate
+from . import cutout, media, plate, swapwords
+
+log = logging.getLogger(__name__)
 
 NOTHING = "Nothing there to pick. Click on the person."
-AGAIN = "Click on the person again."
 # The frame is judged and drawn at this size at most. A click is a fraction of
 # the picture, so it lands in the same place at any size.
 EDGE = 1280
 # How much of the frame has to be in the mask for it to be somebody.
 LEAST = 0.0004
-AMBER = (255, 150, 30)
-_HELD = {}
-_KEEP = 12
 
 
 def points_of(raw):
@@ -40,11 +36,6 @@ def points_of(raw):
     if not any(point["include"] for point in out):
         raise ValueError("click on the person first")
     return out
-
-
-def key(filename, at, points, model=""):
-    return (media.stamp(filename), round(float(at), 3), str(model),
-            tuple((round(p["x"], 4), round(p["y"], 4), p["include"]) for p in points))
 
 
 def frame(filename, at):
@@ -85,30 +76,43 @@ def edge(mask, width=None):
     return ImageChops.subtract(mask.filter(ImageFilter.MaxFilter(width * 2 + 1)), mask)
 
 
-def _held(name, at, points, model):
-    return _HELD.get(key(name, at, points, model))
+def _people(image, model):
+    """The boxes of everybody in the frame -> `[(left, top, right, bottom)]`.
+
+    By name, out of the same checkpoint. A file without its text encoder, or
+    anything else that stops it, is no reason to refuse the click: the outline
+    is what was asked for, and the words can be typed.
+    """
+    try:
+        found = cutout.boxes_of(*plate._segment_model(model, words=True), image, "person")
+    except Exception:  # noqa: BLE001 — see above
+        log.warning("[Continuity] could not count the people in the frame", exc_info=True)
+        return None
+    return [(box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"]) for box in found]
 
 
 def pick(filename, at, points, model=""):
-    """Who is under the clicks -> `(frame, mask)`, PIL. Raises on nobody."""
+    """Who is under the clicks -> `{"outline", "who", "alone"}`. Raises on nobody.
+
+    `who` is where they are among the others, and "" where nobody else is in the
+    frame (`alone`) or where the others could not be found.
+    """
     import numpy as np
     import torch
     from PIL import Image
 
-    held = _held(filename, at, points, model)
-    if held:
-        return held
     picture = frame(filename, at)
     image = torch.from_numpy(np.asarray(picture).astype(np.float32) / 255.0)[None]
+    # First, because it loads the checkpoint with its text encoder: the other
+    # way round the file would be read twice.
+    people = _people(image, model)
     alpha = cutout.matte_points(plate._segment_model(model), image, points)
     solid = (alpha[0].to("cpu").numpy() > 0.5)
     if solid.mean() < LEAST:
         raise ValueError(NOTHING)
     mask = Image.fromarray(solid.astype(np.uint8) * 255, "L")
-    while len(_HELD) >= _KEEP:
-        _HELD.pop(next(iter(_HELD)))
-    _HELD[key(filename, at, points, model)] = (picture, mask)
-    return picture, mask
+    who = swapwords.place(mask.getbbox(), people or [], picture.width)
+    return {"outline": outline(mask), "who": who, "alone": people is not None and not who}
 
 
 def outline(mask):
@@ -120,25 +124,3 @@ def outline(mask):
     out = io.BytesIO()
     made.save(out, format="PNG")
     return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode("ascii")
-
-
-def pictures(picture, mask):
-    """What the vision model is shown: the frame with the line drawn on it, and
-    the person cropped with room around them -> two PIL images."""
-    from PIL import Image
-
-    marked = picture.copy()
-    marked.paste(Image.new("RGB", picture.size, AMBER), (0, 0), edge(mask))
-    left, top, right, bottom = mask.getbbox()
-    room = round(max(right - left, bottom - top) * 0.15)
-    close = picture.crop((max(0, left - room), max(0, top - room),
-                          min(picture.width, right + room), min(picture.height, bottom + room)))
-    return marked, close
-
-
-def recall(filename, at, points, model=""):
-    """A pick made a moment ago, without running anything."""
-    held = _held(filename, at, points, model)
-    if not held:
-        raise ValueError(AGAIN)
-    return held

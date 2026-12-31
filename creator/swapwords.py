@@ -1,17 +1,16 @@
-"""The words of a character swap that a vision model writes.
+"""The words of a character swap: which person goes, and who comes.
 
-Two questions, both about pictures. *Who was clicked* is one phrase that fits
-one person in the frame (`who`), and *who takes their place* is a gender and a
-list of what is visible of them, head to foot (`looks`), which is the shape the
-swap LoRA's `{details}` slot was trained on.
+**Which person** needs no language model. SAM 3 says where the people in the
+frame are, so the one who was clicked is the person on the left, or the second
+from the right (`place`). With nobody else in the frame there is nothing to say.
 
-The second is not the cast card's Refine (`castdescribe`). That one is asked to
-decide what a description leaves open, so that a member without a picture is
-the same somebody in every shot. Here there is always a picture, and a coat
-made up for somebody seen to the shoulders would be put on them.
+**Who comes** is in their picture, and the render reads that by itself. Putting
+them into words as well is what the LoRA's author does and can bring the
+likeness closer, so the bench offers it (`looks`) and never waits for it. The
+answer is a plain line of attributes: a local model is not held to a schema, and
+asking it for JSON only added a way to fail.
 
-Pure: no ComfyUI, no disk beyond the prompt files. `routes/swap.py` brings the
-backend and the pictures.
+Pure: no ComfyUI, no disk beyond the prompt file.
 """
 
 import os
@@ -19,82 +18,90 @@ import re
 
 from .families import refine
 
-_PROMPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompts", "swap")
+_PROMPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompts", "swap", "looks.txt")
 _read = {}
 
-REPLY_TOKENS = 1024
-MOST_WORDS = 12
-MOST_LOOKS = 30
+REPLY_TOKENS = 512
+MOST_LOOKS = 40
 LONGEST_LOOK = 160
-GENDERS = ("female", "male", "person")
+_GENDER = {"female": "female", "woman": "female", "girl": "female", "lady": "female",
+           "male": "male", "man": "male", "boy": "male"}
 
-WHO_SCHEMA = {
-    "type": "object",
-    "properties": {"who": {"type": "string"}},
-    "required": ["who"],
-}
-LOOKS_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "gender": {"type": "string", "enum": list(GENDERS)},
-        "looks": {"type": "array", "items": {"type": "string"}},
-    },
-    "required": ["gender", "looks"],
-}
+# Somebody this much shorter than the person clicked is a passer-by at the back,
+# not who a reader of "the person on the left" would look at.
+BYSTANDER = 0.35
+_ORDER = ("", "second ", "third ", "fourth ", "fifth ")
 
 
-def system(name):
-    """One of the two prompt files, read once."""
-    if name not in _read:
-        with open(os.path.join(_PROMPTS, f"{name}.txt"), encoding="utf-8") as handle:
-            _read[name] = handle.read().strip()
-    return _read[name]
+def _overlap(a, b):
+    width = min(a[2], b[2]) - max(a[0], b[0])
+    height = min(a[3], b[3]) - max(a[1], b[1])
+    if width <= 0 or height <= 0:
+        return 0.0
+    shared = width * height
+    area = lambda box: (box[2] - box[0]) * (box[3] - box[1])
+    return shared / min(area(a), area(b))
 
 
-def _phrase(text):
-    return re.sub(r"[<>{}]", "", " ".join(str(text).split())).strip(" .,;\"'")
+def place(picked, people, width):
+    """Where the picked person is among `people` -> a phrase, or "" when they
+    are the only one. Boxes are `(left, top, right, bottom)`."""
+    tall = picked[3] - picked[1]
+    middle = lambda box: (box[0] + box[2]) / 2
+    # The detector's box for the person who was clicked is not somebody else.
+    # Two people can overlap a lot, so it is the one that fits best and no more.
+    fits = [_overlap(picked, box) for box in people]
+    same = fits.index(max(fits)) if fits and max(fits) > 0.5 else None
+    others = [box for at, box in enumerate(people)
+              if at != same and box[3] - box[1] >= tall * BYSTANDER]
+    if not others:
+        return ""
+    if len(others) == 1 and abs(middle(others[0]) - middle(picked)) < width * 0.05:
+        # One behind the other: the nearer one stands lower in the frame.
+        return "the person in front" if picked[3] >= others[0][3] else "the person at the back"
+    left = sum(middle(box) < middle(picked) for box in others)
+    right = len(others) - left
+    if len(others) == 2 and left == 1:
+        return "the person in the middle"
+    if left <= right:
+        return f"the {_ORDER[left]}person from the left" if left else "the person on the left"
+    return f"the {_ORDER[min(right, 4)]}person from the right" if right else "the person on the right"
 
 
-def read_who(content):
-    """The reply -> the phrase. Starts with "the", twelve words at most."""
-    said = refine.json_object(content).get("who")
-    phrase = _phrase(said) if isinstance(said, str) else ""
-    if not phrase:
-        raise refine.RefineError("the model did not say who that is")
-    phrase = "the " + re.sub(r"^(the|an?)\s+", "", phrase, flags=re.IGNORECASE)
-    return " ".join(phrase.split()[:MOST_WORDS])
+def system():
+    """The prompt, read once."""
+    if "text" not in _read:
+        with open(_PROMPT, encoding="utf-8") as handle:
+            _read["text"] = handle.read().strip()
+    return _read["text"]
 
 
 def read_looks(content):
-    """The reply -> `{"gender", "looks"}`. An unknown gender is "person"."""
-    reply = refine.json_object(content)
-    gender = str(reply.get("gender") or "").strip().lower()
-    out, seen = [], set()
-    for item in reply.get("looks") if isinstance(reply.get("looks"), list) else []:
-        phrase = _phrase(item) if isinstance(item, str) else ""
-        # The gender has its own field and leads the sentence; said twice it
-        # reads "Male, male".
-        if not phrase or phrase.lower() in seen or phrase.lower() in GENDERS:
-            continue
-        seen.add(phrase.lower())
-        out.append(phrase[:LONGEST_LOOK])
-        if len(out) == MOST_LOOKS:
-            break
+    """The reply -> `{"gender", "looks"}`, whatever it is wrapped in.
+
+    Commas and line breaks separate, and everything around a phrase goes:
+    bullets, quotes, brackets, a label in front. So a model that answers with a
+    list, or with JSON after all, has answered.
+    """
+    text = refine.THINK_RE.sub("", str(content or ""))
+    text = re.sub(r"```\w*", "", text)
+    gender, out, seen = "person", [], set()
+    for part in re.split(r"[,;\n]+", text):
+        phrase = re.sub(r"[<>{}\[\]\"*]", " ", part)
+        phrase = re.sub(r"^\s*(?:[-•]|\d+[.)])\s*", "", phrase)
+        phrase = re.sub(r"^\s*[A-Za-z][\w /-]{0,24}:\s*", "", phrase)
+        phrase = " ".join(phrase.split()).strip(" .'")
+        if phrase.lower() in _GENDER:
+            gender = _GENDER[phrase.lower()]
+        elif phrase and phrase.lower() not in seen:
+            seen.add(phrase.lower())
+            out.append(phrase[:LONGEST_LOOK])
     if not out:
-        raise refine.RefineError("the model wrote nothing about how they look")
-    return {"gender": gender if gender in GENDERS else "person", "looks": out}
+        raise refine.RefineError("the model's answer was empty. Try again, or type the words.")
+    return {"gender": gender, "looks": out[:MOST_LOOKS]}
 
 
-def who(ask, frame, close):
-    """The phrase for the outlined person. `ask(system, message, pictures)` is
-    the backend; the pictures are in the form it takes."""
-    return read_who(ask(system("who"), "Which person has the orange line around them?",
-                        [frame, close]))
-
-
-def looks(ask, picture, written=()):
-    """What is visible of the person in `picture`."""
-    kept = [phrase for phrase in map(_phrase, written) if phrase]
-    message = "\n".join(["WRITTEN ALREADY", *(f"  {row}" for row in kept or ["nothing"]), "",
-                         "Describe the person in the picture, as the reply above."])
-    return read_looks(ask(system("looks"), message, [picture]))
+def looks(ask, picture):
+    """What is visible of the person in `picture`. `ask(system, message,
+    pictures)` is the backend; the picture is in the form it takes."""
+    return read_looks(ask(system(), "Describe the person in the picture.", [picture]))

@@ -203,6 +203,20 @@ def matte_words(model, clip, image, words):
     return _feathered(mask)
 
 
+def boxes_of(model, clip, image, word):
+    """Where everything `word` names is in one picture, via SAM3
+    -> `[{"x", "y", "width", "height"}]`, in pixels."""
+    import nodes
+
+    node = nodes.NODE_CLASS_MAPPINGS.get("SAM3_Detect")
+    if node is None:
+        raise ValueError("this ComfyUI does not have core's 'SAM3_Detect' node")
+    with _node_context():
+        asked = clip.encode_from_tokens_scheduled(clip.tokenize(f"{word}:{WORD_MOST}"))
+        # Boxes only, so the masks are not refined.
+        return node.execute(model, image, conditioning=asked, refine_iterations=0)[1][0]
+
+
 def _feathered(mask):
     """A hard mask with a soft edge."""
     import torch

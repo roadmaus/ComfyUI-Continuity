@@ -1,8 +1,8 @@
 """`/continuity/swap/…`: one of the cast in somebody else's place.
 
-`GET /swap` says what is installed, `/swap/pick` outlines who was clicked,
-`/swap/who` puts that person into words, `/swap/looks` puts the replacement
-into words, and `/swap/run` queues the swap.
+`GET /swap` says what is installed, `/swap/pick` outlines who was clicked and
+says where they stand, `/swap/looks` puts the replacement into words for those
+who want that, and `/swap/run` queues the swap.
 
 A clip, a picture, the words for who is in the picture, and optionally a phrase
 for who in the clip they replace. What is queued is an ordinary render, so
@@ -13,7 +13,9 @@ Request (POST, JSON):
 
     {"clip": "walk.mp4",               # input/ name, or "x.mp4 [output]"
      "trim": [0.0, 5.2],               # seconds; left out, the whole clip
-     "picture": "anna.png",            # what goes in as <Picture 1>
+     "picture": "anna.png",            # what goes in as <Picture 1>; may be left
+                                       # out where a LoRA or the words say who
+     "loras": [{"name": "anna.safetensors", "strength": 0.8}],  # what they wear on H3
      "details": "Female, tall, ...",   # who that is, head to foot, gender first
      "who": "the man on the left",     # left out, the main subject
      "name": "anna",                   # only names the file
@@ -35,7 +37,7 @@ from aiohttp import web
 
 from server import PromptServer
 
-from .. import (canvas, crop as framing, jobs, media, models as core_models, plate, refine_routes,
+from .. import (canvas, compile as compiler, crop as framing, jobs, media, models as core_models, plate, refine_routes,
                 server_routes, settings, swappick, swapwords)
 from ..families import manifest, refine
 from ..families.h3 import declare, swap, swappass
@@ -105,11 +107,22 @@ def _clip(body, most=None):
 def _picture(body):
     name = _text(body, "picture")
     if not name:
-        raise swap.SwapError("the swap needs a picture of who takes their place.")
+        raise swap.SwapError("there is no picture in the request.")
     path = media.resolve(name)
     if os.path.splitext(path)[1].lower() not in server_routes._STILL_SUFFIXES:
         raise swap.SwapError(f"{name!r} is not a picture.")
     return name
+
+
+def _loras(body, installed):
+    """What the replacement wears on H3 -> stack entries for the Ref2VA pass."""
+    asked = body.get("loras")
+    entries = [entry for entry in asked if isinstance(entry, dict)] if isinstance(asked, list) else []
+    active = compiler.active_loras(entries, swappass.CHECKPOINT, FAMILY)
+    for entry in active:
+        if entry["name"] not in installed:
+            raise swap.SwapError(f"the LoRA {entry['name']} is not in models/loras any more.")
+    return [{"name": entry["name"], "strength": float(entry.get("strength", 1.0))} for entry in active]
 
 
 def _run(body):
@@ -126,8 +139,11 @@ def _run(body):
 
     test = body.get("test") is True
     clip, span, header, frames = _clip(body, TEST_FRAMES if test else None)
-    picture = _picture(body)
-    prompt = swap.compose(recipe, body.get("details"), who)
+    picture = _picture(body) if _text(body, "picture") else ""
+    worn = _loras(body, installed)
+    # A LoRA is somebody by itself, trigger word or not.
+    details = body.get("details") or ("Person" if worn else "")
+    prompt = swap.compose(recipe, details, who, pictured=bool(picture))
     width, height, _, _ = canvas.canvas_from_image(
         header["width"], header["height"],
         TEST_EDGE if test else _number(body, "short_edge", RULES.native_short_edge), RULES)
@@ -148,10 +164,10 @@ def _run(body):
     graph = swappass.build(
         recipe=recipe, lora=lora, distill=distill, prompt=prompt,
         strength=_number(body, "strength", recipe["strength"]),
-        clip=clip, span=span, canvas=(width, height), picture=picture, seed=seed,
+        clip=clip, span=span, canvas=(width, height), picture=picture, worn=worn, seed=seed,
         models=room._video_models(family, stored, {}, picked),
         accel=(machine.get("accel") or {}).get(FAMILY),
-        filename_prefix=swappass.prefix(clip, _text(body, "name") or picture, test))
+        filename_prefix=swappass.prefix(clip, _text(body, "name") or picture or "swap", test))
     return {"prompt": graph, "recipe": recipe["key"], "distill": distill, "seed": seed,
             "frames": frames, "span": list(span), "canvas": [width, height], "notes": notes}
 
@@ -220,41 +236,12 @@ async def status(request):
     return web.json_response(await loop.run_in_executor(None, _status))
 
 
-def _asked(body):
-    """Which frame, and where on it -> the arguments `swappick` takes."""
+def _pick(body):
     name = _text(body, "clip")
     if not name:
         raise swap.SwapError("pick a clip first.")
-    return name, float(_number(body, "at", 0.0)), swappick.points_of(body.get("points")), _segmenter()
-
-
-def _pick(body):
-    _, mask = swappick.pick(*_asked(body))
-    return {"outline": swappick.outline(mask)}
-
-
-def _words(body, look_schema):
-    """The refiner's model as `(ask, look)`, answering to a schema."""
-    chat, look = refine_routes._backend(body)
-    options = {"schema": look_schema} if body.get("backend") == "remote" else {}
-
-    def ask(system, message, pictures):
-        return chat(body.get("model") or "", system, message, pictures,
-                    # Reading a picture, not writing: the coolest the dial goes
-                    # without repeating itself.
-                    temperature=0.2, seed=body.get("seed", -1),
-                    max_tokens=body.get("max_tokens") or swapwords.REPLY_TOKENS,
-                    prefill="", **options)
-
-    return ask, look
-
-
-def _who(body):
-    # Off the queue only what is already in hand may be used: `swappick`.
-    find = swappick.recall if body.get("backend") == "remote" else swappick.pick
-    marked, close = swappick.pictures(*find(*_asked(body)))
-    ask, look = _words(body, swapwords.WHO_SCHEMA)
-    return {"who": swapwords.who(ask, look(marked), look(close))}
+    return swappick.pick(name, float(_number(body, "at", 0.0)),
+                         swappick.points_of(body.get("points")), _segmenter())
 
 
 def _looks(body):
@@ -265,11 +252,17 @@ def _looks(body):
     # A member's picture may be framed to them alone; the one beside them is not
     # who this is about.
     crop = framing.parse(body.get("crop"), name)
-    ask, look = _words(body, swapwords.LOOKS_SCHEMA)
+    chat, look = refine_routes._backend(body)
     with Image.open(path) as opened:
         picture = look(framing.pil(ImageOps.exif_transpose(opened).convert("RGB"), crop))
-    written = body.get("written")
-    return swapwords.looks(ask, picture, written if isinstance(written, list) else ())
+
+    def ask(system, message, pictures):
+        return chat(body.get("model") or "", system, message, pictures,
+                    # Reading a picture, not writing.
+                    temperature=0.2, seed=body.get("seed", -1),
+                    max_tokens=body.get("max_tokens") or swapwords.REPLY_TOKENS, prefill="")
+
+    return swapwords.looks(ask, picture)
 
 
 def _job(work):
@@ -282,12 +275,11 @@ def _job(work):
 
 
 jobs.register("swap_pick", _job(_pick))
-jobs.register("swap_who", _job(_who))
 jobs.register("swap_looks", _job(_looks))
 
 
 async def _start(request, kind, work, worded):
-    """Queue one of the three, or answer it off the queue where a remote model
+    """Queue one of the two, or answer it off the queue where a remote model
     does the work. `worded` is whether a language model is needed at all."""
     try:
         body = await request.json()
@@ -312,15 +304,8 @@ async def _start(request, kind, work, worded):
 @PromptServer.instance.routes.post("/continuity/swap/pick")
 @same_origin
 async def pick(request):
-    """Outline who was clicked. `{outline}` follows on the socket."""
+    """Outline who was clicked. `{outline, who, alone}` follows on the socket."""
     return await _start(request, "swap_pick", _pick, False)
-
-
-@PromptServer.instance.routes.post("/continuity/swap/who")
-@same_origin
-async def who(request):
-    """Who was clicked, as a phrase. `{who}` follows on the socket."""
-    return await _start(request, "swap_who", _who, True)
 
 
 @PromptServer.instance.routes.post("/continuity/swap/looks")

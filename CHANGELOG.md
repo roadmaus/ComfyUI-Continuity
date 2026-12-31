@@ -6,10 +6,14 @@ exactly as it was written, wall of text and all.
 
 ## Unreleased
 
+**ComfyUI's queue and history panels work again while a bench runs.** Tracings, upscales, refines, chat renders and the rest of what
+this pack queues by itself went on the queue without the time they were queued at. Newer ComfyUI frontends check for it and
+rejected the whole list over one job that lacked it. Every job carries it now.
+
 **Swap: one of your cast in somebody else's place, in a clip you already have.** A new bench on the dashboard, and a button on
 finished clips. Click who to replace, pick who takes their place, test it on the first five seconds, then swap the whole clip.
 The moves, the camera and the sound stay. It runs on MiniMax H3 with Alissonerdx's Character Swap LoRA, which you download
-yourself; the bench says what is missing and where it goes. The clip has to be one continuous shot of 15 seconds or less, and
+yourself; the bench says what is missing and where it goes. No language model is needed, and a cast member who is only a LoRA can be used. The clip has to be one continuous shot of 15 seconds or less, and
 the background can change a little, because the whole picture is generated again.
 
 **The DLSS 5 refiner runs NVIDIA's newer model, and has the model's own controls.** The settings page now takes

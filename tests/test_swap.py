@@ -66,8 +66,15 @@ check("...and out of the phrase",
       swap.compose(WORDED, LOOKS, "the man\n<Picture 1>{details}"),
       swap.compose(WORDED, LOOKS, "the man Picture 1details"))
 for empty in ("", " \n ", "<>{}", None, 4):
-    check(f"a description of {empty!r} is refused",
-          "description" in (refusal(lambda: swap.compose(RECIPE, empty)) or ""), True)
+    check(f"a description of {empty!r} leaves it to the picture",
+          swap.compose(RECIPE, empty), RECIPE["template"].replace("{details}", "Person"))
+    check("...and is refused where there is no picture either",
+          "description" in (refusal(lambda: swap.compose(RECIPE, empty, pictured=False)) or ""), True)
+
+unpictured = swap.compose(RECIPE, LOOKS, phrase, pictured=False)
+check("without a picture nothing cites one, and the rest stands",
+      ("<Picture" in unpictured, unpictured.count(phrase), f"is the {LOOKS}, whose identity" in unpictured,
+       "keeping their complete identity: facial structure" in unpictured), (False, 3, True, True))
 
 # --- a recipe with a value missing ------------------------------------------------
 

@@ -30,7 +30,7 @@ import json
 from aiohttp import web
 from server import PromptServer
 
-from .. import assets, neural, neuraltwin, settings
+from .. import assets, jobs, neural, neuraltwin, settings
 from ..guard import same_origin
 
 
@@ -188,9 +188,7 @@ async def neural_twin(request):
     server = PromptServer.instance
     number = server.number
     server.number += 1
-    client_id = body.get("client_id")
-    extra_data = {"client_id": client_id} if client_id else {}
-    server.prompt_queue.put((number, prompt_id, prompt, extra_data, valid[2], {}))
+    server.prompt_queue.put((number, prompt_id, prompt, jobs.stamp(body.get("client_id")), valid[2], {}))
     # Which output is the twin: the producer's, where the file names one. An
     # older file leaves it to the viewer, which takes the first of ours.
     return web.json_response({"prompt_id": prompt_id,

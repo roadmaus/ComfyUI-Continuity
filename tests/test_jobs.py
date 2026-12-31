@@ -161,7 +161,7 @@ check("validated before it was queued", _validates.saw[0], prompt_id)
 # addressed, not permission to run.
 asyncio.run(jobs.submit("control", {}, None))
 check("an unaddressed job still queues", len(queue.queue), 2)
-check("and carries no client id", queue.queue[1][3], {})
+check("and carries no client id, only the time the queue panel requires", sorted(queue.queue[1][3]), ["create_time"])
 
 # Two presses are two items, and the second is behind the first. This is the
 # whole point: it used to be two threads on one GPU.

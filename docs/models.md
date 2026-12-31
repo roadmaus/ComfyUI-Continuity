@@ -70,9 +70,8 @@ the video VAE above, with two LoRAs in `models/loras`:
 | Character Swap v1.1 | `minimax_h3_character_swap_v1.1_ref2va_fro.safetensors` | [Alissonerdx/Minimax-H3-ComfyUI](https://huggingface.co/Alissonerdx/Minimax-H3-ComfyUI) |
 | 8-step turbo | `minimax_h3_dmd_ref2va_8step_turbo_pruned.safetensors` | [drbaph/MiniMax-H3-Turbo-Lora-ComfyUI](https://huggingface.co/drbaph/MiniMax-H3-Turbo-Lora-ComfyUI), under `experimental/` |
 
-Clicking on somebody also needs a SAM 3 checkpoint in `models/checkpoints`, and
-writing the words a model that can see in the refiner's settings. Both can be
-typed instead. The swap LoRA has a licence of its own, the *BFS Character Swap
+Clicking on somebody also needs a SAM 3 checkpoint in `models/checkpoints`;
+without one you type who is meant. No language model is needed. The swap LoRA has a licence of its own, the *BFS Character Swap
 License*: films may be commercial, organisations above its revenue threshold
 have to credit it, and it may not be offered through a hosted service. Read it
 before you use it for work. This pack links to the file and does not ship it.

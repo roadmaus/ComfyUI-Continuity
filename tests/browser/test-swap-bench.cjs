@@ -68,8 +68,7 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
       const body = JSON.parse(route.request().postData() || '{}');
       server.posts.push({ route: at, body });
       const answers = {
-        '/continuity/swap/pick': { outline: server.outline },
-        '/continuity/swap/who': { who: 'the man on the left in the grey coat' },
+        '/continuity/swap/pick': server.alone ? { outline: server.outline, who: '', alone: true } : { outline: server.outline, who: 'the person on the left', alone: false },
         '/continuity/swap/looks': { gender: 'female', looks: ['tall', 'red wool coat', 'black boots'] },
         '/continuity/plate': { path: '_plates/plate-1.png', width: 320, height: 320 },
       };
@@ -80,6 +79,7 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
         return json(route, { prompt_id: `run-${++server.n}`, recipe: body.recipe, distill: RECIPE.distill, seed: body.seed,
           frames: 72, span: [start, Math.min(end, start + 124 / 24)], canvas: body.test ? [672, 384] : [1344, 768], notes: [] });
       }
+      if (at === '/continuity/render') return json(route, { prompt_id: `run-${++server.n}` });
       if (at === '/queue' || at === '/interrupt') return json(route, {});
     }
     unknown.push(`${route.request().method()} ${at}`);
@@ -126,6 +126,8 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
       if (!(await P.listPresets()).length) {
         const save = (name, cast) => P.savePreset({ name, scope: 'cast', data: { cast: { handle: name, takes: 'person', ...cast } } });
         await save('nora', { description: 'words only', files: [] });
+        await save('mira', { files: [], wears: { h3: { loras: [{ name: 'people/mira.safetensors', strength: 0.8, triggers: ['mira woman'] }] } } });
+        await save('kim', { files: [], wears: { krea2: { loras: [{ name: 'people/kim.safetensors', strength: 1 }] } } });
         await save('ben', { files: [{ slot: 'from', kind: 'image', filename: 'ben.png' }] });
         await save('anna', { description: 'a tall woman', features: [{ attr: 'hair', is: 'short black hair' }, { attr: 'clothing', is: 'a blue coat', instead: 'a red coat' }],
           files: [{ slot: 'from', kind: 'image', filename: 'anna.png' }, { slot: 'from', kind: 'image', filename: 'anna2.png' }] });
@@ -163,14 +165,14 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
     assert.ok(Math.abs(box.width / box.height - 640 / 360) < 0.01);
     assert.match(await page.locator('.mmc-bn-filenote').first().innerText(), /640×360 · 0:0[23]\.\d · \d\d frames/);
   });
-  await check('a member without a picture cannot be picked, and says why', async () => {
-    assert.equal(await face('@nora').isDisabled(), true);
-    assert.match(await face('@nora').getAttribute('title'), /no picture/);
+  await check('nobody in the cast is greyed out', async () => {
+    assert.equal(await page.locator('.mmc-sw-face:disabled').count(), 0);
   });
-  await check('a click outlines somebody and puts them into words', async () => {
+  await check('a click outlines somebody and says where they stand, with no model asked', async () => {
     await clip(0.31, 0.5);
     await page.waitForFunction(() => document.querySelector('.mmc-sw-who').value);
-    assert.equal(await field(), 'the man on the left in the grey coat');
+    assert.equal(await field(), 'the person on the left');
+    assert.equal(server.posts.filter((post) => /looks|who|refine/.test(post.route)).length, 0);
     const [ask] = sent('/continuity/swap/pick');
     assert.ok(Math.abs(ask.points[0].x - 0.31) < 0.01 && ask.points[0].include);
     assert.equal(await page.locator('.mmc-sw-line').isVisible(), true);
@@ -186,7 +188,7 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
     await page.waitForSelector('.mmc-bn-bad');
     assert.match(await page.locator('.mmc-bn-bad').innerText(), /Nothing there/);
     assert.equal(await page.locator('.mmc-sw-dots span').count(), 2);
-    assert.equal(await field(), 'the man on the left in the grey coat');
+    assert.equal(await field(), 'the person on the left');
     delete server.fails['/continuity/swap/pick'];
   });
   await check('a member brings their words, changed rows as changed, and their pictures', async () => {
@@ -207,7 +209,7 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
     await page.waitForTimeout(150);
     const [ask] = sent('/continuity/swap/run');
     assert.equal(ask.details, 'Female, short black hair, a red coat, white shoes');
-    assert.equal(ask.who, 'the man on the left in the grey coat');
+    assert.equal(ask.who, 'the person on the left');
     assert.deepEqual([ask.test, ask.picture, ask.name, ask.clip], [true, '_plates/plate-1.png', 'anna', 'walk.mp4']);
     assert.deepEqual(sent('/continuity/plate')[0].panels, [{ path: 'anna.png', cut: true }]);
   });
@@ -231,7 +233,7 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
     await page.locator('.mmc-sw-who').fill('the man');
     assert.equal(await lit(), 'Test');
     assert.equal(await page.locator('.mmc-bn-box.held').count(), 1);
-    await page.locator('.mmc-sw-who').fill('the man on the left in the grey coat');
+    await page.locator('.mmc-sw-who').fill('the person on the left');
     assert.equal(await lit(), 'Swap the whole clip');
     assert.equal(await page.locator('.mmc-bn-box.held').count(), 0);
   });
@@ -260,8 +262,12 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
     await page.waitForSelector('.mmc-bn-bad');
     assert.equal(await page.locator('.mmc-bn-bad').innerText(), 'Stopped.');
   });
-  await check('a member without words is described, and the words can be kept', async () => {
+  await check('a member without words can go as they are, or be described and keep it', async () => {
     await face('@ben').click();
+    await page.waitForSelector('text=You can leave this empty');
+    assert.equal(await page.getByRole('button', { name: 'Test', exact: true }).isDisabled(), false);
+    assert.equal(sent('/continuity/swap/looks').length, 0);
+    await press('Write it from the picture');
     await page.waitForFunction(() => /red wool coat/.test(document.querySelector('.mmc-sw-looks')?.textContent));
     assert.deepEqual(await chips(), ['tall', 'red wool coat', 'black boots']);
     await press('Keep these with @ben');
@@ -279,7 +285,7 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
     assert.match(await page.locator('.mmc-bn-bad').innerText(), /ref2va/);
     delete server.fails['/continuity/swap/run'];
   });
-  await check('without SAM 3 and a model, both are typed', async () => {
+  await check('without SAM 3 and a model it still runs', async () => {
     server.status = { ...STATUS, segment: false, cutout: false };
     await page.evaluate(async () => (await import('/ext/web/creator/refine.js')).saveSettings({ model: '' }));
     await start();
@@ -288,13 +294,50 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
     assert.equal(sent('/continuity/swap/pick').length, 0);
     assert.match(await page.locator('.mmc-bn-needs', { hasText: 'SAM 3' }).innerText(), /models\/checkpoints/);
     await face('@anna').click();
-    await page.waitForSelector('text=Choose a model that writes this');
+    await page.waitForSelector('text=Choose a model to write it');
     await press('Test');
     await page.waitForTimeout(100);
     const [ask] = sent('/continuity/swap/run');
     assert.deepEqual([ask.who, ask.picture], ['', 'anna.png']);
     assert.equal(sent('/continuity/plate').length, 0);
     await finish(server.n, 'a.mp4');
+  });
+  await check('somebody alone in the picture needs no words', async () => {
+    server.status = STATUS; server.alone = true;
+    await start();
+    await ready();
+    await clip(0.31, 0.5);
+    await page.waitForSelector('text=There is nobody else in the picture');
+    assert.equal(await field(), '');
+    server.alone = false;
+  });
+  await check('a member who is a LoRA goes in with it, and with no picture', async () => {
+    await face('@mira').click();
+    await page.waitForSelector('text=their LoRA alone says who they are');
+    await shot('lora');
+    await press('Test');
+    await page.waitForTimeout(150);
+    const ask = sent('/continuity/swap/run').at(-1);
+    assert.deepEqual([ask.picture, ask.details, ask.loras], ['', 'Person, mira woman', [{ name: 'people/mira.safetensors', strength: 0.8 }]]);
+    await finish(server.n, 'm.mp4');
+  });
+  await check('a LoRA for another model draws them a picture first', async () => {
+    await face('@kim').click();
+    await page.waitForSelector('text=Their LoRA is for Krea 2');
+    assert.equal(await page.locator('.mmc-bn-run').isDisabled(), true);
+    await press('Make a picture of them');
+    await page.waitForTimeout(150);
+    const [ask] = sent('/continuity/render');
+    assert.deepEqual([ask.family, ask.still, /@kim\b/.test(ask.prompt)], ['krea2', true, true]);
+    await page.evaluate((n) => {
+      say('executed', { prompt_id: `run-${n}`, node: 'x', output: { mmc_image: [{ filename: 'kim_1.png', subfolder: 'stills', type: 'output' }] } });
+      say('execution_success', { prompt_id: `run-${n}` });
+    }, server.n);
+    await page.waitForFunction(() => !document.querySelector('.mmc-bn-run').disabled);
+    await press('Test');
+    await page.waitForTimeout(250);
+    assert.deepEqual(sent('/continuity/plate').at(-1).panels, [{ path: 'stills/kim_1.png [output]', cut: true }]);
+    await finish(server.n, 'k.mp4');
   });
   await check('missing files are named, with where they go', async () => {
     server.status = { ...STATUS, recipes: [{ ...RECIPE, installed: '', distill: null }] };

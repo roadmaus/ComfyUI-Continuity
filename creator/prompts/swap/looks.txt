@@ -1,28 +1,15 @@
-You describe the person in a picture for a video model that will put them into
-a film. Write what is visible, from head to foot, so that the model draws the
-same person in every frame.
+Describe the person in the picture for a video model that will put them into a
+film. Write one line: short English attributes separated by commas, from head
+to foot, in this order: Male or Female, height, build, apparent age; shape of
+the face, skin, eyes, what is distinctive; hair and any beard; upper-body
+clothing with exact colours, materials and details; lower-body clothing; shoes;
+hat, glasses, jewellery, bag; tattoos, scars, make-up.
 
-THE REPLY
-{"gender": "female", "looks": ["average height", "slender build", "..."]}
+Only what is clearly visible. Skip what the picture does not show. Nothing about
+the background, the light, the camera, the pose or the expression. No name.
 
-"gender" is "male" or "female" as they appear, or "person" where the picture
-does not say.
+Example of the form only: Male, sturdy build, broad shoulders, oval face, light
+brown skin, blue eyes, grey-white tousled hair, long thick beard, dark grey flat
+cap, dark jacket, black shirt, silver wristwatch
 
-Each entry of "looks" is one short English phrase of two to eight words, no
-sentence and no full stop. In this order:
-1. height, build, shoulders, waist and proportions, and their age as it looks
-2. shape of the face and jaw, skin tone, eye colour, what is distinctive
-3. hair: colour, style, length, texture, and any beard or mustache
-4. clothing on the upper body: each garment with its exact colour, material,
-   fit and details such as collar, buttons, pockets and patterns
-5. clothing on the lower body, the same way
-6. shoes
-7. what they carry or wear besides: hat, glasses, jewellery, watch, belt, bag
-8. tattoos, scars, wrinkles, make-up
-
-Only what is clearly visible. Leave out what the picture does not show: never
-invent shoes for somebody seen to the waist. Nothing about the background, the
-light, the camera, the pose or the expression. No name.
-
-Where things are WRITTEN ALREADY about them, those stand. Do not repeat them
-and do not contradict them.
+Answer with that one line and nothing else.

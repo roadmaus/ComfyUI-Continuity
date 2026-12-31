@@ -6,10 +6,14 @@
 // upscale bench's: footage on the left, the swap on the right.
 //
 // **What is clicked and what is sent are not the same thing.** The click makes an
-// outline, the outline makes a phrase ("the man on the left in the grey coat"),
-// and the phrase is what the render is told. So the phrase is on the rail, in a
-// field, and somebody without SAM 3 or a vision model types it there. The mask
-// never leaves the bench.
+// outline, and where that person stands among the others makes a phrase ("the
+// person on the left"), which is what the render is told. So the phrase is on
+// the rail, in a field, and without SAM 3 it is typed there. The mask never
+// leaves the bench.
+//
+// **No language model is needed.** The render reads who comes out of their
+// picture, or out of the LoRA they wear. Words beside that are a help, and a
+// press on the rail writes them for whoever has a model that can see.
 //
 // **A test first.** A whole clip is minutes. The test is the first five seconds
 // at half the size, and is the lit press until there is one that still answers
@@ -19,16 +23,17 @@
 // What is queued is an ordinary render (`creator/routes/swap.py`), so ComfyUI's
 // own Cancel stops it as well as the one here.
 
-import { buildPlate, download, invalidate, primeSettings, probe, stillUrl, swapRun, swapStatus, upload, viewUrl } from "./api.js";
+import { buildPlate, castStill, download, invalidate, primeSettings, probe, stillUrl, swapRun, swapStatus, upload, viewUrl } from "./api.js";
 import { dragsFiles, drawFrame, el, icon, keepScroll, mark, mountOverlay, spinner } from "./dom.js";
 import { t } from "./i18n.js";
+import { FAMILIES, castFamily } from "./manifest.js";
 import { openLoupe } from "./loupe.js";
 import { openPicker } from "./picker.js";
 import { openPlace } from "./placerender.js";
 import * as P from "./presets.js";
 import { follow, run as runJob, stopPrompt, watch as watchQueue } from "./queue.js";
 import { chosenModel, openSettings, refineRequest } from "./refine.js";
-import { isRefMod, landLooks, subjectFeatures } from "./state.js";
+import { isRefMod, landLooks, subjectFeatures, subjectLoras } from "./state.js";
 import { formatTime, mountTrim } from "./trim.js";
 import { openUpscale } from "./upscale.js";
 
@@ -51,8 +56,8 @@ export function genderIn(words) {
   return found.length === 1 ? found[0] : null;
 }
 
-/** What the render is told about who takes their place: the gender, then the
- *  chips, as the recipe's `{details}` wants them. */
+/** What the render is told about who takes their place: the gender, the trigger
+ *  words of what they wear, then the chips, as the recipe's `{details}` wants them. */
 export function detailsOf(gender, looks) {
   const lead = { female: "Female", male: "Male" }[gender] ?? "Person";
   return [lead, ...looks.map((look) => look.trim()).filter(Boolean)].join(", ");
@@ -76,6 +81,15 @@ export function looksOfMember(member) {
  *  one: it has no pixels to hand over. */
 export const picturesOf = (member) => (member?.files ?? [])
   .filter((file) => file.slot === "from" && (file.kind ?? "image") === "image" && file.filename && !isRefMod(file));
+
+/** The LoRAs a member wears that are switched on, for one family. */
+const wornOn = (member, family) => subjectLoras(member, family).filter((entry) => entry.enabled !== false);
+
+/** The image families a member could be drawn on, by the LoRAs they wear. H3's
+ *  still last: a family made for pictures draws the better one. */
+export const drawnOn = (member) => FAMILIES
+  .filter((entry) => (entry.produces ?? []).includes("still") && wornOn(member, entry.id).length)
+  .sort((a, b) => (castFamily(a.id) === "h3") - (castFamily(b.id) === "h3"));
 
 const freshSeed = () => Math.floor(Math.random() * 2 ** 32);
 
@@ -117,14 +131,16 @@ class Bench {
     this.pickedAt = 0;
     this.outline = null;
     this.who = "";
+    this.alone = false;
     this.picking = false;
-    this.naming = false;
     this.asked = 0;
     // Who comes.
     this.cast = [];
     this.member = null;      // {row, body, cast}
     this.pictures = [];
     this.picture = null;     // {path, crop}
+    this.worn = [];          // the LoRAs they wear on H3
+    this.wear = true;
     this.cut = true;
     this.gender = "person";
     this.looks = [];
@@ -139,7 +155,7 @@ class Bench {
     this.result = null;
     this.compare = false;
     this.seam = 0.5;
-    this.busy = null;        // "test" | "full"
+    this.busy = null;        // "test" | "full" | "still"
     this.progress = null;
     this.uploading = false;
     this.error = null;
@@ -372,7 +388,7 @@ class Bench {
     this.points = [];
     this.outline = null;
     this.who = "";
-    this.picking = this.naming = false;
+    this.alone = this.picking = false;
   }
 
   onPress(event) {
@@ -404,35 +420,21 @@ class Bench {
     const before = this.points;
     this.points = points;
     this.picking = true;
-    this.naming = false;
     this.error = null;
     this.render();
-    const body = { clip: this.source.path, at: this.pickedAt, points };
     try {
-      const { outline } = await runJob("/continuity/swap/pick", body);
+      const { outline, who, alone } = await runJob("/continuity/swap/pick",
+        { clip: this.source.path, at: this.pickedAt, points });
       if (!mine()) return;
       this.outline = outline;
-      this.picking = false;
+      this.who = who;
+      this.alone = alone;
     } catch (error) {
       if (!mine()) return;
-      this.picking = false;
       this.points = before;
       if (!error.cancelled) this.error = String(error.message || error);
-      this.render();
-      return;
     }
-    if (!chosenModel()) { this.render(); this.whoField?.focus(); return; }
-    this.naming = true;
-    this.render();
-    try {
-      const { who } = await runJob("/continuity/swap/who", { ...body, ...refineRequest() });
-      if (!mine()) return;
-      this.who = who;
-    } catch (error) {
-      if (!mine()) return;
-      if (!error.cancelled) this.error = String(error.message || error);
-    }
-    this.naming = false;
+    this.picking = false;
     this.render();
   }
 
@@ -452,26 +454,22 @@ class Bench {
     this.describing = false;
     const body = await P.loadBody(row).catch(() => null);
     if (!this.alive() || turn !== this.described) return;
-    const member = body?.cast;
-    const pictures = picturesOf(member);
-    if (!pictures.length) {
-      this.error = t("@{name} has no picture to swap them in from.", { name: row.name });
-      this.render();
-      return;
-    }
-    this.member = { row, body };
-    this.pictures = pictures.map((file) => ({ path: file.filename, crop: file.crop ?? null }));
-    this.picture = this.pictures[0];
+    const member = body?.cast ?? {};
+    this.member = { row, body: { ...(body ?? {}), cast: member } };
+    this.worn = wornOn(member, "h3");
+    this.wear = true;
+    this.pictures = picturesOf(member).map((file) => ({ path: file.filename, crop: file.crop ?? null }));
+    this.picture = this.pictures[0] ?? null;
     this.looks = looksOfMember(member);
     this.gender = genderIn(wordsOf(member)) ?? "person";
     this.draft = "";
     this.wrote = this.kept = false;
     this.render();
-    if (!this.looks.length) this.describe();
   }
 
   usePicture(picture) {
     this.member = null;
+    this.worn = [];
     this.pictures = [picture];
     this.picture = picture;
     this.looks = [];
@@ -479,15 +477,70 @@ class Bench {
     this.gender = "person";
     this.wrote = this.kept = false;
     this.render();
-    this.describe();
   }
 
-  async choosePicture() {
+  /** A picture for a member who has none, for this swap alone. */
+  lendPicture(picture) {
+    this.pictures = [picture];
+    this.picture = picture;
+    this.changed();
+  }
+
+  /** Draw them with the LoRA they wear, and swap them in from that. */
+  async makePicture(family) {
+    const member = this.member;
+    if (this.busy || !member) return;
+    this.begin("still");
+    let made = null;
+    const following = follow({
+      progress: (nodes) => this.heard(nodes),
+      executed: (_node, output) => { made = output?.mmc_image?.[0] ?? made; },
+    });
+    try {
+      this.promptId = await castStill(member.row.name, family);
+      following.expect(this.promptId);
+      if (this.stopped) stopPrompt(this.promptId);
+      if (this.alive()) this.paintFoot();
+      await following.promise;
+      if (!made) throw new Error(t("the job finished without an answer"));
+      invalidate("output");
+      if (this.member === member) {
+        this.lendPicture({ path: `${made.subfolder ? `${made.subfolder}/` : ""}${made.filename} [output]`, crop: null });
+      }
+    } catch (error) {
+      following.abandon();
+      this.error = error.cancelled ? t("Stopped.") : String(error.message || error);
+    }
+    this.done();
+  }
+
+  begin(what) {
+    this.busy = what;
+    this.progress = null;
+    this.promptId = null;
+    this.stopped = false;
+    this.error = null;
+    this.notes = [];
+    this.paintFoot();
+    this.paintRail();
+  }
+
+  done() {
+    this.busy = null;
+    this.progress = null;
+    this.promptId = null;
+    if (this.alive()) this.render();
+  }
+
+  async choosePicture(lend = false) {
     const chosen = await openPicker({
       kinds: ["image", "renders"], kind: "image", single: true,
       capacity: () => ({ used: 0, max: 1, filesLeft: 1 }),
     });
-    if (chosen?.[0]?.kind === "image") this.usePicture({ path: chosen[0].path, crop: chosen[0].crop ?? null });
+    if (chosen?.[0]?.kind !== "image") return;
+    const picture = { path: chosen[0].path, crop: chosen[0].crop ?? null };
+    if (lend) this.lendPicture(picture);
+    else this.usePicture(picture);
   }
 
   /** Put who is in the picture into words. Everything that was written by hand
@@ -532,6 +585,9 @@ class Bench {
     if (this.alive()) this.render();
   }
 
+  /** What they wear in this swap. */
+  wearing() { return this.wear ? this.worn : []; }
+
   /** The chips, and the one being typed. */
   said() { return this.draft.trim() ? [...this.looks, this.draft.trim()] : this.looks; }
 
@@ -547,7 +603,9 @@ class Bench {
   settings() {
     return {
       clip: this.source?.path ?? "", trim: this.trim ? [this.trim.start, this.trim.end] : null,
-      who: this.who.trim(), picture: this.picture, details: detailsOf(this.gender, this.said()),
+      who: this.who.trim(), picture: this.picture, details: detailsOf(this.gender,
+        [...new Set(this.wearing().flatMap((entry) => entry.triggers ?? [])), ...this.said()]),
+      loras: this.wearing().map(({ name, strength, modes }) => ({ name, strength: strength ?? 1, ...(modes ? { modes } : {}) })),
       cut: this.cut, strength: this.strength, recipe: this.recipe, seed: this.seed,
     };
   }
@@ -568,10 +626,12 @@ class Bench {
     if (!this.status) return this.error ? null : t("Reading what is installed…");
     if (!recipe?.installed) return t("The swap LoRA is not installed.");
     if (!recipe.distill) return t("The 8-step turbo LoRA is not installed.");
-    if (this.picking || this.naming) return t("Finding out who that is…");
-    if (!this.picture) return t("Pick who takes their place.");
+    if (this.picking) return t("Looking at who you clicked…");
+    if (!this.picture && !this.member) return t("Pick who takes their place.");
     if (this.describing) return t("Writing what they look like…");
-    if (!this.said().length) return t("Say what they look like.");
+    if (!this.picture && !this.wearing().length && !this.said().length) {
+      return t("Add a picture of them, or say what they look like.");
+    }
     return null;
   }
 
@@ -579,14 +639,7 @@ class Bench {
     if (this.busy || this.missing() || !this.status) return;
     const asked = this.settings();
     const of = JSON.stringify(asked);
-    this.busy = test ? "test" : "full";
-    this.progress = null;
-    this.promptId = null;
-    this.stopped = false;
-    this.error = null;
-    this.notes = [];
-    this.paintFoot();
-    this.paintRail();
+    this.begin(test ? "test" : "full");
     let made = null;
     const following = follow({
       progress: (nodes) => this.heard(nodes),
@@ -594,8 +647,8 @@ class Bench {
     });
     this.following = following;
     try {
-      let picture = asked.picture.path;
-      if (asked.cut || asked.picture.crop) {
+      let picture = asked.picture?.path ?? "";
+      if (picture && (asked.cut || asked.picture.crop)) {
         // Off its background and onto the grey H3's references sit on, which is
         // how the LoRA's author feeds it. The plate is a file, made once.
         const plate = await buildPlate({
@@ -608,7 +661,7 @@ class Bench {
       if (this.stopped) throw Object.assign(new Error("stopped"), { cancelled: true });
       const answer = await swapRun({
         clip: asked.clip, ...(asked.trim ? { trim: asked.trim } : {}), picture,
-        details: asked.details, who: asked.who, name: this.member?.row.name ?? "",
+        details: asked.details, loras: asked.loras, who: asked.who, name: this.member?.row.name ?? "",
         strength: asked.strength, seed: asked.seed, recipe: asked.recipe, test,
       });
       this.promptId = answer.prompt_id;
@@ -631,10 +684,7 @@ class Bench {
       following.abandon();
       this.error = error.cancelled ? t("Stopped.") : String(error.message || error);
     }
-    this.busy = null;
-    this.progress = null;
-    this.promptId = null;
-    if (this.alive()) this.render();
+    this.done();
   }
 
   stop() {
@@ -705,7 +755,7 @@ class Bench {
     const held = focus?.dataset?.field ? { field: focus.dataset.field, start: focus.selectionStart, end: focus.selectionEnd } : null;
     this.stops.replaceChildren(...[
       this.lacking(), this.clipStop(), this.whoStop(), this.withStop(),
-      this.picture ? this.toldStop() : null, this.moreStop(),
+      this.picture || this.member ? this.toldStop() : null, this.moreStop(),
     ].filter(Boolean));
     if (!held) return;
     const again = this.stops.querySelector(`[data-field="${held.field}"]`);
@@ -764,8 +814,9 @@ class Bench {
   whoStop() {
     const clicks = this.status?.segment === true;
     const hint = this.picking ? t("Looking at who you clicked…")
-      : this.naming ? t("Putting them into words…")
-        : this.who.trim() || this.outline ? null
+      : this.who.trim() ? null
+        : this.outline ? (this.alone ? t("There is nobody else in the picture, so nothing has to be said.")
+            : t("Say who that is, in a few words. What they wear works best."))
           : clicks ? t("Click a person in the clip. With one person in it you can skip this.")
             : t("Say who to replace. With one person in the clip you can skip this.");
     this.whoField = el("textarea", {
@@ -778,9 +829,7 @@ class Bench {
     this.whoField.value = this.who;
     return this.section(t("Replace"), [
       this.source ? this.whoField : null,
-      hint ? el("p", { class: "mmc-sw-hint" }, [this.picking || this.naming ? spinner() : null, el("span", { text: hint })]) : null,
-      this.outline && !this.who.trim() && !this.naming && !chosenModel()
-        ? el("p", { class: "mmc-sw-hint", text: t("Say who that is, in a few words. What they wear works best.") }) : null,
+      hint ? el("p", { class: "mmc-sw-hint" }, [this.picking ? spinner() : null, el("span", { text: hint })]) : null,
       this.source && !clicks && this.status
         ? el("p", { class: "mmc-bn-needs", text: t("Clicking needs a SAM 3 checkpoint in models/checkpoints.") }) : null,
       this.outline || this.who ? el("button", {
@@ -793,12 +842,9 @@ class Bench {
 
   withStop() {
     const face = (row) => {
-      // A saved reference has a face to show and nothing to hand over.
-      const has = (row.facts?.pictures ?? 0) > 0;
       const on = this.member?.row.id === row.id;
       return el("button", {
-        class: `mmc-sw-face${on ? " on" : ""}`, "aria-pressed": on, disabled: !has || Boolean(this.busy) || null,
-        title: has ? `@${row.name}` : t("@{name} has no picture to swap them in from.", { name: row.name }),
+        class: `mmc-sw-face${on ? " on" : ""}`, "aria-pressed": on, disabled: Boolean(this.busy) || null, title: `@${row.name}`,
         onclick: () => this.useMember(row),
       }, [
         row.portrait ? el("img", { src: viewUrl(row.portrait, { preview: true }), alt: "", draggable: "false" }) : icon("face", 18),
@@ -806,6 +852,8 @@ class Bench {
       ]);
     };
     const own = this.picture && !this.member;
+    const bare = this.member && !this.picture;
+    const draws = bare ? drawnOn(this.member.body.cast)[0] : null;
     return this.section(t("With"), [
       el("div", { class: "mmc-sw-cast" }, [
         ...this.cast.map(face),
@@ -823,6 +871,22 @@ class Bench {
         title: t("Swap them in from this picture"), disabled: Boolean(this.busy) || null,
         onclick: () => { this.picture = picture; this.changed(); },
       }, [el("img", { src: viewUrl(picture.path, { preview: true, crop: picture.crop }), alt: "", draggable: "false" })]))) : null,
+      bare ? el("p", { class: "mmc-sw-hint", text: this.worn.length
+        ? t("No picture, so their LoRA alone says who they are. A picture usually comes closer.")
+        : draws ? t("Their LoRA is for {model}, which H3 cannot wear. Make a picture with it, or add one.", { model: draws.label })
+          : t("No picture and no LoRA for H3, so their words alone say who they are.") }) : null,
+      draws ? el("button", {
+        class: "mmc-bn-verb", disabled: Boolean(this.busy) || null, onclick: () => this.makePicture(draws.id),
+        title: t("Draws them once on {model}, with the LoRA they wear there.", { model: draws.label }),
+      }, [this.busy === "still" ? spinner() : icon("image", 14), el("span", {
+        text: this.busy === "still" ? t("Drawing them…") : t("Make a picture of them") })]) : null,
+      bare ? el("button", { class: "mmc-bn-verb", disabled: Boolean(this.busy) || null, onclick: () => this.choosePicture(true) },
+        [icon("folder", 14), el("span", { text: t("Add a picture") })]) : null,
+      this.worn.length ? el("label", { class: "mmc-bn-switch", title: this.worn.map((entry) => entry.name).join("\n") }, [
+        el("input", { type: "checkbox", checked: this.wear || null, disabled: Boolean(this.busy) || null,
+          onchange: (event) => { this.wear = event.target.checked; this.changed(); } }),
+        el("span", { text: t("Wear their LoRA") }),
+      ]) : null,
       this.picture && this.status?.cutout ? el("label", {
         class: "mmc-bn-switch",
         title: t("Takes them off the background of their picture, so that nothing of it gets into the clip."),
@@ -866,15 +930,15 @@ class Bench {
               oninput: (event) => { this.draft = event.target.value; this.paintFoot(); this.paintStale(); },
             }),
           ]),
-      !this.looks.length && !this.describing && !model
-        ? el("p", { class: "mmc-sw-hint", text: t("Say what they look like, head to foot: build, face, hair, clothes, shoes.") }) : null,
-      model
+      !this.looks.length && !this.describing && (this.picture || this.wearing().length)
+        ? el("p", { class: "mmc-sw-hint", text: t("You can leave this empty. Saying what they look like, head to foot, can bring the likeness closer.") }) : null,
+      !this.picture ? null : model
         ? el("button", {
             class: "mmc-bn-verb", disabled: this.describing || Boolean(this.busy) || null,
             text: this.looks.length ? t("Write again") : t("Write it from the picture"), onclick: () => this.describe(),
           })
         : el("button", {
-            class: "mmc-bn-verb", text: t("Choose a model that writes this"),
+            class: "mmc-bn-verb", text: t("Choose a model to write it"),
             onclick: (event) => openSettings(event.currentTarget, () => { if (this.alive()) this.paintRail(); }),
           }),
       this.member && this.wrote && this.looks.length ? el("button", {
@@ -1063,6 +1127,7 @@ class Bench {
 
   runLabel() {
     if (this.stopped) return t("Stopping…");
+    if (this.busy === "still") return t("Drawing them…");
     if (this.progress != null) return t("Swapping… {percent}%", { percent: Math.round(this.progress * 100) });
     if (this.promptId && this.queue.remaining > 1) return t("Waiting for the render…");
     return this.busy === "test" ? t("Testing…") : t("Swapping…");

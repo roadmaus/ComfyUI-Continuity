@@ -1,4 +1,4 @@
-"""Clicking somebody in a clip, and putting two people into words.
+"""Clicking somebody in a clip, saying where they stand, and describing who comes.
 
     COMFYUI_PATH=~/ComfyUI <comfy-venv>/bin/python3 tests/test_swap_words.py
 
@@ -59,7 +59,7 @@ from PIL import Image  # noqa: E402
 
 from harness import check, passed  # noqa: E402
 
-passed("a click finds one person on the frame that was clicked, and both people are put into words")
+passed("a click finds one person on the frame that was clicked and says where they stand, and a plain answer is read")
 
 
 def refusal(run):
@@ -109,7 +109,10 @@ def segment(model, image, points):
 
 
 pick.cutout.matte_points = segment
-pick.plate._segment_model = lambda name: f"loaded {name}"
+people = [{"x": 38, "y": 40, "width": 44, "height": 80}]
+clicked = {"x": 38, "y": 40, "width": 44, "height": 80}
+pick.cutout.boxes_of = lambda model, clip, image, word: people
+pick.plate._segment_model = lambda name, words=False: (f"loaded {name}", "clip") if words else f"loaded {name}"
 route.plate.default_models = lambda: {"cutout": "", "segment": "sam3.safetensors"}
 route.settings.load = lambda: {**route.settings.DEFAULTS, "weights": {}}
 
@@ -120,10 +123,39 @@ alpha = np.asarray(line.getchannel("A"))
 check("the outline is the frame's size", line.size, (320, 160))
 check("...around them, and not on them", (alpha[80, 38] > 0, alpha[80, 60], alpha[80, 200]), (True, 0, 0))
 check("the installed SAM 3 is asked", seen[0][0], "loaded sam3.safetensors")
-route._pick(ON)
-check("the same click is not looked for twice", len(seen), 1)
-route._pick({**ON, "at": 0.8})
-check("...but on another frame it is", len(seen), 2)
+check("the only one in the frame needs no words", (answer["who"], answer["alone"]), ("", True))
+people = [clicked, {"x": 200, "y": 40, "width": 40, "height": 80}]
+check("with somebody else there, it is said where they are",
+      (lambda a: (a["who"], a["alone"]))(route._pick(ON)), ("the person on the left", False))
+
+
+def broken(*args):
+    raise RuntimeError("no text encoder")
+
+
+pick.cutout.boxes_of = broken
+answer = route._pick(ON)
+check("a file that cannot count people still outlines", (bool(answer["outline"]), answer["who"], answer["alone"]), (True, "", False))
+
+# --- where they stand ---------------------------------------------------------------
+
+body = lambda x, tall=200, foot=300, wide=60: (x - wide / 2, foot - tall, x + wide / 2, foot)
+row = [body(x) for x in (100, 300, 500, 700, 900)]
+place = lambda at, group: words.place(group[at], group, 1000)
+check("two", [place(at, row[:2]) for at in (0, 1)], ["the person on the left", "the person on the right"])
+check("three", [place(at, row[:3]) for at in range(3)],
+      ["the person on the left", "the person in the middle", "the person on the right"])
+check("five", [place(at, row) for at in range(5)],
+      ["the person on the left", "the second person from the left", "the third person from the left",
+       "the second person from the right", "the person on the right"])
+check("somebody small in the background is not counted", words.place(row[1], [row[1], body(600, tall=40)], 1000), "")
+check("...but the small one can be picked", words.place(body(600, tall=40), [row[1], body(600, tall=40)], 1000),
+      "the person on the right")
+front, back = body(500, tall=260, foot=340), body(510, tall=150, foot=250)
+check("one behind the other", [words.place(who, [front, back], 1000) for who in (front, back)],
+      ["the person in front", "the person at the back"])
+check("a mask a little off the detector's box is still them", words.place((75, 110, 128, 295), row[:2], 1000), "the person on the left")
+
 check("nobody under the click is a sentence", refusal(lambda: route._pick({**ON, "points": [{"x": 0.9, "y": 0.1}]})), pick.NOTHING)
 for bad in ([], None, [{"x": 2, "y": 0}], [{"x": 0.1, "y": 0.1, "include": False}]):
     check(f"points of {bad!r} are refused", "click on" in refusal(lambda: route._pick({**ON, "points": bad})), True)
@@ -131,10 +163,7 @@ route.settings.load = lambda: {**route.settings.DEFAULTS, "weights": {"h3": {"sa
 route._pick(ON)
 check("H3's own face detector is used where one is picked", seen[-1][0], "loaded mine.safetensors")
 
-# --- who that is --------------------------------------------------------------------
-
-asked = []
-reply = {}
+asked, reply = [], {}
 
 
 def chat(model, system, message, pictures, **options):
@@ -143,35 +172,24 @@ def chat(model, system, message, pictures, **options):
 
 
 route.refine_routes._backend = lambda body: (chat, lambda picture: picture)
-reply["text"] = '```json\n{"who": "A white block on the left."}\n```'
-check("the phrase starts with the and has no full stop",
-      route._who({**ON, "model": "vlm"}), {"who": "the white block on the left"})
-marked, close = asked[-1][3]
-check("the frame has the line on it, in amber", marked.getpixel((38, 80)), pick.AMBER)
-check("the second picture is them, closer", close.size[0] < 80 and close.size[1] < 120, True)
-check("a local model is not sent a schema", "schema" in asked[-1][4], False)
-route._who({**ON, "model": "vlm", "backend": "remote"})
-check("a remote one is", asked[-1][4]["schema"], words.WHO_SCHEMA)
-before = len(seen)
-check("off the queue nothing is segmented: a pick that is gone is asked for again",
-      (refusal(lambda: route._who({**ON, "at": 1.2, "backend": "remote", "model": "vlm"})), len(seen)),
-      (pick.AGAIN, before))
-check("a long answer is cut to twelve words", len(words.read_who(json.dumps({"who": "word " * 40})).split()), 12)
-check("no answer is said", "did not say" in refusal(lambda: words.read_who('{"who": " "}')), True)
 
 # --- who takes their place ------------------------------------------------------------
 
 Image.new("RGB", (100, 50), "red").save(os.path.join(folder, "anna.png"))
-reply["text"] = json.dumps({"gender": "Female", "looks": ["female", "tall ", "red coat.", "tall", 4, "<Subject 1> boots"]})
-check("the gender leads and is not said twice, and phrases are tidied",
-      route._looks({"picture": "anna.png", "model": "vlm"}),
-      {"gender": "female", "looks": ["tall", "red coat", "Subject 1 boots"]})
+reply["text"] = "<think>hm, a red one</think>Female, tall, red coat.\n"
+check("a plain line is read", route._looks({"picture": "anna.png", "model": "vlm"}), {"gender": "female", "looks": ["tall", "red coat"]})
+check("no answer is held to a schema", "schema" in asked[-1][4], False)
+for shape in ("- Female\n- tall\n- **red coat**", "1. Woman\n2. tall\n3. red coat",
+              '```json\n{"gender": "female", "looks": ["tall", "red coat"]}\n```',
+              "Description: Female, tall, tall, red coat", '{"gender": "female", "looks": ["tall", "red coat"'):
+    reply["text"] = shape
+    check(f"so is {shape[:24]!r}", route._looks({"picture": "anna.png"}), {"gender": "female", "looks": ["tall", "red coat"]})
 check("the picture goes with it", [p.size for p in asked[-1][3]], [(100, 50)])
 route._looks({"picture": "anna.png", "model": "vlm", "crop": {"x": 0, "y": 0, "w": 0.5, "h": 1}})
 check("...framed as the member's is", [p.size for p in asked[-1][3]], [(50, 50)])
-reply["text"] = '{"gender": "unknown", "looks": ["tall"]}'
-check("a gender nobody can see is a person", route._looks({"picture": "anna.png"})["gender"], "person")
-check("no looks is a sentence", "nothing about" in refusal(lambda: words.read_looks('{"gender": "male", "looks": []}')), True)
+reply["text"] = "tall, red coat"
+check("a gender nobody said is a person", route._looks({"picture": "anna.png"})["gender"], "person")
+check("an empty answer is a sentence", "was empty" in refusal(lambda: words.read_looks("<think>x</think> ")), True)
 check("a clip in the picture's place is refused", "is not a picture" in refusal(lambda: route._looks({"picture": "walk.mp4"})), True)
 
 # --- the doors --------------------------------------------------------------------------
@@ -200,11 +218,11 @@ route.jobs.answer_later = lambda work, client_id=None, expected=(): later.append
 loop = asyncio.new_event_loop()
 ask = lambda door, body: json.loads(loop.run_until_complete(door(Request(body))).body)
 check("a pick is a job", (ask(route.pick, {**ON, "client_id": "tab"}), queued[-1]), ({"prompt_id": "job-1"}, ("swap_pick", "tab")))
-check("words from a local model are one too", (ask(route.who, {**ON, "model": "vlm"}), queued[-1][0]), ({"prompt_id": "job-1"}, "swap_who"))
+check("words from a local model are one too", (ask(route.looks, {"picture": "anna.png", "model": "vlm"}), queued[-1][0]), ({"prompt_id": "job-1"}, "swap_looks"))
 check("a remote model answers off the queue", (ask(route.looks, {"picture": "anna.png", "model": "x", "backend": "remote"}), len(queued)),
       ({"answer_id": "answer-1"}, 2))
-check("no model is said before anything is queued", "No model chosen" in ask(route.who, ON)["error"], True)
-check("every kind has a runner", [route.jobs.runner(kind) is not None for kind in ("swap_pick", "swap_who", "swap_looks")], [True] * 3)
+check("no model is said before anything is queued", "No model chosen" in ask(route.looks, {"picture": "anna.png"})["error"], True)
+check("every kind has a runner", [route.jobs.runner(kind) is not None for kind in ("swap_pick", "swap_looks")], [True] * 2)
 
 # --- what is installed -----------------------------------------------------------------
 
@@ -219,3 +237,9 @@ check("what one swap holds", (state["min_frames"], state["max_frames"], state["f
 route.server_routes._lora_names = lambda: []
 row = route._status()["recipes"][0]
 check("with nothing installed it names the file", (row["installed"], row["needs"], row["distill"]), ("", LORA, None))
+
+# --- on the queue -----------------------------------------------------------------------
+
+check("a queued prompt says when, which the frontend's queue panel requires",
+      sorted(route.jobs.stamp("tab")), ["client_id", "create_time"])
+check("...also where nobody is listening", (sorted(route.jobs.stamp()), route.jobs.stamp()["create_time"] > 1.6e12), (["create_time"], True))

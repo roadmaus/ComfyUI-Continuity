@@ -11,8 +11,13 @@ What changed on the way:
   `swap.compose` does the same. The recipe's `who` and `wording` fields became `target`.
 - It also cuts the reference out onto mid grey. The bench does that where a BiRefNet is
   installed, with a switch.
-- What the replacement looks like is not written by the cast card's Refine, which invents what
-  a description leaves open. `/swap/looks` describes only what the picture shows.
+- No language model is in the way. SAM 3 finds the other people in the frame, so the phrase is
+  where the clicked one stands ("the person on the left"), and `/swap/who` is gone. The words
+  for the replacement are optional; `/swap/looks` writes them on a press, as a plain line.
+- A member without a picture is not refused. The LoRAs they wear on H3 go on the stack after the
+  recipe's two, and the template is used with what cites `<Picture 1>` taken out. The LoRA was
+  trained with a picture, so how well that works is to be seen. A LoRA for an image model draws
+  a picture first.
 - The quick test is B, the default of §3, until somebody has compared them.
 
 Mockup: https://claude.ai/artifact/4qCkSZ1mWUh7sBD3jQDVEk (private to its owner; this spec

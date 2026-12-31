@@ -55,6 +55,7 @@ below replies with an id at once and puts the result on the websocket.
 import asyncio
 import json
 import logging
+import time
 import uuid
 
 from server import PromptServer
@@ -144,6 +145,16 @@ def release_all():
 # ---- putting one on the queue -----------------------------------------------
 
 
+def stamp(client_id=None):
+    """The `extra_data` a queued prompt carries: who asked, and when.
+
+    `create_time` as `post_prompt` stamps it. The frontend's queue and history
+    panels check every job against a schema that requires it, and one job
+    without it fails the whole list, everybody's renders included.
+    """
+    return {"create_time": int(time.time() * 1000), **({"client_id": client_id} if client_id else {})}
+
+
 async def enqueue(prompt, client_id=None):
     """Put an already-built API-format `prompt` on the queue. -> its `prompt_id`.
 
@@ -177,8 +188,7 @@ async def enqueue(prompt, client_id=None):
     server = PromptServer.instance
     number = server.number
     server.number += 1
-    extra_data = {"client_id": client_id} if client_id else {}
-    server.prompt_queue.put((number, prompt_id, prompt, extra_data, valid[2], {}))
+    server.prompt_queue.put((number, prompt_id, prompt, stamp(client_id), valid[2], {}))
     # This road does not pass ComfyUI's own prompt handlers.
     usage.queued(prompt)
     return prompt_id

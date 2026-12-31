@@ -369,15 +369,20 @@ published separately: see [models.md](models.md#the-swap-bench).
 
 1. Drop in a clip, or choose one: one continuous shot, 15 seconds at most.
    Longer clips are trimmed on the bar.
-2. Click the person. An outline appears and the refiner's vision model puts them
-   into words, "the man on the left in the grey coat". Those words are what the
-   render is told, so change them if they do not fit. A second click adds to the
-   outline, Alt-click takes away. With one person in the clip you can skip this.
-   Without SAM 3 you type the words.
-3. Pick somebody from the cast, or a picture. A member's description and feature
-   rows become the chips under **What the model is told**. Where there are none
-   the vision model writes them from the picture, and **Keep these with** files
-   them on the member's card. Removing a chip changes this swap and not the member.
+2. Click the person. An outline appears, and with several people in the frame the
+   field says which one it is, "the person on the left". Those words are what the
+   render is told. If people change places in the clip, write what they wear
+   instead: "the man in the grey coat". A second click adds to the outline,
+   Alt-click takes away. With one person in the clip you can skip this. Without
+   SAM 3 you type the words.
+3. Pick somebody from the cast, or a picture. A member goes in with their picture
+   and the LoRA they wear on H3, or with either alone. Where their LoRA is for an
+   image model, **Make a picture of them** draws them once with it and swaps them
+   in from that. What is written on their card becomes the chips under **What the
+   model is told**. You can leave those empty; describing somebody from head to
+   foot can bring the likeness closer, and a vision model in the refiner's
+   settings can write it from the picture. Removing a chip changes this swap and
+   not the member.
 4. **Test** makes the first five seconds at half the size and shows them beside
    the footage. Drag the seam to compare.
 5. **Swap the whole clip** makes all of it at full size. It is a render of its
