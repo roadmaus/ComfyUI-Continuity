@@ -24,9 +24,14 @@
 // and the size are the node's when the bench is opened from one, are all on the
 // rail, and can be changed for the swap alone (`swapsetup.js`).
 //
+// **The glass shows the render as it comes.** Each step is broadcast as a small
+// looping clip, which cannot be kept in step with the footage, so it has the
+// glass to itself and not one side of the seam.
+//
 // What is queued is an ordinary render (`creator/routes/swap.py`), so ComfyUI's
 // own Cancel stops it as well as the one here.
 
+import { api } from "../../../scripts/api.js";
 import { buildPlate, castStill, download, invalidate, primeSettings, probe, stillUrl, swapRun, swapStatus, upload, viewUrl } from "./api.js";
 import { dragsFiles, drawFrame, el, icon, keepScroll, mark, mountOverlay, releaseVideo, spinner } from "./dom.js";
 import { t } from "./i18n.js";
@@ -42,6 +47,16 @@ import { isRefMod, landLooks, subjectFeatures, subjectLoras } from "./state.js";
 import * as Setup from "./swapsetup.js";
 import { formatTime, mountTrim } from "./trim.js";
 import { openUpscale } from "./upscale.js";
+
+/** A sampling step as a picture: KJNodes' previewer, or this pack's own where
+ *  that is not installed (`creator/livepreview.py`). The payload is the same. */
+const PREVIEWS = ["kj_preview_override", "mmc_preview"];
+
+/** Minutes and seconds, for a clock nobody reads tenths off. */
+const clock = (ms) => {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+};
 
 const SUBFOLDER = "continuity/footage";
 const PICTURES = "continuity/cast";
@@ -168,7 +183,9 @@ class Bench {
     this.compare = false;
     this.seam = 0.5;
     this.busy = null;        // "test" | "full" | "still"
-    this.progress = null;
+    this.steps = null;       // the sampler's `{at, of, since, first}`, once it runs
+    this.live = null;        // the newest step of what is rendering, `{node, tag, width, height}`
+    this.watching = true;    // whether that is on the glass, or the clip is
     this.uploading = false;
     this.error = null;
     this.sentTo = new Set();
@@ -191,7 +208,11 @@ class Bench {
     this.frame.ondragstart = (event) => event.preventDefault();
     this.flip = el("button", {
       class: "mmc-up-try", onpointerdown: (event) => event.stopPropagation(),
-      onclick: () => { this.compare = !this.compare; this.paintBox(); },
+      onclick: () => {
+        if (this.live) this.watching = !this.watching;
+        else this.compare = !this.compare;
+        this.paintBox();
+      },
     });
     this.box = el("div", { class: "mmc-bn-box" }, [this.frame, this.flip]);
     this.cutRow = el("div", { class: "mmc-bn-cut" });
@@ -244,6 +265,8 @@ class Bench {
       this.queue = state;
       if (this.busy && JSON.stringify(state) !== before && this.overlay?.isConnected) this.paintFoot();
     });
+    this.onPreview = (event) => this.heardFrame(event.detail);
+    for (const name of PREVIEWS) api.addEventListener(name, this.onPreview);
     this.watcher = new ResizeObserver(() => this.fit());
     this.watcher.observe(this.box);
     this.render();
@@ -301,6 +324,9 @@ class Bench {
   close() {
     if (open === this) open = null;
     this.unwatchQueue?.();
+    for (const name of PREVIEWS) api.removeEventListener(name, this.onPreview);
+    clearInterval(this.ticker);
+    this.dropLive();
     this.watcher?.disconnect();
     this.dropMade();
     this.cutter?.destroy();
@@ -382,6 +408,9 @@ class Bench {
     return this.trim ? this.trim.end - this.trim.start : all;
   }
 
+  /** The length of the file where only part of it is taken, else null. */
+  cutFrom() { return this.trim ? this.cutter?.media?.duration || this.duration || null : null; }
+
   frames() { return Math.round(this.length() * (this.status?.fps ?? 24)); }
 
   /** The bar has a new frame: draw it, and put the swap on the same one. */
@@ -391,6 +420,7 @@ class Bench {
       this.paintRail();
       this.fit();
     }
+    if (this.showsLive()) return;
     drawFrame(this.under, media, 1080);
     this.paintPick();
     if (this.compare) this.follow(media);
@@ -430,7 +460,7 @@ class Bench {
   }
 
   onPress(event) {
-    if (!this.source || event.button) return;
+    if (!this.source || event.button || this.showsLive()) return;
     if (this.compare && this.shown()) return this.dragSeam(event);
     event.preventDefault();
     const media = this.cutter?.media;
@@ -531,6 +561,7 @@ class Bench {
     this.begin("still");
     let made = null;
     const following = follow({
+      started: () => { this.begun = true; this.paintProgress(); },
       progress: (nodes) => this.heard(nodes),
       executed: (_node, output) => { made = output?.mmc_image?.[0] ?? made; },
     });
@@ -554,7 +585,11 @@ class Bench {
 
   begin(what) {
     this.busy = what;
-    this.progress = null;
+    this.watching = true;
+    this.steps = null;
+    this.begun = false;      // whether the queue has reached it
+    this.beganAt = Date.now();
+    this.ticker = setInterval(() => this.paintProgress(), 1000);
     this.promptId = null;
     this.stopped = false;
     this.error = null;
@@ -564,8 +599,9 @@ class Bench {
 
   done() {
     this.busy = null;
-    this.progress = null;
+    clearInterval(this.ticker);
     this.promptId = null;
+    this.dropLive();
     if (this.alive()) this.render();
   }
 
@@ -689,6 +725,7 @@ class Bench {
     this.begin(test ? "test" : "full");
     let made = null;
     const following = follow({
+      started: () => { this.begun = true; this.paintProgress(); },
       progress: (nodes) => this.heard(nodes),
       executed: (_node, output) => { made = output?.mmc_video?.[0] ?? made; },
     });
@@ -739,14 +776,81 @@ class Bench {
   }
 
   heard(nodes) {
-    let best = null;
-    for (const node of Object.values(nodes ?? {})) {
-      if (node.state === "running" && (node.max ?? 0) > 1 && (!best || node.max > best.max)) best = node;
+    this.begun = true;
+    // The sampler is told from a loader or a decoder by its count: the row's
+    // steps for a swap, and anything longer than theirs for a picture.
+    const wanted = this.busy === "still" ? null : Number(this.run?.row.steps);
+    const sampler = Object.values(nodes ?? {}).find((node) => node.state === "running"
+      && (wanted ? node.max === wanted : (node.max ?? 0) >= 4));
+    if (sampler && !(this.steps && this.steps.at >= this.steps.of)) {
+      const at = sampler.value ?? 0;
+      const now = Date.now();
+      this.steps ??= { at: -1, of: sampler.max, first: null };
+      if (at !== this.steps.at) {
+        // Timed from the first step's end: that one has the model's loading in it.
+        if (at >= 1 && !this.steps.first) this.steps.first = { at, when: now };
+        this.steps.at = at;
+        this.steps.when = now;
+      }
     }
-    const next = best ? Math.max(0, Math.min(1, (best.value ?? 0) / best.max)) : null;
-    if (next === this.progress) return;
-    this.progress = next;
-    if (this.alive()) this.paintFoot();
+    this.paintProgress();
+  }
+
+  /** What is happening now, and how long it has been and will be. */
+  progressLine() {
+    const spent = clock(Date.now() - this.beganAt);
+    if (this.stopped) return t("Stopping…");
+    const say = (what) => t("{what} · {time} so far", { what, time: spent });
+    if (!this.promptId) return say(t("Getting the picture ready"));
+    if (!this.begun) return say(this.queue.remaining > 1 ? t("Waiting for the render ahead of it") : t("Starting…"));
+    if (!this.steps) return say(t("Loading the models and reading the clip"));
+    const { at, of, first, when } = this.steps;
+    if (at >= of) return say(t("Steps done, making the file"));
+    const line = say(t("Step {n} of {total}", { n: at + 1, total: of }));
+    if (!first || at <= first.at) return line;
+    const each = (when - first.when) / (at - first.at);
+    const left = each * (of - at) - (Date.now() - when);
+    return `${line} · ${t("about {time} of steps left", { time: clock(Math.max(1000, left)) })}`;
+  }
+
+  paintProgress() {
+    if (!this.busy || !this.sayLine?.isConnected) return;
+    this.sayLine.textContent = this.progressLine();
+    const done = this.steps ? Math.max(0, this.steps.at) / this.steps.of : 0;
+    this.meter.firstChild.style.width = `${done * 100}%`;
+    this.meter.setAttribute("aria-valuenow", String(Math.round(done * 100)));
+  }
+
+  /** A step of the render as a picture. The render is ours by its prompt id;
+   *  a frame without one is ours while our own steps are being counted, as the
+   *  queue runs one thing at a time. */
+  heardFrame(detail) {
+    if (!this.busy || !this.promptId || !detail?.image || !this.alive()) return;
+    if (detail.prompt_id ? detail.prompt_id !== this.promptId : !this.steps) return;
+    const mime = detail.mime || "image/jpeg";
+    // With NVENC, KJNodes sends the step as an mp4, which an <img> cannot show.
+    const tag = mime.startsWith("video/") ? "video" : "img";
+    const first = this.live?.tag !== tag;
+    if (first) {
+      this.dropLive();
+      const node = el(tag, { class: "mmc-bn-layer mmc-sw-live", draggable: "false" });
+      if (tag === "video") Object.assign(node, { muted: true, loop: true, autoplay: true, playsInline: true });
+      // The src is gone with the next step, so nothing in the menu would work.
+      node.oncontextmenu = (event) => event.preventDefault();
+      this.live = { node, tag };
+    }
+    const was = [this.live.width, this.live.height];
+    Object.assign(this.live, { width: detail.w || was[0], height: detail.h || was[1] });
+    this.live.node.src = `data:${mime};base64,${detail.image}`;
+    if (first) this.paintBox();
+    else if (was[0] !== this.live.width || was[1] !== this.live.height) this.fit();
+  }
+
+  showsLive() { return Boolean(this.live && this.watching); }
+
+  dropLive() {
+    if (this.live?.tag === "video") releaseVideo(this.live.node);
+    this.live = null;
   }
 
   dropMade() {
@@ -832,7 +936,9 @@ class Bench {
   clipStop() {
     const line = [];
     if (this.natural) line.push(`${this.natural.width}×${this.natural.height}`);
-    if (this.length()) line.push(formatTime(this.length()), t("{n} frames", { n: this.frames() }));
+    const whole = this.cutFrom();
+    if (this.length()) line.push(whole ? t("{length} of {whole}", { length: formatTime(this.length()), whole: formatTime(whole) })
+      : formatTime(this.length()), t("{n} frames", { n: this.frames() }));
     const least = this.status?.min_frames;
     return this.section(t("The clip"), [
       this.source
@@ -841,6 +947,8 @@ class Bench {
             el("span", { class: "mmc-bn-filenote", text: line.join(" · ") }),
           ])
         : el("p", { class: "mmc-bn-empty", text: t("One continuous shot, up to 15 seconds.") }),
+      whole ? el("p", { class: "mmc-sw-hint", text: t("Only {from} – {to} is swapped, and the new file is that long. Move it on the bar.",
+        { from: formatTime(this.trim.start), to: formatTime(this.trim.end) }) }) : null,
       this.source && least && this.length() && this.frames() < least
         ? el("p", { class: "mmc-bn-needs open", text: t("Short: H3 was trained on clips of {seconds} seconds and up.",
             { seconds: Math.round(least / this.status.fps) }) }) : null,
@@ -1055,10 +1163,25 @@ class Bench {
   }
 
   paintBox() {
-    this.box.classList.toggle("bare", !this.source);
+    const live = this.showsLive();
+    this.box.classList.toggle("bare", !this.source && !live);
     const made = this.shown();
-    this.flip.style.display = made && this.source ? "" : "none";
-    this.flip.textContent = this.compare ? t("Show the clip alone") : t("Compare");
+    if (this.live) {
+      this.flip.style.display = this.source ? "" : "none";
+      this.flip.textContent = live ? t("Show the clip") : t("Show the preview");
+    }
+    if (live) {
+      this.frame.classList.remove("solo", "mmc-sw-aim");
+      this.under = this.over = this.line = this.dots = null;
+      this.frame.replaceChildren(this.live.node, el("span", { class: "mmc-bn-tag left", text: t("Preview") }));
+      this.fit();
+      this.paintStale();
+      return;
+    }
+    if (!this.live) {
+      this.flip.style.display = made && this.source ? "" : "none";
+      this.flip.textContent = this.compare ? t("Show the clip alone") : t("Compare");
+    }
     if (!this.source) {
       this.frame.classList.remove("solo", "mmc-sw-aim");
       this.frame.style.width = this.frame.style.height = "";
@@ -1131,9 +1254,10 @@ class Bench {
   /** The glass takes the shape of what is on it: the footage alone, or the
    *  canvas the swap was made at, which the footage is then cropped to. */
   fit() {
-    if (!this.source) return;
+    const live = this.showsLive();
+    if (!this.source && !live) return;
     const made = this.compare ? this.shown() : null;
-    const shape = made ? { width: made.canvas[0], height: made.canvas[1] } : this.natural ?? { width: 16, height: 9 };
+    const shape = live && this.live.width && this.live.height ? this.live : made ? { width: made.canvas[0], height: made.canvas[1] } : this.natural ?? { width: 16, height: 9 };
     const room = this.box.getBoundingClientRect();
     if (!room.width || !room.height) return;
     const scale = Math.min(room.width / shape.width, room.height / shape.height);
@@ -1158,24 +1282,28 @@ class Bench {
       button(false, false, t("Swap again with another seed"), another),
     ] : tested ? [
       button(true, false, t("Test another seed"), another),
-      button(false, true, t("Swap the whole clip")),
+      button(false, true, this.trim ? t("Swap these {seconds} seconds", { seconds: Math.round(this.length()) }) : t("Swap the whole clip")),
     ] : [
       el("button", { class: "mmc-sw-skip", disabled: off, text: t("Skip the test"), onclick: () => this.make(false) }),
       button(true, true, t("Test")),
     ];
+    this.sayLine = this.busy ? el("span", { class: "mmc-sw-say" }) : null;
+    this.meter = this.busy ? el("div", {
+      class: "mmc-sw-meter", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-label": t("Progress"),
+    }, [el("i")]) : null;
     this.foot.replaceChildren(...[
-      this.error ? el("span", { class: "mmc-bn-bad", text: this.error })
+      this.busy ? el("div", { class: "mmc-sw-progress" }, [this.sayLine, this.meter]) : this.error ? el("span", { class: "mmc-bn-bad", text: this.error })
         : el("span", { class: "mmc-sw-say", text: this.footLine(missing, tested, done) }),
-      el("span", { class: "mmc-bn-gap" }), ...presses,
-    ]);
+      this.busy ? null : el("span", { class: "mmc-bn-gap" }), ...presses,
+    ].filter(Boolean));
+    this.paintProgress();
     this.paintResult();
   }
 
   footLine(missing, tested, done) {
-    if (this.busy) return "";
     if (missing) return this.source ? missing : "";
     if (done) return "";
-    if (tested) return t("The whole clip is made at full size, so its details will differ from the test.");
+    if (tested) return t("This one is made at full size, so its details will differ from the test.");
     return t("The test is the first {seconds} seconds, small.",
       { seconds: Math.round(Math.min(this.length() || 99, this.status.test_frames / this.status.fps)) });
   }
@@ -1183,8 +1311,6 @@ class Bench {
   runLabel() {
     if (this.stopped) return t("Stopping…");
     if (this.busy === "still") return t("Drawing them…");
-    if (this.progress != null) return t("Swapping… {percent}%", { percent: Math.round(this.progress * 100) });
-    if (this.promptId && this.queue.remaining > 1) return t("Waiting for the render…");
     return this.busy === "test" ? t("Testing…") : t("Swapping…");
   }
 

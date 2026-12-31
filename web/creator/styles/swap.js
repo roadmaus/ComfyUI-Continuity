@@ -7,6 +7,9 @@ export const css = `
 /* The footage is cropped to the swap's canvas by the few pixels the grid costs,
    as the render crops it, so both halves of the seam line up. */
 .mmc-sw-layer { object-fit: cover; }
+/* A step of the render: small, so it is enlarged, and whole, whatever its shape. */
+.mmc-sw-live { object-fit: contain; }
+.mmc-bn-frame:has(> .mmc-sw-live) { cursor: default; }
 .mmc-bn-frame.solo.mmc-sw-aim { cursor: crosshair; }
 /* The mask's edge, sent as an alpha and coloured here. */
 .mmc-sw-line {
@@ -77,6 +80,10 @@ export const css = `
 
 /* --- the foot ------------------------------------------------------------- */
 .mmc-sw-say { font-size: calc(12px * var(--mmc-type)); color: var(--mmc-dim); }
+.mmc-sw-progress { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+.mmc-sw-progress .mmc-sw-say { color: var(--mmc-text); font-variant-numeric: tabular-nums; }
+.mmc-sw-meter { height: 4px; border-radius: 2px; overflow: hidden; background: var(--mmc-surface-2); }
+.mmc-sw-meter i { display: block; width: 0; height: 100%; background: var(--mmc-accent); transition: width 200ms ease; }
 .mmc-sw-skip {
   background: none; border: 0; padding: 6px 8px; cursor: pointer; white-space: nowrap;
   color: var(--mmc-dim); font: inherit; font-size: calc(12.5px * var(--mmc-type)); text-decoration: underline;

@@ -90,7 +90,7 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
     return json(route, {}, 404);
   });
   await page.goto(`${ORIGIN}/`);
-  await page.addStyleTag({ content: ':root{--comfy-menu-bg:#353535;--input-text:#ddd;--descrip-text:#999;--fg-color:#fff;--bg-color:#202020;--error-text:#f44} body{margin:0;background:#202020;font-family:Arial}' });
+  await page.addStyleTag({ content: ':root{--comfy-menu-bg:#353535;--input-text:#ddd;--descrip-text:#999;--fg-color:#fff;--bg-color:#202020;--error-text:#f44;--primary-background:#0b8ce9} body{margin:0;background:#202020;font-family:Arial}' });
 
   // Two people walking, and the line around the left one.
   const made = await page.evaluate(async () => {
@@ -231,10 +231,43 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
     assert.deepEqual(sent('/continuity/plate')[0].panels, [{ path: 'anna.png', cut: true }]);
   });
   await check('progress is shown, and the test lands beside the footage', async () => {
-    await page.evaluate(() => say('progress_state', { prompt_id: 'run-1', nodes: { a: { state: 'running', value: 4, max: 8 } } }));
-    assert.match(await lit(), /50%/);
+    const line = () => page.locator('.mmc-sw-progress .mmc-sw-say').innerText();
+    const count = (value, max = 8) => page.evaluate(({ value, max }) => say('progress_state', { prompt_id: 'run-1', nodes: { a: { state: 'running', value, max } } }), { value, max });
+    assert.match(await line(), /^Starting… · 0:0\d so far$/);
+    await page.evaluate(() => say('execution_start', { prompt_id: 'run-1' }));
+    await count(30, 40);
+    assert.match(await line(), /^Loading the models and reading the clip/);
+    await count(1);
+    assert.match(await line(), /^Step 2 of 8 · 0:0\d so far$/);
+    await page.waitForTimeout(1100);
+    await count(2);
+    assert.match(await line(), /^Step 3 of 8 · 0:0\d so far · about 0:0[67] of steps left$/);
+    await count(4);
+    assert.equal(await page.locator('.mmc-sw-meter').getAttribute('aria-valuenow'), '50');
+    const step = (prompt, w, h) => page.evaluate(({ prompt, w, h }) => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+      const c = canvas.getContext('2d'); c.fillStyle = '#a63'; c.fillRect(0, 0, w, h);
+      say('mmc_preview', { prompt_id: prompt, step: 4, total: 8, mime: 'image/png', w, h, image: canvas.toDataURL('image/png').split(',')[1] });
+    }, { prompt, w, h });
+    await step('somebody-else', 320, 180);
+    assert.equal(await page.locator('.mmc-sw-live').count(), 0);
+    await step('run-1', 336, 192);
+    await page.waitForFunction(() => document.querySelector('.mmc-sw-live')?.naturalWidth === 336);
+    const glass = await page.locator('.mmc-bn-frame').boundingBox();
+    assert.ok(Math.abs(glass.width / glass.height - 336 / 192) < 0.01);
+    await shot('rendering');
+    await press('Show the clip');
+    assert.equal(await page.locator('.mmc-sw-live').count(), 0);
+    await step('run-1', 336, 192);
+    assert.equal(await page.locator('.mmc-sw-live').count(), 0);
+    await press('Show the preview');
+    assert.equal(await page.locator('.mmc-sw-live').count(), 1);
+    await count(8);
+    await count(3, 20);
+    assert.match(await line(), /^Steps done, making the file/);
     await finish(1, 'walk_anna_test_00001_.mp4');
     await page.waitForSelector('.mmc-bn-tag.right');
+    assert.equal(await page.locator('.mmc-sw-live').count(), 0);
     await page.waitForFunction(() => [...document.querySelectorAll('.mmc-sw-layer')].every((c) => c.width > 300));
     assert.equal(await lit(), 'Swap the whole clip');
     assert.equal(await page.locator('.mmc-bn-out.on').count(), 0);
@@ -370,7 +403,24 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
   await check('a long clip opens at the longest one swap holds', async () => {
     server.status = { ...STATUS, max_frames: 48 };
     await start({ path: 'long.mp4', kind: 'video' });
-    await page.waitForFunction(() => /0:02\.0 · 48 frames/.test(document.querySelector('.mmc-bn-filenote')?.textContent ?? ''));
+    await page.waitForFunction(() => /0:02\.0 of 0:0\d\.\d · 48 frames/.test(document.querySelector('.mmc-bn-filenote')?.textContent ?? ''));
+    const reset = page.locator('.mmc-trim-inline-foot button').first();
+    assert.equal(await reset.innerText(), 'First 2 s');
+    assert.equal(await reset.isDisabled(), true);
+    assert.match(await page.locator('.mmc-trim-read').innerText(), /2 s at most/);
+    await page.locator('.mmc-trim-sel').press('ArrowRight');
+    assert.equal(await reset.isDisabled(), false);
+    await face('@ben').click();
+    await press('Test');
+    await page.waitForTimeout(200);
+    await finish(server.n, 'l.mp4');
+    await page.waitForFunction(() => document.querySelector('.mmc-bn-run')?.innerText === 'Swap these 2 seconds');
+    await shot('long');
+    await press('Swap these 2 seconds');
+    await page.waitForTimeout(200);
+    const { trim } = sent('/continuity/swap/run').at(-1);
+    assert.ok(trim[0] > 0 && Math.abs(trim[1] - trim[0] - 2) < 0.01);
+    await finish(server.n, 'l2.mp4');
     server.status = STATUS;
   });
   const SHOT = { family: 'h3', short_edge: 640, models: { ref2va: 'ref2va_b.safetensors', clip: 'te.safetensors', vae: 'vae.safetensors' },

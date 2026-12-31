@@ -549,7 +549,14 @@ class Trim {
       this.trainSpan.firstChild.textContent = t("trains on {seconds} s", { seconds: (used ?? 0).toFixed(1) });
     }
     const whole = this.isWhole();
-    this.fullButton.disabled = whole || !this.duration || undefined;
+    // Where the host cannot take all of it, the button must not say it can.
+    const capped = this.duration > this.most + 0.001;
+    const longest = Math.round(this.most);
+    this.fullButton.textContent = capped ? t("First {seconds} s", { seconds: longest }) : t("Whole clip");
+    this.fullButton.title = capped
+      ? t("Back to the first {seconds} seconds, the longest that can be used at once.", { seconds: longest }) : t("Reset to the whole file");
+    const reset = whole || (capped && this.start <= 0.001 && end >= this.most - 0.001);
+    this.fullButton.disabled = reset || !this.duration || undefined;
     if (this.fitButton) this.fitButton.disabled = !this.duration || this.fits() || undefined;
     if (this.trackButtons) {
       const silent = this.hasAudio === false;
@@ -571,6 +578,7 @@ class Trim {
     this.readout.replaceChildren(
       el("span", { text: whole ? t("Whole clip · {time}", { time: formatTime(this.duration) }) : `${formatTime(this.start)} – ${formatTime(end)}` }),
       el("span", { class: "mmc-trim-len", text: t("{length} s", { length: (end - this.start).toFixed(1) }) }),
+      ...(capped ? [el("span", { class: "mmc-trim-note", text: t("of {time}, {seconds} s at most", { time: formatTime(this.duration), seconds: longest }) })] : []),
       // A length that came from the header rather than the player: say so, or the
       // dead picture above looks like a bug rather than a missing codec.
       ...(this.status ? [el("span", { class: "mmc-trim-note", text: this.status })] : []),

@@ -367,8 +367,10 @@ same moves, camera and sound. It is on the dashboard, and **Swap** on a finished
 render opens it with that render. It runs on MiniMax H3 with a LoRA that is
 published separately: see [models.md](models.md#the-swap-bench).
 
-1. Drop in a clip, or choose one: one continuous shot, 15 seconds at most.
-   Longer clips are trimmed on the bar.
+1. Drop in a clip, or choose one: one continuous shot, 15 seconds at most. Of a
+   longer clip only the stretch marked on the bar is swapped. It starts out as the
+   first 15 seconds; drag it to where you want it. The new file is that long, and
+   the rest of the clip is not in it.
 2. Click the person. An outline appears, and with several people in the frame the
    field says which one it is, "the person on the left". Those words are what the
    render is told. If people change places in the clip, write what they wear
@@ -383,9 +385,12 @@ published separately: see [models.md](models.md#the-swap-bench).
    foot can bring the likeness closer, and a vision model in the refiner's
    settings can write it from the picture. Removing a chip changes this swap and
    not the member.
-4. **Test** makes the first five seconds at half the size and shows them beside
-   the footage. Drag the seam to compare.
-5. **Swap the whole clip** makes all of it at full size. It is a render of its
+4. **Test** makes the first five seconds of that at half the size and shows them
+   beside the footage. Drag the seam to compare. While anything renders, the bench
+   shows its preview, and under it which step it is on, how long it has taken and
+   about how long the remaining steps will; **Show the clip** puts the footage back.
+5. **Swap the whole clip**, or **Swap these 15 seconds** where the clip is cut,
+   makes all of it at full size. It is a render of its
    own, so its details differ from the test's. The file lands in
    `output/continuity/swapped/`, and can go to the timeline, a reference or the
    upscale bench.

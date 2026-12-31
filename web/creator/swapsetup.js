@@ -202,7 +202,7 @@ export function setupControls({ run, start, shot, recipe, status, onChange }) {
         }) : null,
         stepperPill({
           value: run.edge, min: least, max: most, step, width: "56px",
-          title: t("The short side of the whole clip's swap. The test stays small."),
+          title: t("The short side of the full-size swap. The test stays small."),
           format: (n) => `${n} px`,
           onChange: (next) => { run.edge = next; onChange(); },
         }),

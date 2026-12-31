@@ -4,6 +4,13 @@ Back by request. Every entry opens with a line saying what changed; the
 paragraph under it says how and why, and from 3.0 down that paragraph is kept
 exactly as it was written, wall of text and all.
 
+## Unreleased
+
+**The swap bench shows what it is rendering, how far it is, and how much of the clip it takes.** The preview of each step is on
+the glass while a swap runs, with the step, the time spent and an estimate for the remaining steps under it. A swap never took
+more than 15 seconds of a longer clip, but the buttons said "whole clip" all the same. They now name the seconds marked on the
+bar, and the rail says that only those are swapped.
+
 ## 3.4
 
 **ComfyUI's queue and history panels work again while a bench runs.** Tracings, upscales, refines, chat renders and the rest of what
