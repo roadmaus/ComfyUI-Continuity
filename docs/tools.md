@@ -390,6 +390,9 @@ published separately: see [models.md](models.md#the-swap-bench).
    `output/continuity/swapped/`, and can go to the timeline, a reference or the
    upscale bench.
 
+The models are unloaded when a swap is over and nothing else is queued, so the
+next render loads them again.
+
 **What it runs on** is the shot's own: the bench opens with the model files, the
 turbo LoRA and its strength, the sampler row and the size of the node you opened
 it from. All of them can be changed on the bench. That is for this swap alone, and

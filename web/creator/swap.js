@@ -28,7 +28,7 @@
 // own Cancel stops it as well as the one here.
 
 import { buildPlate, castStill, download, invalidate, primeSettings, probe, stillUrl, swapRun, swapStatus, upload, viewUrl } from "./api.js";
-import { dragsFiles, drawFrame, el, icon, keepScroll, mark, mountOverlay, spinner } from "./dom.js";
+import { dragsFiles, drawFrame, el, icon, keepScroll, mark, mountOverlay, releaseVideo, spinner } from "./dom.js";
 import { t } from "./i18n.js";
 import { FAMILIES, castFamily } from "./manifest.js";
 import { openLoupe } from "./loupe.js";
@@ -751,8 +751,7 @@ class Bench {
 
   dropMade() {
     if (!this.player) return;
-    this.player.pause();
-    this.player.removeAttribute("src");
+    releaseVideo(this.player);
     this.player = null;
   }
 

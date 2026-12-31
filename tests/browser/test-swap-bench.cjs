@@ -121,6 +121,17 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
   server.film = Buffer.from(made.film, 'base64');
   server.outline = made.outline;
 
+  // Every player the page makes, to see that each is given back.
+  await page.evaluate(() => {
+    globalThis.players = [];
+    const make = document.createElement.bind(document);
+    document.createElement = (name, ...rest) => {
+      const node = make(name, ...rest);
+      if (name === 'video') players.push(node);
+      return node;
+    };
+  });
+
   const start = async (source = { path: 'walk.mp4', kind: 'video' }, shot = null) => {
     server.posts.length = 0;
     await page.evaluate(async ({ source, shot }) => {
@@ -256,6 +267,9 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
     await page.locator('.mmc-bn-door', { hasText: 'Attach to the shot' }).click();
     assert.deepEqual(await page.evaluate(() => sentFile), { path: 'continuity/swapped/walk_anna_00001_.mp4 [output]', kind: 'video' });
     await shot('swapped');
+  });
+  await check('only the clip and the newest swap hold a player', async () => {
+    assert.equal(await page.evaluate(() => players.filter((video) => video.readyState > 0).length), 2);
   });
   await check('Stop takes the render off the queue', async () => {
     await press('Swap again with another seed');

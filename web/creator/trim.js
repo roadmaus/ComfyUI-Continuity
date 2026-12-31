@@ -7,7 +7,7 @@
 // wherever you are. Whole clip is always the default: this modal only ever opens
 // because the user asked for it.
 
-import { el, icon, drawFrame, mountOverlay } from "./dom.js";
+import { el, icon, drawFrame, mountOverlay, releaseVideo } from "./dom.js";
 import { viewUrl, probe } from "./api.js";
 import { peaks, draw } from "./waveform.js";
 import { t } from "./i18n.js";
@@ -615,8 +615,7 @@ class Trim {
     this.observer?.disconnect();
     if (this.keys) document.removeEventListener("keydown", this.keys, true);
     if (this.frameTimer) cancelAnimationFrame(this.frameTimer);
-    this.media.pause();
-    this.media.removeAttribute("src");
+    releaseVideo(this.media);
     this.root?.remove();
     this.unmount?.();
     this.resolve?.(result);

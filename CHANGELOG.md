@@ -15,7 +15,8 @@ finished clips. Click who to replace, pick who takes their place, test it on the
 The moves, the camera and the sound stay. It runs on MiniMax H3 with Alissonerdx's Character Swap LoRA, which you download
 yourself; the bench says what is missing and where it goes. It opens on your shot's own model files, turbo LoRA, sampler settings
 and size, all of which you can change there, and has the LoRA author's settings one press away. No language model is needed, and a cast member who is only a LoRA can be used. The clip has to be one continuous shot of 15 seconds or less, and
-the background can change a little, because the whole picture is generated again.
+the background can change a little, because the whole picture is generated again. The models are unloaded once a swap is over, so
+that they do not take the graphics memory the browser draws with.
 
 **The DLSS 5 refiner runs NVIDIA's newer model, and has the model's own controls.** The settings page now takes
 `nvngx_dlssnr.dll` 310.9.16.0 as well as 310.8.0.0, and extracts both models in it: the original, and the smaller one NVIDIA made

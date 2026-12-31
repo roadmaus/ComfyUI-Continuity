@@ -18,6 +18,7 @@ import av
 
 from comfy_api.latest import io
 from comfy_execution.graph_utils import GraphBuilder
+from server import PromptServer
 
 from ... import media, outputs, sampling as sampling_mod, spill, usage
 from ...core import emit
@@ -166,6 +167,10 @@ class ContinuitySwap(io.ComfyNode):
     def execute(cls, graph) -> io.NodeOutput:
         nodes = json.loads(graph)
         usage.rendered(nodes)
+        # What "Unload Models" sets. ComfyUI reads it once nothing is running, so
+        # it holds for a swap that fails or is stopped too. Left loaded, H3 and
+        # the clip's guide can take the memory the browser draws with.
+        PromptServer.instance.prompt_queue.set_flag("unload_models", True)
         # Waited for, or a render that failed would count as done: `emit.expanded`.
         ends = [[key, 0] for key, node in nodes.items() if node["class_type"] in emit.ENDS]
         return io.NodeOutput(*ends, expand=nodes)
