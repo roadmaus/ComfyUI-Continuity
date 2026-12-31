@@ -4316,6 +4316,7 @@ export const zh = {
   "Swap": "人物替换",
   "Swap again with another seed": "换个种子再替换",
   "Swap the whole clip": "替换整个片段",
+  "ComfyUI no longer knows this render. If it finished, its file is on the shelf.": "ComfyUI 已没有这次渲染的记录。如果已完成，文件在输出架上。",
   "{what} · {time} so far": "{what} · 已用 {time}",
   "Getting the picture ready": "正在准备图片",
   "Loading the models and reading the clip": "正在加载模型并读取片段",

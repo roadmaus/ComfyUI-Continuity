@@ -41,7 +41,7 @@ import { openPicker } from "./picker.js";
 import { openPlace } from "./placerender.js";
 import { loadCatalog } from "./models.js";
 import * as P from "./presets.js";
-import { follow, run as runJob, stopPrompt, watch as watchQueue } from "./queue.js";
+import { follow, promptOutcome, promptQueueState, run as runJob, stopPrompt, watch as watchQueue } from "./queue.js";
 import { chosenModel, openSettings, refineRequest } from "./refine.js";
 import { isRefMod, landLooks, subjectFeatures, subjectLoras } from "./state.js";
 import * as Setup from "./swapsetup.js";
@@ -118,9 +118,49 @@ let open = null;
 
 /** The benches that were closed, newest last. Closing one puts it away and does
  *  not end it: a render under way goes on landing in it, and it comes back as it
- *  was left. For the life of the page. */
+ *  was left. They are written down as the page goes, for the next one. */
 const kept = [];
 const KEEPS = 6;
+
+/** The tab's own storage, as ComfyUI's client id is: a reload keeps both, so the
+ *  render's events find the same tab, and two tabs do not share a bench. */
+const STORE = "continuity-swap-benches";
+
+function remember() {
+  const benches = [...kept, ...(open ? [open] : [])].filter((bench) => bench.source).map((bench) => bench.saved());
+  try {
+    sessionStorage.setItem(STORE, JSON.stringify(benches));
+  } catch {
+    // Over the quota: the outlines are the big part, and one click makes one again.
+    try {
+      sessionStorage.setItem(STORE, JSON.stringify(benches.map((bench) => ({ ...bench, outline: null, points: [] }))));
+    } catch { /* no storage at all, and then there is nothing to come back to */ }
+  }
+}
+
+let recalled = false;
+
+/** The benches of the page before this one, once. A render goes on being
+ *  followed from here on, whether or not the bench is opened. */
+function recall() {
+  if (recalled) return;
+  recalled = true;
+  try {
+    for (const saved of JSON.parse(sessionStorage.getItem(STORE)) ?? []) {
+      const bench = new Bench({}, null);
+      bench.restore(saved);
+      kept.push(bench);
+    }
+  } catch (error) {
+    console.warn("[Continuity] the swap benches could not be read back", error);
+  }
+}
+
+/** What is written down of a bench as it stands. Its source, picture and job
+ *  are said apart (`saved`). */
+const FIELDS = ["run", "start", "recipe", "strength", "seed", "trim", "natural", "duration", "opened", "points", "pickedAt",
+  "outline", "who", "alone", "member", "pictures", "worn", "wear", "cut", "gender", "looks", "draft", "wrote", "kept",
+  "test", "result", "compare", "seam", "error", "unfolded", "steps", "begun", "beganAt", "watching", "source", "job"];
 
 /** The bench to come back to. From the dashboard, the one that is rendering,
  *  or the last one used; from a finished clip, the one that has that clip. */
@@ -144,6 +184,7 @@ function keptFor({ source, resume }) {
  * @returns {Promise<void>}  resolves when the bench is closed
  */
 export function openSwap(options = {}) {
+  recall();
   open?.close();
   return new Promise((resolve) => {
     const back = keptFor(options);
@@ -200,6 +241,8 @@ class Bench {
     this.result = null;
     this.compare = false;
     this.seam = 0.5;
+    this.job = null;         // the queued render, as `finish` takes it
+    this.wanted = null;      // how many steps it runs
     this.busy = null;        // "test" | "full" | "still"
     this.steps = null;       // the sampler's `{at, of, since, first}`, once it runs
     this.live = null;        // the newest step of what is rendering, `{node, tag, width, height}`
@@ -218,11 +261,35 @@ class Bench {
     this.back = options.back ?? null;
     if (!options.shot) return;
     this.shot = options.shot;
-    if (!this.run || !this.status) return;
-    // What was changed on the bench stays. What was only ever the shot's follows it.
+    this.reshot = true;
+    this.followShot();
+  }
+
+  /** What was changed on the bench stays. What was only ever the shot's follows it. */
+  followShot() {
+    if (!this.reshot || !this.run || !this.status || !this.answered) return;
+    this.reshot = false;
     const followed = Setup.same(this.run, this.start);
     this.start = Setup.opening(this.shot, this.recipeRow(), this.status);
     if (followed && !this.busy) this.run = JSON.parse(JSON.stringify(this.start));
+  }
+
+  /** The bench as plain values, for `restore` on the next page. */
+  saved() {
+    const out = Object.fromEntries(FIELDS.map((name) => [name, this[name] ?? null]));
+    return {
+      ...out, leftAt: this.cutter?.media?.currentTime || this.leftAt || 0, sentTo: [...this.sentTo],
+      // Which of them, as they are told apart by identity. -1 is none.
+      chosen: this.pictures.indexOf(this.picture),
+    };
+  }
+
+  restore({ chosen, sentTo, job, ...saved }) {
+    Object.assign(this, saved);
+    this.picture = this.pictures[chosen] ?? null;
+    this.sentTo = new Set(sentTo);
+    this.restored = Boolean(this.recipe);
+    if (job) this.rejoin(job);
   }
 
   // ---- the room --------------------------------------------------------------
@@ -322,7 +389,7 @@ class Bench {
     ]);
     const first = !this.status;
     this.status = status ?? this.status;
-    if (first) {
+    if (first && !this.restored) {
       this.recipe = (status?.recipes?.find((row) => row.installed) ?? status?.recipes?.[0])?.key ?? "";
       this.strength ??= this.recipeRow()?.strength ?? 1;
       this.cut = status?.cutout === true;
@@ -338,7 +405,8 @@ class Bench {
   /** The setup it opens on, once the status, the model folders and what this
    *  machine remembers are all here: any of the three can be last. */
   setUp() {
-    if (this.run || !this.status || !this.answered) return;
+    if (this.run) { this.followShot(); return; }
+    if (!this.status || !this.answered) return;
     this.start = Setup.opening(this.shot, this.recipeRow(), this.status);
     this.run = JSON.parse(JSON.stringify(this.start));
   }
@@ -602,29 +670,95 @@ class Bench {
     const member = this.member;
     if (this.busy || !member) return;
     this.begin("still");
-    let made = null;
-    const following = follow({
-      started: () => { this.begun = true; this.paintProgress(); },
-      progress: (nodes) => this.heard(nodes),
-      executed: (_node, output) => { made = output?.mmc_image?.[0] ?? made; },
-    });
+    const following = this.listen();
     try {
-      this.promptId = await castStill(member.row.name, family);
-      following.expect(this.promptId);
-      if (this.stopped) stopPrompt(this.promptId);
-      if (this.alive()) this.paintFoot();
-      await following.promise;
-      if (!made) throw new Error(t("the job finished without an answer"));
-      invalidate("output");
-      if (this.member === member) {
-        this.lendPicture({ path: `${made.subfolder ? `${made.subfolder}/` : ""}${made.filename} [output]`, crop: null });
-      }
+      const promptId = await castStill(member.row.name, family);
+      await this.finish(following, { what: "still", promptId, member: member.row.id });
     } catch (error) {
       following.abandon();
-      this.error = error.cancelled ? t("Stopped.") : String(error.message || error);
+      this.failed(error);
     }
     this.done();
   }
+
+  /** Hear a render of ours, from before it is asked for. */
+  listen() {
+    this.heardMade = null;
+    return follow({
+      started: () => { this.begun = true; this.paintProgress(); },
+      progress: (nodes) => this.heard(nodes),
+      executed: (_node, output) => { this.heardMade = output?.mmc_video?.[0] ?? output?.mmc_image?.[0] ?? this.heardMade; },
+    });
+  }
+
+  /** Wait for a queued job and take what it made. `job` is all that is needed
+   *  for it, and is what the next page is given if this one goes first. */
+  async finish(following, job, rejoined = false) {
+    this.job = { ...job, wanted: this.wanted };
+    this.promptId = job.promptId;
+    following.expect(job.promptId);
+    remember();
+    if (this.stopped) stopPrompt(job.promptId);
+    if (this.alive()) this.paintFoot();
+    await (rejoined ? Promise.race([following.promise, this.lookFor(this.job)]) : following.promise);
+    const made = this.heardMade;
+    if (!made) throw new Error(t("the job finished without an answer"));
+    const path = `${made.subfolder ? `${made.subfolder}/` : ""}${made.filename}`;
+    invalidate("output");
+    if (job.what === "still") {
+      if (this.member?.row.id === job.member) this.lendPicture({ path: `${path} [output]`, crop: null });
+      return;
+    }
+    const row = { path, of: job.of, span: job.span, canvas: job.canvas, frames: job.frames, when: Date.now() };
+    if (job.what === "test") this.test = row;
+    else { this.result = row; this.sentTo.clear(); }
+    if (this.source?.path === job.clip) this.showMade();
+  }
+
+  /** Follow a render the page before this one started. */
+  async rejoin(job) {
+    const { steps, begun, beganAt, watching } = this;
+    this.begin(job.what);
+    Object.assign(this, { steps, begun, beganAt, watching, wanted: job.wanted });
+    const following = this.listen();
+    try {
+      await this.finish(following, job, true);
+    } catch (error) {
+      this.failed(error);
+    }
+    following.abandon();
+    this.done();
+  }
+
+  /** Ask after a render until it is over. What it said while the page was away
+   *  was said to nobody, so its events alone would not do. */
+  async lookFor(job) {
+    for (let missed = 0; this.job === job;) {
+      try {
+        const at = await promptQueueState(job.promptId);
+        if (at === "running" && !this.begun) { this.begun = true; this.paintProgress(); }
+        const over = at ? null : await promptOutcome(job.promptId);
+        if (over?.cancelled || over?.error) {
+          throw Object.assign(new Error(over.error ?? "stopped"), { cancelled: over.cancelled, ended: true });
+        }
+        if (over) {
+          this.heardMade ??= over.outputs.flatMap((output) => output.mmc_video ?? output.mmc_image ?? [])[0] ?? null;
+          return;
+        }
+        // Twice, as it is in neither for a moment on its way from one to the other.
+        missed = at ? 0 : missed + 1;
+        if (missed > 1) {
+          throw Object.assign(new Error(t("ComfyUI no longer knows this render. If it finished, its file is on the shelf.")), { ended: true });
+        }
+      } catch (error) {
+        // A server that does not answer may be back in a moment.
+        if (error.ended) throw error;
+      }
+      await new Promise((next) => { setTimeout(next, 3000); });
+    }
+  }
+
+  failed(error) { this.error = error.cancelled ? t("Stopped.") : String(error.message || error); }
 
   begin(what) {
     this.busy = what;
@@ -632,6 +766,8 @@ class Bench {
     this.steps = null;
     this.begun = false;      // whether the queue has reached it
     this.beganAt = Date.now();
+    // As it was pressed: the rail can be changed while it runs.
+    this.wanted = what === "still" ? null : Number(this.run?.row.steps);
     this.onPreview = (event) => this.heardFrame(event.detail);
     for (const name of PREVIEWS) api.addEventListener(name, this.onPreview);
     this.ticker = setInterval(() => this.paintProgress(), 1000);
@@ -647,7 +783,9 @@ class Bench {
     clearInterval(this.ticker);
     for (const name of PREVIEWS) api.removeEventListener(name, this.onPreview);
     this.promptId = null;
+    this.job = null;
     this.dropLive();
+    remember();
     if (this.alive()) this.render();
   }
 
@@ -769,13 +907,7 @@ class Bench {
     const asked = this.settings();
     const of = JSON.stringify(asked);
     this.begin(test ? "test" : "full");
-    let made = null;
-    const following = follow({
-      started: () => { this.begun = true; this.paintProgress(); },
-      progress: (nodes) => this.heard(nodes),
-      executed: (_node, output) => { made = output?.mmc_video?.[0] ?? made; },
-    });
-    this.following = following;
+    const following = this.listen();
     try {
       let picture = asked.picture?.path ?? "";
       if (picture && (asked.cut || asked.picture.crop)) {
@@ -795,21 +927,13 @@ class Bench {
         strength: asked.strength, seed: asked.seed, recipe: asked.recipe, test,
         models: asked.models, sampling: asked.sampling, distill: asked.distill, short_edge: asked.short_edge,
       });
-      this.promptId = answer.prompt_id;
-      following.expect(answer.prompt_id);
-      if (this.stopped) stopPrompt(answer.prompt_id);
-      if (this.alive()) this.paintFoot();
-      await following.promise;
-      if (!made) throw new Error(t("the job finished without an answer"));
-      const path = `${made.subfolder ? `${made.subfolder}/` : ""}${made.filename}`;
-      invalidate("output");
-      const row = { path, of, span: answer.span, canvas: answer.canvas, frames: answer.frames, when: Date.now() };
-      if (test) this.test = row;
-      else { this.result = row; this.sentTo.clear(); }
-      if (this.source?.path === asked.clip) this.showMade();
+      await this.finish(following, {
+        what: this.busy, promptId: answer.prompt_id, of, clip: asked.clip,
+        span: answer.span, canvas: answer.canvas, frames: answer.frames,
+      });
     } catch (error) {
       following.abandon();
-      this.error = error.cancelled ? t("Stopped.") : String(error.message || error);
+      this.failed(error);
     }
     this.done();
   }
@@ -825,7 +949,7 @@ class Bench {
     this.begun = true;
     // The sampler is told from a loader or a decoder by its count: the row's
     // steps for a swap, and anything longer than theirs for a picture.
-    const wanted = this.busy === "still" ? null : Number(this.run?.row.steps);
+    const { wanted } = this;
     const sampler = Object.values(nodes ?? {}).find((node) => node.state === "running"
       && (wanted ? node.max === wanted : (node.max ?? 0) >= 4));
     if (sampler && !(this.steps && this.steps.at >= this.steps.of)) {
@@ -945,6 +1069,7 @@ class Bench {
   }
 
   paintRail() {
+    if (!this.stops) return;     // read back, and not opened yet
     // A repaint under a caret would take it away: a job landing, or settings.
     const focus = this.stops.contains(document.activeElement) ? document.activeElement : null;
     const held = focus?.dataset?.field ? { field: focus.dataset.field, start: focus.selectionStart, end: focus.selectionEnd } : null;
@@ -1148,7 +1273,7 @@ class Bench {
 
   /** The model, the sampler and the size: the shot's, until changed here. */
   runStop() {
-    if (!this.run) return null;
+    if (!this.run || !this.status) return null;
     return this.section(t("What it runs on"), Setup.setupControls({
       run: this.run, start: this.start, shot: Boolean(this.shot && !["family", "none"].includes(this.start.why)),
       recipe: this.recipeRow(), status: this.status, onChange: () => { if (this.alive()) this.changed(); },
@@ -1211,6 +1336,7 @@ class Bench {
   }
 
   paintBox() {
+    if (!this.box) return;
     const live = this.showsLive();
     this.box.classList.toggle("bare", !this.source && !live);
     const made = this.shown();
@@ -1276,6 +1402,7 @@ class Bench {
   /** What is on the glass was made from other settings than the rail now says.
    *  It stays, cooled, as the thing the next one is compared with. */
   paintStale() {
+    if (!this.box) return;
     const made = this.shown();
     this.box.classList.toggle("held", Boolean(this.compare && made && !this.current(made)));
   }
@@ -1303,6 +1430,7 @@ class Bench {
   /** The glass takes the shape of what is on it: the footage alone, or the
    *  canvas the swap was made at, which the footage is then cropped to. */
   fit() {
+    if (!this.box) return;
     const live = this.showsLive();
     if (!this.source && !live) return;
     const made = this.compare ? this.shown() : null;
@@ -1315,6 +1443,7 @@ class Bench {
   }
 
   paintFoot() {
+    if (!this.foot) return;
     const missing = this.missing();
     const off = Boolean(missing) || Boolean(this.busy) || !this.status || null;
     const tested = this.current(this.test);
@@ -1402,3 +1531,8 @@ class Bench {
     );
   }
 }
+
+globalThis.addEventListener?.("pagehide", () => { if (recalled) remember(); });
+// Once every module is there, and not when the bench is first opened: a step
+// that lands before that would be missed.
+setTimeout(recall);

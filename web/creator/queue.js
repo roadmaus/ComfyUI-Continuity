@@ -542,6 +542,24 @@ export function follow(handlers = {}) {
   };
 }
 
+/** How a prompt that has left the queue ended, out of ComfyUI's history, for a
+ *  page that was not there to hear it. -> `{outputs, error, cancelled}`, or null
+ *  where the history does not have it. */
+export async function promptOutcome(promptId) {
+  const response = await api.fetchApi(`/history/${encodeURIComponent(promptId)}`);
+  if (!response.ok) throw new Error(t("Could not read the queue."));
+  const entry = (await response.json())?.[promptId];
+  if (!entry) return null;
+  const said = (name) => entry.status?.messages?.find((message) => message[0] === name)?.[1];
+  const failed = said("execution_error");
+  return {
+    outputs: Object.values(entry.outputs ?? {}),
+    cancelled: Boolean(said("execution_interrupted")),
+    error: failed ? failed.exception_message || t("the job failed")
+      : entry.status?.status_str === "error" ? t("the job failed") : null,
+  };
+}
+
 /** Stop one prompt: off the queue if it is still waiting, interrupted if it is
  *  the one running. Targeted by id, so a render that happens to be on the
  *  sampler instead is left alone. */

@@ -4315,6 +4315,7 @@ export const ja = {
   "Swap": "人物の入れ替え",
   "Swap again with another seed": "別のシードでもう一度",
   "Swap the whole clip": "クリップ全体を入れ替える",
+  "ComfyUI no longer knows this render. If it finished, its file is on the shelf.": "ComfyUI にこのレンダリングの記録がもうありません。完了していれば、ファイルは棚にあります。",
   "{what} · {time} so far": "{what} · 経過 {time}",
   "Getting the picture ready": "画像を準備中",
   "Loading the models and reading the clip": "モデルを読み込み、クリップを読み取り中",

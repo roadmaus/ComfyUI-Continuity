@@ -17,12 +17,12 @@ const apiStub = "const ok = (body) => new Response(JSON.stringify(body), { statu
   + "const CATALOG = " + catalog + ";\n"
   + "const bus = new EventTarget();\n"
   + "globalThis.say = (name, detail) => bus.dispatchEvent(new CustomEvent(name, { detail }));\n"
-  + "globalThis.userdata = {};\n"
+  + "globalThis.userdata = JSON.parse(sessionStorage.userdata ?? '{}');\n"
   + "export const api = { clientId: 'tab',\n"
   + "  async fetchApi(url, init) { return url.startsWith('/continuity/families') ? ok(CATALOG) : fetch(url, init); },\n"
   + "  apiURL: (u) => u, fileURL: (u) => u,\n"
   + "  getUserData: async (f) => new Response(JSON.stringify(userdata[f] ?? {}), { status: userdata[f] ? 200 : 404 }),\n"
-  + "  storeUserData: async (f, d) => { userdata[f] = typeof d === 'string' ? JSON.parse(d) : d; return new Response('{}'); },\n"
+  + "  storeUserData: async (f, d) => { userdata[f] = typeof d === 'string' ? JSON.parse(d) : d; sessionStorage.userdata = JSON.stringify(userdata); return new Response('{}'); },\n"
   + "  addEventListener: (...a) => bus.addEventListener(...a), removeEventListener: (...a) => bus.removeEventListener(...a),\n"
   + "};\n";
 const appStub = `export const app = { graph: { _nodes: [] }, extensionManager: { setting: { get() {} } }, ui: { settings: { getSettingValue() {} } } }; globalThis.app = app;`;
@@ -34,7 +34,7 @@ const RECIPE = { key: 'bfs_v1_1', label: 'Character Swap v1.1', source: 'Alisson
 const STATUS = { recipes: [RECIPE], segment: true, cutout: true, backdrop: 0.5, fps: 24, min_frames: 124, max_frames: 362, test_frames: 124, test_edge: 384, short_edge: 768, edges: [384, 2048, 32],
   lists: { sampler_name: ['euler', 'heun', 'res_multistep'], scheduler: ['simple', 'beta'], block_cache: ['off', 'fast'], attention: ['default', 'sage'] } };
 const FILES = { ref2va: ['ref2va_a.safetensors', 'ref2va_b.safetensors'], clip: ['te.safetensors'], vae: ['vae.safetensors'] };
-const server = { status: STATUS, settings: { weights: { h3: { ref2va: 'ref2va_a.safetensors', clip: 'te.safetensors', vae: 'vae.safetensors' } }, refiner: { backend: 'local', model: 'qwen3vl' } }, posts: [], fails: {}, film: null, duration: 3, n: 0 };
+const server = { status: STATUS, settings: { weights: { h3: { ref2va: 'ref2va_a.safetensors', clip: 'te.safetensors', vae: 'vae.safetensors' } }, refiner: { backend: 'local', model: 'qwen3vl' } }, posts: [], fails: {}, running: [], history: {}, film: null, duration: 3, n: 0 };
 const PNG = (fill) => `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"><rect width="320" height="320" fill="${fill}"/><circle cx="160" cy="110" r="55" fill="#fff8"/><path d="M60 320a100 110 0 01200 0z" fill="#fff8"/></svg>`;
 
 const results = [];
@@ -67,6 +67,8 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
       return json(route, { settings: server.settings });
     }
     if (at === '/continuity/models') return json(route, { files: FILES, folders: {}, dtypes: ['default'], devices: [] });
+    if (at === '/queue' && route.request().method() === 'GET') return json(route, { queue_running: server.running.map((id) => [0, id]), queue_pending: [] });
+    if (at.startsWith('/history/')) return json(route, server.history);
     if (at === '/continuity/swap' && route.request().method() === 'GET') return json(route, server.status);
     if (route.request().method() === 'POST') {
       const body = JSON.parse(route.request().postData() || '{}');
@@ -477,6 +479,71 @@ const sent = (route) => server.posts.filter((post) => post.route === route).map(
     await reopen({ source: { path: 'stay.mp4', kind: 'video' } });
     await page.waitForSelector('.mmc-bn-tag.right');
     assert.equal(await field(), 'the person on the left');
+  });
+  await check('a reload of the page keeps the bench and finds its render again', async () => {
+    const reload = async () => {
+      await page.reload();
+      await page.addStyleTag({ content: ':root{--comfy-menu-bg:#353535;--input-text:#ddd;--descrip-text:#999;--fg-color:#fff;--bg-color:#202020;--error-text:#f44;--primary-background:#0b8ce9} body{margin:0;background:#202020;font-family:Arial}' });
+      await page.evaluate(async () => {
+        (await import('/ext/web/creator/styles.js')).installStyles();
+        await import('/ext/web/creator/swap.js');
+      });
+    };
+    const reopen = async () => {
+      await page.evaluate(async () => { (await import('/ext/web/creator/swap.js')).openSwap({ resume: true, source: { path: 'other.mp4', kind: 'video' } }); });
+      await page.waitForSelector('.mmc-sw-setup');
+    };
+    await start({ path: 'reload.mp4', kind: 'video' });
+    await ready();
+    await clip(0.31, 0.5);
+    await page.waitForFunction(() => document.querySelector('.mmc-sw-who').value);
+    await face('@anna').click();
+    await page.locator('.mmc-sw-shots button').nth(1).click();
+    await page.locator('.mmc-restyle-x').first().click();
+    await page.locator('.mmc-pills [title="Denoising steps"] .mmc-step').last().click();
+    const seed = await page.locator('[data-field="seed"]').inputValue();
+    await press('Test');
+    await page.waitForTimeout(200);
+    const n = server.n;
+    const tick = (value) => page.evaluate(({ n, value }) => say('progress_state', { prompt_id: `run-${n}`, nodes: { a: { state: 'running', value, max: 9 } } }), { n, value });
+    await tick(2);
+    // With the bench open and the render running.
+    server.running = [`run-${n}`];
+    await reload();
+    await reopen();
+    const said = () => page.locator('.mmc-sw-progress .mmc-sw-say').innerText();
+    assert.match(await said(), /^Step 3 of 9/);
+    await tick(4);
+    assert.match(await said(), /^Step 5 of 9/);
+    assert.equal(await field(), 'the person on the left');
+    assert.deepEqual(await chips(), ['short black hair', 'a red coat']);
+    assert.equal(await page.locator('.mmc-sw-face.on').innerText(), '@anna');
+    assert.equal(await page.locator('.mmc-sw-shots button').nth(1).getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('[data-field="seed"]').inputValue(), seed);
+    // It ends while the page is away, and is found in the history.
+    server.running = [];
+    server.history = { [`run-${n}`]: { status: { status_str: 'success', messages: [] }, outputs: { x: { mmc_video: [{ filename: 'reload_test.mp4', subfolder: 'continuity/swapped' }] } } } };
+    await reload();
+    await reopen();
+    await page.waitForSelector('.mmc-bn-tag.right');
+    await page.waitForFunction(() => [...document.querySelectorAll('.mmc-sw-layer')].every((c) => c.width > 300));
+    assert.equal(await lit(), 'Swap the whole clip');
+    assert.equal(await page.locator('.mmc-bn-box.held').count(), 0);
+    // One that fails while away says why, and the test is still there.
+    await press('Swap the whole clip');
+    await page.waitForTimeout(200);
+    server.history = { [`run-${server.n}`]: { status: { status_str: 'error', messages: [['execution_error', { exception_message: 'out of memory' }]] }, outputs: {} } };
+    await reload();
+    await reopen();
+    await page.waitForFunction(() => /out of memory/.test(document.querySelector('.mmc-bn-bad')?.textContent ?? ''));
+    assert.equal(await lit(), 'Swap the whole clip');
+    // One ComfyUI has forgotten does not wait for ever.
+    await press('Swap the whole clip');
+    await page.waitForTimeout(200);
+    server.history = {};
+    await reload();
+    await reopen();
+    await page.waitForFunction(() => /no longer knows/.test(document.querySelector('.mmc-bn-bad')?.textContent ?? ''));
   });
   const SHOT = { family: 'h3', short_edge: 640, models: { ref2va: 'ref2va_b.safetensors', clip: 'te.safetensors', vae: 'vae.safetensors' },
     turbo: { on: true, lora: 'lightx_turbo.safetensors' }, loras: [{ name: 'lightx_turbo.safetensors', strength: 0.6 }],

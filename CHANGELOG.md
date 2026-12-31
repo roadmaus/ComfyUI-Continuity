@@ -13,7 +13,7 @@ bar, and the rail says that only those are swapped.
 
 **Closing the swap bench no longer loses anything.** The clip, who you picked, the settings, the test and the result are there when
 you open it again, and a render that was running still shows its preview and steps, or its result if it finished meanwhile.
-Reloading the page still starts afresh.
+A reload of the page keeps it too, for as long as the browser tab is open.
 
 ## 3.4
 

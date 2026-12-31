@@ -397,8 +397,9 @@ published separately: see [models.md](models.md#the-swap-bench).
 
 You can close the bench while it renders. Open it again and it is as you left it,
 with the render's progress or its result. **Swap** on another finished clip opens
-a bench for that one, and the first is kept. Reloading the page forgets them; the
-files are in the output folder either way.
+a bench for that one, and the first is kept. Reloading the
+page keeps them too, and finds the render again; closing the browser tab does not.
+The files are in the output folder either way.
 
 **What it runs on** is the shot's own: the bench opens with the model files, the
 turbo LoRA and its strength, the sampler row and the size of the node you opened

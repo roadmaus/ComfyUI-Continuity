@@ -4316,6 +4316,7 @@ export const ko = {
   "Swap": "인물 교체",
   "Swap again with another seed": "다른 시드로 다시 교체",
   "Swap the whole clip": "클립 전체 교체",
+  "ComfyUI no longer knows this render. If it finished, its file is on the shelf.": "ComfyUI에 이 렌더링 기록이 더 이상 없습니다. 완료되었다면 파일은 보관함에 있습니다.",
   "{what} · {time} so far": "{what} · {time} 경과",
   "Getting the picture ready": "사진 준비 중",
   "Loading the models and reading the clip": "모델을 불러오고 클립을 읽는 중",
