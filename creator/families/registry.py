@@ -120,6 +120,11 @@ CUTOUT_DEFAULT = {module.ID: bool(getattr(module, "CUTOUT_DEFAULT", False))
 STORYBOARD = {module.ID: bool(getattr(module, "STORYBOARD", False))
               for module in DECLARED}
 
+# Whether a family has a second pass to refine up with. One that has none samples
+# at the size the slider says, whatever a piece carried over from another family
+# asks. Served as `capabilities.refine`, which `state.twoPass` reads.
+REFINES = {module.ID: bool(getattr(module, "REFINES", True)) for module in DECLARED}
+
 # How each family keeps a saved reference (`creator/refmod.py`): the latent
 # space its mods are in and the maker's defaults, or None for a family whose
 # references never pass through a VAE it could cache — Ideogram is an API,

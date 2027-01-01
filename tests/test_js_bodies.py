@@ -3907,6 +3907,7 @@ check("...and writes it where the stylesheet reads it",
 check("the folders carry a field per family, renders then stills",
       settings.get("fields"),
       ["continuity/renders/h3/H3", "continuity/renders/ltx25/LTX25",
+       "continuity/renders/magi2/MAGI2",
        "continuity/stills/krea2/Krea2",
        "continuity/stills/ideogram4/Ideogram4", "continuity/stills/ideogram46/Ideogram46",
        "continuity/stills/qwenedit/QwenEdit",
@@ -3923,7 +3924,7 @@ check("no `%` reaches the screen on a folder row", settings.get("folderPercent")
 # Only the row that has left its default offers the way back — H3's, edited
 # above. A button that would do nothing is worse than no button.
 check("the reset is offered on the edited row and no other",
-      settings.get("folderResets"), ["", *["none"] * 11])
+      settings.get("folderResets"), ["", *["none"] * 12])
 # And it posts the whole block, the same way an edit does: the shipped folder
 # for this family and this shelf, with every other family's left as it was.
 check("resetting posts the family's shipped folder back",

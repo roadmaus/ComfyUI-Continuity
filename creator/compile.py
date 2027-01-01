@@ -1902,7 +1902,8 @@ def compile_request(data, image_size_lookup=None, continues=False, canvas_spec=N
     if mode_raw not in UPSCALE_MODES:
         raise CompileError(f"unknown upscale mode {mode_raw!r}")
     first_edge = first_pass_edge(data.get("sample_edge"), short_edge, rules)
-    two_pass = first_edge < short_edge and mode_raw == "two_pass"
+    two_pass = (first_edge < short_edge and mode_raw == "two_pass"
+                and registry.REFINES[family])
     sample_edge = first_edge if two_pass or mode_raw == "redetail" else short_edge
 
     # The instruction line carries the real duration to two decimals, so this has
@@ -3632,7 +3633,8 @@ def _sampling_edge(data):
     short_edge = data.get("short_edge", rules.native_short_edge)
     mode_raw = str(data.get("upscale") or UPSCALE_MODES[0])
     first_edge = first_pass_edge(data.get("sample_edge"), short_edge, rules)
-    two_pass = first_edge < short_edge and mode_raw == "two_pass"
+    two_pass = (first_edge < short_edge and mode_raw == "two_pass"
+                and registry.REFINES[piece_family(data)])
     return first_edge if two_pass or mode_raw == "redetail" else short_edge
 
 

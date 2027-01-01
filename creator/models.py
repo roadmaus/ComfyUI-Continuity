@@ -498,6 +498,7 @@ def available():
     # — `model_patches`, the image DiTs' Fun ControlNet branches — is no video
     # slot's, so `by_folder` would browse nothing there without it.
     from . import render_image
+    from .families.magi2 import pack as magi2_pack
 
     listings = {}
     for folder in set(fields.values()) | set(render_image.FOLDERS.values()):
@@ -534,6 +535,9 @@ def available():
         # control, rather than a control that offers a render nothing can build.
         "raylight": raylight.available(),
         "raylight_source": raylight.SOURCE,
+        # The status of the pack a whole family is built on, under the name its
+        # `capabilities.requires` gives — what `models.js offeredFamilies` reads.
+        "magi2": magi2_pack.status(),
     }
 
 

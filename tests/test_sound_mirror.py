@@ -28,7 +28,7 @@ layout.skip_without_node()
 
 MIRROR = layout.js("sound.js")
 
-_pkg = layout.load("canvas", "h3_declare", "contextir", "compile", "sound")
+_pkg = layout.load("canvas", "h3_declare", "contextir", "compile", "sound", "manifest")
 compiler = _pkg.compile
 sound = _pkg.sound
 registry = _pkg.compile.registry
@@ -79,7 +79,7 @@ for (const family of families) {
         family,
         segments: cards.map(([seconds, merge, cont, step]) => ({
           prompt: "x", duration_s: seconds, merge, continue: cont,
-          feather: grid[step],
+          feather: grid[Math.min(step, grid.length - 1)],
         })),
         sound: entries.map(([filename, at_s, in_s, out_s]) =>
           ({ filename, at_s, in_s, out_s })),
@@ -99,7 +99,12 @@ for (const family of families) {
 console.log(JSON.stringify(out));
 """
 
-FAMILIES = sorted(registry.video_families())
+# The families that take a supplied track. At MAGI-2's 25 fps a time can fall on
+# half a frame (2.5 s is 62.5), which `Math.round` takes up and Python's `round`
+# to the even side: the two would disagree by a frame. It refuses the lane, so
+# nothing is drawn or cut from that yet; the day it takes one, this fails here.
+FAMILIES = sorted(family for family in registry.video_families()
+                  if _pkg.manifest.describe(family)["capabilities"]["audio"]["supplied"])
 
 reflected = layout.run(SCRIPT, MIRROR, layout.js("state.js"), layout.js("canvas.js"),
                        json.dumps(STRIPS), json.dumps(LANES),
@@ -111,7 +116,7 @@ def piece(family, cards, entries):
     return {
         "family": family,
         "segments": [{"prompt": "x", "duration_s": seconds, "merge": merge,
-                      "continue": cont, "feather": grid[step]}
+                      "continue": cont, "feather": grid[min(step, len(grid) - 1)]}
                      for seconds, merge, cont, step in cards],
         "sound": [{"filename": name, "at_s": at, "in_s": start, "out_s": end}
                   for name, at, start, end in entries],
@@ -145,4 +150,4 @@ else:
               drawn["band"],
               [[p.at, p.frames, p.supplied] for p in sound.band(blocks, total)])
 
-passed(f"sound.js mirrors sound.py across {len(cases)} lanes, on both video families")
+passed(f"sound.js mirrors sound.py across {len(cases)} lanes, on every family with a lane")

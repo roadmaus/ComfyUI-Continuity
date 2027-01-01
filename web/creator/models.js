@@ -516,7 +516,8 @@ export function openWeightsPopover(anchor, { piece, models, checkpoints, onChang
 
     // One precision for both checkpoints — they are the same architecture, and
     // two controls would imply a choice nobody has.
-    rows.push(el("div", { class: "mmc-weight-row" }, [
+    // Not drawn for a family whose files are loaded by somebody else's nodes.
+    if (S.familyOf(piece).capabilities?.precision !== false) rows.push(el("div", { class: "mmc-weight-row" }, [
       el("span", { class: "mmc-weight-name", text: t("Precision") }),
       el("button", {
         class: "mmc-weight-file",
@@ -643,6 +644,17 @@ export function openWeightsPopover(anchor, { piece, models, checkpoints, onChang
           }),
         }),
       ]);
+
+    // What the files may be used for, where the family says.
+    const note = S.familyOf(piece).weights_note;
+    if (note) {
+      rows.push(el("div", { class: "mmc-weight-group" }, [
+        el("span", { class: "mmc-weight-group-note" }, [
+          el("span", { text: `${t(note.text)} ` }),
+          el("a", { href: note.url, target: "_blank", rel: "noreferrer", text: t(note.link) }),
+        ]),
+      ]));
+    }
 
     body.replaceChildren(...(routeRow ? [routeRow] : []),
                          ...(rayRow ? [rayRow] : []), ...rows);

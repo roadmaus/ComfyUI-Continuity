@@ -37,7 +37,7 @@ import re
 import layout
 from harness import FAILURES, passed
 
-TOKEN = re.compile(r"fl2va|ref2va|h3|minimax", re.IGNORECASE)
+TOKEN = re.compile(r"fl2va|ref2va|h3|minimax|magi2", re.IGNORECASE)
 
 SKIP_DIRS = {"locales", "presets", "vendor"}
 SKIP_FILES = {os.path.join(layout.WEB_ROOT, "manifest.js")}

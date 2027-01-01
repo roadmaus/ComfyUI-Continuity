@@ -438,7 +438,9 @@ check("the rows are per family, and a family with no VAE picked is offered disab
 check("every family a member can be sent to is listed, the piece's first, with what each reads",
       got["castFamilies"],
       [["h3", True, True, True, True, False, True], ["ltx25", False, True, True, False, False, False],
-       ["krea2", False, False, True, False, False, False], ["ideogram4", False, False, True, False, True, False],
+       ["krea2", False, False, True, False, False, False],
+       # MAGI-2 takes no pictures yet, so a member goes as their words.
+       ["magi2", False, True, False, False, False, False], ["ideogram4", False, False, True, False, True, False],
        ["ideogram46", False, False, True, False, False, False],
        ["qwenedit", False, False, True, False, False, False], ["flux2klein", False, False, True, False, False, True],
        ["flux3klein", False, False, True, False, False, False],

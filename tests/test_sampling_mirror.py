@@ -27,7 +27,7 @@ from harness import FAILURES, check, passed
 layout.skip_without_node()
 passed("the sampler row agrees across both halves")
 
-_pkg = layout.load("accel", "sampling", "ltx25_sampling")
+_pkg = layout.load("accel", "sampling", "ltx25_sampling", "magi2_sampling")
 sampling_py = _pkg.sampling
 
 # Each family's row against its own backend module. The list the browser derives
@@ -35,7 +35,8 @@ sampling_py = _pkg.sampling
 # these `DEFAULTS` — this closes the loop from the other end, where the bug
 # actually was: the browser carried one written-down list, H3's, and an LTX 2.5
 # piece lost `video_cfg` and the sigma pair on the way through it.
-BACKENDS = {"h3": sampling_py, "ltx25": _pkg.ltx25_sampling}
+BACKENDS = {"h3": sampling_py, "ltx25": _pkg.ltx25_sampling,
+            "magi2": _pkg.magi2_sampling}
 
 SCRIPT = """
 const S = await import("./web/creator/state.js");

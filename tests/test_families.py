@@ -378,10 +378,11 @@ check("ltx25 always makes sound", bool(lcaps["audio"]), True)
 # families pack a maskable audio stream, so a track can be fixed instead of
 # described. A family that generated its sound in a second pass would say False
 # here and the lane would not draw.
-check("both video families take a supplied track",
-      [manifest.describe(family)["capabilities"]["audio"]["supplied"]
-       for family in sorted(registry.video_families())],
-      [True, True])
+# MAGI-2 could and does not yet, and its manifest says so.
+check("the video families that take a supplied track",
+      {family: manifest.describe(family)["capabilities"]["audio"]["supplied"]
+       for family in registry.video_families()},
+      {"h3": True, "ltx25": True, "magi2": False})
 check("ltx25 has no turbo switch — the distilled file is a pick, not a LoRA",
       "turbo" in lcaps, False)
 check("ltx25 prompts in plain prose", ltx["prompt"]["pipeline"], "plain")

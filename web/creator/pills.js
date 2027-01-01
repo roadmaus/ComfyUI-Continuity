@@ -12,7 +12,7 @@ import { UPSCALE_MODES, DEFAULT_REFINE_DENOISE, MIN_REFINE_DENOISE, MAX_REFINE_D
          DEFAULT_REFINE_UPSCALER, DEFAULT_REFINE_STEPS, MAX_REFINE_STEPS,
          TRAINED_REFINE, BICUBIC_REFINE,
          twoPass, sampleEdge, emptyFace, isClip, pieceFamily, refineOf,
-         redetailTarget, capabilityOf,
+         redetailTarget, upscalerOf, capabilityOf,
          MIN_FACE_CANVAS, MAX_FACE_CANVAS,
          MIN_FACE_DENOISE, MAX_FACE_DENOISE,
          emptyNeural, NEURAL_DEFAULTS, NEURAL_RANGES,
@@ -721,7 +721,14 @@ export function openResolutionPopover(anchor, target, geometry, commit) {
 
   const renderSection = () => {
     const { width, height } = geometry();
-    const over = target.short_edge > NATIVE_SHORT_EDGE;
+    // A family with no second pass has one way to render, so nothing to choose —
+    // except the way off a backend a piece brought with it from another family.
+    if (!refine && !upscalerOf(target)) {
+      section.className = "";
+      section.replaceChildren();
+      return;
+    }
+    const over = refine && target.short_edge > NATIVE_SHORT_EDGE;
     const cap = Math.min(NATIVE_SHORT_EDGE, target.short_edge);
     const option = (mode, label, sub,
                     { checked = null, pick = null, disabled = false } = {}) =>
@@ -803,7 +810,7 @@ export function openResolutionPopover(anchor, target, geometry, commit) {
     }
     // The first-pass edge, whenever there is room under the slider for one and
     // the mode is not pinned to a single pass.
-    if (cap > MIN_SHORT_EDGE && (!over || target.upscale !== "direct")) {
+    if (refine && cap > MIN_SHORT_EDGE && (!over || target.upscale !== "direct")) {
       rows.push(el("div", { class: "mmc-refine-row" }, [
         el("span", { class: "mmc-refine-label", text: t("sampled at") }),
         stepperPill({

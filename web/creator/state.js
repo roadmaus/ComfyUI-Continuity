@@ -1392,7 +1392,10 @@ export const sampleEdge = (target) =>
  *  what came out, which is a different thing from refining a latent up. */
 export const twoPass = (target) =>
   sampleEdge(target) < target.short_edge
-  && target.upscale !== "direct" && !upscalerOf(target);
+  && target.upscale !== "direct" && !upscalerOf(target)
+  // A family with no second pass samples at the slider's size. Mirrors
+  // `registry.REFINES`.
+  && Boolean(refineOf(pieceFamily(target)));
 
 /** The backend this piece finishes through, or undefined where the mode is a
  *  pass the family makes on its own. Mirrors what `compile_request` does with

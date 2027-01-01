@@ -22,6 +22,10 @@ from harness import check, passed
 layout.skip_without_node()
 
 catalog = json.loads(layout.catalog_json())
+# The families here that need nothing. One that does is out of this suite's
+# answers either way, since nothing below says its pack is there.
+waiting = [f["id"] for f in catalog["families"] if f["capabilities"].get("requires")]
+catalog["video_families"] = [f for f in catalog["video_families"] if f not in waiting]
 plain = list(catalog["video_families"])
 probe = copy.deepcopy(next(f for f in catalog["families"] if f["id"] == "ltx25"))
 probe.update(id="probe", label="Probe")
