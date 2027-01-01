@@ -3408,8 +3408,10 @@ export function continuingSegment(piece) {
   state.continue_audio = true;
   // Medium — the third of the family's four widths, which is ~0.9 s of
   // inherited motion on H3 and ~0.7 s on LTX 2.5. The position in the grid
-  // rather than the number, because the number is the family's.
-  state.feather = featherGridOf(piece)[2];
+  // rather than the number, because the number is the family's. A family that
+  // blends nothing has no third width, and its seam is the classic one.
+  const medium = featherGridOf(piece)[2];
+  if (medium) state.feather = medium;
   return state;
 }
 

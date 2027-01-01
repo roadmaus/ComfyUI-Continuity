@@ -62,6 +62,7 @@ class Rules:
     trained_max_frames: int
     min_seconds: int
     max_seconds: int
+    feathers: bool = True      # whether a seam can inherit a run of frames
 
 
 def legal_frame_counts(rules):
@@ -98,7 +99,12 @@ def feather_grid(rules):
     nearest 8n+1 itself, so H3's 5-frame blend handed to LTX reaches the model
     as a *single* frame while the strip goes on subtracting five — a seam that
     silently stops being feathered, with nothing in the log.
+
+    A family that can only continue from a single frame says `feathers=False`
+    and is offered the classic seam alone.
     """
+    if not rules.feathers:
+        return (1,)
     return (1, *[n for n in legal_frame_counts(rules) if n > 1][:5])
 
 

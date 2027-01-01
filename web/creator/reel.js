@@ -3671,7 +3671,8 @@ export class Reel {
       }
     }
     if (on) {
-      rows.push(this.blendRow(index));
+      // A family whose grid is the single frame has no width to choose.
+      if (S.featherGridOf(this.timeline).length > 1) rows.push(this.blendRow(index));
       if (!intoClip && S.canDo(this.timeline, "seam_restore") && !afterClip) {
         const names = [t("Off"), t("Light"), t("Medium"), t("Strong")];
         const current = S.seamRestore(segment, this.timeline);

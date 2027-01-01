@@ -126,6 +126,13 @@ class Family:
         """
         raise NotImplementedError(f"{self.id}.compile")
 
+    def padding_frames(self, compiled):
+        """Frames the sampled latent decodes to past the ones `compiled` asked
+        for, at the end of the pass. The reel trims them, picture and sound,
+        before anything is written. 0 for a family whose latent holds exactly
+        the count its grid names."""
+        return 0
+
     def routes(self, compiled, labels):
         """`{weight slot: label of the first generation that routes to it}`."""
         raise NotImplementedError(f"{self.id}.routes")

@@ -418,6 +418,46 @@ check("every pass is on the grid", sorted(set(n % 8 for n in counts)), [1])
 check("...and the strip is the three passes less the blend",
       sum(counts) - FEATHER[2], 3 * 121 - FEATHER[2])
 
+# ---- a family's own padding ---------------------------------------------------
+#
+# `Family.padding_frames` comes off the tail of every pass, past a blend into a
+# clip where there is one. LTX pads nothing, so it is given some here.
+
+check("no pass here has a tail of its own",
+      [i for _, i in chained["MiniMaxH3Reel"] if "tail" in i], [])
+
+ltx_family = importlib.import_module(f"{PACKAGE}.creator.families.ltx25.render").FAMILY
+base_family = importlib.import_module(f"{PACKAGE}.creator.families.base").Family
+check("padding is none unless a family says so",
+      base_family().padding_frames(None), 0)
+
+ltx_family.padding_frames = lambda compiled: 2
+try:
+    padded = by_class(build(piece(segments=[
+        {"prompt": "wide", "duration_s": 5, "assets": [], "loras": []},
+        {"prompt": "closer", "duration_s": 5, "assets": [], "loras": [],
+         "continue": True, "feather": FEATHER[2]},
+    ])).expand)
+    # The same under a blend running into footage: both come off one end.
+    media_mod = importlib.import_module(f"{PACKAGE}.creator.media")
+    real_resolve, media_mod.resolve = media_mod.resolve, lambda name, *a, **k: name
+    try:
+        into_clip = by_class(build(piece(segments=[
+            {"prompt": "wide", "duration_s": 5, "assets": [], "loras": []},
+            {"kind": "clip", "filename": "footage.mp4", "duration_s": 4,
+             "width": 1920, "height": 1080, "continue": True, "feather": FEATHER[2]},
+        ])).expand)
+    finally:
+        media_mod.resolve = real_resolve
+finally:
+    del ltx_family.padding_frames
+check("every pass is trimmed by the padding",
+      [i.get("tail") for _, i in padded["MiniMaxH3Reel"]], [2, 2])
+check("a blend into a clip and the padding come off together",
+      [i.get("tail") for _, i in into_clip["MiniMaxH3Reel"]], [FEATHER[2] + 2])
+check("...and a blended head is as it was",
+      sorted(i.get("head", 0) for _, i in padded["MiniMaxH3Reel"]), [0, FEATHER[2]])
+
 # A width off this family's grid is refused rather than silently cropped to 1.
 expect_error("a seam width H3's VAE encodes and LTX's does not is refused",
              lambda: build(piece(segments=[

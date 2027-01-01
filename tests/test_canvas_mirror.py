@@ -10,6 +10,7 @@ too — but it is only safe while the two agree, and nothing else checks that.
 Skips itself if node is not installed.
 """
 
+import dataclasses
 import json
 
 import layout
@@ -29,7 +30,7 @@ canvas, registry = _pkg.canvas, _pkg.registry
 SCRIPT = """
 const c = await import(process.argv[1]);
 const out = { rules: {}, frames: {}, canvases: {}, trained: {}, matches: {},
-              feathers: {}, presets: {} };
+              feathers: {}, noFeathers: {}, presets: {} };
 for (const id of FAMILIES) {
   const r = c.rulesFor(id);
   out.rules[id] = r;
@@ -41,6 +42,7 @@ for (const id of FAMILIES) {
   for (const [label, ratio] of r.aspects) {
     for (const edge of EDGES) out.canvases[id][label + "@" + edge] = c.resolveCanvas(ratio, edge, r);
   }
+  out.noFeathers[id] = c.featherGrid({ ...r, feathers: false });
   out.trained[id] = {};
   for (const n of TRAINED_CASES) out.trained[id][n] = c.isTrainedLength(n, r);
   out.matches[id] = {};
@@ -70,6 +72,7 @@ FIELDS = {
     "frameStep": "frame_step", "frameOffset": "frame_offset",
     "trainedMinFrames": "trained_min_frames", "trainedMaxFrames": "trained_max_frames",
     "minSeconds": "min_seconds", "maxSeconds": "max_seconds",
+    "feathers": "feathers",
 }
 
 reflected = layout.run(
@@ -100,6 +103,11 @@ for family in FAMILIES:
 
     check(f"{family} feather grid", reflected["feathers"][family],
           list(canvas.feather_grid(rules)))
+    # A family that cannot blend is offered the classic seam and no other,
+    # whatever its frame grid would allow.
+    check(f"{family} feather grid, were it not to blend", reflected["noFeathers"][family],
+          list(canvas.feather_grid(dataclasses.replace(rules, feathers=False))))
+    check(f"{family} keeps the one frame", reflected["noFeathers"][family], [1])
 
     for seconds, frames in reflected["frames"][family].items():
         check(f"{family} {seconds}s", frames,

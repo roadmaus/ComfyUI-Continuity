@@ -46,7 +46,7 @@ import { WIDGET_ONLY } from "./sampling.js";
 import * as S from "./state.js";
 import { rulesFor, resolveCanvas } from "./canvas.js";
 import { frameRatio } from "./framesize.js";
-import { rememberedWeights, adoptWeights } from "./models.js";
+import { rememberedWeights, adoptWeights, offeredFamilies } from "./models.js";
 import { run as runJob, cancelPrompt } from "./queue.js";
 import { ASPECT_NAMES, nearestAspect } from "./painter.js";
 import { settings as refinerSettings, chosenModel } from "./refine.js";
@@ -2379,7 +2379,7 @@ function settingsText(timeline) {
   const source = timeline.aspect_source;
   const from = source && source !== "pill" && source !== "auto" ? ", taken from a picture on the film" : "";
   const lines = [
-    `Model: ${S.FAMILY_LABEL[family]} (${family}). Models there are: ${S.VIDEO_FAMILIES.map((id) => `${id} (${S.FAMILY_LABEL[id]})`).join(", ")}.`,
+    `Model: ${S.FAMILY_LABEL[family]} (${family}). Models there are: ${offeredFamilies(family).map((id) => `${id} (${S.FAMILY_LABEL[id]})`).join(", ")}.`,
     `Frame: ${timeline.aspect}${from}, short edge ${timeline.short_edge} px, renders at ${frameSize(timeline)}.`,
     `Frame shapes this model takes: ${rules.aspects.map(([label]) => label).join(", ")}. Short edge from ${rules.minShortEdge} to ${rules.maxShortEdge} px in steps of ${rules.multiple}; the model was trained at ${rules.nativeShortEdge}.`,
   ];
@@ -2446,7 +2446,7 @@ Returns:
     properties: { model: str },
     required: ["model"],
     run: (hand, draft, args) => {
-      const id = oneOf(text(args, "model", undefined, 80), S.VIDEO_FAMILIES, "model");
+      const id = oneOf(text(args, "model", undefined, 80), offeredFamilies(S.pieceFamily(draft)), "model");
       if (id === S.pieceFamily(draft)) throw new Error(`the film is on ${S.FAMILY_LABEL[id]} already`);
       S.setFamily(draft, id, rememberedWeights());
       adoptWeights(draft);

@@ -103,6 +103,27 @@ export const hasPreviewOverride = () => catalog?.preview_override !== false;
 export const hasRaylight = () => catalog?.raylight === true;
 
 /**
+ * The video families to offer, in the registry's order.
+ *
+ * A family whose graph is built from somebody else's node pack names it in
+ * `capabilities.requires`, and the listing serves that pack's status under the
+ * same name (`{ok, reason, ...}`). Not ok, or not heard from yet, and the
+ * family is left out — except `current`, the one already in use: a piece saved
+ * with it keeps it, and the queue says what is missing.
+ *
+ * Every list that offers a video model reads this one: the node's pill, the
+ * chat's, the room's first run, Stagehand's settings. `S.VIDEO_FAMILIES` stays
+ * what the compiler accepts.
+ */
+export function offeredFamilies(current) {
+  const needs = (id) => S.familyOf({ family: id }).capabilities?.requires;
+  // Nothing else may have asked for the listing where no node is mounted.
+  if (!catalog && S.VIDEO_FAMILIES.some(needs)) loadCatalog();
+  return S.VIDEO_FAMILIES.filter((id) =>
+    id === current || !needs(id) || catalog?.[needs(id)]?.ok === true);
+}
+
+/**
  * The pill. Reports first and configures second, which is the right way round
  * for something you look at far more often than you change.
  *
@@ -232,7 +253,7 @@ export function familyPill({ piece, onChange }) {
   // A choice of one is a readout, so it is drawn as one — the static pill the
   // strip face uses, not a disabled button. `:disabled` is the unavailable
   // look, and a control greyed out for having nothing to offer reads as broken.
-  if (S.VIDEO_FAMILIES.length < 2) {
+  if (offeredFamilies(id).length < 2) {
     return el("span", { class: "mmc-pill mmc-pill-static mmc-pill-model", title: says }, body);
   }
   return el("button", {
@@ -243,7 +264,7 @@ export function familyPill({ piece, onChange }) {
       + "lost — each family's files are remembered and come back with it."),
     onclick: (event) => openChoicePopover(event.currentTarget, {
       title: t("Video model"),
-      options: S.VIDEO_FAMILIES.map(label),
+      options: offeredFamilies(id).map(label),
       value: label(id),
       onPick: (picked) => {
         const next = S.VIDEO_FAMILIES.find((which) => label(which) === picked);

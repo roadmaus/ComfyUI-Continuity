@@ -46,6 +46,8 @@ export const rulesFrom = (block) => ({
   trainedMaxFrames: block.frames.trained_max,
   minSeconds: block.frames.min_seconds,
   maxSeconds: block.frames.max_seconds,
+  // Whether a seam can inherit a run of frames. Absent means it can.
+  feathers: block.feathers !== false,
 });
 
 // One `Rules` object per family, built once. Every function below takes rules
@@ -80,8 +82,10 @@ export const isTrainedLength = (frames, rules) =>
 // VAE's temporal cycle. The single frame is always offered; five widths above
 // it is what the picker offers. H3's set is [1, 5, 22, 39, 56, 73] and LTX
 // 2.5's is [1, 9, 17, 25, 33, 41], and borrowing one for the other is a seam that quietly
-// stops being feathered — see canvas.py for the whole of why.
+// stops being feathered — see canvas.py for the whole of why. A family that
+// continues from a single frame only (`feathers` false) gets the 1 alone.
 export function featherGrid(rules) {
+  if (!rules.feathers) return [1];
   return [1, ...legalFrameCounts(rules).filter((n) => n > 1).slice(0, 5)];
 }
 

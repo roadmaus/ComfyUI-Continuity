@@ -30,7 +30,7 @@ import { openChoicePopover, aspectGrid } from "./pills.js";
 import { rulesFor } from "./canvas.js";
 import { saveSettings as saveRefiner, saveRemote, listRemoteModels, chosenModel,
          settings as refinerSettings, PROVIDERS } from "./refine.js";
-import { rememberedWeights, adoptWeights } from "./models.js";
+import { rememberedWeights, adoptWeights, offeredFamilies } from "./models.js";
 import { STILL_ARCHES } from "./manifest.js";
 import { patchSettings } from "./api.js";
 import { t } from "./i18n.js";
@@ -108,7 +108,7 @@ export function rememberPicks(familyId, picks) {
 
 const families = (scan, kind) =>
   (scan?.families ?? []).filter((entry) => kind === "video"
-    ? entry.produces.includes("video")
+    ? entry.produces.includes("video") && offeredFamilies().includes(entry.id)
     : entry.produces.length === 1 && entry.produces[0] === "still");
 
 const ready = (entry) => entry && entry.missing.length === 0;

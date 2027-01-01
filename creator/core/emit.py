@@ -574,6 +574,11 @@ def emit(family, payloads, labels, weights, sampling, acceleration, unique_id,
         # Both are re-generated here and would otherwise play twice. It is also
         # what later seams inherit from — their tail is identical either way,
         # and this is the pass as delivered.
+        #
+        # The family's padding goes off the same end, past the blend: frames
+        # its latent decodes to that nobody asked for.
+        tail = (one.ends_feather if one.ends_feather > 1 else 0) \
+            + family.padding_frames(one)
         written = graph.node(
             REEL_NODE, samples=latent, vae=links.vae, audio_vae=links.audio_vae,
             # The family's rate, for the same reason the save node is given it:
@@ -581,7 +586,7 @@ def emit(family, payloads, labels, weights, sampling, acceleration, unique_id,
             # arithmetic and the spill's stamp are both wrong at any other.
             fps=float(family.rules.fps),
             **({"head": one.feather} if one.feather > 1 else {}),
-            **({"tail": one.ends_feather} if one.ends_feather > 1 else {}),
+            **({"tail": tail} if tail > 0 else {}),
             **({"reel": reel} if reel is not None else {}))
         source = written
 
@@ -613,14 +618,14 @@ def emit(family, payloads, labels, weights, sampling, acceleration, unique_id,
         reel = source.out(0)
         # What a later blended seam may slice its run off. Only while the
         # sampler's latent still *is* the delivered pass: a face pass or a
-        # motion fix rewrote the frames, and a tail blend trimmed the frames
-        # the latent ends on. A family whose segment node has no socket for
-        # it, or a machine that picked the frames road to compare
-        # (`settings.seam_handoff`), hands none.
+        # motion fix rewrote the frames, and a tail trim — a blend or the
+        # family's padding — dropped the frames the latent ends on. A family
+        # whose segment node has no socket for it, or a machine that picked the
+        # frames road to compare (`settings.seam_handoff`), hands none.
         handoff = latent if (family.hands_latents and handing != "frames"
                              and not one.face
                              and not (one.motion_fix and family.fixes_motion)
-                             and one.ends_feather <= 1) else None
+                             and not tail) else None
         decoded.append(("pass", source.out(1), handoff))
         # A continued pass is in its source's scene; anything else starts one.
         roots.append((roots[source_index] if index else None) if one.continues else handoff)

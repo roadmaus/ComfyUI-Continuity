@@ -47,9 +47,9 @@ import { loadLoraPrefs, outputUrl, upload, uiSetting, patchSettings, primeSettin
          viewUrl, download } from "./api.js";
 import { settings as refinerSettings, chosenModel, listSkills } from "./refine.js";
 import { openThinker, thinkerName } from "./chatmodel.js";
-import { openWeightsPopover, adoptWeights, rememberedWeights } from "./models.js";
+import { openWeightsPopover, adoptWeights, offeredFamilies, rememberedWeights } from "./models.js";
 import { PreStageRow } from "./prestage.js";
-import { FAMILIES, STILL_ARCHES, VIDEO_FAMILIES, DEFAULT_VIDEO_FAMILY, DEFAULT_STILL_ARCH, DEFAULT_EDIT_FAMILY,
+import { FAMILIES, STILL_ARCHES, DEFAULT_VIDEO_FAMILY, DEFAULT_STILL_ARCH, DEFAULT_EDIT_FAMILY,
          videoFamily, stillFamily } from "./manifest.js";
 import { run, watch as watchQueue, promptQueueState, cancelPrompt } from "./queue.js";
 import { openLoupe } from "./loupe.js";
@@ -2606,7 +2606,7 @@ class Room {
         class: "mmc-ch-pill", title: t("Which model makes a clip."),
         onclick: (event) => openChoicePopover(event.currentTarget, {
           title: t("Video model"),
-          options: VIDEO_FAMILIES, value: family,
+          options: offeredFamilies(family), value: family,
           label: (which) => t(S.FAMILY_LABEL[which] ?? which),
           onPick: (which) => this.sync.moveVideo(which),
           extra: pinSection(family, repaint),

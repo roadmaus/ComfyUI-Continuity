@@ -142,6 +142,8 @@ def canvas_block(rules):
         "min_ratio": rules.min_ratio,
         "max_ratio": rules.max_ratio,
         "aspects": dict(rules.aspects),
+        # Whether a seam can be wider than one frame — `canvas.feather_grid`.
+        "feathers": rules.feathers,
         "frames": {
             # Legal counts are step*n + offset — the temporal packing.
             "step": rules.frame_step,
