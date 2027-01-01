@@ -182,6 +182,7 @@ for a render in plain words.
 |---|---|---|
 | MiniMax H3 | video with sound | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3) |
 | LTX 2.5 | video with sound | [Lightricks/LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) |
+| MAGI-2 (experimental, non-commercial) | video with sound | through [ComfyUI-MAGI2-Mamad](https://github.com/mamad8c/ComfyUI-MAGI2-Mamad), see [models.md](docs/models.md#magi-2-video-with-sound) |
 | Krea 2 | stills | [Comfy-Org/Krea-2](https://huggingface.co/Comfy-Org/Krea-2) |
 | Ideogram 4.0 | stills | [Comfy-Org/Ideogram-4](https://huggingface.co/Comfy-Org/Ideogram-4) |
 | Ideogram 4.6 | stills, drawn or edited from pictures | [ideogram-ai/Ideogram-4.6-dev-Comfy](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy) |
@@ -206,8 +207,9 @@ DLL on the settings page. See [docs/tools.md](docs/tools.md#neural-refiner-dlss-
 
 This pack is glue. The work underneath it belongs to other people:
 
-- [ComfyUI](https://github.com/comfyanonymous/ComfyUI) by Comfy Org - every family here lives in core, this node drives them
+- [ComfyUI](https://github.com/comfyanonymous/ComfyUI) by Comfy Org - every family here but MAGI-2 lives in core, this node drives them
 - [Lightricks](https://huggingface.co/Lightricks) - LTX 2.5, its IC-LoRAs, the duration head and the two-stage pipeline
+- [ComfyUI-MAGI2-Mamad](https://github.com/mamad8c/ComfyUI-MAGI2-Mamad) by mamad8c - the nodes that run MAGI-2 on one card, which that family is built on
 - [ComfyUI-Spectrum-MiniMax-H3](https://github.com/xmarre/ComfyUI-Spectrum-MiniMax-H3) by xmarre - an accelerator on the sampler row
 - [ComfyUI-MiniMaxH3-FirstBlockCache](https://github.com/duckyshell/ComfyUI-MiniMaxH3-FirstBlockCache) by duckyshell - an accelerator on the sampler row
 - [ComfyUI-MiniMaxH3-TeaCache](https://github.com/Icyoung/ComfyUI-MiniMaxH3-TeaCache) by Icyoung - an accelerator on the sampler row

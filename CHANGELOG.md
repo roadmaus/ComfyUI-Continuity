@@ -4,6 +4,19 @@ Back by request. Every entry opens with a line saying what changed; the
 paragraph under it says how and why, and from 3.0 down that paragraph is kept
 exactly as it was written, wall of text and all.
 
+## Unreleased
+
+**MAGI-2, as an experimental third video model.** Sand.ai's 482B model with sound, run on one card through
+[ComfyUI-MAGI2-Mamad](https://github.com/mamad8c/ComfyUI-MAGI2-Mamad), which you install yourself along with about 134 GB of files.
+It is only offered where that pack is installed. It takes start and end frames, continued shots, a track on the sound lane, LoRAs,
+and references: pictures, clips and sounds, your cast's included. The prompt says for you what each reference is for and which of
+them shows whom. Blended seams and H3's extra passes are not there, and a piece that asks for one is told so before it queues.
+The licence allows non-commercial use only, and that covers the videos you make. What it asks is in
+[families.md](docs/families.md#magi-2), and the files are in [models.md](docs/models.md#magi-2-video-with-sound).
+
+**A track on the sound lane is drawn on the frame it renders on.** A start that fell exactly halfway between two frames could be drawn
+one frame late. What was rendered was right and has not changed.
+
 ## 3.4.1
 
 **The swap bench shows what it is rendering, how far it is, and how much of the clip it takes.** The preview of each step is on

@@ -131,6 +131,35 @@ transformer. Lightricks hasn't released a 2.5 Ingredients yet, so use the 2.3
 one. Most 2.3 IC-LoRAs load and work on 2.5, and that file is what this pack
 was built and tested against. A shot with no references never asks for it.
 
+## MAGI-2 (video with sound)
+
+Experimental, and for non-commercial use only. Read
+[what the licence says](families.md#magi-2) first.
+
+Install [ComfyUI-MAGI2-Mamad](https://github.com/mamad8c/ComfyUI-MAGI2-Mamad)
+2.9.8 or newer. It needs ComfyUI 0.50, a PyTorch build for CUDA 12.8 or newer and
+an NVIDIA driver from 580 on. Its *Load Model* node has a **Download** button that
+fetches everything below, 134 GB in all. Continuity never downloads any of it.
+
+| Slot | File | Folder |
+|---|---|---|
+| MAGI-2 model | `magi2_qtip_15_mix.safetensors` (113 GB) | `diffusion_models` |
+| Text encoder | `qwen3.5_27b_w4a8_int.safetensors` (18.3 GB) | `text_encoders` |
+| Video VAE | `wan2.2_vae.safetensors` (1.4 GB) | `vae` |
+| Sound decoder, no slot | `ear_vae.pyt` (0.6 GB) | `magi2` |
+
+Put the model on your fastest SSD, since weights that don't fit in RAM are read
+from it during the render. The sound decoder has no row in the weights popover
+because the pack opens it by name, but a render is refused without it.
+
+The model has to be a single safetensors file. Weights split over a folder and
+GGUF versions of the model can't be picked. There is no precision row and no
+device pin, as the pack decides how the weights are loaded. **RAM limit** on the
+sampler row caps what ComfyUI may use in all, and is worth setting if the
+computer gets sluggish during a render.
+
+LoRAs go in `loras` as usual.
+
 ## Krea 2 (stills)
 
 From [Comfy-Org/Krea-2](https://huggingface.co/Comfy-Org/Krea-2):

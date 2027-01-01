@@ -9,6 +9,7 @@ same node on all of them; the model pill picks which one a render lands on.
 |---|---|---|
 | MiniMax H3 | video with sound | each encoded on its own, addressed in a structured prompt |
 | LTX 2.5 | video with sound | up to nine stills, composited into one reference sheet |
+| MAGI-2 (experimental) | video with sound | pictures, clips and sounds, each numbered in the prompt |
 | Krea 2 | stills | any number, closest with an edit LoRA; click the first to edit it in place |
 | Ideogram 4.0 | stills | any number, but the published weights ignore them; needs an edit version |
 | Ideogram 4.6 | stills | any number, scaled to share ~21 MP; click the first to edit it in place |
@@ -81,6 +82,50 @@ Video with synchronized sound.
   spends time to buy picture detail.
 - Renders can be guided for detail and for lip-sync; the pills appear when the
   files behind them are installed.
+
+## MAGI-2
+
+Video with synchronized sound, from Sand.ai's 482B open-weights model. This one
+is experimental. ComfyUI can't run these weights by itself, so the family drives
+another node pack, [ComfyUI-MAGI2-Mamad](https://github.com/mamad8c/ComfyUI-MAGI2-Mamad).
+Until that pack is installed, MAGI-2 isn't in the model list. See
+[models.md](models.md#magi-2-video-with-sound) for the files.
+
+**It is for non-commercial use only.** The weights and the node pack are under the
+[MAGI Model Community License](https://github.com/mamad8c/ComfyUI-MAGI2-Mamad/blob/HEAD/LICENSE),
+and it covers the videos you make as well as the model. There is no revenue
+threshold, and any use by a for-profit company counts as commercial, internal
+testing included. You may not train other models on the videos, so don't export
+MAGI-2 clips from the Dataset bench to train a LoRA. Don't make videos of real,
+recognizable people without their consent, and that goes for voices too. Offering
+the model as a service needs a written licence from Sand.ai. This is a summary
+and not legal advice, so read the licence itself.
+
+- **References are pictures, clips and sounds.** Each gets a number, and the
+  prompt opens by saying what it is for, going by the chip you set on it. A cast
+  member is named against their pictures and their voice. A voice can be attached
+  without a picture. Clips and sounds are read up to 30 seconds.
+- **Every reference makes each step slower.** A single picture goes in at full
+  size and several at half. Shots that use the same references only encode them
+  once.
+- **References and end frames are hit and miss.** That is the model. The clip can
+  still open on a reference picture or cut when it shouldn't, so try a few seeds.
+- **The sound lane works the other way round.** The picture is made to your
+  track, so the track has to cover the shot from its first frame. It can stop
+  early, and the model makes the rest.
+- **25 fps and up to 30 seconds a shot.** Frame counts satisfy `n % 4 == 3`, so a
+  5-second shot is 123 frames.
+- **896x512 is the size to start with,** and 1280x720 is the largest. Both
+  render in one pass. Small faces tend to break below 896x512.
+- **A continued shot starts from the last frame** of the one before. There are no
+  blended seams, and the sound starts fresh unless a track runs across the cut.
+- **LoRAs** have to be made for MAGI-2. The sampler defaults are 16 steps of
+  euler. With a distilled LoRA, lower the steps yourself, because there is no
+  turbo pill.
+
+The face pass, the motion fix, ControlNet guides, guide LoRAs, screen replacement,
+ReDetail, saved references (RefMods) and multi-GPU sampling are not available. A
+piece that asks for one is refused before it queues, with the reason.
 
 ## Krea 2
 

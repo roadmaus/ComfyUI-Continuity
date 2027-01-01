@@ -84,6 +84,22 @@ Lightricks hasn't released a 2.5 version, so use
 [the 2.3 one](https://huggingface.co/Lightricks/LTX-2.3-22b-IC-LoRA-Ingredients),
 which is what this pack is tested against.
 
+### MAGI-2 isn't in the model list
+
+It only shows up when [ComfyUI-MAGI2-Mamad](https://github.com/mamad8c/ComfyUI-MAGI2-Mamad)
+is installed, loaded, and version 2.9.8 or newer. Restart ComfyUI after installing
+it. If it still isn't there, look for an import error from that pack in the
+console. To hear the exact reason, open a piece that already uses MAGI-2 and queue
+it.
+
+The pack changes quickly. If an update breaks something, this checks it against
+what Continuity expects, without weights or a graphics card. Run it from the
+Continuity folder with ComfyUI's Python, and point it at your install:
+
+```bash
+COMFYUI_PATH=~/ComfyUI python3 tests/test_magi2_contract.py
+```
+
 ### The refiner refuses H3's text encoder
 
 By design. H3's 32B encoder is truncated to its hidden states and has no head
