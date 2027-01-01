@@ -5,13 +5,15 @@ by its functions: the two encoders differ, and the JSON the refiner sends back
 does not. See `families/refine.py` for the half that is no family's.
 """
 
+import os
+
 from .. import refine as harness
 from ..ltx25 import refine as contract
 from ..refine import (CONTINUES_NOTE, PIECE_FIELD, RefineError, describe_slots,
                       plan_cuts)
 from . import grammar
 
-MODES = ("T2V", "I2V")
+MODES = ("REF2V", "T2V", "I2V", "L2V", "FL2V")
 
 _RULES = """\
 You write prompts for MAGI-2, a model that makes video and sound together. You \
@@ -57,6 +59,22 @@ MODE_NOTES = {
     "I2V": "The attached picture is the first frame of the video. Begin with what "
            "it shows, exactly as it is, and describe what happens from there. Do "
            "not give anyone in it other clothes, hair or surroundings.",
+    "L2V": "The attached picture is where the video ends. Describe what leads "
+           "there, and end on exactly what it shows.",
+    "FL2V": "The attached pictures are the first and the last frame. Begin with "
+            "what the first shows, end on what the last shows, and describe one "
+            "believable way between them.",
+    "REF2V": "The attached files are references, not frames of the video. Write "
+             "each one's @handle where it appears: the woman from @img-1. What "
+             "each is for is added in front for you, so do not explain it. Put "
+             "them in a scene from the first moment on.",
+}
+
+# What an attached file is, in the glossary's words.
+_WHAT = {
+    "first_frame": "the first frame of the video",
+    "last_frame": "the picture the video ends on",
+    "reference": "a reference",
 }
 
 _LANGUAGE_RULE = ("Write everything in {language}, spoken lines included, unless "
@@ -149,8 +167,10 @@ class MAGI2Prompting(harness.Prompting):
         return choice, choice != mode
 
     def representative(self, modes):
-        # The first card's. Each other card says its own mode beside its text.
-        return next(iter(modes), "T2V")
+        # The first card's, or the reference form where any card is one: it says
+        # most. Each other card says its own mode beside its text.
+        modes = list(modes)
+        return "REF2V" if "REF2V" in modes else next(iter(modes), "T2V")
 
     def reply_shape(self, mode, shots, cuts=0, shown=(), piece=False, ref_shots=(),
                     cast=()):
@@ -172,7 +192,9 @@ class MAGI2Prompting(harness.Prompting):
         return grammar.GRAMMAR.join_shots(plan_cuts(bodies, cuts, seconds))
 
     def slot_row(self, asset, label=None, show_label=False):
-        return contract.slot_row(asset, label, show_label)
+        what = _WHAT.get(asset.role, "an attached file")
+        return {"handle": asset.handle,
+                "what": f"{what}, {asset.kind} ({os.path.basename(asset.filename)})"}
 
 
 PROMPTING = MAGI2Prompting()

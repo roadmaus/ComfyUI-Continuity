@@ -31,13 +31,29 @@ REFINES = False
 
 SEGMENT_NODE = "ContinuityMAGI2Segment"
 
-# Near-still frames the pack adds to the end of a latent for its own decoder to
-# drop. Ours is core's, so the reel drops them (`Family.padding_frames`).
-# MAGI2-VERIFY: 2 is derived from the pack's frame arithmetic, never executed.
-PADDING = 2
+REFERENCE_NODE = "ContinuityMAGI2Reference"
+
+
+def padding(opens, closes):
+    """`(lead, tail)`: frames a latent decodes to around the ones asked for.
+
+    The pack makes them and its own decoder drops them; ours is core's, so the
+    reel does. On the 4n+3 grid: two near-still frames at the end as a rule. With
+    an end picture, the picture's own latent frame and the blend into it. With an
+    end picture and no start picture, six more at the front, where the model
+    would otherwise show the end picture too.
+
+    Worked out from the pack's documented frame rule, 2.9.8. What it really adds
+    is `tests/test_magi2_contract.py`'s to check, where the pack is installed.
+    MAGI2-VERIFY: that suite, once, on the real install.
+    """
+    if not closes:
+        return 0, 2
+    return (0, 6) if opens else (6, 4)
+
 
 # - The latent holds 4L-3 frames and two of those are padding, which leaves
-#   4L-5: a 4n+3 grid. On it the pack adds exactly `PADDING`; off it, more.
+#   4L-5: a 4n+3 grid. Off it the pack adds more than `padding` says.
 # - 25 fps, fixed. The model was made for 12.5 as well, which needs fractional
 #   rates in code every family shares.
 # - `native_max_pixels` is 512*512*16/9 rounded up, and not 896*512: with that,

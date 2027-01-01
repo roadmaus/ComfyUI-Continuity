@@ -133,6 +133,11 @@ class Family:
         the count its grid names."""
         return 0
 
+    def lead_frames(self, compiled):
+        """The same at the front of the pass: frames the latent decodes to
+        before the first one asked for. Trimmed with a blend's."""
+        return 0
+
     def routes(self, compiled, labels):
         """`{weight slot: label of the first generation that routes to it}`."""
         raise NotImplementedError(f"{self.id}.routes")

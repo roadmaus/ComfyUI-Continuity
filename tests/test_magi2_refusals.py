@@ -13,7 +13,7 @@ import magi2_fakes
 from harness import FAILURES, check, passed
 
 _pkg = layout.load("canvas", "accel", "compile", "models", "registry", "grammar",
-                   "prompting", "magi2_pack", "magi2_render", "magi2_refine")
+                   "prompting", "magi2_grammar", "magi2_pack", "magi2_render", "magi2_refine")
 compiler = _pkg.compile
 family = _pkg.magi2_render.FAMILY
 
@@ -65,7 +65,7 @@ def asset(role, kind="image", **more):
             "filename": "a.png", **more}
 
 
-CLIP = {"kind": "clip", "filename": "cut.mp4", "width": 1920, "height": 1080}
+CLIP = {"kind": "clip", "filename": "cut.mp4", "duration_s": 4, "width": 1920, "height": 1080}
 
 # ---- what it takes -----------------------------------------------------------
 
@@ -78,7 +78,14 @@ strip = run(piece([{}, {"continue": True, "continue_audio": True}, {}]))
 check("a continuation and a hard cut",
       [(p.mode, p.continues) for p in strip],
       [("T2V", False), ("I2V", True), ("T2V", False)])
-check("every pass drops the padding", family.padding_frames(plain), 2)
+last = run(piece([{"assets": [asset("last_frame")]}]))[0]
+both = run(piece([{"assets": [asset("first_frame"), asset("last_frame")]}]))[0]
+into = run(piece([{}, {**CLIP, "continue": True}]))[0]
+check("a last frame, both, and running into a clip", (last.mode, both.mode, into.mode),
+      ("L2V", "FL2V", "L2V"))
+check("what each decodes to around its frames",
+      [(family.lead_frames(p), family.padding_frames(p)) for p in (plain, first, last, both, into)],
+      [(0, 2), (0, 2), (6, 4), (0, 6), (6, 4)])
 check("footage beside a hard cut", len(run(piece([{}, CLIP]))), 1)
 
 # ---- one pass, whatever the slider says ----------------------------------------
@@ -95,17 +102,6 @@ check("H3 still refines past its native edge", h3.refine is not None, True)
 
 # ---- what it turns down ----------------------------------------------------------
 
-refused("a last frame", piece([{"assets": [asset("last_frame")]}]), "last frame", "not in this version")
-refused("both frames", piece([{"assets": [asset("first_frame"), asset("last_frame")]}]), "last frame")
-refused("running into a clip", piece([{}, {**CLIP, "continue": True}]), "into a clip", "hard one")
-for kind in ("image", "video", "audio"):
-    refused(f"a reference {kind}", piece([{"assets": [asset("reference", kind)]}]),
-            "Reference pictures", "not in this version")
-cast = [{"handle": "anna", "from": ["ref-1"], "description": "a woman in her thirties"}]
-refused("a cast picture",
-        piece([{"prompt": "@anna waits"}], subjects=cast,
-              assets=[{"handle": "ref-1", "kind": "image", "role": "reference", "filename": "a.png"}]),
-        "cast member", "description")
 refused("the face pass", piece(face={"on": True}), "face pass", "MAGI-2")
 refused("the motion fix", piece([{"motion_fix": True}]), "motion fix")
 refused("a guide", piece([{"assets": [asset("guide", "video")]}], guide={"on": True}), "ControlNet guide")
@@ -113,8 +109,20 @@ check("a drawing whose switch is off is ignored, as on every family",
       len(run(piece([{"assets": [asset("guide", "video")]}]))), 1)
 refused("a guide LoRA", piece(guide_lora={"on": True, "lora": "x"}), "guide LoRA")
 refused("ReDetail", piece(upscale="redetail"), "ReDetail", "not tested")
-refused("a sound track", piece(sound=[{"filename": "a.wav", "at_s": 0, "in_s": 0, "out_s": 3}]),
-        "sound lane")
+
+
+def track(at, seconds):
+    return {"filename": "a.wav", "at_s": at, "in_s": 0, "out_s": seconds}
+
+
+check("a track from the first frame, ending early", len(run(piece(sound=[track(0, 3)]))), 1)
+refused("a track that starts late", piece(sound=[track(2, 2)]), "from its first frame")
+refused("two tracks with a gap", piece(sound=[track(0, 1), track(3, 1)]), "gap")
+refused("a saved reference", piece([{"assets": [asset("reference", filename="refmod:cast/anna")]}]),
+        "RefMod", "@ref-1")
+refused("too many clips", piece([{"assets": [
+    {"handle": f"vid-{n}", "kind": "video", "role": "reference", "filename": "a.mp4"}
+    for n in range(1, 12)]}]), "at most 10", "11")
 refused("several GPUs", piece(models={**MODELS, "backend": "raylight"}), "one card")
 refused("a GGUF model", piece(models={**MODELS, "dit": "magi2.gguf"}), "GGUF")
 for slot, label in (("dit", "magi-2 model"), ("clip", "text encoder"), ("vae", "video vae")):
@@ -156,13 +164,41 @@ said = run(piece([{"prompt": 'In the hall (S@anna) says, "Come in." @anna smiles
 check("a cast member is their description, and then their name", said,
       "Anna is a woman in her thirties, short grey hair.\n\n"
       'In the hall Anna says, "Come in." Anna smiles. No music.')
+cast = [{"handle": "anna", "from": ["ref-1", "ref-2"], "voice": "ref-3",
+         "description": "a woman in her thirties"}]
+pool = [{"handle": "ref-1", "kind": "image", "role": "reference", "filename": "anna.png"},
+        {"handle": "ref-2", "kind": "image", "role": "reference", "filename": "side.png"},
+        {"handle": "ref-3", "kind": "audio", "role": "reference", "filename": "voice.wav"}]
+shot = {"prompt": "@anna stands in @img-1. @anna waves to the beat of @vid-1.", "assets": [
+    {"handle": "img-1", "kind": "image", "role": "reference", "filename": "hall.png", "takes": "scene"},
+    {"handle": "vid-1", "kind": "video", "role": "reference", "filename": "dance.mp4", "takes": "motion"}]}
+cited = run(piece([shot], subjects=cast, assets=pool))[0]
+files = [a.filename for a in _pkg.magi2_grammar.reference_assets(
+    cited.ref_images, cited.ref_videos, cited.ref_audios)]
+check("references keep their mode", cited.mode, "REF2V")
+for name, filename in (("this place", "hall.png"), ("the movement in this clip", "dance.mp4"),
+                       ("Anna. Keep what they look like", "anna.png")):
+    line = f"ref_{files.index(filename) + 1}: {name}"
+    check(f"the prompt says what {filename} is for, by its number", line in cited.prompt, True)
+ref = {name: f"ref_{files.index(name) + 1}" for name in files}
+check("the cast is named against its files", [line in cited.prompt for line in (
+    f"Anna is a woman in her thirties. Anna is shown in {ref['anna.png']} and {ref['side.png']}. "
+    f"Anna speaks with the voice in {ref['voice.wav']}.",
+    f"Anna from {ref['anna.png']} stands in {ref['hall.png']}. Anna waves to the beat of {ref['dance.mp4']}.",
+    _pkg.magi2_grammar.NOT_SHOWN)], [True, True, True])
+check("no notation of another model's is left", "<" in cited.prompt, False)
+alone = run(piece([{"assets": [asset("reference", "audio", filename="v.wav", takes="voice")]}]))[0]
+check("a voice may come alone", ("ref_1: this voice" in alone.prompt,
+                                 _pkg.magi2_grammar.NOT_SHOWN in alone.prompt), (True, False))
+
 merged = run(piece([{"prompt": "A door opens."}, {"prompt": "A cat walks in.", "merge": True}]))[0]
 check("merged shots are numbered paragraphs", merged.prompt,
       "This video has 2 shots.\n\nShot 1. A door opens.\n\nShot 2. A cat walks in.")
 check("a single shot carries no label", plain.prompt, "a red room")
 override = _pkg.magi2_refine.PROMPTING
-check("the refiner's templates", override.templates, ("auto", "T2V", "I2V"))
-for mode in ("T2V", "I2V"):
+check("the refiner's templates", override.templates,
+      ("auto", "REF2V", "T2V", "I2V", "L2V", "FL2V"))
+for mode in override.templates[1:]:
     written = override.system_prompt(mode, shape=override.reply_shape(mode, 2, shown=("img-1",)))
     check(f"{mode}'s instructions name no other model",
           [name for name in ("LTX", "H3", "Lightricks", "MiniMax") if name in written], [])

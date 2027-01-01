@@ -17,7 +17,11 @@ check("every legal count is 4n+3", {n % 4 for n in counts}, {3})
 check("5 s is 123 frames", canvas.frames_for_seconds(5, RULES), 123)
 check("1 s is 23 frames", canvas.frames_for_seconds(1, RULES), 23)
 check("only the single frame crosses a seam", canvas.feather_grid(RULES), (1,))
-check("the padding is the reel's to drop", declare.PADDING, 2)
+# 4L-3 decoded frames, whatever ends the shot has, for every length on offer.
+for opens in (False, True):
+    for closes in (False, True):
+        check(f"padding fills whole latents (start {opens}, end {closes})",
+              {(n + sum(declare.padding(opens, closes)) + 3) % 4 for n in counts}, {0})
 
 SIZES = {("16:9", 512): (896, 512), ("16:9", 720): (1280, 720),
          ("9:16", 512): (512, 896), ("9:16", 720): (720, 1280),

@@ -1,0 +1,221 @@
+{
+  "1": {
+    "class_type": "MAGI2HomeLoadModel",
+    "inputs": {
+      "experts": "magi2_qtip_15_mix.safetensors",
+      "max_ram_gb": 0,
+      "ram_gb": 7,
+      "trunk": "auto"
+    }
+  },
+  "10": {
+    "class_type": "MAGI2HomeReference",
+    "inputs": {
+      "audio": [
+        "9",
+        1
+      ],
+      "fps": 12.5,
+      "references": [
+        "8",
+        0
+      ]
+    }
+  },
+  "11": {
+    "class_type": "MAGI2HomeEncodeReferences",
+    "inputs": {
+      "image_scale": 1.0,
+      "pictures_after": 0.1,
+      "references": [
+        "10",
+        0
+      ],
+      "vae": [
+        "2",
+        0
+      ],
+      "video_scale": 0.5
+    }
+  },
+  "12": {
+    "class_type": "MAGI2HomeForKSampler",
+    "inputs": {
+      "bits": 7,
+      "model": [
+        "1",
+        0
+      ],
+      "quality": "balanced",
+      "ref_latents": [
+        "11",
+        0
+      ],
+      "text_encoder": "qwen3.5_27b_w4a8_int.safetensors"
+    }
+  },
+  "13": {
+    "class_type": "MAGI2HomeTextEncode",
+    "inputs": {
+      "convert": "auto",
+      "prompt": [
+        "4",
+        0
+      ],
+      "references": [
+        "10",
+        0
+      ],
+      "text_encoder": "qwen3.5_27b_w4a8_int.safetensors"
+    }
+  },
+  "14": {
+    "class_type": "MAGI2HomeEmptyLatent",
+    "inputs": {
+      "fps": 25.0,
+      "frame_fit": "crop",
+      "frames": 123,
+      "height": 512,
+      "seconds": 7,
+      "width": 896
+    }
+  },
+  "15": {
+    "class_type": "ContinuityPreview",
+    "inputs": {
+      "fps": 25.0,
+      "max_frames": 1024,
+      "max_resolution": 640,
+      "model": [
+        "12",
+        0
+      ],
+      "quality": 80
+    }
+  },
+  "16": {
+    "class_type": "KSampler",
+    "inputs": {
+      "cfg": 1.0,
+      "denoise": 1.0,
+      "latent_image": [
+        "14",
+        0
+      ],
+      "model": [
+        "15",
+        0
+      ],
+      "negative": [
+        "13",
+        0
+      ],
+      "positive": [
+        "13",
+        0
+      ],
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "seed": 100,
+      "steps": 16
+    }
+  },
+  "17": {
+    "class_type": "MiniMaxH3Reel",
+    "inputs": {
+      "audio_vae": [
+        "3",
+        2
+      ],
+      "fps": 25.0,
+      "samples": [
+        "16",
+        0
+      ],
+      "tail": 2,
+      "vae": [
+        "2",
+        0
+      ]
+    }
+  },
+  "18": {
+    "class_type": "MiniMaxH3Save",
+    "inputs": {
+      "crf": 23,
+      "filename_prefix": "continuity/renders/magi2/MAGI2",
+      "fps": 25.0,
+      "reel": [
+        "17",
+        0
+      ],
+      "takes": "{\"cards\": [1], \"seeds\": [100]}"
+    }
+  },
+  "2": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "wan2.2_vae.safetensors"
+    }
+  },
+  "3": {
+    "class_type": "MAGI2HomeForKSampler",
+    "inputs": {
+      "bits": 7,
+      "model": [
+        "1",
+        0
+      ],
+      "quality": "balanced",
+      "text_encoder": "qwen3.5_27b_w4a8_int.safetensors"
+    }
+  },
+  "4": {
+    "class_type": "ContinuityMAGI2Segment",
+    "inputs": {
+      "segment_data": "{\"canvas\": {\"clamped\": false, \"from_image\": false, \"height\": 512, \"label\": \"16:9\", \"ratio\": 1.7777777777777777, \"width\": 896}, \"continue\": false, \"continue_audio\": false, \"request\": {\"aspect\": \"16:9\", \"assets\": [{\"filename\": \"a.png\", \"handle\": \"img-1\", \"kind\": \"image\", \"role\": \"reference\", \"takes\": \"person\"}, {\"filename\": \"dance.mp4\", \"handle\": \"vid-1\", \"kind\": \"video\", \"role\": \"reference\", \"takes\": \"motion\"}, {\"filename\": \"voice.wav\", \"handle\": \"aud-1\", \"kind\": \"audio\", \"role\": \"reference\", \"takes\": \"voice\"}], \"audio_tail_s\": 1.0, \"duration_s\": 5, \"loras\": [], \"music\": \"\", \"prompt\": \"@img-1 dances like @vid-1\", \"short_edge\": 512, \"soundscape\": \"\"}}"
+    }
+  },
+  "5": {
+    "class_type": "ContinuityMAGI2Reference",
+    "inputs": {
+      "reference": "{\"crop\": null, \"filename\": \"a.png\", \"kind\": \"image\", \"sound\": false, \"trim\": null}"
+    }
+  },
+  "6": {
+    "class_type": "MAGI2HomeReference",
+    "inputs": {
+      "fps": 12.5,
+      "image": [
+        "5",
+        0
+      ]
+    }
+  },
+  "7": {
+    "class_type": "ContinuityMAGI2Reference",
+    "inputs": {
+      "reference": "{\"crop\": null, \"filename\": \"dance.mp4\", \"kind\": \"video\", \"sound\": false, \"trim\": null}"
+    }
+  },
+  "8": {
+    "class_type": "MAGI2HomeReference",
+    "inputs": {
+      "fps": 24.0,
+      "references": [
+        "6",
+        0
+      ],
+      "video": [
+        "7",
+        0
+      ]
+    }
+  },
+  "9": {
+    "class_type": "ContinuityMAGI2Reference",
+    "inputs": {
+      "reference": "{\"crop\": null, \"filename\": \"voice.wav\", \"kind\": \"audio\", \"sound\": false, \"trim\": null}"
+    }
+  }
+}

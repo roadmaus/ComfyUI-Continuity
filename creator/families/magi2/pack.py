@@ -17,8 +17,6 @@ import inspect
 import os
 import re
 
-from ... import accel
-
 NAME = "ComfyUI-MAGI2-Mamad"
 SOURCE = "https://github.com/mamad8c/ComfyUI-MAGI2-Mamad"
 LICENCE = f"{SOURCE}/blob/HEAD/LICENSE"
@@ -29,15 +27,19 @@ FOR_KSAMPLER = "MAGI2HomeForKSampler"
 TEXT_ENCODE = "MAGI2HomeTextEncode"
 EMPTY_LATENT = "MAGI2HomeEmptyLatent"
 LOAD_LORA = "MAGI2HomeLoadLoRA"
+REFERENCE = "MAGI2HomeReference"
+ENCODE_REFERENCES = "MAGI2HomeEncodeReferences"
 
 # The inputs we pass, per node. `check_contract` holds the installed pack to it.
 CONTRACT = {
     LOAD_MODEL: ("experts", "max_ram_gb"),
-    FOR_KSAMPLER: ("model", "text_encoder", "quality"),
-    TEXT_ENCODE: ("text_encoder", "prompt"),
-    EMPTY_LATENT: ("width", "height", "fps", "frames", "first_frame", "vae",
-                   "frame_fit"),
-    LOAD_LORA: ("model", "lora_name", "strength_model"),
+    FOR_KSAMPLER: ("model", "text_encoder", "quality", "ref_latents"),
+    TEXT_ENCODE: ("text_encoder", "prompt", "references"),
+    EMPTY_LATENT: ("width", "height", "fps", "frames", "first_frame",
+                   "last_frame", "guide_audio", "vae", "frame_fit"),
+    LOAD_LORA: ("model", "lora_name", "strength_model", "skip_layers"),
+    REFERENCE: ("references", "image", "video", "audio", "fps"),
+    ENCODE_REFERENCES: ("references", "vae", "video_scale", "image_scale"),
 }
 
 # The sound decoder, and the paths other packs leave the same file at.
@@ -92,20 +94,29 @@ def options(node_id, name):
 
 
 def defaults(node_id):
-    """The installed node's own values for its required inputs.
+    """What the frontend would send for the installed node, untouched.
 
-    A combo that declares no default has its first option, which is what the
-    frontend would have sent.
+    The optional widgets too. Left out, they fall to the Python signature, which
+    the pack keeps at "a workflow from before this existed" — for the references
+    that is the behaviour where a clip opens on one of them.
     """
     node = _node(node_id)
     if node is None:
         raise PackError(_absent())
-    found = accel.node_defaults(node, skip=())
-    for name, declared in _inputs(node)["required"].items():
-        choices = _choices(declared)
-        if name not in found and choices:
-            found[name] = choices[0]
+    found = {}
+    for part, inputs in _inputs(node).items():
+        for name, declared in inputs.items():
+            extra = declared[1] if len(declared) > 1 else None
+            if isinstance(extra, dict) and "default" in extra:
+                found[name] = extra["default"]
+            elif part == "required" and _choices(declared):
+                found[name] = _choices(declared)[0]
     return found
+
+
+def node(graph, node_id, **inputs):
+    """One of the pack's nodes in the graph, at its own defaults but for `inputs`."""
+    return graph.node(node_id, **{**defaults(node_id), **inputs})
 
 
 def version():

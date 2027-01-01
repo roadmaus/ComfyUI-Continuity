@@ -28,7 +28,7 @@ layout.skip_without_node()
 
 MIRROR = layout.js("sound.js")
 
-_pkg = layout.load("canvas", "h3_declare", "contextir", "compile", "sound", "manifest")
+_pkg = layout.load("canvas", "h3_declare", "contextir", "compile", "sound")
 compiler = _pkg.compile
 sound = _pkg.sound
 registry = _pkg.compile.registry
@@ -99,12 +99,7 @@ for (const family of families) {
 console.log(JSON.stringify(out));
 """
 
-# The families that take a supplied track. At MAGI-2's 25 fps a time can fall on
-# half a frame (2.5 s is 62.5), which `Math.round` takes up and Python's `round`
-# to the even side: the two would disagree by a frame. It refuses the lane, so
-# nothing is drawn or cut from that yet; the day it takes one, this fails here.
-FAMILIES = sorted(family for family in registry.video_families()
-                  if _pkg.manifest.describe(family)["capabilities"]["audio"]["supplied"])
+FAMILIES = sorted(registry.video_families())
 
 reflected = layout.run(SCRIPT, MIRROR, layout.js("state.js"), layout.js("canvas.js"),
                        json.dumps(STRIPS), json.dumps(LANES),
@@ -150,4 +145,4 @@ else:
               drawn["band"],
               [[p.at, p.frames, p.supplied] for p in sound.band(blocks, total)])
 
-passed(f"sound.js mirrors sound.py across {len(cases)} lanes, on every family with a lane")
+passed(f"sound.js mirrors sound.py across {len(cases)} lanes, on every video family")

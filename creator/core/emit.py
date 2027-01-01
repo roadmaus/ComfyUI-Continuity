@@ -575,8 +575,9 @@ def emit(family, payloads, labels, weights, sampling, acceleration, unique_id,
         # what later seams inherit from — their tail is identical either way,
         # and this is the pass as delivered.
         #
-        # The family's padding goes off the same end, past the blend: frames
+        # The family's padding goes off the same ends, past the blends: frames
         # its latent decodes to that nobody asked for.
+        head = (one.feather if one.feather > 1 else 0) + family.lead_frames(one)
         tail = (one.ends_feather if one.ends_feather > 1 else 0) \
             + family.padding_frames(one)
         written = graph.node(
@@ -585,7 +586,7 @@ def emit(family, payloads, labels, weights, sampling, acceleration, unique_id,
             # the frame counts were snapped to it, so the seam trim's sample
             # arithmetic and the spill's stamp are both wrong at any other.
             fps=float(family.rules.fps),
-            **({"head": one.feather} if one.feather > 1 else {}),
+            **({"head": head} if head > 0 else {}),
             **({"tail": tail} if tail > 0 else {}),
             **({"reel": reel} if reel is not None else {}))
         source = written

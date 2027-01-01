@@ -53,9 +53,13 @@ _UI = {
 }
 
 _TEMPLATE_HELP = {
-    "auto": "follows the card: a start frame or a continued shot picks I2V, anything else T2V.",
+    "auto": "follows the card: a reference picks REF2V, then a start frame I2V, an end frame "
+            "L2V, both FL2V, neither T2V.",
+    "REF2V": "references — what each picture, clip or sound is for, then the scene that uses them.",
     "T2V": "text only — the scene is described from nothing.",
     "I2V": "first frame — the description opens on the attached picture and goes on from it.",
+    "L2V": "last frame — the description ends just before the attached picture.",
+    "FL2V": "first and last frame — the description is the way from one to the other.",
 }
 
 
@@ -106,7 +110,7 @@ def manifest():
         "capabilities": {
             # The key `/continuity/models` serves `pack.status()` under.
             "requires": declare.ID,
-            "audio": {"supplied": False},
+            "audio": {"supplied": True},
             "seams": True,
             "refine": declare.REFINES,
             "face": False,

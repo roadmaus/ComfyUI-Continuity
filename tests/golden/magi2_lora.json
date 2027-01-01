@@ -1,0 +1,153 @@
+{
+  "1": {
+    "class_type": "MAGI2HomeLoadModel",
+    "inputs": {
+      "experts": "magi2_qtip_15_mix.safetensors",
+      "max_ram_gb": 0,
+      "ram_gb": 7,
+      "trunk": "auto"
+    }
+  },
+  "10": {
+    "class_type": "KSampler",
+    "inputs": {
+      "cfg": 1.0,
+      "denoise": 1.0,
+      "latent_image": [
+        "8",
+        0
+      ],
+      "model": [
+        "9",
+        0
+      ],
+      "negative": [
+        "7",
+        0
+      ],
+      "positive": [
+        "7",
+        0
+      ],
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "seed": 100,
+      "steps": 16
+    }
+  },
+  "11": {
+    "class_type": "MiniMaxH3Reel",
+    "inputs": {
+      "audio_vae": [
+        "3",
+        2
+      ],
+      "fps": 25.0,
+      "samples": [
+        "10",
+        0
+      ],
+      "tail": 2,
+      "vae": [
+        "2",
+        0
+      ]
+    }
+  },
+  "12": {
+    "class_type": "MiniMaxH3Save",
+    "inputs": {
+      "crf": 23,
+      "filename_prefix": "continuity/renders/magi2/MAGI2",
+      "fps": 25.0,
+      "reel": [
+        "11",
+        0
+      ],
+      "takes": "{\"cards\": [1], \"seeds\": [100]}"
+    }
+  },
+  "2": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "wan2.2_vae.safetensors"
+    }
+  },
+  "3": {
+    "class_type": "MAGI2HomeForKSampler",
+    "inputs": {
+      "bits": 7,
+      "model": [
+        "1",
+        0
+      ],
+      "quality": "balanced",
+      "text_encoder": "qwen3.5_27b_w4a8_int.safetensors"
+    }
+  },
+  "4": {
+    "class_type": "ContinuityMAGI2Segment",
+    "inputs": {
+      "segment_data": "{\"canvas\": {\"clamped\": false, \"from_image\": false, \"height\": 512, \"label\": \"16:9\", \"ratio\": 1.7777777777777777, \"width\": 896}, \"continue\": false, \"continue_audio\": false, \"request\": {\"aspect\": \"16:9\", \"audio_tail_s\": 1.0, \"duration_s\": 5, \"loras\": [{\"name\": \"magi/look.safetensors\", \"strength\": 0.8}], \"music\": \"\", \"prompt\": \"a red room\", \"short_edge\": 512, \"soundscape\": \"\"}}"
+    }
+  },
+  "5": {
+    "class_type": "MAGI2HomeLoadLoRA",
+    "inputs": {
+      "lora_name": "magi/look.safetensors",
+      "model": [
+        "1",
+        0
+      ],
+      "skip_layers": "auto",
+      "strength_model": 0.8
+    }
+  },
+  "6": {
+    "class_type": "MAGI2HomeForKSampler",
+    "inputs": {
+      "bits": 7,
+      "model": [
+        "5",
+        0
+      ],
+      "quality": "balanced",
+      "text_encoder": "qwen3.5_27b_w4a8_int.safetensors"
+    }
+  },
+  "7": {
+    "class_type": "MAGI2HomeTextEncode",
+    "inputs": {
+      "convert": "auto",
+      "prompt": [
+        "4",
+        0
+      ],
+      "text_encoder": "qwen3.5_27b_w4a8_int.safetensors"
+    }
+  },
+  "8": {
+    "class_type": "MAGI2HomeEmptyLatent",
+    "inputs": {
+      "fps": 25.0,
+      "frame_fit": "crop",
+      "frames": 123,
+      "height": 512,
+      "seconds": 7,
+      "width": 896
+    }
+  },
+  "9": {
+    "class_type": "ContinuityPreview",
+    "inputs": {
+      "fps": 25.0,
+      "max_frames": 1024,
+      "max_resolution": 640,
+      "model": [
+        "6",
+        0
+      ],
+      "quality": 80
+    }
+  }
+}

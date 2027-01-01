@@ -50,7 +50,9 @@ install(magi2_fakes.nodes())
 check("a version nobody can read refuses nothing", pack.status(),
       {"installed": True, "version": "", "ok": True, "reason": "", "source": pack.SOURCE})
 check("the defaults are the node's", pack.defaults(pack.LOAD_MODEL),
-      {"experts": "auto", "trunk": "auto", "ram_gb": 7})
+      {"experts": "auto", "trunk": "auto", "ram_gb": 7, "max_ram_gb": 0})
+check("...the optional widgets' included, which mean something else left out",
+      pack.defaults(pack.ENCODE_REFERENCES)["pictures_after"], 0.1)
 widgets = {w["id"]: w for w in manifest.describe("magi2")["widgets"]}
 check("quality offers what the node offers", widgets["quality"]["options"],
       ["fast", "balanced", "best"])
@@ -72,7 +74,8 @@ says("inputs renamed", pack.LOAD_MODEL, "experts, max_ram_gb")
 
 broken = magi2_fakes.nodes()
 broken[pack.TEXT_ENCODE] = magi2_fakes._class("Grown", {
-    "text_encoder": ([],), "prompt": ("STRING", {}), "mystery": ("MYSTERY",)})
+    "text_encoder": ([],), "prompt": ("STRING", {}), "mystery": ("MYSTERY",)},
+    {"references": ("MAGI2_REFERENCES",)})
 install(broken)
 says("an input added", pack.TEXT_ENCODE, "mystery")
 

@@ -29,8 +29,14 @@ export const MIN_SECONDS = 0.25;
  * generation grid would move it by up to a third of a second for no reason
  * anybody could see.
  */
-export const atFrame = (seconds, rules) =>
-  Math.max(0, Math.round((Number(seconds) || 0) * rules.fps));
+export const atFrame = (seconds, rules) => {
+  const exact = (Number(seconds) || 0) * rules.fps;
+  const low = Math.floor(exact);
+  // Half a frame goes to the even side, as Python's `round` does: at 25 fps
+  // 2.5 s is frame 62, and `Math.round` drew it at 63.
+  const nearest = exact - low === 0.5 ? low + (low % 2) : Math.round(exact);
+  return Math.max(0, nearest);
+};
 
 /** The lane's blocks, in play order. Mirrors `sound.parse`, minus the refusals:
  *  this side prevents the states that one raises on rather than reporting them,
